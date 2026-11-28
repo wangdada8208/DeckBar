@@ -142,14 +142,3 @@ jobs:
           fi
 
           gh release view "$VERSION" --repo wangdada8208/DeckBar --json url,tagName,isDraft,isPrerelease,assets
-
-      - name: Upload GitHub Actions artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: DeckBar-${{ env.VERSION }}-macos-arm64
-          path: |
-            dist/DeckBar-${{ env.VERSION }}-arm64.dmg
-            dist/DeckBar-${{ env.VERSION }}-arm64.zip
-            dist/SHA256SUMS.txt
-          retention-days: 30
-          if-no-files-found: error
