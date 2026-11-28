@@ -1,0 +1,47 @@
+import Foundation
+
+public enum DeckBarError: Error, Equatable, Sendable, CustomStringConvertible {
+    case backendUnavailable(String)
+    case operationFailed(String)
+    case unsupported(String)
+    case displayNotFound(DisplayID)
+    case invalidPowerMode
+
+    public var description: String {
+        switch self {
+        case .backendUnavailable(let message): "Backend unavailable: \(message)"
+        case .operationFailed(let message): "Operation failed: \(message)"
+        case .unsupported(let message): "Unsupported: \(message)"
+        case .displayNotFound(let id): "Display not found: \(id.rawValue)"
+        case .invalidPowerMode: "The requested power mode is not active"
+        }
+    }
+}
+
+public protocol Clock: Sendable {
+    func now() -> Date
+}
+
+public struct SystemClock: Clock {
+    public init() {}
+    public func now() -> Date { Date() }
+}
+
+public protocol DisplayBackend: Sendable {
+    func listDisplays() async throws -> [DisplayItem]
+    func setBrightness(_ level: NormalizedLevel, for displayID: DisplayID) async throws
+    func setVolume(_ level: NormalizedLevel, for displayID: DisplayID) async throws
+    func setMuted(_ muted: Bool, for displayID: DisplayID) async throws
+    func setBuiltInPanelSuppressed(_ suppressed: Bool) async throws
+}
+
+public protocol TelemetryBackend: Sendable {
+    func captureSnapshot(using profile: TelemetryRateProfile) async throws -> SystemSnapshot
+}
+
+public protocol PowerBackend: Sendable {
+    func setSleepPrevention(_ mode: SleepKeepMode) async throws
+    func sleepDisplaysKeepingSystemAwake() async throws
+    func batteryStatus() async throws -> BatteryStatus
+    func releaseAllAssertions() async throws
+}

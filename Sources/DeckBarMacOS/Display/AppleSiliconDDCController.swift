@@ -1,0 +1,259 @@
+#if os(macOS)
+import CoreFoundation
+import CoreGraphics
+import Darwin
+import DeckBarCore
+import Foundation
+import IOKit
+
+private typealias IOAVServiceRef = UnsafeMutableRawPointer
+private typealias IOAVServiceCreateWithServiceFn = @convention(c) (CFAllocator?, io_service_t) -> IOAVServiceRef?
+private typealias IOAVServiceWriteI2CFn = @convention(c) (IOAVServiceRef, UInt32, UInt32, UnsafeMutableRawPointer, UInt32) -> IOReturn
+private typealias IOAVServiceReadI2CFn = @convention(c) (IOAVServiceRef, UInt32, UInt32, UnsafeMutableRawPointer, UInt32) -> IOReturn
+
+private func ioKitSymbol<T>(_ name: String) -> T? {
+    guard let handle = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY),
+          let pointer = dlsym(handle, name) else { return nil }
+    return unsafeBitCast(pointer, to: T.self)
+}
+
+struct DDCDisplayIdentity: Equatable, Sendable {
+    let vendor: UInt32
+    let product: UInt32
+    let serial: UInt32
+}
+
+final class AppleSiliconDDCController: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cachedServices: [CGDirectDisplayID: IOAVServiceRef] = [:]
+    private var didEnumerateServices = false
+
+    private let createService: IOAVServiceCreateWithServiceFn? = ioKitSymbol("IOAVServiceCreateWithService")
+    private let writeI2C: IOAVServiceWriteI2CFn? = ioKitSymbol("IOAVServiceWriteI2C")
+    private let readI2C: IOAVServiceReadI2CFn? = ioKitSymbol("IOAVServiceReadI2C")
+
+    func service(for displayID: CGDirectDisplayID) -> IOAVServiceRef? {
+        lock.lock()
+        if let cached = cachedServices[displayID] {
+            lock.unlock()
+            return cached
+        }
+        if didEnumerateServices {
+            lock.unlock()
+            return nil
+        }
+        lock.unlock()
+
+        let services = enumerateServicesByDisplay()
+        lock.lock()
+        cachedServices = services
+        didEnumerateServices = true
+        let service = cachedServices[displayID]
+        lock.unlock()
+        return service
+    }
+
+    func invalidate() {
+        lock.lock()
+        didEnumerateServices = false
+        cachedServices.removeAll()
+        lock.unlock()
+    }
+
+    func writeVCP(displayID: CGDirectDisplayID, code: UInt8, value: UInt16) throws {
+        guard createService != nil, writeI2C != nil, readI2C != nil else {
+            throw DeckBarError.unsupported("IOAVService is not available on this Mac")
+        }
+        guard let service = service(for: displayID) else {
+            throw DeckBarError.unsupported("No working DDC channel for display \(displayID)")
+        }
+        let packet = DDCCICodec.encodeSetVCP(code: code, value: value)
+        let payload = try DDCCICodec.ioavPayload(fromPacket: packet)
+        try writePayload(payload, service: service)
+    }
+
+    func readVCP(displayID: CGDirectDisplayID, code: UInt8) throws -> DDCVCPFeatureReply {
+        guard createService != nil, writeI2C != nil, readI2C != nil else {
+            throw DeckBarError.unsupported("IOAVService is not available on this Mac")
+        }
+        guard let service = service(for: displayID) else {
+            throw DeckBarError.unsupported("No working DDC channel for display \(displayID)")
+        }
+        let packet = DDCCICodec.encodeGetVCP(code: code)
+        let payload = try DDCCICodec.ioavPayload(fromPacket: packet)
+        try writePayload(payload, service: service)
+        usleep(45_000)
+        let replyBytes = try readReply(service: service)
+        return try DDCCICodec.decodeGetVCPReply(replyBytes)
+    }
+
+    private func writePayload(_ payload: [UInt8], service: IOAVServiceRef) throws {
+        guard let writeI2C else { throw DeckBarError.unsupported("IOAVServiceWriteI2C unavailable") }
+        var payloadCopy = payload
+        let result: IOReturn = payloadCopy.withUnsafeMutableBytes { buffer in
+            guard let baseAddress = buffer.baseAddress else { return kIOReturnBadArgument }
+            lock.lock()
+            defer { lock.unlock() }
+            return writeI2C(service, 0x37, 0x51, baseAddress, UInt32(buffer.count))
+        }
+        guard result == kIOReturnSuccess else {
+            throw DeckBarError.operationFailed("DDC write failed with IOReturn \(result)")
+        }
+    }
+
+    private func readReply(service: IOAVServiceRef) throws -> [UInt8] {
+        guard let readI2C else { throw DeckBarError.unsupported("IOAVServiceReadI2C unavailable") }
+        for dataAddress in [UInt32(0x51), UInt32(0)] {
+            var reply = [UInt8](repeating: 0, count: 11)
+            let result: IOReturn = reply.withUnsafeMutableBytes { buffer in
+                guard let baseAddress = buffer.baseAddress else { return kIOReturnBadArgument }
+                lock.lock()
+                defer { lock.unlock() }
+                return readI2C(service, 0x37, dataAddress, baseAddress, UInt32(buffer.count))
+            }
+            if result == kIOReturnSuccess, reply.contains(where: { $0 != 0 }) {
+                return reply
+            }
+        }
+        throw DeckBarError.operationFailed("DDC read failed")
+    }
+
+    private func enumerateServicesByDisplay() -> [CGDirectDisplayID: IOAVServiceRef] {
+        #if arch(arm64)
+        guard createService != nil, readI2C != nil else { return [:] }
+        let externalDisplays = onlineExternalDisplays()
+        guard !externalDisplays.isEmpty else { return [:] }
+
+        var orderedServices: [IOAVServiceRef] = []
+        var identities: [DDCDisplayIdentity?] = []
+        var lastIdentity: DDCDisplayIdentity?
+
+        let root = IORegistryGetRootEntry(kIOMainPortDefault)
+        guard root != IO_OBJECT_NULL else { return [:] }
+        var iterator: io_iterator_t = 0
+        guard IORegistryEntryCreateIterator(
+            root,
+            kIOServicePlane,
+            IOOptionBits(kIORegistryIterateRecursively),
+            &iterator
+        ) == KERN_SUCCESS else {
+            IOObjectRelease(root)
+            return [:]
+        }
+
+        var entry = IOIteratorNext(iterator)
+        while entry != IO_OBJECT_NULL {
+            if let displayAttributes = IORegistryEntryCreateCFProperty(entry, "DisplayAttributes" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any],
+               let productAttributes = displayAttributes["ProductAttributes"] as? [String: Any],
+               let identity = Self.identity(from: productAttributes) {
+                lastIdentity = identity
+            }
+
+            if Self.ioClassName(entry) == "DCPAVServiceProxy",
+               let createService,
+               let readI2C {
+                let location = IORegistryEntryCreateCFProperty(entry, "Location" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String
+                if location == nil || location == "External",
+                   let service = createService(kCFAllocatorDefault, entry) {
+                    var probe = [UInt8](repeating: 0, count: 32)
+                    let probeResult = probe.withUnsafeMutableBytes { buffer in
+                        guard let baseAddress = buffer.baseAddress else { return kIOReturnBadArgument }
+                        return readI2C(service, 0x37, 0x51, baseAddress, UInt32(buffer.count))
+                    }
+                    if probeResult == kIOReturnSuccess {
+                        orderedServices.append(service)
+                        identities.append(lastIdentity)
+                    }
+                }
+            }
+
+            IOObjectRelease(entry)
+            entry = IOIteratorNext(iterator)
+        }
+        IOObjectRelease(iterator)
+        IOObjectRelease(root)
+
+        let matches = Self.matchServices(identities: identities, displays: externalDisplays)
+        var result: [CGDirectDisplayID: IOAVServiceRef] = [:]
+        for (displayID, serviceIndex) in matches where orderedServices.indices.contains(serviceIndex) {
+            result[displayID] = orderedServices[serviceIndex]
+        }
+        return result
+        #else
+        return [:]
+        #endif
+    }
+
+    private func onlineExternalDisplays() -> [(id: CGDirectDisplayID, identity: DDCDisplayIdentity)] {
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return [] }
+        return ids.prefix(Int(count)).filter { CGDisplayIsBuiltin($0) == 0 }.map {
+            (
+                id: $0,
+                identity: DDCDisplayIdentity(
+                    vendor: CGDisplayVendorNumber($0),
+                    product: CGDisplayModelNumber($0),
+                    serial: CGDisplaySerialNumber($0)
+                )
+            )
+        }
+    }
+
+    private static func matchServices(
+        identities: [DDCDisplayIdentity?],
+        displays: [(id: CGDirectDisplayID, identity: DDCDisplayIdentity)]
+    ) -> [CGDirectDisplayID: Int] {
+        var result: [CGDirectDisplayID: Int] = [:]
+        var availableServices = Set(identities.indices)
+
+        for display in displays {
+            if let index = availableServices.first(where: { identities[$0] == display.identity }) {
+                result[display.id] = index
+                availableServices.remove(index)
+            }
+        }
+
+        for display in displays where result[display.id] == nil {
+            if let index = availableServices.first(where: {
+                guard let identity = identities[$0] else { return false }
+                return identity.vendor == display.identity.vendor && identity.product == display.identity.product
+            }) {
+                result[display.id] = index
+                availableServices.remove(index)
+            }
+        }
+
+        let unmatchedDisplays = displays.filter { result[$0.id] == nil }
+        let remainingServices = availableServices.sorted()
+        for (display, serviceIndex) in zip(unmatchedDisplays, remainingServices) {
+            result[display.id] = serviceIndex
+        }
+        return result
+    }
+
+    private static func identity(from productAttributes: [String: Any]) -> DDCDisplayIdentity? {
+        func u32(_ value: Any?) -> UInt32? {
+            if let value = value as? UInt32 { return value }
+            if let value = value as? NSNumber { return value.uint32Value }
+            if let value = value as? Int { return UInt32(bitPattern: Int32(truncatingIfNeeded: value)) }
+            return nil
+        }
+        guard let vendor = u32(productAttributes["LegacyManufacturerID"]),
+              let product = u32(productAttributes["ProductID"]) else { return nil }
+        return DDCDisplayIdentity(
+            vendor: vendor,
+            product: product,
+            serial: u32(productAttributes["SerialNumber"]) ?? 0
+        )
+    }
+
+    private static func ioClassName(_ entry: io_service_t) -> String? {
+        let buffer = UnsafeMutablePointer<CChar>.allocate(capacity: 128)
+        defer { buffer.deallocate() }
+        guard IOObjectGetClass(entry, buffer) == KERN_SUCCESS else { return nil }
+        return String(cString: buffer)
+    }
+}
+#endif
