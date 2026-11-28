@@ -1,0 +1,148 @@
+import XCTest
+@testable import DeckBarCore
+
+final class UsbCInspectorServiceTests: XCTestCase {
+    func testMergesUSBThunderboltPHYAndPowerEvidenceForOnePhysicalPort() {
+        let input = UsbCInspectionInput(
+            usbDevices: [
+                UsbCUSBDeviceRecord(
+                    name: "Samsung Portable SSD T7",
+                    locationID: "0x02200000",
+                    physicalPortKey: "port-2",
+                    speedMbps: 480
+                )
+            ],
+            thunderboltPorts: [
+                UsbCThunderboltPortRecord(
+                    receptacleID: "2",
+                    portName: "Thunderbolt 4 Port",
+                    linkStatus: "disconnected",
+                    thunderboltGeneration: 4
+                )
+            ],
+            typeCPhys: [
+                UsbCTypeCPhyRecord(name: "USB-C Port 2", physicalPortKey: "port-2", capabilityMbps: 40_000, thunderboltGeneration: 4)
+            ],
+            powerAdapters: [
+                UsbCPowerAdapterInfo(watts: 100, voltageVolts: 20, currentAmps: 5, description: "100W USB-C Power Adapter", physicalPortKey: "port-2", source: "ioreg")
+            ]
+        )
+
+        let statuses = UsbCInspectorService.makePortStatuses(from: input)
+        XCTAssertEqual(statuses.count, 1)
+        let status = statuses[0]
+        XCTAssertEqual(status.id, "port-2")
+        XCTAssertEqual(status.connectedDeviceName, "Samsung Portable SSD T7")
+        XCTAssertEqual(status.linkProtocol, "USB 2.0")
+        XCTAssertEqual(status.negotiatedSpeedMbps, 480)
+        XCTAssertEqual(status.pdVoltageVolts, 20)
+        XCTAssertEqual(status.pdCurrentAmps, 5)
+        XCTAssertEqual(status.pdPowerWatts, 100)
+        XCTAssertTrue(status.bottleneckWarning?.contains("疑似充电线或 USB 2.0 低速线") == true)
+    }
+
+    func testEmptyThunderboltPortIsShownWithoutInventedSpecifications() {
+        let input = UsbCInspectionInput(
+            thunderboltPorts: [
+                UsbCThunderboltPortRecord(
+                    receptacleID: "1",
+                    portName: "Thunderbolt 4 Port",
+                    linkStatus: "disconnected",
+                    thunderboltGeneration: 4
+                )
+            ]
+        )
+
+        let status = UsbCInspectorService.makePortStatuses(from: input)[0]
+        XCTAssertEqual(status.id, "port-1")
+        XCTAssertNil(status.connectedDeviceName)
+        XCTAssertEqual(status.linkProtocol, "未连接")
+        XCTAssertNil(status.negotiatedSpeedMbps)
+        XCTAssertNil(status.pdPowerWatts)
+        XCTAssertNil(status.bottleneckWarning)
+    }
+
+    func testPhysicalPortsUseStableNumericOrdering() {
+        let input = UsbCInspectionInput(
+            thunderboltPorts: [
+                UsbCThunderboltPortRecord(receptacleID: "10", linkStatus: "disconnected"),
+                UsbCThunderboltPortRecord(receptacleID: "2", linkStatus: "disconnected"),
+                UsbCThunderboltPortRecord(receptacleID: "1", linkStatus: "disconnected")
+            ]
+        )
+
+        XCTAssertEqual(UsbCInspectorService.makePortStatuses(from: input).map(\.id), ["port-1", "port-2", "port-10"])
+    }
+
+    func testUnkeyedPowerAdapterIsAssignedOnlyToSingleEvidenceBackedChargingPHY() {
+        let input = UsbCInspectionInput(
+            typeCPhys: [
+                UsbCTypeCPhyRecord(name: "USB-C Port 1", physicalPortKey: "port-1", capabilityMbps: 40_000, isChargingPort: true),
+                UsbCTypeCPhyRecord(name: "USB-C Port 2", physicalPortKey: "port-2", capabilityMbps: 40_000)
+            ],
+            powerAdapters: [
+                UsbCPowerAdapterInfo(watts: 96, voltageVolts: 20, currentAmps: 4.8, description: "96W USB-C Power Adapter", source: "system_profiler")
+            ]
+        )
+
+        let statuses = UsbCInspectorService.makePortStatuses(from: input)
+        XCTAssertEqual(statuses.first { $0.id == "port-1" }?.pdPowerWatts, 96)
+        XCTAssertNil(statuses.first { $0.id == "port-2" }?.pdPowerWatts)
+    }
+
+    func testUnkeyedPowerAdapterIsNotGuessedWhenNoPortEvidenceExists() {
+        let input = UsbCInspectionInput(
+            typeCPhys: [
+                UsbCTypeCPhyRecord(name: "USB-C Port 1", physicalPortKey: "port-1", capabilityMbps: 40_000),
+                UsbCTypeCPhyRecord(name: "USB-C Port 2", physicalPortKey: "port-2", capabilityMbps: 40_000)
+            ],
+            powerAdapters: [
+                UsbCPowerAdapterInfo(watts: 96, voltageVolts: 20, currentAmps: 4.8, description: "96W USB-C Power Adapter", source: "system_profiler")
+            ]
+        )
+
+        let statuses = UsbCInspectorService.makePortStatuses(from: input)
+        XCTAssertTrue(statuses.allSatisfy { $0.pdPowerWatts == nil })
+    }
+
+    func testBackendInspectionReturnsStatuses() async throws {
+        let input = UsbCInspectionInput(
+            usbDevices: [
+                UsbCUSBDeviceRecord(name: "USB-C 10GbE Adapter", physicalPortKey: "port-3", speedMbps: 10_000)
+            ]
+        )
+        let service = UsbCInspectorService(backend: StaticUsbCBackend(input: input))
+        let statuses = try await service.inspect()
+
+        XCTAssertEqual(statuses.count, 1)
+        XCTAssertEqual(statuses[0].id, "port-3")
+        XCTAssertEqual(statuses[0].linkProtocol, "USB 3.2 Gen 2（10 Gb/s）")
+    }
+
+    func testObserveYieldsInitialSnapshot() async throws {
+        let input = UsbCInspectionInput(
+            usbDevices: [
+                UsbCUSBDeviceRecord(name: "Samsung Portable SSD T7", physicalPortKey: "port-1", speedMbps: 10_000)
+            ]
+        )
+        let service = UsbCInspectorService(backend: StaticUsbCBackend(input: input))
+        var iterator = service.observe().makeAsyncIterator()
+        let statuses = try await iterator.next()
+
+        XCTAssertEqual(statuses?.first?.connectedDeviceName, "Samsung Portable SSD T7")
+    }
+}
+
+private struct StaticUsbCBackend: UsbCBackend {
+    let input: UsbCInspectionInput
+
+    var hardwareEvents: AsyncStream<UsbCHardwareEvent> {
+        AsyncStream { continuation in
+            continuation.finish()
+        }
+    }
+
+    func collectSnapshot() async throws -> UsbCInspectionInput {
+        input
+    }
+}

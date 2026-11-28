@@ -8,7 +8,8 @@ let package = Package(
     ],
     products: [
         .library(name: "DeckBarCore", targets: ["DeckBarCore"]),
-        .executable(name: "DeckBar", targets: ["DeckBar"])
+        .executable(name: "DeckBar", targets: ["DeckBar"]),
+        .executable(name: "DeckBarPowerHelper", targets: ["DeckBarPowerHelper"])
     ],
     targets: [
         .target(
@@ -25,9 +26,14 @@ let package = Package(
             dependencies: ["DeckBarMacOS"],
             path: "Sources/DeckBar"
         ),
+        .executableTarget(
+            name: "DeckBarPowerHelper",
+            dependencies: ["DeckBarMacOS"],
+            path: "Sources/DeckBarPowerHelper"
+        ),
         .testTarget(
             name: "DeckBarCoreTests",
-            dependencies: ["DeckBarCore"],
+            dependencies: ["DeckBarCore", "DeckBarMacOS"],
             path: "Tests/DeckBarCoreTests"
         )
     ]

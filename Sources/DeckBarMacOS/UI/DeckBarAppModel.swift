@@ -16,23 +16,37 @@ final class DeckBarAppModel: ObservableObject {
     @Published var menuBarShowsNetwork: Bool
     @Published var menuBarShowsMemory: Bool
     @Published var menuBarShowsTemperature: Bool
+    @Published var menuBarShowsQuota: Bool
     @Published var errorMessage: String?
 
+    let agentQuotaHub: AgentQuotaHub
+    let quotaNotifier: MacQuotaNotifier
     private let coordinator: DeckBarCoordinator
     private var telemetryTask: Task<Void, Never>?
     private var powerTask: Task<Void, Never>?
     private var isPopoverOpen = false
 
     convenience init() {
-        self.init(coordinator: DeckBarCoordinator(
-            displayBackend: MacDisplayBackend(),
-            telemetryBackend: MacTelemetryBackend(),
-            powerBackend: MacPowerBackend()
-        ))
+        let quotaHub = AgentQuotaHub(providers: MacAgentQuotaProviderFactory.makeDefaultProviders())
+        let notifier = MacQuotaNotifier()
+        self.init(
+            coordinator: DeckBarCoordinator(
+                displayBackend: MacDisplayBackend(),
+                telemetryBackend: MacTelemetryBackend(),
+                powerBackend: MacPowerBackend(),
+                usbCInspector: UsbCInspectorService(backend: MacUsbCBackend()),
+                clamshellBackend: MacClamshellBackend(),
+                agentQuotaHub: quotaHub
+            ),
+            agentQuotaHub: quotaHub,
+            quotaNotifier: notifier
+        )
     }
 
-    init(coordinator: DeckBarCoordinator) {
+    init(coordinator: DeckBarCoordinator, agentQuotaHub: AgentQuotaHub, quotaNotifier: MacQuotaNotifier) {
         self.coordinator = coordinator
+        self.agentQuotaHub = agentQuotaHub
+        self.quotaNotifier = quotaNotifier
         let defaults = UserDefaults.standard
         launchAtLogin = SMAppService.mainApp.status == .enabled
         showsMenuBarSummary = defaults.object(forKey: "menuBar.showsSummary") as? Bool ?? true
@@ -40,6 +54,7 @@ final class DeckBarAppModel: ObservableObject {
         menuBarShowsNetwork = defaults.object(forKey: "menuBar.showsNetwork") as? Bool ?? true
         menuBarShowsMemory = defaults.object(forKey: "menuBar.showsMemory") as? Bool ?? false
         menuBarShowsTemperature = defaults.object(forKey: "menuBar.showsTemperature") as? Bool ?? false
+        menuBarShowsQuota = defaults.object(forKey: "menuBar.showsQuota") as? Bool ?? true
     }
 
     func start() {
@@ -84,6 +99,7 @@ final class DeckBarAppModel: ObservableObject {
             ))
             if visible {
                 await coordinator.refreshTelemetry()
+                _ = await coordinator.refreshAgentQuota()
                 await publishState()
             }
         }
@@ -178,6 +194,25 @@ final class DeckBarAppModel: ObservableObject {
         setSleepMode(.untilBatteryBelow(percent: BatteryPercentage(clamping: percent)))
     }
 
+
+    func toggleClamshell(enabled: Bool) {
+        Task {
+            await coordinator.setClamshellEnabled(enabled)
+            await publishState()
+        }
+    }
+
+    func refreshAgentQuota() {
+        Task {
+            let beforeCount = state.quotaAlerts.count
+            _ = await coordinator.refreshAgentQuota(force: true)
+            await publishState()
+            for alert in state.quotaAlerts.dropFirst(beforeCount) {
+                _ = await quotaNotifier.send(alert)
+            }
+        }
+    }
+
     func toggleLaunchAtLogin(_ enabled: Bool) {
         do {
             if enabled {
@@ -203,6 +238,7 @@ final class DeckBarAppModel: ObservableObject {
         case .network: menuBarShowsNetwork = enabled
         case .memory: menuBarShowsMemory = enabled
         case .temperature: menuBarShowsTemperature = enabled
+        case .quota: menuBarShowsQuota = enabled
         }
         UserDefaults.standard.set(enabled, forKey: item.defaultsKey)
     }
@@ -236,6 +272,9 @@ final class DeckBarAppModel: ObservableObject {
         if menuBarShowsTemperature, let temperature = telemetry.cpuTempCelsius {
             parts.append(TelemetryFormatting.temperature(temperature))
         }
+        if menuBarShowsQuota, let quota = state.agentQuotaMenuSummary {
+            parts.append(quota.text)
+        }
         return parts.joined(separator: " ")
     }
 
@@ -257,6 +296,8 @@ final class DeckBarAppModel: ObservableObject {
         ))
         _ = await coordinator.refreshDisplays()
         await coordinator.refreshPowerSource()
+        _ = await coordinator.refreshUsbCPorts()
+        _ = await coordinator.refreshAgentQuota()
         await refreshTelemetryCycle()
     }
 
@@ -297,6 +338,7 @@ enum MenuBarMetric: CaseIterable {
     case network
     case memory
     case temperature
+    case quota
 
     var defaultsKey: String {
         switch self {
@@ -304,6 +346,7 @@ enum MenuBarMetric: CaseIterable {
         case .network: "menuBar.showsNetwork"
         case .memory: "menuBar.showsMemory"
         case .temperature: "menuBar.showsTemperature"
+        case .quota: "menuBar.showsQuota"
         }
     }
 
@@ -313,6 +356,7 @@ enum MenuBarMetric: CaseIterable {
         case .network: "网速"
         case .memory: "内存"
         case .temperature: "温度"
+        case .quota: "额度"
         }
     }
 }

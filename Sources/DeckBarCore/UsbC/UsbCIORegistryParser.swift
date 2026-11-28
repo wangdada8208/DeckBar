@@ -1,0 +1,215 @@
+import Foundation
+
+public enum UsbCIORegistryParser {
+    public static func parsePropertyList(data: Data) throws -> UsbCInspectionInput {
+        let object: Any
+        do {
+            var format = PropertyListSerialization.PropertyListFormat.xml
+            object = try PropertyListSerialization.propertyList(from: data, options: [], format: &format)
+        } catch {
+            throw UsbCParserError.invalidPropertyList
+        }
+        return parseProperties(object)
+    }
+
+    public static func parseProperties(_ object: Any) -> UsbCInspectionInput {
+        var input = UsbCInspectionInput()
+        for dictionary in UsbCValueExtractor.recursiveDictionaries(in: object) {
+            if isChargerDictionary(dictionary), let adapter = parseCharger(dictionary) {
+                input.powerAdapters.append(adapter)
+            }
+            if isUSBHostDeviceDictionary(dictionary), let device = parseUSBHostDevice(dictionary) {
+                input.usbDevices.append(device)
+            }
+            if isTypeCPhyDictionary(dictionary), let phy = parseTypeCPhy(dictionary) {
+                input.typeCPhys.append(phy)
+            }
+            if isThunderboltPortDictionary(dictionary), let port = parseThunderboltPort(dictionary) {
+                input.thunderboltPorts.append(port)
+            }
+        }
+        return input
+    }
+
+    static func identityStrings(for dictionary: [String: Any]) -> [String] {
+        [
+            UsbCValueExtractor.string(dictionary, keys: ["IOServiceClass", "IOObjectClass", "IOClass", "IOServiceClassName", "class"]),
+            UsbCValueExtractor.string(dictionary, keys: ["IORegistryEntryName", "IOName", "name", "_name"]),
+            UsbCValueExtractor.string(dictionary, keys: ["USB Product Name", "usb_product_name", "productName"])
+        ].compactMap { $0?.lowercased() }
+    }
+
+    static func isChargerDictionary(_ dictionary: [String: Any]) -> Bool {
+        let normalizedKeys = Set(dictionary.keys.map(UsbCValueExtractor.normalizedKey))
+        if normalizedKeys.contains("adapterdetails") { return true }
+        return identityStrings(for: dictionary).contains { $0.contains("pmucharger") || $0.contains("charger") }
+    }
+
+    static func parseCharger(_ dictionary: [String: Any]) -> UsbCPowerAdapterInfo? {
+        let adapterObject = UsbCValueExtractor.value(dictionary, keys: ["AdapterDetails", "adapter_details", "adapterDetails"])
+        let details = adapterObject as? [String: Any] ?? dictionary
+
+        let watts = UsbCValueExtractor.double(details, keys: ["Watts", "watts", "AdapterWatts", "adapter_watts"])
+        let rawVoltage = UsbCValueExtractor.double(details, keys: ["Voltage", "voltage", "AdapterVoltage", "adapter_voltage"])
+        let rawCurrent = UsbCValueExtractor.double(details, keys: ["Current", "current", "Amperage", "amperage", "AdapterCurrent", "adapter_current"])
+        let description = UsbCValueExtractor.string(details, keys: ["Description", "description", "Name", "name"])
+        let isWireless = UsbCValueExtractor.bool(details, keys: ["IsWireless", "isWireless", "is_wireless"]) ?? false
+        let portKey = UsbCPhysicalPortKey.normalize(rawValue: UsbCValueExtractor.string(dictionary, keys: ["physical_port", "physicalPort", "port", "port_number", "portNumber", "receptacle_id", "receptacleID"]))
+
+        guard watts != nil || rawVoltage != nil || rawCurrent != nil || description != nil else { return nil }
+        return UsbCPowerAdapterInfo(
+            watts: watts,
+            voltageVolts: UsbCValueExtractor.normalizeVoltageVolts(rawVoltage),
+            currentAmps: UsbCValueExtractor.normalizeCurrentAmps(rawCurrent),
+            description: description,
+            isWireless: isWireless,
+            physicalPortKey: portKey,
+            source: "ioreg"
+        )
+    }
+
+    static func isUSBHostDeviceDictionary(_ dictionary: [String: Any]) -> Bool {
+        let normalizedKeys = Set(dictionary.keys.map(UsbCValueExtractor.normalizedKey))
+        if normalizedKeys.contains("usbproductname") { return true }
+        return identityStrings(for: dictionary).contains { $0.contains("iousbhostdevice") }
+    }
+
+    static func parseUSBHostDevice(_ dictionary: [String: Any]) -> UsbCUSBDeviceRecord? {
+        let name = UsbCValueExtractor.string(dictionary, keys: ["USB Product Name", "usb_product_name", "productName", "IORegistryEntryName", "name", "_name"]) ?? "Unknown USB Device"
+        let speedValue = UsbCValueExtractor.value(dictionary, keys: ["Device Speed", "device_speed", "deviceSpeed", "speed", "link_speed"])
+        let speedMbps = parseUSBDeviceSpeed(speedValue)
+        let speedText = speedValue as? String
+        let locationID = parseLocationID(UsbCValueExtractor.value(dictionary, keys: ["locationID", "location_id", "usb_location_id", "location"]))
+        let children = (UsbCValueExtractor.value(dictionary, keys: ["IORegistryEntryChildren", "children", "_items", "items"]) as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+        let childNames = UsbCSystemProfilerParser.descendantNames(in: children)
+        let dpAltMode = UsbCValueExtractor.bool(dictionary, keys: ["dp_alt_mode_active", "displayport_alt_mode", "dpAltModeActive", "displayport_active"]) ?? false
+
+        return UsbCUSBDeviceRecord(
+            name: name,
+            deviceKind: UsbCDeviceKind.infer(fromDeviceName: name),
+            locationID: locationID,
+            physicalPortKey: UsbCPhysicalPortKey.make(fromLocationID: locationID),
+            depth: 0,
+            speedMbps: speedMbps,
+            speedText: speedText,
+            vendorID: UsbCValueExtractor.string(dictionary, keys: ["idVendor", "vendor_id", "vendorID"]),
+            productID: UsbCValueExtractor.string(dictionary, keys: ["idProduct", "product_id", "productID"]),
+            childDeviceNames: childNames,
+            isHub: !children.isEmpty || UsbCDeviceKind.infer(fromDeviceName: name) == .hub,
+            dpAltModeActive: dpAltMode
+        )
+    }
+
+    static func isTypeCPhyDictionary(_ dictionary: [String: Any]) -> Bool {
+        identityStrings(for: dictionary).contains { $0.contains("typecphy") || $0.contains("type-c phy") || $0.contains("t8112typecphy") }
+    }
+
+    static func parseTypeCPhy(_ dictionary: [String: Any]) -> UsbCTypeCPhyRecord? {
+        let name = UsbCValueExtractor.string(dictionary, keys: ["IORegistryEntryName", "IOName", "name", "_name"]) ?? "USB-C PHY"
+        let explicitKey = UsbCValueExtractor.string(dictionary, keys: ["physical_port", "physicalPort", "port", "port_number", "portNumber", "receptacle_id", "receptacleID"])
+        let physicalPortKey = UsbCPhysicalPortKey.normalize(rawValue: explicitKey) ?? typeCPhyPortKey(fromName: name)
+        guard let physicalPortKey else { return nil }
+
+        let strings = UsbCValueExtractor.recursiveStrings(in: dictionary)
+        let generation = UsbCValueExtractor.inferThunderboltGeneration(strings: strings)
+        let parsedSpeeds = strings.compactMap { UsbCSpeedParser.parseSpeedMbps($0) }
+        var capability = parsedSpeeds.max()
+        if capability == nil {
+            if generation == 5 {
+                capability = 80_000
+            } else if generation == 3 || generation == 4 {
+                capability = 40_000
+            } else if strings.contains(where: { $0.lowercased().contains("usb4") }) {
+                capability = 20_000
+            }
+        }
+
+        let chargingBool = UsbCValueExtractor.bool(dictionary, keys: ["isCharging", "is_charging", "chargerConnected", "charging", "powerSourceConnected"]) ?? false
+        let powerRole = UsbCValueExtractor.string(dictionary, keys: ["PowerRole", "power_role", "powerRole"])?.lowercased()
+        let isChargingPort = chargingBool || powerRole?.contains("source") == true || powerRole?.contains("charging") == true
+
+        return UsbCTypeCPhyRecord(
+            name: name,
+            physicalPortKey: physicalPortKey,
+            capabilityMbps: capability,
+            thunderboltGeneration: generation,
+            isChargingPort: isChargingPort
+        )
+    }
+
+    static func typeCPhyPortKey(fromName name: String) -> String? {
+        if let atIndex = name.lastIndex(of: "@") {
+            let suffix = name[name.index(after: atIndex)...]
+            if let zeroBasedPort = Int(suffix) {
+                return "port-\(zeroBasedPort + 1)"
+            }
+        }
+        return UsbCPhysicalPortKey.normalize(rawValue: name)
+    }
+
+    static func isThunderboltPortDictionary(_ dictionary: [String: Any]) -> Bool {
+        let normalizedKeys = Set(dictionary.keys.map(UsbCValueExtractor.normalizedKey))
+        if normalizedKeys.contains("receptacleid") || normalizedKeys.contains("receptacle") { return true }
+        return identityStrings(for: dictionary).contains { $0.contains("iothunderboltport") || ($0.contains("thunderbolt") && $0.contains("port")) }
+    }
+
+    static func parseThunderboltPort(_ dictionary: [String: Any]) -> UsbCThunderboltPortRecord? {
+        let receptacle = UsbCValueExtractor.string(dictionary, keys: ["receptacle_id", "receptacleID", "receptacle", "port_number", "portNumber", "port"])
+        let name = UsbCValueExtractor.string(dictionary, keys: ["port_name", "portName", "IORegistryEntryName", "name", "_name"])
+        let resolvedReceptacle = receptacle ?? name
+        guard let resolvedReceptacle else { return nil }
+
+        let speedValue = UsbCValueExtractor.value(dictionary, keys: ["current_speed_key", "currentSpeedKey", "current_speed", "currentSpeed", "link_speed", "speed"])
+        let speedText = speedValue as? String
+        let speedMbps = UsbCSpeedParser.parseSpeedMbps(speedText) ?? parseNumericLinkSpeed(speedValue)
+        let linkStatus = UsbCValueExtractor.string(dictionary, keys: ["link_status", "linkStatus", "status"])
+        let deviceName = UsbCValueExtractor.string(dictionary, keys: ["device_name", "deviceName", "connected_device", "connectedDeviceName"])
+        let generation = UsbCValueExtractor.inferThunderboltGeneration(strings: UsbCValueExtractor.recursiveStrings(in: dictionary))
+        let dpAltMode = UsbCValueExtractor.bool(dictionary, keys: ["dp_alt_mode_active", "displayport_alt_mode", "dpAltModeActive", "displayport_active"]) ?? false
+
+        return UsbCThunderboltPortRecord(
+            receptacleID: resolvedReceptacle,
+            physicalPortKey: UsbCPhysicalPortKey.make(fromReceptacleID: resolvedReceptacle),
+            portName: name,
+            deviceName: deviceName,
+            linkStatus: linkStatus,
+            isConnected: nil,
+            currentSpeedMbps: speedMbps,
+            currentSpeedText: speedText,
+            thunderboltGeneration: generation,
+            dpAltModeActive: dpAltMode
+        )
+    }
+
+    static func parseUSBDeviceSpeed(_ value: Any?) -> Int? {
+        if let string = value as? String {
+            return UsbCSpeedParser.parseSpeedMbps(string)
+        }
+        guard let speed = UsbCValueExtractor.int(from: value) else { return nil }
+        switch speed {
+        case 0: return 2
+        case 1: return 12
+        case 2: return 480
+        case 3: return 5_000
+        case 4: return 10_000
+        case 5: return 20_000
+        case 480, 5_000, 10_000, 20_000, 40_000, 80_000: return speed
+        default: return nil
+        }
+    }
+
+    static func parseNumericLinkSpeed(_ value: Any?) -> Int? {
+        guard let speed = UsbCValueExtractor.int(from: value) else { return nil }
+        switch speed {
+        case 10, 20, 40, 80: return speed * 1_000
+        case 480, 5_000, 10_000, 20_000, 40_000, 80_000: return speed
+        default: return nil
+        }
+    }
+
+    static func parseLocationID(_ value: Any?) -> String? {
+        if let string = value as? String { return string }
+        guard let int = UsbCValueExtractor.int(from: value) else { return nil }
+        return String(format: "0x%08x", int)
+    }
+}

@@ -23,6 +23,31 @@ rm -rf "$APP_PATH"
 mkdir -p "$APP_PATH/Contents/MacOS" "$APP_PATH/Contents/Resources"
 cp "$EXECUTABLE" "$APP_PATH/Contents/MacOS/DeckBar"
 chmod +x "$APP_PATH/Contents/MacOS/DeckBar"
+HELPER_EXECUTABLE="$BIN_DIR/DeckBarPowerHelper"
+if [[ -x "$HELPER_EXECUTABLE" ]]; then
+  mkdir -p "$APP_PATH/Contents/Library/LaunchDaemons" "$APP_PATH/Contents/Resources"
+  cp "$HELPER_EXECUTABLE" "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
+  chmod +x "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
+  cat > "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper.plist" <<'HELPERPLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.deckbar.power-helper</string>
+  <key>BundleProgram</key>
+  <string>Contents/Library/LaunchDaemons/com.deckbar.power-helper</string>
+  <key>MachServices</key>
+  <dict>
+    <key>com.deckbar.power-helper</key>
+    <true/>
+  </dict>
+  <key>RunAtLoad</key>
+  <false/>
+</dict>
+</plist>
+HELPERPLIST
+fi
 
 cat > "$APP_PATH/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -49,6 +74,8 @@ cat > "$APP_PATH/Contents/Info.plist" <<'PLIST'
   <string>14.0</string>
   <key>LSUIElement</key>
   <true/>
+  <key>NSUserNotificationAlertStyle</key>
+  <string>alert</string>
   <key>NSHumanReadableCopyright</key>
   <string>Copyright © 2026 DeckBar contributors</string>
 </dict>

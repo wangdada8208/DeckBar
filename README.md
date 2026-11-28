@@ -4,7 +4,7 @@ DeckBar is a native macOS menu bar app for display control, system telemetry, an
 
 [中文说明](README_zh.md)
 
-## V1 scope
+## Integrated v1.0 scope
 
 - Built-in and external display brightness.
 - DDC/CI brightness, contrast, volume, and mute packets for Apple Silicon external displays.
@@ -12,7 +12,10 @@ DeckBar is a native macOS menu bar app for display control, system telemetry, an
 - One-click display sleep while the system keeps running.
 - Timed or indefinite idle sleep prevention.
 - CPU, memory, disk, network, temperature, fan, and power telemetry.
-- Clear V2 and V3 placeholders. DeckBar does not show invented data for features that are not enabled.
+- USB-C and Thunderbolt port inspection with current negotiated speed, power, display alt-mode, and bottleneck warnings.
+- Clamshell sleep control through a privileged helper, with battery, temperature, watchdog, and app-exit restoration.
+- Local quota monitoring for Claude Code, Codex, Antigravity / Gemini, Devin, and Cursor.
+- DeckBar does not show invented data for unavailable hardware or unavailable providers.
 
 ## Repository layout
 
@@ -50,10 +53,12 @@ The script writes `dist/DeckBar.app`. The bundle ID is `com.wangdada8208.deckbar
 
 ## Hardware boundaries
 
+USB-C inspection reports the currently negotiated hardware state. It does not infer a cable or device maximum that the current connection did not negotiate.
+
 DDC/CI support depends on the display and the connection. If a display does not answer DDC/CI, DeckBar uses a dimming overlay for brightness control. The overlay ignores mouse events and disappears when the app exits.
 
 The external-only display mode blacks out the built-in panel only when an external display is online. When the external display disappears, DeckBar restores the built-in panel.
 
-Sleep prevention uses `IOPMAssertionCreateWithName`. It prevents idle system sleep. It does not override lid-close sleep. Clamshell control is V2 work because it needs the privileged helper and safety rules.
+Sleep prevention uses `IOPMAssertionCreateWithName`. It prevents idle system sleep. Clamshell control uses the optional `DeckBarPowerHelper` launch daemon. macOS must approve that helper before lid-close sleep can be disabled. The helper restores normal sleep when the lease expires, safety limits trigger, or the app exits.
 
 Sensor support varies by Mac model. DeckBar returns no value for an unavailable sensor instead of failing the telemetry snapshot.

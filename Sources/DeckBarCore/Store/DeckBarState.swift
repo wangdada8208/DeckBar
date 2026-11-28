@@ -1,4 +1,4 @@
-public struct DeckBarState: Equatable, Sendable, Codable {
+public struct DeckBarState: Equatable, Sendable {
     public var displays: [DisplayItem]
     public var displayError: String?
     public var externalOnlyModeRequested: Bool
@@ -11,6 +11,17 @@ public struct DeckBarState: Equatable, Sendable, Codable {
     public var powerError: String?
     public var usbCInspectorAvailability: FeatureAvailability
     public var agentQuotaHubAvailability: FeatureAvailability
+    public var usbCPorts: [UsbCPortStatus]
+    public var usbCError: String?
+    public var clamshellRequested: Bool
+    public var clamshellArmed: Bool
+    public var clamshellHelperStatus: ClamshellHelperStatus?
+    public var clamshellSafetyExplanation: String?
+    public var clamshellError: String?
+    public var agentQuotaSnapshots: [AgentQuotaSnapshot]
+    public var agentQuotaMenuSummary: AgentQuotaMenuSummary?
+    public var quotaAlerts: [QuotaAlert]
+    public var agentQuotaError: String?
 
     public init(
         displays: [DisplayItem] = [],
@@ -23,8 +34,19 @@ public struct DeckBarState: Equatable, Sendable, Codable {
         powerKeep: PowerKeepState = PowerKeepState(),
         batteryStatus: BatteryStatus? = nil,
         powerError: String? = nil,
-        usbCInspectorAvailability: FeatureAvailability = .planned(version: "V2", reason: "Type-C interface inspection is not enabled in V1"),
-        agentQuotaHubAvailability: FeatureAvailability = .planned(version: "V3", reason: "Agent quota providers are not enabled in V1")
+        usbCInspectorAvailability: FeatureAvailability = .available,
+        agentQuotaHubAvailability: FeatureAvailability = .available,
+        usbCPorts: [UsbCPortStatus] = [],
+        usbCError: String? = nil,
+        clamshellRequested: Bool = false,
+        clamshellArmed: Bool = false,
+        clamshellHelperStatus: ClamshellHelperStatus? = nil,
+        clamshellSafetyExplanation: String? = nil,
+        clamshellError: String? = nil,
+        agentQuotaSnapshots: [AgentQuotaSnapshot] = [],
+        agentQuotaMenuSummary: AgentQuotaMenuSummary? = nil,
+        quotaAlerts: [QuotaAlert] = [],
+        agentQuotaError: String? = nil
     ) {
         self.displays = displays
         self.displayError = displayError
@@ -38,5 +60,16 @@ public struct DeckBarState: Equatable, Sendable, Codable {
         self.powerError = powerError
         self.usbCInspectorAvailability = usbCInspectorAvailability
         self.agentQuotaHubAvailability = agentQuotaHubAvailability
+        self.usbCPorts = usbCPorts
+        self.usbCError = usbCError
+        self.clamshellRequested = clamshellRequested
+        self.clamshellArmed = clamshellArmed
+        self.clamshellHelperStatus = clamshellHelperStatus
+        self.clamshellSafetyExplanation = clamshellSafetyExplanation
+        self.clamshellError = clamshellError
+        self.agentQuotaSnapshots = agentQuotaSnapshots
+        self.agentQuotaMenuSummary = agentQuotaMenuSummary
+        self.quotaAlerts = quotaAlerts
+        self.agentQuotaError = agentQuotaError
     }
 }

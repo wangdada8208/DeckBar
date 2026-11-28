@@ -1,0 +1,183 @@
+import Foundation
+import XCTest
+@testable import DeckBarCore
+
+final class CodexQuotaProviderTests: XCTestCase {
+    private let token = "codex-access-secret-token"
+    private let authPath = "/home/tester/.codex/auth.json"
+
+    func testLiveUsageChoosesTighterWeeklyWindow() async {
+        let http = MockQuotaHTTPClient(result: .success(quotaResponse(primaryUsed: 20, secondaryUsed: 81)))
+        let snapshot = await makeProvider(http: http).fetchQuota()
+
+        XCTAssertEqual(snapshot.status, .warning)
+        XCTAssertEqual(snapshot.remainingPercent ?? -1, 19, accuracy: 0.001)
+        XCTAssertTrue(snapshot.usageSummary.contains("周窗口"))
+    }
+
+    func testLimitReachedWithoutPercentagesMapsToExhausted() async {
+        let response = jsonData([
+            "rate_limit": [
+                "allowed": true,
+                "limit_reached": true
+            ]
+        ])
+        let http = MockQuotaHTTPClient(result: .success(QuotaHTTPResponse(statusCode: 200, data: response)))
+        let snapshot = await makeProvider(http: http).fetchQuota()
+
+        XCTAssertEqual(snapshot.status, .exhausted)
+        XCTAssertEqual(snapshot.remainingPercent ?? -1, 0, accuracy: 0.001)
+    }
+
+    func testAdditionalModelWindowCanBeMostConstrained() async {
+        let response = jsonData([
+            "rate_limit": [
+                "primary_window": window(used: 10, seconds: 18_000, resetOffset: 3600)
+            ],
+            "additional_rate_limits": [
+                [
+                    "title": "Spark 5-hour",
+                    "primary_window": window(used: 96, seconds: 18_000, resetOffset: 1800)
+                ]
+            ]
+        ])
+        let http = MockQuotaHTTPClient(result: .success(QuotaHTTPResponse(statusCode: 200, data: response)))
+        let snapshot = await makeProvider(http: http).fetchQuota()
+
+        XCTAssertEqual(snapshot.status, .warning)
+        XCTAssertEqual(snapshot.remainingPercent ?? -1, 4, accuracy: 0.001)
+        XCTAssertTrue(snapshot.usageSummary.contains("Spark"))
+    }
+
+    func testMissingAuthReturnsSignedOut() async {
+        let fs = FakeQuotaFileSystem(files: [
+            "/home/tester/.codex/sessions/session.jsonl": sessionLine(used: 50)
+        ])
+        let snapshot = await CodexQuotaProvider(fileSystem: fs, now: { TestClock.now }).fetchQuota()
+        XCTAssertEqual(snapshot.status, .signedOut)
+    }
+
+    func testExpiredAuthReturnsSignedOutWithoutNetworkRequest() async {
+        let fs = authFileSystem(expiresAt: TestClock.now.addingTimeInterval(-60))
+        let http = MockQuotaHTTPClient(result: .success(quotaResponse()))
+        let provider = CodexQuotaProvider(fileSystem: fs, httpClient: http, now: { TestClock.now })
+
+        let snapshot = await provider.fetchQuota()
+
+        XCTAssertEqual(snapshot.status, .signedOut)
+        let requests = await http.requests()
+        XCTAssertTrue(requests.isEmpty)
+    }
+
+    func testUnauthorizedLiveResponseReturnsSignedOut() async {
+        let http = MockQuotaHTTPClient(result: .success(QuotaHTTPResponse(statusCode: 401, data: Data("{}".utf8))))
+        let snapshot = await makeProvider(http: http).fetchQuota()
+        XCTAssertEqual(snapshot.status, .signedOut)
+    }
+
+    func testNetworkFailureFallsBackToLatestLocalSessionSnapshot() async {
+        let observedAt = TestClock.now.addingTimeInterval(-10 * 60)
+        let sessionPath = "/home/tester/.codex/sessions/2026/session.jsonl"
+        var files = authFiles()
+        files[sessionPath] = sessionLine(used: 88, observedAt: observedAt)
+        let fs = FakeQuotaFileSystem(
+            files: files,
+            modificationDates: [sessionPath: observedAt]
+        )
+        let http = MockQuotaHTTPClient(result: .failure(.unreachable))
+        let provider = CodexQuotaProvider(fileSystem: fs, httpClient: http, now: { TestClock.now })
+
+        let snapshot = await provider.fetchQuota()
+
+        XCTAssertEqual(snapshot.status, .warning)
+        XCTAssertEqual(snapshot.remainingPercent ?? -1, 12, accuracy: 0.001)
+        XCTAssertTrue(snapshot.usageSummary.contains("本地最近会话快照"))
+        XCTAssertEqual(snapshot.updatedAt, observedAt)
+    }
+
+    func testNetworkFailureWithoutLocalSnapshotReturnsUnavailable() async {
+        let http = MockQuotaHTTPClient(result: .failure(.unreachable))
+        let snapshot = await makeProvider(http: http).fetchQuota()
+        XCTAssertEqual(snapshot.status, .unavailable)
+        XCTAssertNil(snapshot.remainingPercent)
+    }
+
+    func testMalformedLocalSessionDoesNotBecomeFakeQuota() async {
+        var files = authFiles()
+        files["/home/tester/.codex/sessions/bad.jsonl"] = "{\"payload\": broken"
+        let fs = FakeQuotaFileSystem(files: files)
+        let http = MockQuotaHTTPClient(result: .failure(.timeout))
+        let snapshot = await CodexQuotaProvider(fileSystem: fs, httpClient: http, now: { TestClock.now }).fetchQuota()
+
+        XCTAssertEqual(snapshot.status, .unavailable)
+        XCTAssertNil(snapshot.remainingPercent)
+    }
+
+    func testUsageSummaryNeverContainsAccessToken() async {
+        let http = MockQuotaHTTPClient(result: .success(quotaResponse()))
+        let snapshot = await makeProvider(http: http).fetchQuota()
+        XCTAssertFalse(snapshot.usageSummary.contains(token))
+    }
+
+    func testRequestSendsBearerTokenAndAccountID() async {
+        let http = MockQuotaHTTPClient(result: .success(quotaResponse()))
+        _ = await makeProvider(http: http).fetchQuota()
+        let requests = await http.requests()
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(requests.first?.headers["Authorization"], "Bearer \(token)")
+        XCTAssertEqual(requests.first?.headers["ChatGPT-Account-Id"], "account-123")
+    }
+
+    private func makeProvider(http: MockQuotaHTTPClient) -> CodexQuotaProvider {
+        CodexQuotaProvider(fileSystem: authFileSystem(), httpClient: http, now: { TestClock.now })
+    }
+
+    private func authFileSystem(expiresAt: Date? = nil) -> FakeQuotaFileSystem {
+        FakeQuotaFileSystem(files: authFiles(expiresAt: expiresAt))
+    }
+
+    private func authFiles(expiresAt: Date? = nil) -> [String: String] {
+        let expiry = expiresAt ?? TestClock.now.addingTimeInterval(3600)
+        return [
+            authPath: """
+            {
+              "tokens": {
+                "access_token": "\(token)",
+                "refresh_token": "refresh-secret",
+                "account_id": "account-123",
+                "expires_at": \(Int(expiry.timeIntervalSince1970))
+              }
+            }
+            """
+        ]
+    }
+
+    private func window(used: Double, seconds: Double, resetOffset: TimeInterval) -> [String: Any] {
+        [
+            "used_percent": used,
+            "limit_window_seconds": seconds,
+            "reset_at": TestClock.date(secondsFromNow: resetOffset).timeIntervalSince1970
+        ]
+    }
+
+    private func quotaResponse(primaryUsed: Double = 20, secondaryUsed: Double = 30) -> QuotaHTTPResponse {
+        QuotaHTTPResponse(
+            statusCode: 200,
+            data: jsonData([
+                "rate_limit": [
+                    "allowed": true,
+                    "limit_reached": false,
+                    "primary_window": window(used: primaryUsed, seconds: 18_000, resetOffset: 3600),
+                    "secondary_window": window(used: secondaryUsed, seconds: 604_800, resetOffset: 7 * 24 * 3600)
+                ]
+            ])
+        )
+    }
+
+    private func sessionLine(used: Double, observedAt: Date = TestClock.now) -> String {
+        let reset = Int(TestClock.date(secondsFromNow: 2 * 3600).timeIntervalSince1970)
+        return """
+        {"timestamp":"\(iso8601String(observedAt))","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":\(used),"window_minutes":300,"resets_at":\(reset)},"secondary":{"used_percent":10,"window_minutes":10080,"resets_at":\(reset)}}}}
+        """
+    }
+}

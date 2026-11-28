@@ -10,9 +10,13 @@ if grep -RInE "cat >|<<'EOF'" Sources Tests >/dev/null 2>&1; then
 fi
 
 while IFS= read -r file; do
-  if [[ "$(head -n 1 "$file")" != "#if os(macOS)" ]]; then
-    echo "error: $file must start with #if os(macOS)" >&2
-    exit 1
+  mac_import_line=$(grep -nE '^import (AppKit|SwiftUI|IOKit|ServiceManagement|UserNotifications|SQLite3)' "$file" | head -1 | cut -d: -f1 || true)
+  if [[ -n "$mac_import_line" ]]; then
+    guard_line=$(grep -n '^#if os(macOS)' "$file" | head -1 | cut -d: -f1 || true)
+    if [[ -z "$guard_line" || "$mac_import_line" -lt "$guard_line" ]]; then
+      echo "error: $file imports macOS-only frameworks before #if os(macOS)" >&2
+      exit 1
+    fi
   fi
 done < <(find Sources/DeckBarMacOS -name '*.swift' -type f)
 

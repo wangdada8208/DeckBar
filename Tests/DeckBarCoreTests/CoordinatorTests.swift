@@ -50,6 +50,10 @@ actor MockTelemetryBackend: TelemetryBackend {
         requestedProfiles.append(profile)
         return snapshot
     }
+
+    func setSnapshot(_ newValue: SystemSnapshot) {
+        snapshot = newValue
+    }
 }
 
 actor MockPowerBackend: PowerBackend {
@@ -72,6 +76,10 @@ actor MockPowerBackend: PowerBackend {
 
     func batteryStatus() async throws -> BatteryStatus {
         battery
+    }
+
+    func setBattery(_ newValue: BatteryStatus) {
+        battery = newValue
     }
 
     func releaseAllAssertions() async throws {

@@ -7,18 +7,28 @@ public actor DeckBarCoordinator {
     private let telemetryBackend: any TelemetryBackend
     private let powerBackend: any PowerBackend
     private let clock: any Clock
+    private let usbCInspector: UsbCInspectorService?
+    private let clamshellBackend: (any ClamshellBackend)?
+    private let agentQuotaHub: AgentQuotaHub?
+    private var quotaAlertEvaluator = QuotaAlertEvaluator()
 
     public init(
         displayBackend: any DisplayBackend,
         telemetryBackend: any TelemetryBackend,
         powerBackend: any PowerBackend,
         clock: any Clock = SystemClock(),
+        usbCInspector: UsbCInspectorService? = nil,
+        clamshellBackend: (any ClamshellBackend)? = nil,
+        agentQuotaHub: AgentQuotaHub? = nil,
         initialState: DeckBarState = DeckBarState()
     ) {
         self.displayBackend = displayBackend
         self.telemetryBackend = telemetryBackend
         self.powerBackend = powerBackend
         self.clock = clock
+        self.usbCInspector = usbCInspector
+        self.clamshellBackend = clamshellBackend
+        self.agentQuotaHub = agentQuotaHub
         self.state = initialState
     }
 
@@ -107,6 +117,84 @@ public actor DeckBarCoordinator {
         state.telemetryProfile = TelemetryRatePolicy.profile(for: context)
     }
 
+
+    @discardableResult
+    public func refreshUsbCPorts() async -> [UsbCPortStatus] {
+        guard let usbCInspector else {
+            state.usbCError = "USB-C backend is not configured"
+            return []
+        }
+        do {
+            let ports = try await usbCInspector.inspect()
+            state.usbCPorts = ports
+            state.usbCError = nil
+        } catch {
+            state.usbCError = String(describing: error)
+        }
+        return state.usbCPorts
+    }
+
+    public func setClamshellEnabled(_ enabled: Bool) async {
+        state.clamshellRequested = enabled
+        _ = await evaluateClamshellSafety()
+    }
+
+    @discardableResult
+    public func evaluateClamshellSafety(isAppTerminating: Bool = false) async -> ClamshellSafetyDecision? {
+        guard let clamshellBackend else {
+            state.clamshellError = "Clamshell backend is not configured"
+            return nil
+        }
+        state.clamshellHelperStatus = clamshellBackend.helperStatus()
+        let input = ClamshellSafetyInput(
+            requestedEnabled: state.clamshellRequested,
+            currentlyArmed: state.clamshellArmed,
+            isOnACPower: state.batteryStatus?.isOnACPower ?? false,
+            batteryPercent: state.batteryStatus?.percentage?.value,
+            temperatureCelsius: state.telemetry?.cpuTempCelsius,
+            isAppTerminating: isAppTerminating
+        )
+        let decision = ClamshellSafetyController.decision(for: input)
+        state.clamshellSafetyExplanation = decision.explanation
+
+        switch decision.action {
+        case .none:
+            break
+        case .arm:
+            let result = await clamshellBackend.setDisableSleep(true, leaseSeconds: 30)
+            state.clamshellArmed = result.success
+            state.clamshellError = result.success ? nil : result.errorMessage
+        case .disarm:
+            let result = await clamshellBackend.setDisableSleep(false, leaseSeconds: 30)
+            if result.success {
+                state.clamshellArmed = false
+                state.clamshellRequested = false
+                state.clamshellError = nil
+            } else {
+                state.clamshellError = result.errorMessage
+            }
+        }
+        return decision
+    }
+
+    @discardableResult
+    public func refreshAgentQuota(force: Bool = false) async -> [AgentQuotaSnapshot] {
+        guard let agentQuotaHub else {
+            state.agentQuotaError = "Agent quota hub is not configured"
+            return []
+        }
+        let snapshots = await agentQuotaHub.refresh(force: force)
+        state.agentQuotaSnapshots = snapshots
+        state.agentQuotaMenuSummary = await agentQuotaHub.menuBarSummary()
+        state.agentQuotaError = nil
+        for snapshot in snapshots {
+            if let alert = quotaAlertEvaluator.evaluate(snapshot, now: clock.now()) {
+                state.quotaAlerts.append(alert)
+            }
+        }
+        return snapshots
+    }
+
     public func setSleepKeepMode(_ mode: SleepKeepMode) async throws {
         let now = clock.now()
         guard mode == .off || PowerPolicy.isModeActive(mode, now: now) else {
@@ -147,6 +235,7 @@ public actor DeckBarCoordinator {
             maxTemperatureCelsius: state.telemetry?.cpuTempCelsius
         )
 
+        _ = await evaluateClamshellSafety()
         guard let reason = PowerPolicy.autoDisableReason(state: state.powerKeep, sample: sample) else {
             return nil
         }
@@ -179,6 +268,11 @@ public actor DeckBarCoordinator {
 
     public func prepareForTermination() async {
         try? await powerBackend.releaseAllAssertions()
+        _ = await evaluateClamshellSafety(isAppTerminating: true)
+        if state.clamshellArmed {
+            _ = await clamshellBackend?.disarmSafely()
+            state.clamshellArmed = false
+        }
         if state.builtInPanelSuppression != .none {
             try? await displayBackend.setBuiltInPanelSuppressed(false)
             state.builtInPanelSuppression = .none

@@ -14,20 +14,10 @@ struct DeckBarPopoverView: View {
                     .tabItem { Label("显示", systemImage: "display") }
                 SystemTabView(model: model)
                     .tabItem { Label("系统", systemImage: "cpu") }
-                PlaceholderTabView(
-                    title: "接口",
-                    systemImage: "cable.connector",
-                    version: "V2",
-                    message: "Type-C 协议、速率、供电和视频通道识别将在 V2 启用。V1 不显示猜测数据。"
-                )
-                .tabItem { Label("接口", systemImage: "cable.connector") }
-                PlaceholderTabView(
-                    title: "额度",
-                    systemImage: "brain.head.profile",
-                    version: "V3",
-                    message: "本地 Agent 额度面板将在 V3 启用。V1 不读取账号目录，也不显示假数据。"
-                )
-                .tabItem { Label("额度", systemImage: "brain.head.profile") }
+                UsbCPortsTabView()
+                    .tabItem { Label("接口", systemImage: "cable.connector") }
+                AgentQuotaTabView(hub: model.agentQuotaHub, notifier: model.quotaNotifier)
+                    .tabItem { Label("额度", systemImage: "brain.head.profile") }
             }
             .frame(minHeight: 390)
             FooterView(model: model)
@@ -69,6 +59,16 @@ private struct QuickActionsView: View {
             .controlSize(.large)
             .menuStyle(.borderlessButton)
             .help("当前：\(model.keepAwakeDescription)")
+
+            Button {
+                model.toggleClamshell(enabled: !model.state.clamshellRequested)
+            } label: {
+                Label("合盖运行", systemImage: model.state.clamshellArmed ? "laptopcomputer.slash" : "laptopcomputer")
+                    .frame(maxWidth: .infinity)
+            }
+            .controlSize(.large)
+            .buttonStyle(.bordered)
+            .help(model.state.clamshellSafetyExplanation ?? "需要安装并授权特权助手")
         }
     }
 }
@@ -201,31 +201,6 @@ private struct CommittedLevelSlider: View {
     }
 }
 
-private struct PlaceholderTabView: View {
-    let title: String
-    let systemImage: String
-    let version: String
-    let message: String
-
-    var body: some View {
-        VStack(spacing: 14) {
-            Spacer()
-            Image(systemName: systemImage)
-                .font(.system(size: 34))
-                .foregroundStyle(.secondary)
-            Text("\(title) · \(version) 开发中")
-                .font(.headline)
-            Text(message)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 300)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
 private struct FooterView: View {
     @ObservedObject var model: DeckBarAppModel
 
@@ -283,6 +258,7 @@ private struct FooterView: View {
         case .network: model.menuBarShowsNetwork
         case .memory: model.menuBarShowsMemory
         case .temperature: model.menuBarShowsTemperature
+        case .quota: model.menuBarShowsQuota
         }
     }
 }
