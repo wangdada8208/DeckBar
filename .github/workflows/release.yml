@@ -1,0 +1,155 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version tag (for example v0.1.0)"
+        required: true
+        default: "v0.1.0"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  macos-release:
+    name: Build macOS release
+    runs-on: macos-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Show macOS and Swift toolchain
+        run: |
+          sw_vers
+          uname -m
+          swift --version
+          xcodebuild -version
+
+      - name: Resolve release version
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            VERSION="$GITHUB_REF_NAME"
+          else
+            VERSION="${{ inputs.version }}"
+          fi
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "error: version must look like v0.1.0, got $VERSION" >&2
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Building release version $VERSION"
+
+      - name: Check source hygiene
+        run: bash scripts/check-source-hygiene.sh
+
+      - name: Build release executables
+        run: swift build -c release
+
+      - name: Run all tests
+        run: swift test
+
+      - name: Assemble and sign DeckBar.app
+        run: bash scripts/build-app.sh dist/DeckBar.app "${VERSION#v}"
+
+      - name: Build DMG ZIP and SHA256 sums
+        run: bash scripts/build-dmg.sh dist/DeckBar.app "dist/DeckBar-${VERSION}-arm64.dmg"
+
+      - name: Verify release artifacts
+        run: |
+          DMG_PATH="dist/DeckBar-${VERSION}-arm64.dmg"
+          ZIP_PATH="dist/DeckBar-${VERSION}-arm64.zip"
+          SUMS_PATH="dist/SHA256SUMS.txt"
+          test -s "$DMG_PATH"
+          test -s "$ZIP_PATH"
+          test -s "$SUMS_PATH"
+          lipo -info dist/DeckBar.app/Contents/MacOS/DeckBar | tee dist/architectures.txt
+          lipo -info dist/DeckBar.app/Contents/Library/LaunchDaemons/com.deckbar.power-helper | tee -a dist/architectures.txt
+          grep -q arm64 dist/architectures.txt
+          codesign --verify --deep --strict --verbose=4 dist/DeckBar.app
+          hdiutil verify "$DMG_PATH" | tee dist/hdiutil-verify.log
+          unzip -t "$ZIP_PATH" | tee dist/unzip-test.log
+          (cd dist && shasum -a 256 -c SHA256SUMS.txt)
+          wc -c "$DMG_PATH" "$ZIP_PATH" "$SUMS_PATH"
+
+      - name: Upload GitHub Actions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeckBar-${{ env.VERSION }}-macos-arm64
+          path: |
+            dist/DeckBar-${{ env.VERSION }}-arm64.dmg
+            dist/DeckBar-${{ env.VERSION }}-arm64.zip
+            dist/SHA256SUMS.txt
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        shell: bash
+        run: |
+          cat > dist/RELEASE_NOTES.md <<'NOTES'
+          # DeckBar __VERSION__
+
+          ## 安装（macOS 14 或更新，Apple Silicon）
+
+          1. 下载 `DeckBar-__VERSION__-arm64.dmg`。
+          2. 双击打开 DMG，把 `DeckBar.app` 拖到 `Applications` 文件夹。
+          3. 首次从“应用程序”文件夹打开 DeckBar。
+
+          也可以下载 `DeckBar-__VERSION__-arm64.zip`，解压后把 `DeckBar.app` 放入“应用程序”。
+
+          **重要说明**：这个版本使用本机临时签名（ad-hoc signature），没有 Apple Developer ID 公证。macOS 首次打开时，如果提示“无法验证开发者”或阻止打开，请先打开“终端”执行：
+
+          ```sh
+          xattr -cr /Applications/DeckBar.app
+          ```
+
+          然后再次打开 DeckBar。`SHA256SUMS.txt` 可用于核对下载文件是否完整。
+
+          ## Install (macOS 14 or later, Apple Silicon)
+
+          1. Download `DeckBar-__VERSION__-arm64.dmg`.
+          2. Open the DMG and drag `DeckBar.app` into `Applications`.
+          3. Open DeckBar from the Applications folder.
+
+          You may also download `DeckBar-__VERSION__-arm64.zip`, unzip it, and move `DeckBar.app` into Applications.
+
+          **Important**: this build uses a local ad-hoc signature and is not notarized with an Apple Developer ID. If macOS says the developer cannot be verified or blocks the first launch, run this command in Terminal:
+
+          ```sh
+          xattr -cr /Applications/DeckBar.app
+          ```
+
+          Then open DeckBar again. Use `SHA256SUMS.txt` to verify that the downloaded files are intact.
+          NOTES
+          sed -i '' "s/__VERSION__/$VERSION/g" dist/RELEASE_NOTES.md
+
+          if gh release view "$VERSION" --repo wangdada8208/DeckBar >/dev/null 2>&1; then
+            gh release edit "$VERSION" \
+              --repo wangdada8208/DeckBar \
+              --title "DeckBar $VERSION" \
+              --notes-file dist/RELEASE_NOTES.md
+            gh release upload "$VERSION" \
+              --repo wangdada8208/DeckBar \
+              --clobber \
+              "dist/DeckBar-${VERSION}-arm64.dmg" \
+              "dist/DeckBar-${VERSION}-arm64.zip" \
+              dist/SHA256SUMS.txt
+          else
+            gh release create "$VERSION" \
+              --repo wangdada8208/DeckBar \
+              --title "DeckBar $VERSION" \
+              --notes-file dist/RELEASE_NOTES.md \
+              --target "$GITHUB_SHA" \
+              "dist/DeckBar-${VERSION}-arm64.dmg" \
+              "dist/DeckBar-${VERSION}-arm64.zip" \
+              dist/SHA256SUMS.txt
+          fi
+
+          gh release view "$VERSION" --repo wangdada8208/DeckBar --json url,tagName,isDraft,isPrerelease,assets
