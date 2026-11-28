@@ -51,9 +51,9 @@ actor MacPowerBackend: PowerBackend {
 
     func batteryStatus() async throws -> BatteryStatus {
         let snapshot = IOPSCopyPowerSourcesInfo().takeRetainedValue()
-        let providingSource = IOPSGetProvidingPowerSourceType(snapshot).takeUnretainedValue() as? String
+        let providingSource = IOPSGetProvidingPowerSourceType(snapshot).takeUnretainedValue() as String
         let isOnAC = providingSource == kIOPSACPowerValue
-        let sources = IOPSCopyPowerSourcesList(snapshot).takeRetainedValue() as? [CFTypeRef] ?? []
+        let sources = IOPSCopyPowerSourcesList(snapshot).takeRetainedValue() as [CFTypeRef]
 
         for source in sources {
             guard let description = IOPSGetPowerSourceDescription(snapshot, source).takeUnretainedValue() as? [String: Any],

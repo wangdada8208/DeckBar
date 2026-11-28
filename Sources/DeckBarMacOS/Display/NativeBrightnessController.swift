@@ -18,7 +18,9 @@ final class NativeBrightnessController: @unchecked Sendable {
         coreDisplayHandle = [
             "/System/Library/PrivateFrameworks/CoreDisplay.framework/CoreDisplay",
             "/System/Library/Frameworks/CoreDisplay.framework/CoreDisplay"
-        ].lazy.compactMap { dlopen($0, RTLD_LAZY) }.first
+        ].lazy.compactMap { path in
+            path.withCString { dlopen($0, RTLD_LAZY) }
+        }.first
     }
 
     func canChangeBrightness(displayID: CGDirectDisplayID) -> Bool {

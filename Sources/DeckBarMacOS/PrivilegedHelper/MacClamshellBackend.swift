@@ -81,9 +81,9 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
         }
     }
 
-    public func queryHelperStatus() async -> NSDictionary? {
+    public func queryHelperStatus() async -> [String: NSNumber]? {
         await withCheckedContinuation { continuation in
-            let resumer = XPCResumer<NSDictionary?>(continuation: continuation)
+            let resumer = XPCResumer<[String: NSNumber]?>(continuation: continuation)
             let connectionBox = XPCConnectionBox(connection: makeConnection())
             guard let proxy = connectionBox.connection.remoteObjectProxyWithErrorHandler({ _ in
                 resumer.resume(nil)
@@ -95,7 +95,7 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
             }
 
             proxy.queryStatus { status in
-                resumer.resume(status)
+                resumer.resume(status as? [String: NSNumber])
                 connectionBox.connection.invalidate()
             }
         }
@@ -122,7 +122,7 @@ private final class XPCConnectionBox: @unchecked Sendable {
     }
 }
 
-private final class XPCResumer<Value>: @unchecked Sendable {
+private final class XPCResumer<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Value, Never>?
 

@@ -6,7 +6,7 @@ import DeckBarCore
 import Foundation
 import IOKit
 
-private typealias IOAVServiceRef = UnsafeMutableRawPointer
+typealias IOAVServiceRef = UnsafeMutableRawPointer
 private typealias IOAVServiceCreateWithServiceFn = @convention(c) (CFAllocator?, io_service_t) -> IOAVServiceRef?
 private typealias IOAVServiceWriteI2CFn = @convention(c) (IOAVServiceRef, UInt32, UInt32, UnsafeMutableRawPointer, UInt32) -> IOReturn
 private typealias IOAVServiceReadI2CFn = @convention(c) (IOAVServiceRef, UInt32, UInt32, UnsafeMutableRawPointer, UInt32) -> IOReturn

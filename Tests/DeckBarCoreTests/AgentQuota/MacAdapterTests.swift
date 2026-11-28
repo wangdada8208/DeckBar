@@ -42,7 +42,14 @@ final class MacAdapterTests: XCTestCase {
         try "x".write(to: txt, atomically: true, encoding: .utf8)
 
         let fs = MacQuotaFileSystem(homeDirectoryPath: root.path)
-        XCTAssertEqual(fs.filesRecursively(inDirectoryAtPath: root.path, withExtension: "jsonl"), [jsonl.path])
+        let files = fs.filesRecursively(inDirectoryAtPath: root.path, withExtension: "jsonl")
+        XCTAssertEqual(files.map(canonicalPath), [canonicalPath(jsonl.path)])
+    }
+
+    private func canonicalPath(_ path: String) -> String {
+        guard let resolved = realpath(path, nil) else { return path }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 
     func testMissingFileReturnsNilRatherThanThrowing() {

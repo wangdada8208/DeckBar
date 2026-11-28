@@ -82,7 +82,7 @@ final class SoftwareDimmingOverlayController {
     }
 
     private func screen(for displayID: CGDirectDisplayID) -> NSScreen? {
-        NSScreen.screens.first { displayID(for: $0) == displayID }
+        NSScreen.screens.first { self.displayID(for: $0) == displayID }
     }
 
     private func displayID(for screen: NSScreen) -> CGDirectDisplayID? {

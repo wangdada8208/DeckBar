@@ -13,19 +13,22 @@ public struct DisabledQuotaKeychainReader: QuotaKeychainReading {
 }
 
 #if os(macOS)
+import LocalAuthentication
 import Security
 
 public struct MacQuotaKeychainReader: QuotaKeychainReading {
     public init() {}
 
     public func readPassword(service: String, account: String) -> String? {
+        let authenticationContext = LAContext()
+        authenticationContext.interactionNotAllowed = true
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
             kSecAttrAccount: account,
             kSecReturnData: true,
             kSecMatchLimit: kSecMatchLimitOne,
-            kSecUseAuthenticationUI: kSecUseAuthenticationUIFail
+            kSecUseAuthenticationContext: authenticationContext
         ]
 
         var item: CFTypeRef?

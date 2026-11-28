@@ -46,7 +46,8 @@ actor MacDisplayBackend: DisplayBackend {
 
             if ddcController.service(for: rawID) != nil {
                 var maximums = vcpMaximums[displayID] ?? [:]
-                let brightness = readLevel(displayID: displayID, rawID: rawID, code: .brightness, fallback: previous?.brightness ?? NormalizedLevel(0.5), maximums: &maximums)
+                let fallbackBrightness = previous?.brightness ?? NormalizedLevel(0.5)
+                let brightness = readLevel(displayID: displayID, rawID: rawID, code: .brightness, fallback: fallbackBrightness, maximums: &maximums) ?? fallbackBrightness
                 let volume = readLevel(displayID: displayID, rawID: rawID, code: .speakerVolume, fallback: previous?.volume, maximums: &maximums)
                 let muteReply = try? ddcController.readVCP(displayID: rawID, code: VCPCode.audioMute.rawValue)
                 let muted = muteReply?.currentValue == 1

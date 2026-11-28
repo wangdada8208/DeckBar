@@ -15,9 +15,7 @@ public struct MacQuotaHTTPClient: QuotaHTTPClient {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
-        #if os(macOS)
-        configuration.httpCredentialStorage = nil
-        #endif
+        configuration.urlCredentialStorage = nil
         configuration.httpShouldSetCookies = false
         self.session = URLSession(configuration: configuration)
         self.defaultTimeout = timeout

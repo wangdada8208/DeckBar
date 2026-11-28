@@ -151,7 +151,7 @@ actor MacTelemetryBackend: TelemetryBackend {
             return (0, totalBytes, memoryPressureLevel())
         }
 
-        let pageSize = UInt64(vm_page_size)
+        let pageSize = sysctlUInt64("hw.pagesize") ?? 4096
         let used = (UInt64(stats.active_count) + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)) * pageSize
         return (min(used, totalBytes), totalBytes, memoryPressureLevel())
     }
