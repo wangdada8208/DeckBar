@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import DeckBarCore
 import SwiftUI
 
 struct SettingsView: View {

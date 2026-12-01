@@ -187,10 +187,17 @@ if HAS_PIL:
         pill_shadow = pill_shadow.filter(ImageFilter.GaussianBlur(15 * scale))
         canvas.alpha_composite(pill_shadow)
 
+        pill_mask = rounded_mask((size, size), pill_box, pill_radius)
         pill = Image.new("RGBA", (size, size), (0, 0, 0, 0))
         pill_draw = ImageDraw.Draw(pill)
         pill_draw.rounded_rectangle(pill_box, radius=pill_radius, fill=(238, 248, 255, 255))
-        pill_draw.rounded_rectangle((pill_box[0] + 4 * scale, pill_box[1] + 4 * scale, pill_box[2] - 4 * scale, pill_box[1] + (pill_box[3] - pill_box[1]) * 0.53), radius=pill_radius, fill=(247, 252, 255, 255))
+
+        pill_highlight = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        pill_highlight_draw = ImageDraw.Draw(pill_highlight)
+        pill_highlight_draw.rounded_rectangle((pill_box[0] + 4 * scale, pill_box[1] + 4 * scale, pill_box[2] - 4 * scale, pill_box[1] + (pill_box[3] - pill_box[1]) * 0.53), radius=pill_radius, fill=(247, 252, 255, 255))
+        pill_highlight.putalpha(Image.composite(pill_highlight.getchannel("A"), Image.new("L", (size, size), 0), pill_mask))
+        pill.alpha_composite(pill_highlight)
+
         pill_draw.rounded_rectangle(pill_box, radius=pill_radius, outline=(244, 250, 253, 255), width=2 * scale)
         pill_draw.line((size * 0.5, pill_box[1] + 26 * scale, size * 0.5, pill_box[3] - 26 * scale), fill=(140, 154, 171, 255), width=3 * scale)
 
