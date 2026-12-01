@@ -1,143 +1,148 @@
 #if os(macOS)
-import Foundation
 import DeckBarCore
-import Combine
 import SwiftUI
 
-@MainActor
-public final class AgentQuotaTabViewModel: ObservableObject {
-    @Published public private(set) var snapshots: [AgentQuotaSnapshot] = []
-    @Published public private(set) var menuSummary: AgentQuotaMenuSummary?
-    @Published public private(set) var showUninstalled: Bool
-    @Published public private(set) var isRefreshing = false
+struct AgentQuotaTabView: View {
+    @ObservedObject var model: DeckBarAppModel
+    @State private var showUninstalled = false
+    @State private var isRefreshing = false
 
-    private let hub: AgentQuotaHub
-    private let notifier: (any QuotaAlertSending)?
-    private var alertEvaluator = QuotaAlertEvaluator()
-
-    public init(hub: AgentQuotaHub, notifier: (any QuotaAlertSending)? = nil, showUninstalled: Bool = false) {
-        self.hub = hub
-        self.notifier = notifier
-        self.showUninstalled = showUninstalled
+    private var snapshots: [AgentQuotaSnapshot] {
+        AgentQuotaHub.sorted(model.state.agentQuotaSnapshots)
     }
 
-    public func refresh(force: Bool = false) async {
-        guard !isRefreshing else { return }
-        isRefreshing = true
-        defer { isRefreshing = false }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
+                header
 
-        let configuredShowUninstalled = await hub.isShowingUninstalled()
-        if configuredShowUninstalled != showUninstalled {
-            showUninstalled = configuredShowUninstalled
-        }
+                if let error = model.state.agentQuotaError {
+                    InfoBanner(text: error, systemImage: "exclamationmark.triangle", color: DeckBarTheme.amber)
+                }
 
-        let results = await hub.refresh(force: force)
-        snapshots = results
-        menuSummary = await hub.menuBarSummary()
-
-        for snapshot in results {
-            if let alert = alertEvaluator.evaluate(snapshot, now: Date()) {
-                _ = await notifier?.send(alert)
-            }
-        }
-    }
-
-    public func updateShowUninstalled(_ newValue: Bool) {
-        guard showUninstalled != newValue else { return }
-        showUninstalled = newValue
-        Task {
-            await hub.setShowUninstalled(newValue)
-            await refresh(force: true)
-        }
-    }
-}
-
-public struct AgentQuotaTabView: View {
-    @StateObject private var viewModel: AgentQuotaTabViewModel
-
-    public init(viewModel: AgentQuotaTabViewModel) {
-        _viewModel = StateObject(wrappedValue: viewModel)
-    }
-
-    public init(hub: AgentQuotaHub, notifier: (any QuotaAlertSending)? = nil) {
-        self.init(viewModel: AgentQuotaTabViewModel(hub: hub, notifier: notifier))
-    }
-
-    public var body: some View {
-        VStack(spacing: 0) {
-            header
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-
-            Divider()
-
-            if viewModel.snapshots.isEmpty {
-                emptyState
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 10) {
-                        ForEach(viewModel.snapshots) { snapshot in
-                            AgentQuotaCardView(snapshot: snapshot)
-                        }
+                if snapshots.isEmpty {
+                    EmptyStateCard(
+                        title: "未检测到本地 Agent",
+                        message: "安装并登录 Claude Code、Codex、Gemini、Devin 或 Cursor 后，这里会自动显示额度。打开“显示未安装”也能查看未安装项。",
+                        systemImage: "brain.head.profile",
+                        buttonTitle: "立即刷新"
+                    ) {
+                        refreshNow()
                     }
-                    .padding(12)
+                } else {
+                    ForEach(snapshots) { snapshot in
+                        AgentQuotaCardView(snapshot: snapshot)
+                    }
                 }
             }
+            .padding(.horizontal, 1)
+            .padding(.vertical, 2)
         }
-        .frame(width: 380)
-        .frame(minHeight: 180)
+        .scrollIndicators(.hidden)
         .task {
-            await viewModel.refresh()
+            let initialValue = await model.agentQuotaHub.isShowingUninstalled()
+            await MainActor.run {
+                showUninstalled = initialValue
+            }
+        }
+        .onChange(of: model.state.agentQuotaSnapshots) { _, _ in
+            isRefreshing = false
         }
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            Text("额度")
-                .font(.headline)
-
-            Spacer()
-
-            Toggle("显示未安装", isOn: Binding(
-                get: { viewModel.showUninstalled },
-                set: { viewModel.updateShowUninstalled($0) }
-            ))
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .fixedSize()
-
-            Button {
-                Task {
-                    await viewModel.refresh(force: true)
-                }
-            } label: {
-                if viewModel.isRefreshing {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Label("全部刷新", systemImage: "arrow.clockwise")
-                }
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("额度中心")
+                    .font(.subheadline.weight(.bold))
+                Text("已检测 \(snapshots.count) 个")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
-            .disabled(viewModel.isRefreshing)
-            .controlSize(.small)
+            Spacer()
+            CompactCapsuleToggle(isOn: showUninstalled) {
+                updateShowUninstalled(!showUninstalled)
+            }
+            refreshButton
         }
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "tray")
-                .font(.system(size: 28))
-                .foregroundStyle(.secondary)
-            Text("未检测到已安装的本地 Agent")
-                .font(.headline)
-            Text("安装并登录 Claude Code、Codex、Antigravity / Gemini、Devin 或 Cursor 后，这里会自动显示额度卡片。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+    private var refreshButton: some View {
+        Button {
+            refreshNow()
+        } label: {
+            ZStack {
+                if isRefreshing {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.72)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12, weight: .bold))
+                }
+            }
+            .frame(width: 28, height: 28)
+            .background(DeckBarTheme.quietFill, in: Circle())
+            .overlay(
+                Circle()
+                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.8)
+            )
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(28)
+        .buttonStyle(.plain)
+        .disabled(isRefreshing)
+        .help("刷新全部额度")
+    }
+
+    private func refreshNow() {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        model.refreshAgentQuota()
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 9_000_000_000)
+            isRefreshing = false
+        }
+    }
+
+    private func updateShowUninstalled(_ newValue: Bool) {
+        showUninstalled = newValue
+        Task { @MainActor in
+            await model.agentQuotaHub.setShowUninstalled(newValue)
+            refreshNow()
+        }
+    }
+}
+
+private struct CompactCapsuleToggle: View {
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text("显示未安装")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(isOn ? .primary : .secondary)
+                ZStack(alignment: isOn ? .trailing : .leading) {
+                    Capsule()
+                        .fill(isOn ? DeckBarTheme.accent.opacity(0.75) : Color.primary.opacity(0.14))
+                        .frame(width: 26, height: 16)
+                    Circle()
+                        .fill(.white)
+                        .frame(width: 12, height: 12)
+                        .padding(2)
+                        .shadow(color: .black.opacity(0.15), radius: 1, x: 0, y: 0.5)
+                }
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
+            .background(DeckBarTheme.quietFill, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.8)
+            )
+        }
+        .buttonStyle(.plain)
+        .animation(.easeInOut(duration: 0.16), value: isOn)
     }
 }
 
@@ -145,61 +150,68 @@ private struct AgentQuotaCardView: View {
     let snapshot: AgentQuotaSnapshot
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(statusColor)
-                    .frame(width: 9, height: 9)
-                Text(snapshot.displayName)
-                    .font(.headline)
-                Spacer()
-                statusBadge
-            }
+        DeckBarCard {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .center, spacing: 8) {
+                    Circle()
+                        .fill(statusColor)
+                        .frame(width: 8, height: 8)
+                        .shadow(color: statusColor.opacity(0.55), radius: 3)
+                    Text(snapshot.displayName)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Spacer()
+                    if let remainingPercent = snapshot.remainingPercent {
+                        Text(QuotaFormatting.percentString(remainingPercent))
+                            .font(.system(size: 21, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(statusColor)
+                    } else {
+                        DeckBarPill(text: statusText, color: statusColor)
+                    }
+                }
 
-            if let remainingPercent = snapshot.remainingPercent {
-                VStack(alignment: .leading, spacing: 5) {
-                    ProgressView(value: remainingPercent, total: 100)
-                        .progressViewStyle(.linear)
-                        .tint(statusColor)
-                    HStack {
-                        Text("剩余 \(QuotaFormatting.percentString(remainingPercent))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        if let resetsAt = snapshot.resetsAt {
-                            Text(QuotaFormatting.resetCountdown(from: Date(), to: resetsAt))
-                                .font(.caption)
+                if let remainingPercent = snapshot.remainingPercent {
+                    VStack(alignment: .leading, spacing: 5) {
+                        DeckBarProgressBar(value: remainingPercent / 100, color: statusColor, height: 7)
+                        HStack {
+                            Text("剩余额度")
+                                .font(.caption2)
                                 .foregroundStyle(.secondary)
+                            Spacer()
+                            if let resetsAt = snapshot.resetsAt {
+                                Text(QuotaFormatting.resetCountdown(from: Date(), to: resetsAt))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
-            }
 
-            Text(snapshot.usageSummary)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+                Text(snapshot.usageSummary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
-            HStack {
-                Spacer()
-                Text("更新于 \(snapshot.updatedAt.formatted(date: .omitted, time: .shortened))")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                HStack {
+                    DeckBarPill(text: statusText, color: statusColor)
+                    Spacer()
+                    Text("更新于 \(snapshot.updatedAt.formatted(date: .omitted, time: .shortened))")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
             }
         }
-        .padding(12)
-        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .accessibilityElement(children: .combine)
     }
 
     private var statusColor: Color {
         switch snapshot.status {
         case .ok:
-            return .green
+            return DeckBarTheme.green
         case .warning:
-            return .orange
+            return DeckBarTheme.amber
         case .exhausted:
-            return .red
+            return DeckBarTheme.red
         case .signedOut, .unavailable:
             return .gray
         }
@@ -218,15 +230,6 @@ private struct AgentQuotaCardView: View {
         case .unavailable:
             return "不可用"
         }
-    }
-
-    private var statusBadge: some View {
-        Text(statusText)
-            .font(.caption2.weight(.medium))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(statusColor.opacity(0.14), in: Capsule())
-            .foregroundStyle(statusColor)
     }
 }
 #endif
