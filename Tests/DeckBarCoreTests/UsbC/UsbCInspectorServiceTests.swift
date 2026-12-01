@@ -131,6 +131,27 @@ final class UsbCInspectorServiceTests: XCTestCase {
 
         XCTAssertEqual(statuses?.first?.connectedDeviceName, "Samsung Portable SSD T7")
     }
+
+    func testEmptyInputReturnsEmptyArrayImmediately() async throws {
+        let service = UsbCInspectorService(backend: StaticUsbCBackend(input: UsbCInspectionInput()))
+        let startedAt = Date()
+        let statuses = try await service.inspect(timeout: 0.05)
+        XCTAssertEqual(statuses, [])
+        XCTAssertLessThan(Date().timeIntervalSince(startedAt), 0.5)
+    }
+
+    func testInspectionTimeoutReturnsInsteadOfHangingForever() async {
+        let service = UsbCInspectorService(backend: HangingUsbCBackend())
+        let startedAt = Date()
+
+        do {
+            _ = try await service.inspect(timeout: 0.05)
+            XCTFail("A hanging backend must not produce a successful inspection")
+        } catch {
+            XCTAssertEqual(error as? UsbCInspectionError, .timedOut)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(startedAt), 1)
+    }
 }
 
 private struct StaticUsbCBackend: UsbCBackend {
@@ -144,5 +165,20 @@ private struct StaticUsbCBackend: UsbCBackend {
 
     func collectSnapshot() async throws -> UsbCInspectionInput {
         input
+    }
+}
+
+private struct HangingUsbCBackend: UsbCBackend {
+    var hardwareEvents: AsyncStream<UsbCHardwareEvent> {
+        AsyncStream { continuation in
+            continuation.finish()
+        }
+    }
+
+    func collectSnapshot() async throws -> UsbCInspectionInput {
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        throw CancellationError()
     }
 }

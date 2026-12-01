@@ -8,6 +8,7 @@ actor MockDisplayBackend: DisplayBackend {
     private(set) var volumeWrites: [(DisplayID, NormalizedLevel)] = []
     private(set) var muteWrites: [(DisplayID, Bool)] = []
     private(set) var suppressionWrites: [Bool] = []
+    private(set) var restoreSafetyStateCalls = 0
 
     init(displays: [DisplayItem]) {
         self.displays = displays
@@ -35,6 +36,10 @@ actor MockDisplayBackend: DisplayBackend {
 
     func setBuiltInPanelSuppressed(_ suppressed: Bool) async throws {
         suppressionWrites.append(suppressed)
+    }
+
+    func restoreSafetyState() async {
+        restoreSafetyStateCalls += 1
     }
 }
 
@@ -325,9 +330,11 @@ final class CoordinatorTests: XCTestCase {
         await coordinator.prepareForTermination()
         let releaseAllCalls = await powerBackend.releaseAllCalls
         let suppressionWrites = await displayBackend.suppressionWrites
+        let restoreSafetyStateCalls = await displayBackend.restoreSafetyStateCalls
         let state = await coordinator.state
         XCTAssertEqual(releaseAllCalls, 1)
         XCTAssertEqual(suppressionWrites, [true, false])
+        XCTAssertEqual(restoreSafetyStateCalls, 1)
         XCTAssertEqual(state.builtInPanelSuppression, .none)
     }
 }
