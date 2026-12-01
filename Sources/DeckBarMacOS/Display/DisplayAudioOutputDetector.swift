@@ -30,7 +30,7 @@ final class DisplayAudioOutputDetector: @unchecked Sendable {
                 0,
                 nil,
                 &propertySize,
-                buffer.baseAddress
+                buffer.baseAddress.unsafelyUnwrapped
             )
         }
         guard status == noErr else { return [] }
