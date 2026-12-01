@@ -17,6 +17,8 @@ fi
 
 APP_PATH="$1"
 DMG_PATH="$2"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BACKGROUND_SOURCE="$ROOT_DIR/assets/dmg-background.png"
 
 while [[ "$APP_PATH" == */ && "$APP_PATH" != "/" ]]; do
   APP_PATH="${APP_PATH%/}"
@@ -39,6 +41,11 @@ if [[ ! -f "$APP_PATH/Contents/Info.plist" ]]; then
   echo "error: app Info.plist missing: $APP_PATH/Contents/Info.plist" >&2
   exit 1
 fi
+if [[ ! -f "$BACKGROUND_SOURCE" ]]; then
+  echo "error: DMG background missing: $BACKGROUND_SOURCE" >&2
+  echo "hint: run python3 scripts/generate-assets.py first" >&2
+  exit 1
+fi
 
 for required_command in hdiutil ditto shasum; do
   if ! command -v "$required_command" >/dev/null 2>&1; then
@@ -59,21 +66,88 @@ rm -f "$DMG_PATH" "$ZIP_PATH" "$SUMS_PATH"
 TMP_BASE="${TMPDIR:-/tmp}"
 TMP_BASE="${TMP_BASE%/}"
 STAGING_DIR="$(mktemp -d "$TMP_BASE/deckbar-dmg.XXXXXX")"
-trap 'rm -rf "$STAGING_DIR"' EXIT
+CONTENT_DIR="$STAGING_DIR/content"
+MOUNT_POINT="$STAGING_DIR/mount"
+RW_DMG="$STAGING_DIR/DeckBar-rw.dmg"
+MOUNTED=0
 
-ditto "$APP_PATH" "$STAGING_DIR/DeckBar.app"
-ln -s /Applications "$STAGING_DIR/Applications"
-find "$STAGING_DIR" -name .DS_Store -type f -delete 2>/dev/null || true
+cleanup() {
+  if [[ "$MOUNTED" == 1 ]]; then
+    hdiutil detach "$MOUNT_POINT" -quiet >/dev/null 2>&1 || hdiutil detach "$MOUNT_POINT" -force >/dev/null 2>&1 || true
+  fi
+  rm -rf "$STAGING_DIR"
+}
+trap cleanup EXIT
+
+mkdir -p "$CONTENT_DIR/.background" "$MOUNT_POINT"
+ditto "$APP_PATH" "$CONTENT_DIR/DeckBar.app"
+ln -s /Applications "$CONTENT_DIR/Applications"
+cp "$BACKGROUND_SOURCE" "$CONTENT_DIR/.background/dmg-background.png"
+find "$CONTENT_DIR" -name .DS_Store -type f -delete 2>/dev/null || true
 
 hdiutil create \
   -volname "DeckBar" \
-  -srcfolder "$STAGING_DIR" \
+  -srcfolder "$CONTENT_DIR" \
   -ov \
+  -format UDRW \
+  -fs HFS+ \
+  "$RW_DMG" >/dev/null
+
+test -s "$RW_DMG"
+hdiutil attach -readwrite -noverify -nobrowse -mountpoint "$MOUNT_POINT" "$RW_DMG" >/dev/null
+MOUNTED=1
+mkdir -p "$MOUNT_POINT/.background"
+cp "$BACKGROUND_SOURCE" "$MOUNT_POINT/.background/dmg-background.png"
+rm -f "$MOUNT_POINT/Applications"
+ln -s /Applications "$MOUNT_POINT/Applications"
+
+configure_finder_window() {
+  if ! command -v osascript >/dev/null 2>&1; then
+    return 1
+  fi
+
+  osascript >/dev/null 2>&1 <<'APPLESCRIPT'
+tell application "Finder"
+  tell disk "DeckBar"
+    open
+    delay 1
+    set current view of container window to icon view
+    set toolbar visible of container window to false
+    set statusbar visible of container window to false
+    set the bounds of container window to {360, 120, 1020, 540}
+    set theViewOptions to the icon view options of container window
+    set arrangement of theViewOptions to not arranged
+    set icon size of theViewOptions to 96
+    set background picture of theViewOptions to file ".background:dmg-background.png"
+    set position of item "DeckBar.app" of container window to {170, 235}
+    set position of item "Applications" of container window to {490, 235}
+    close
+    open
+    update without registering applications
+    delay 1
+  end tell
+end tell
+APPLESCRIPT
+}
+
+if configure_finder_window; then
+  echo "Configured Finder install window (660x420, custom background, drag-and-drop layout)"
+else
+  echo "Finder window customization skipped: no usable macOS graphical session; continuing with verified compressed DMG"
+fi
+
+sync
+hdiutil detach "$MOUNT_POINT" -quiet >/dev/null
+MOUNTED=0
+
+hdiutil convert "$RW_DMG" \
   -format UDZO \
   -imagekey zlib-level=9 \
-  "$DMG_PATH"
+  -ov \
+  -o "$DMG_PATH" >/dev/null
 
 test -s "$DMG_PATH"
+hdiutil verify "$DMG_PATH" >/dev/null
 
 ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$ZIP_PATH"
 test -s "$ZIP_PATH"

@@ -15,10 +15,16 @@ if [[ "$APP_PATH" != *"DeckBar.app" ]]; then
   exit 1
 fi
 
-APP_VERSION_INPUT="${2:-0.1.0}"
+APP_VERSION_INPUT="${2:-0.2.0}"
 APP_VERSION="${APP_VERSION_INPUT%%[-+]*}"
 if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "error: app version must use numeric major.minor.patch form, got $APP_VERSION_INPUT" >&2
+  exit 1
+fi
+
+APP_BUILD_INPUT="${3:-2}"
+if [[ ! "$APP_BUILD_INPUT" =~ ^[0-9]+$ ]]; then
+  echo "error: build number must be numeric, got $APP_BUILD_INPUT" >&2
   exit 1
 fi
 
@@ -113,7 +119,7 @@ cat > "$APP_PATH/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key>
   <string>${APP_VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>${APP_BUILD_INPUT}</string>
   <key>LSApplicationCategoryType</key>
   <string>public.app-category.utilities</string>
   <key>LSMinimumSystemVersion</key>

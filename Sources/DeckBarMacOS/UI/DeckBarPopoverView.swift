@@ -3,32 +3,190 @@ import AppKit
 import DeckBarCore
 import SwiftUI
 
-struct DeckBarPopoverView: View {
-    @ObservedObject var model: DeckBarAppModel
+private enum DeckBarSurface: Equatable {
+    case main
+    case settings
+    case onboarding
+}
 
-    var body: some View {
-        VStack(spacing: 10) {
-            QuickActionsView(model: model)
-            TabView {
-                DisplayTabView(model: model)
-                    .tabItem { Label("显示", systemImage: "display") }
-                SystemTabView(model: model)
-                    .tabItem { Label("系统", systemImage: "cpu") }
-                UsbCPortsTabView()
-                    .tabItem { Label("接口", systemImage: "cable.connector") }
-                AgentQuotaTabView(hub: model.agentQuotaHub, notifier: model.quotaNotifier)
-                    .tabItem { Label("额度", systemImage: "brain.head.profile") }
-            }
-            .frame(minHeight: 390)
-            FooterView(model: model)
+private enum DeckBarTab: CaseIterable, Hashable {
+    case display
+    case system
+    case ports
+    case quota
+
+    var title: String {
+        switch self {
+        case .display: "显示"
+        case .system: "系统"
+        case .ports: "接口"
+        case .quota: "额度"
         }
-        .padding(12)
-        .frame(width: 380, height: 560)
-        .background(VisualEffectBackground())
+    }
+
+    var systemImage: String {
+        switch self {
+        case .display: "display"
+        case .system: "cpu"
+        case .ports: "cable.connector"
+        case .quota: "brain.head.profile"
+        }
     }
 }
 
-private struct QuickActionsView: View {
+struct DeckBarPopoverView: View {
+    @ObservedObject var model: DeckBarAppModel
+    @State private var selectedTab: DeckBarTab = .display
+    @State private var surface: DeckBarSurface = .main
+    @Namespace private var tabSelectionAnimation
+
+    var body: some View {
+        ZStack {
+            VisualEffectBackground(material: .popover)
+
+            switch surface {
+            case .onboarding:
+                OnboardingView(model: model) {
+                    withAnimation(.easeInOut(duration: 0.22)) {
+                        surface = .main
+                    }
+                }
+                .padding(DeckBarTheme.outerPadding)
+                .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            case .settings:
+                SettingsView(
+                    model: model,
+                    onBack: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            surface = .main
+                        }
+                    },
+                    onShowOnboarding: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            surface = .onboarding
+                        }
+                    }
+                )
+                .padding(DeckBarTheme.outerPadding)
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
+            case .main:
+                mainSurface
+                    .padding(DeckBarTheme.outerPadding)
+                    .transition(.opacity)
+            }
+
+            if let errorMessage = model.errorMessage {
+                VStack {
+                    Spacer()
+                    ErrorToast(message: errorMessage) {
+                        model.clearError()
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 16)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .frame(width: DeckBarTheme.windowWidth, height: DeckBarTheme.windowHeight)
+        .animation(.easeInOut(duration: 0.2), value: surface)
+        .animation(.easeInOut(duration: 0.2), value: model.errorMessage)
+        .onAppear {
+            if !model.hasCompletedOnboarding {
+                surface = .onboarding
+            }
+        }
+    }
+
+    private var mainSurface: some View {
+        VStack(spacing: DeckBarTheme.cardSpacing) {
+            HeaderView(
+                model: model,
+                onShowOnboarding: {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        surface = .onboarding
+                    }
+                },
+                onShowSettings: {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        surface = .settings
+                    }
+                }
+            )
+
+            QuickActionsRow(model: model)
+
+            SegmentedTabBar(selection: $selectedTab, namespaceID: tabSelectionAnimation)
+
+            Group {
+                switch selectedTab {
+                case .display:
+                    DisplayTabView(model: model)
+                case .system:
+                    SystemTabView(model: model)
+                case .ports:
+                    UsbCPortsTabView(model: model)
+                case .quota:
+                    AgentQuotaTabView(model: model)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+        }
+    }
+}
+
+private struct HeaderView: View {
+    @ObservedObject var model: DeckBarAppModel
+    let onShowOnboarding: () -> Void
+    let onShowSettings: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            DeckBarMiniBadge()
+            Text("DeckBar")
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+            if let battery = model.state.batteryStatus {
+                BatteryCapsule(battery: battery)
+            }
+            Spacer()
+            DeckBarIconButton(systemImage: "questionmark.circle", helpText: "使用引导", action: onShowOnboarding)
+            DeckBarIconButton(systemImage: "gearshape", helpText: "设置", action: onShowSettings)
+            DeckBarIconButton(systemImage: "power", helpText: "退出 DeckBar") {
+                NSApp.terminate(nil)
+            }
+        }
+        .frame(height: 30)
+    }
+}
+
+private struct BatteryCapsule: View {
+    let battery: BatteryStatus
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: battery.isCharging ? "bolt.fill" : batterySymbolName)
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(battery.isCharging ? DeckBarTheme.green : .secondary)
+            if let percentage = battery.percentage {
+                Text("\(percentage.value)%")
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .background(DeckBarTheme.quietFill, in: Capsule())
+    }
+
+    private var batterySymbolName: String {
+        guard let value = battery.percentage?.value else { return "battery.25" }
+        if value >= 75 { return "battery.100" }
+        if value >= 50 { return "battery.75" }
+        if value >= 25 { return "battery.50" }
+        return "battery.25"
+    }
+}
+
+private struct QuickActionsRow: View {
     @ObservedObject var model: DeckBarAppModel
 
     var body: some View {
@@ -36,11 +194,16 @@ private struct QuickActionsView: View {
             Button {
                 model.sleepDisplaysKeepingSystemAwake()
             } label: {
-                Label("一键息屏", systemImage: "display.slash")
-                    .frame(maxWidth: .infinity)
+                QuickActionTileContent(
+                    title: "一键息屏",
+                    subtitle: "熄屏不停机",
+                    systemImage: "display.slash",
+                    tint: DeckBarTheme.cyan,
+                    isActive: false
+                )
             }
-            .controlSize(.large)
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
             .help("熄灭屏幕，同时保持系统继续运行")
 
             Menu {
@@ -51,227 +214,202 @@ private struct QuickActionsView: View {
                 Button("4 小时") { model.setKeepAwakeMinutes(240) }
                 Button("永久") { model.setKeepAwakeIndefinite() }
                 Divider()
-                Button("直到电量低于 20%") { model.setKeepAwakeUntilBatteryBelow(20) }
+                Button("电量高于 20%") { model.setKeepAwakeUntilBatteryBelow(20) }
             } label: {
-                Label("永不休眠", systemImage: model.state.powerKeep.preventIdleSleep == .off ? "moon.zzz" : "bolt.fill")
-                    .frame(maxWidth: .infinity)
+                QuickActionTileContent(
+                    title: "永不休眠",
+                    subtitle: keepAwakeSubtitle,
+                    systemImage: keepAwakeIsOff ? "moon.zzz" : "bolt.fill",
+                    tint: DeckBarTheme.amber,
+                    isActive: !keepAwakeIsOff
+                )
             }
-            .controlSize(.large)
             .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .frame(maxWidth: .infinity)
             .help("当前：\(model.keepAwakeDescription)")
 
             Button {
                 model.toggleClamshell(enabled: !model.state.clamshellRequested)
             } label: {
-                Label("合盖运行", systemImage: model.state.clamshellArmed ? "laptopcomputer.slash" : "laptopcomputer")
-                    .frame(maxWidth: .infinity)
-            }
-            .controlSize(.large)
-            .buttonStyle(.bordered)
-            .help(model.state.clamshellSafetyExplanation ?? "需要安装并授权特权助手")
-        }
-    }
-}
-
-private struct DisplayTabView: View {
-    @ObservedObject var model: DeckBarAppModel
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Button("同步亮度") { model.synchronizeBrightness() }
-                        .help("把外接屏亮度同步到所有在线显示器")
-                    Spacer()
-                    Button("刷新") { model.refreshDisplays() }
-                }
-
-                if model.state.displays.isEmpty {
-                    ContentUnavailableView("未找到显示器", systemImage: "display", description: Text("点刷新重新枚举。"))
-                }
-
-                ForEach(model.state.displays) { display in
-                    DisplayRow(display: display, model: model)
-                }
-
-                Divider()
-
-                Toggle("只用外接屏（黑掉内置屏）", isOn: Binding(
-                    get: { model.state.externalOnlyModeRequested },
-                    set: { model.setExternalOnlyMode(enabled: $0) }
-                ))
-                .toggleStyle(.switch)
-                Text("拔掉外接屏时会自动恢复内置屏。应用退出时黑色遮罩也会消失。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                if let error = model.state.displayError {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
-            }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 8)
-        }
-    }
-}
-
-private struct DisplayRow: View {
-    let display: DisplayItem
-    @ObservedObject var model: DeckBarAppModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Image(systemName: display.isBuiltIn ? "laptopcomputer" : "display")
-                Text(display.name)
-                    .font(.headline)
-                    .lineLimit(1)
-                Spacer()
-                Text(controlModeLabel)
-                    .font(.caption)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(.quaternary, in: Capsule())
-            }
-
-            CommittedLevelSlider(
-                title: "亮度",
-                systemImage: "sun.max",
-                level: display.brightness,
-                onCommit: { model.setBrightness(displayID: display.id, value: $0) }
-            )
-
-            if let volume = display.volume {
-                CommittedLevelSlider(
-                    title: "音量",
-                    systemImage: "speaker.wave.2",
-                    level: volume,
-                    onCommit: { model.setVolume(displayID: display.id, value: $0) }
+                QuickActionTileContent(
+                    title: "合盖运行",
+                    subtitle: clamshellSubtitle,
+                    systemImage: model.state.clamshellArmed ? "laptopcomputer.slash" : "laptopcomputer",
+                    tint: DeckBarTheme.violet,
+                    isActive: model.state.clamshellArmed || model.state.clamshellRequested
                 )
-                Toggle("静音", isOn: Binding(
-                    get: { display.isMuted },
-                    set: { model.setMuted(displayID: display.id, muted: $0) }
-                ))
-                .toggleStyle(.checkbox)
-                .font(.caption)
             }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            .help(model.state.clamshellSafetyExplanation ?? "合盖运行需要安装并授权系统助手；低电量或过热时会自动保护。")
+        }
+        .frame(height: 64)
+    }
+
+    private var keepAwakeIsOff: Bool {
+        if case .off = model.state.powerKeep.preventIdleSleep {
+            return true
+        }
+        return false
+    }
+
+    private var keepAwakeSubtitle: String {
+        switch model.state.powerKeep.preventIdleSleep {
+        case .off:
+            return "已关闭"
+        case .indefinite:
+            return "已开启 · 永久"
+        case .timed(let until):
+            let minutes = max(0, Int((until.timeIntervalSinceNow / 60).rounded(.up)))
+            if minutes >= 60 {
+                let hours = minutes / 60
+                let remainder = minutes % 60
+                if remainder == 0 {
+                    return "已开启 · \(hours) 小时"
+                }
+                return "已开启 · \(hours) 小时 \(remainder) 分"
+            }
+            return "已开启 · \(minutes) 分钟"
+        case .untilBatteryBelow(let percent):
+            return "已开启 · 电量高于 \(percent.value)%"
+        }
+    }
+
+    private var clamshellSubtitle: String {
+        if model.state.clamshellArmed {
+            return "运行中"
+        }
+        if model.state.clamshellRequested {
+            return "正在启用"
+        }
+        switch model.state.clamshellHelperStatus {
+        case .notInstalled, .needsApproval:
+            return "需授权助手"
+        case .unavailable:
+            return "不可用"
+        case .ready, .none:
+            return "已关闭"
+        }
+    }
+}
+
+private struct QuickActionTileContent: View {
+    let title: String
+    let subtitle: String
+    let systemImage: String
+    let tint: Color
+    let isActive: Bool
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(isActive ? .white : tint)
+                .frame(width: 28, height: 28)
+                .background(
+                    Circle()
+                        .fill(isActive ? tint : tint.opacity(0.18))
+                )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: DeckBarTheme.tileCornerRadius, style: .continuous)
+                .fill(isActive ? tint.opacity(0.20) : DeckBarTheme.cardFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DeckBarTheme.tileCornerRadius, style: .continuous)
+                .strokeBorder(isActive ? tint.opacity(0.33) : DeckBarTheme.cardStroke, lineWidth: 1)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: DeckBarTheme.tileCornerRadius, style: .continuous))
+    }
+}
+
+private struct SegmentedTabBar: View {
+    @Binding var selection: DeckBarTab
+    let namespaceID: Namespace.ID
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(DeckBarTab.allCases, id: \.self) { tab in
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        selection = tab
+                    }
+                } label: {
+                    ZStack {
+                        if selection == tab {
+                            Capsule()
+                                .fill(Color.primary.opacity(0.14))
+                                .matchedGeometryEffect(id: "selected-tab", in: namespaceID)
+                        }
+                        HStack(spacing: 5) {
+                            Image(systemName: tab.systemImage)
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(tab.title)
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(selection == tab ? .primary : .secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(Color.primary.opacity(0.075), in: Capsule())
+        .frame(height: 32)
+    }
+}
+
+private struct ErrorToast: View {
+    let message: String
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(DeckBarTheme.amber)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 20)
+                    .background(Color.primary.opacity(0.09), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("关闭提示")
         }
         .padding(10)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.8)
+        )
+        .shadow(color: .black.opacity(0.18), radius: 12, x: 0, y: 5)
     }
-
-    private var controlModeLabel: String {
-        switch display.controlMode {
-        case .appleNative: "原生"
-        case .ddcHardware: "硬件 DDC"
-        case .softwareDimming: "软件调光"
-        }
-    }
-}
-
-private struct CommittedLevelSlider: View {
-    let title: String
-    let systemImage: String
-    let onCommit: (Double) -> Void
-    @State private var value: Double
-
-    init(title: String, systemImage: String, level: NormalizedLevel, onCommit: @escaping (Double) -> Void) {
-        self.title = title
-        self.systemImage = systemImage
-        self.onCommit = onCommit
-        _value = State(initialValue: level.value)
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Label(title, systemImage: systemImage)
-                .font(.caption)
-                .frame(width: 58, alignment: .leading)
-            Slider(value: $value, in: 0...1) { editing in
-                if !editing {
-                    onCommit(value)
-                }
-            }
-            Text("\(Int((value * 100).rounded()))%")
-                .font(.caption.monospacedDigit())
-                .frame(width: 38, alignment: .trailing)
-        }
-    }
-}
-
-private struct FooterView: View {
-    @ObservedObject var model: DeckBarAppModel
-
-    var body: some View {
-        HStack(spacing: 8) {
-            if let battery = model.state.batteryStatus {
-                Label(batteryText(battery), systemImage: battery.isCharging ? "battery.100.bolt" : "battery.50")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("DeckBar V1")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            if let errorMessage = model.errorMessage {
-                Text(errorMessage)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .lineLimit(1)
-                    .help(errorMessage)
-            }
-            Menu {
-                Toggle("开机自启动", isOn: Binding(
-                    get: { model.launchAtLogin },
-                    set: { model.toggleLaunchAtLogin($0) }
-                ))
-                Toggle("状态栏摘要", isOn: Binding(
-                    get: { model.showsMenuBarSummary },
-                    set: { model.setShowsMenuBarSummary($0) }
-                ))
-                Divider()
-                ForEach(MenuBarMetric.allCases, id: \.self) { item in
-                    Toggle(item.title, isOn: Binding(
-                        get: { isItemEnabled(item) },
-                        set: { model.setMenuBarItem(item, enabled: $0) }
-                    ))
-                }
-            } label: {
-                Image(systemName: "gearshape")
-            }
-            .menuStyle(.borderlessButton)
-            .frame(width: 28)
-        }
-    }
-
-    private func batteryText(_ battery: BatteryStatus) -> String {
-        guard let percentage = battery.percentage else { return "无内置电池" }
-        return battery.isCharging ? "电量 \(percentage.value)% · 充电中" : "电量 \(percentage.value)%"
-    }
-
-    private func isItemEnabled(_ item: MenuBarMetric) -> Bool {
-        switch item {
-        case .cpu: model.menuBarShowsCPU
-        case .network: model.menuBarShowsNetwork
-        case .memory: model.menuBarShowsMemory
-        case .temperature: model.menuBarShowsTemperature
-        case .quota: model.menuBarShowsQuota
-        }
-    }
-}
-
-private struct VisualEffectBackground: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .popover
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 #endif
