@@ -33,6 +33,11 @@ public protocol DisplayBackend: Sendable {
     func setVolume(_ level: NormalizedLevel, for displayID: DisplayID) async throws
     func setMuted(_ muted: Bool, for displayID: DisplayID) async throws
     func setBuiltInPanelSuppressed(_ suppressed: Bool) async throws
+    func restoreSafetyState() async
+}
+
+public extension DisplayBackend {
+    func restoreSafetyState() async {}
 }
 
 public protocol TelemetryBackend: Sendable {

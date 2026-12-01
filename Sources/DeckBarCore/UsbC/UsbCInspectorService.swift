@@ -5,15 +5,41 @@ public protocol UsbCBackend: Sendable {
     func collectSnapshot() async throws -> UsbCInspectionInput
 }
 
+public enum UsbCInspectionError: Error, Equatable, Sendable, CustomStringConvertible {
+    case timedOut
+
+    public var description: String {
+        switch self {
+        case .timedOut: "USB-C inspection timed out"
+        }
+    }
+}
+
 public struct UsbCInspectorService: Sendable {
+    public static let defaultInspectionTimeout: TimeInterval = 5
+
     public let backend: any UsbCBackend
 
     public init(backend: any UsbCBackend) {
         self.backend = backend
     }
 
-    public func inspect() async throws -> [UsbCPortStatus] {
-        let input = try await backend.collectSnapshot()
+    public func inspect(timeout: TimeInterval = defaultInspectionTimeout) async throws -> [UsbCPortStatus] {
+        let backend = self.backend
+        let result: Result<UsbCInspectionInput, any Error> = await raceWithTimeout(
+            timeout: timeout,
+            operation: {
+                do {
+                    return .success(try await backend.collectSnapshot())
+                } catch {
+                    return .failure(error)
+                }
+            },
+            timeoutValue: {
+                .failure(UsbCInspectionError.timedOut)
+            }
+        )
+        let input = try result.get()
         return Self.makePortStatuses(from: input)
     }
 

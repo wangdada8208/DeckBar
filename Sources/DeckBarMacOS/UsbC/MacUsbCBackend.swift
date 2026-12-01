@@ -1,6 +1,7 @@
 #if os(macOS)
 import Foundation
 import CoreFoundation
+import Darwin
 import IOKit
 import DeckBarCore
 
@@ -41,7 +42,7 @@ public final class MacUsbCBackend: UsbCBackend, @unchecked Sendable {
         guard let data = try? await MonitoredProcess.run(
             executablePath: "/usr/sbin/system_profiler",
             arguments: ["-json", "SPUSBDataType", "SPThunderboltDataType", "SPPowerDataType"],
-            timeout: .seconds(8)
+            timeout: .seconds(4)
         ) else {
             return nil
         }
@@ -254,31 +255,40 @@ private final class MonitoredProcess: @unchecked Sendable {
 
     static func run(executablePath: String, arguments: [String], timeout: Duration) async throws -> Data {
         let monitoredProcess = MonitoredProcess(executablePath: executablePath, arguments: arguments)
-        let runTask = Task.detached(priority: .utility) { () throws -> Data in
-            try monitoredProcess.process.run()
-            let outputData = monitoredProcess.outputPipe.fileHandleForReading.readDataToEndOfFile()
-            monitoredProcess.process.waitUntilExit()
-
-            if monitoredProcess.wasTimedOut() {
+        return try await withThrowingTaskGroup(of: Data.self) { group in
+            group.addTask {
+                try monitoredProcess.runAndCollectOutput()
+            }
+            group.addTask {
+                try await Task.sleep(for: timeout)
+                try Task.checkCancellation()
+                monitoredProcess.markTimedOutAndTerminate()
+                try? await Task.sleep(for: .milliseconds(250))
+                monitoredProcess.forceKillIfRunning()
                 throw MacUsbCCollectionError.collectionTimedOut
             }
-            guard monitoredProcess.process.terminationStatus == 0 else {
-                throw MacUsbCCollectionError.processFailed(terminationStatus: monitoredProcess.process.terminationStatus)
-            }
-            return outputData
-        }
 
-        let timeoutTask = Task.detached(priority: .utility) {
-            try? await Task.sleep(for: timeout)
-            if !Task.isCancelled {
-                monitoredProcess.markTimedOutAndTerminate()
+            guard let output = try await group.next() else {
+                throw MacUsbCCollectionError.collectionTimedOut
             }
+            group.cancelAll()
+            return output
         }
+    }
 
-        defer {
-            timeoutTask.cancel()
+    private func runAndCollectOutput() throws -> Data {
+        try process.run()
+        try? outputPipe.fileHandleForWriting.close()
+        let outputData = outputPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+
+        if wasTimedOut() {
+            throw MacUsbCCollectionError.collectionTimedOut
         }
-        return try await runTask.value
+        guard process.terminationStatus == 0 else {
+            throw MacUsbCCollectionError.processFailed(terminationStatus: process.terminationStatus)
+        }
+        return outputData
     }
 
     private func markTimedOutAndTerminate() {
@@ -287,6 +297,12 @@ private final class MonitoredProcess: @unchecked Sendable {
         lock.unlock()
         if process.isRunning {
             process.terminate()
+        }
+    }
+
+    private func forceKillIfRunning() {
+        if process.isRunning {
+            kill(process.processIdentifier, SIGKILL)
         }
     }
 

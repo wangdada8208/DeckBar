@@ -277,6 +277,7 @@ public actor DeckBarCoordinator {
             try? await displayBackend.setBuiltInPanelSuppressed(false)
             state.builtInPanelSuppression = .none
         }
+        await displayBackend.restoreSafetyState()
     }
 
     private func applyBuiltInPanelPolicy() async throws {
