@@ -47,7 +47,7 @@ if [[ ! -f "$BACKGROUND_SOURCE" ]]; then
   exit 1
 fi
 
-for required_command in hdiutil ditto shasum; do
+for required_command in hdiutil ditto shasum sips; do
   if ! command -v "$required_command" >/dev/null 2>&1; then
     echo "error: required command not found: $required_command" >&2
     exit 1
@@ -80,9 +80,11 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$CONTENT_DIR/.background" "$MOUNT_POINT"
+BACKGROUND_WINDOW="$STAGING_DIR/dmg-background-window.png"
+sips -z 420 660 "$BACKGROUND_SOURCE" --out "$BACKGROUND_WINDOW" >/dev/null
 ditto "$APP_PATH" "$CONTENT_DIR/DeckBar.app"
 ln -s /Applications "$CONTENT_DIR/Applications"
-cp "$BACKGROUND_SOURCE" "$CONTENT_DIR/.background/dmg-background.png"
+cp "$BACKGROUND_WINDOW" "$CONTENT_DIR/.background/dmg-background.png"
 find "$CONTENT_DIR" -name .DS_Store -type f -delete 2>/dev/null || true
 
 hdiutil create \
@@ -94,10 +96,15 @@ hdiutil create \
   "$RW_DMG" >/dev/null
 
 test -s "$RW_DMG"
-hdiutil attach -readwrite -noverify -nobrowse -mountpoint "$MOUNT_POINT" "$RW_DMG" >/dev/null
+ATTACH_OUTPUT="$(hdiutil attach -readwrite -noverify "$RW_DMG")"
+MOUNT_POINT="$(printf '%s\n' "$ATTACH_OUTPUT" | awk -F '\t' '/\/Volumes\// {print $NF}' | tail -1 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+if [[ -z "$MOUNT_POINT" || ! -d "$MOUNT_POINT" ]]; then
+  echo "error: failed to locate mounted DeckBar volume" >&2
+  exit 1
+fi
 MOUNTED=1
 mkdir -p "$MOUNT_POINT/.background"
-cp "$BACKGROUND_SOURCE" "$MOUNT_POINT/.background/dmg-background.png"
+cp "$BACKGROUND_WINDOW" "$MOUNT_POINT/.background/dmg-background.png"
 rm -f "$MOUNT_POINT/Applications"
 ln -s /Applications "$MOUNT_POINT/Applications"
 
