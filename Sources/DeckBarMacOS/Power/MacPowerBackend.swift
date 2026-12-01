@@ -43,10 +43,25 @@ actor MacPowerBackend: PowerBackend {
         if sleepAssertionID == 0 {
             try await setSleepPrevention(activeMode == .off ? .indefinite : activeMode)
         }
-        if requestDisplaySleepThroughDisplayWrangler() {
-            return
+
+        var lastError: (any Error)?
+        for method in DisplaySleepSequencePlanner.hardwareMethodOrder {
+            switch method {
+            case .pmsetDisplaySleepNow:
+                do {
+                    try runDisplaySleepCommand()
+                    return
+                } catch {
+                    lastError = error
+                }
+            case .ioDisplayWranglerIdleFallback:
+                if requestDisplaySleepThroughDisplayWrangler() {
+                    return
+                }
+                lastError = DeckBarError.operationFailed("IODisplayWrangler IORequestIdle failed")
+            }
         }
-        try runDisplaySleepCommand()
+        throw lastError ?? DeckBarError.operationFailed("No display sleep method succeeded")
     }
 
     func batteryStatus() async throws -> BatteryStatus {

@@ -1,116 +1,105 @@
 #if os(macOS)
-import SwiftUI
-import Combine
 import DeckBarCore
+import SwiftUI
 
-public final class UsbCPortsViewModel: ObservableObject, @unchecked Sendable {
-    @Published public private(set) var ports: [UsbCPortStatus] = []
-    @Published public private(set) var errorDescription: String?
+struct UsbCPortsTabView: View {
+    @ObservedObject var model: DeckBarAppModel
 
-    private let service: UsbCInspectorService
-    private var observationTask: Task<Void, Never>?
-
-    public init(service: UsbCInspectorService) {
-        self.service = service
-    }
-
-    public convenience init() {
-        self.init(service: UsbCInspectorService(backend: MacUsbCBackend()))
-    }
-
-    deinit {
-        observationTask?.cancel()
-    }
-
-    public func start() {
-        guard observationTask == nil else { return }
-        observationTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                for try await statuses in self.service.observe() {
-                    if Task.isCancelled { break }
-                    await MainActor.run {
-                        self.ports = statuses
-                        self.errorDescription = nil
-                    }
-                }
-            } catch {
-                await MainActor.run {
-                    self.errorDescription = error.localizedDescription
-                }
-            }
-        }
-    }
-
-    public func stop() {
-        observationTask?.cancel()
-        observationTask = nil
-    }
-}
-
-public struct UsbCPortsTabView: View {
-    @ObservedObject private var model: UsbCPortsViewModel
-
-    public init(model: UsbCPortsViewModel) {
-        _model = ObservedObject(wrappedValue: model)
-    }
-
-    public init() {
-        self.init(model: UsbCPortsViewModel())
-    }
-
-    public var body: some View {
+    var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                honestyBanner
-                if let errorDescription = model.errorDescription {
-                    errorBanner(errorDescription)
+            VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
+                header
+                InfoBanner(text: "这里只展示设备当前已经协商成功的真实规格，不推测线材或接口没有启用时的理论上限。")
+
+                if let error = model.usbCError ?? model.state.usbCError {
+                    InfoBanner(text: "接口信息暂时不可用：\(error)", systemImage: "exclamationmark.triangle", color: DeckBarTheme.amber)
                 }
-                if model.ports.isEmpty {
-                    emptyState
+
+                if model.isRefreshingUsbC && model.state.usbCPorts.isEmpty {
+                    scanningState
+                } else if !model.isRefreshingUsbC && model.state.usbCPorts.isEmpty {
+                    EmptyStateCard(
+                        title: "已完成扫描",
+                        message: "当前未检测到外接 Type-C 设备。接入扩展坞、硬盘、显示器或充电器后，可重新扫描。",
+                        systemImage: "cable.connector",
+                        buttonTitle: "重新扫描"
+                    ) {
+                        model.refreshUsbCPorts()
+                    }
                 } else {
-                    ForEach(model.ports) { port in
+                    ForEach(model.state.usbCPorts) { port in
                         UsbCPortCardView(port: port)
                     }
                 }
             }
-            .padding(12)
+            .padding(.horizontal, 1)
+            .padding(.vertical, 2)
         }
-        .frame(width: 380)
-        .background(.regularMaterial)
-        .onAppear {
-            model.start()
-        }
-        .onDisappear {
-            model.stop()
+        .scrollIndicators(.hidden)
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("接口状态")
+                    .font(.subheadline.weight(.bold))
+                Text(lastUpdatedText)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button {
+                model.refreshUsbCPorts()
+            } label: {
+                ZStack {
+                    if model.isRefreshingUsbC {
+                        ProgressView()
+                            .controlSize(.small)
+                            .scaleEffect(0.72)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12, weight: .bold))
+                    }
+                }
+                .frame(width: 28, height: 28)
+                .background(DeckBarTheme.quietFill, in: Circle())
+                .overlay(
+                    Circle()
+                        .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.8)
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(model.isRefreshingUsbC)
+            .help("重新检测 USB-C / 雷雳接口")
         }
     }
 
-    private var honestyBanner: some View {
-        Label("仅显示已连接设备的当前协商规格，不推断线材未触发档位的标称上限。", systemImage: "info.circle")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func errorBanner(_ message: String) -> some View {
-        Label("接口信息暂时不可用：\(message)", systemImage: "exclamationmark.triangle")
-            .font(.caption)
-            .foregroundStyle(.orange)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("正在读取接口信息", systemImage: "cable.connector")
-                .font(.headline)
-            Text("如果没有接入设备，空接口也会按物理口列出；不会编造线材或设备规格。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+    private var lastUpdatedText: String {
+        if model.isRefreshingUsbC {
+            return "正在检测接口…"
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        guard let lastUpdatedAt = model.usbCLastUpdatedAt else {
+            return "尚未完成首次检测"
+        }
+        return "更新于 \(lastUpdatedAt.formatted(date: .omitted, time: .shortened))"
+    }
+
+    private var scanningState: some View {
+        DeckBarCard {
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("正在读取接口信息")
+                        .font(.subheadline.weight(.semibold))
+                    Text("检测在后台进行，不会卡住整个面板。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.vertical, 4)
+        }
     }
 }
 
@@ -118,102 +107,159 @@ private struct UsbCPortCardView: View {
     let port: UsbCPortStatus
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(portTitle)
-                        .font(.headline)
-                    Text(port.connectedDeviceName ?? "未连接设备")
-                        .font(.subheadline)
-                        .foregroundStyle(port.connectedDeviceName == nil ? .secondary : .primary)
-                        .lineLimit(2)
-                }
-                Spacer(minLength: 8)
-                protocolBadge
-            }
+        DeckBarCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 9) {
+                    Image(systemName: deviceIcon)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(protocolColor)
+                        .frame(width: 32, height: 32)
+                        .background(protocolColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
 
-            if let warning = port.bottleneckWarning {
-                warningBanner(warning)
-            }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(portTitle)
+                            .font(.caption.weight(.medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Text(port.connectedDeviceName ?? "未连接设备")
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(2)
+                    }
 
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
-                GridRow {
-                    metricLabel("协商速率")
-                    metricValue(UsbCSpeedParser.displaySpeed(port.negotiatedSpeedMbps) ?? "未报告")
+                    Spacer(minLength: 6)
+                    DeckBarPill(text: port.linkProtocol, color: protocolColor)
                 }
-                GridRow {
-                    metricLabel("PD 供电")
-                    metricValue(powerText)
-                }
-                GridRow {
-                    metricLabel("视频通道")
-                    metricValue(port.dpAltModeActive ? "DP Alt Mode 已启用" : "未启用或未报告")
-                }
-            }
 
-            if let powerSummary = powerSummary {
-                Text(powerSummary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let warning = port.bottleneckWarning {
+                    warningBanner(warning)
+                }
+
+                VStack(spacing: 7) {
+                    metricRow(title: "协商速率", value: UsbCSpeedParser.displaySpeed(port.negotiatedSpeedMbps) ?? "未报告", systemImage: "bolt.horizontal")
+                    metricRow(title: "PD 供电", value: powerText, systemImage: "bolt.fill")
+                    HStack(spacing: 7) {
+                        Image(systemName: "video")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18)
+                        Text("视频通道")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        DeckBarPill(
+                            text: port.dpAltModeActive ? "DP 已启用" : "未启用",
+                            systemImage: port.dpAltModeActive ? "checkmark" : nil,
+                            color: port.dpAltModeActive ? DeckBarTheme.green : .gray
+                        )
+                    }
+                }
+
+                if let powerSummary {
+                    Text(powerSummary)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var portTitle: String {
         if port.id.hasPrefix("port-"), let number = Int(port.id.dropFirst(5)) {
-            return "USB-C / 雷雳接口 \(number)"
+            return "接口 \(number)"
         }
-        return "USB-C / 雷雳接口 \(port.id)"
+        return "接口 \(port.id)"
     }
 
-    private var protocolBadge: some View {
-        Text(port.linkProtocol)
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Color.accentColor.opacity(0.14), in: Capsule())
-            .foregroundStyle(Color.accentColor)
-            .lineLimit(1)
+    private var deviceIcon: String {
+        guard let deviceName = port.connectedDeviceName?.lowercased() else {
+            return "cable.connector"
+        }
+        if deviceName.contains("display") || deviceName.contains("monitor") || deviceName.contains("studio") {
+            return "display"
+        }
+        if deviceName.contains("ssd") || deviceName.contains("disk") || deviceName.contains("drive") {
+            return "externaldrive"
+        }
+        if deviceName.contains("dock") || deviceName.contains("station") {
+            return "rectangle.connected.to.line"
+        }
+        if deviceName.contains("charger") || deviceName.contains("power") {
+            return "bolt.fill"
+        }
+        if deviceName.contains("ethernet") || deviceName.contains("network") {
+            return "network"
+        }
+        return "cable.connector"
     }
 
-    private func warningBanner(_ warning: String) -> some View {
-        let isCritical = warning.contains("480 Mbps")
-        return Label(warning, systemImage: "exclamationmark.triangle.fill")
-            .font(.caption)
-            .foregroundStyle(isCritical ? Color.red : Color.orange)
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background((isCritical ? Color.red : Color.orange).opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .fixedSize(horizontal: false, vertical: true)
+    private var protocolColor: Color {
+        let value = port.linkProtocol.lowercased()
+        if value.contains("thunderbolt") || value.contains("雷雳") || value.contains("usb4") {
+            return DeckBarTheme.violet
+        }
+        if value.contains("usb 3") || value.contains("usb3") || value.contains("superspeed") {
+            return DeckBarTheme.cyan
+        }
+        if value.contains("usb 2") || value.contains("usb2") || value.contains("480") {
+            return .gray
+        }
+        return DeckBarTheme.accent
+    }
+
+    private func metricRow(title: String, value: String, systemImage: String) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: systemImage)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 18)
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(value)
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .lineLimit(1)
+        }
     }
 
     private var powerText: String {
-        guard let watts = port.pdPowerWatts else { return "未报告" }
-        return "\(UsbCSpeedParser.formatNumber(watts))W"
+        guard let watts = port.pdPowerWatts else {
+            if port.pdVoltageVolts != nil || port.pdCurrentAmps != nil {
+                return "已报告电压电流"
+            }
+            return "未报告"
+        }
+        return "\(UsbCSpeedParser.formatNumber(watts)) W"
     }
 
     private var powerSummary: String? {
-        UsbCBottleneckAnalyzer.powerDeliverySummary(
-            voltageVolts: port.pdVoltageVolts,
-            currentAmps: port.pdCurrentAmps,
-            watts: port.pdPowerWatts
-        )
+        var parts: [String] = []
+        if let volts = port.pdVoltageVolts {
+            parts.append("\(UsbCSpeedParser.formatNumber(volts)) V")
+        }
+        if let amps = port.pdCurrentAmps {
+            parts.append("\(UsbCSpeedParser.formatNumber(amps)) A")
+        }
+        if let watts = port.pdPowerWatts {
+            parts.append("\(UsbCSpeedParser.formatNumber(watts)) W")
+        }
+        guard !parts.isEmpty else { return nil }
+        return "供电档位 " + parts.joined(separator: " × ")
     }
 
-    private func metricLabel(_ text: String) -> some View {
-        Text(text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-    }
-
-    private func metricValue(_ text: String) -> some View {
-        Text(text)
-            .font(.caption.weight(.medium))
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private func warningBanner(_ warning: String) -> some View {
+        let isCritical = warning.contains("480 Mbps") || warning.contains("USB 2")
+        return HStack(alignment: .top, spacing: 7) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption)
+            Text(warning)
+                .font(.caption.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(isCritical ? DeckBarTheme.red : DeckBarTheme.amber)
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background((isCritical ? DeckBarTheme.red : DeckBarTheme.amber).opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }
 #endif

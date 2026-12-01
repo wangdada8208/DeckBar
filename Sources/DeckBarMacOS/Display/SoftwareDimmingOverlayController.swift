@@ -9,8 +9,11 @@ final class SoftwareDimmingOverlayController {
     private var builtInBlackoutWindow: NSWindow?
 
     func setDimming(level: NormalizedLevel, displayID: CGDirectDisplayID) {
-        let alpha = (1 - level.value) * 0.85
-        if alpha <= 0.001 {
+        setDimming(alpha: NormalizedLevel(1 - level.value), displayID: displayID)
+    }
+
+    func setDimming(alpha: NormalizedLevel, displayID: CGDirectDisplayID) {
+        if alpha.value <= 0.001 {
             clearDimming(displayID: displayID)
             return
         }
@@ -20,7 +23,7 @@ final class SoftwareDimmingOverlayController {
         }
         let window = dimmingWindows[displayID] ?? makeOverlayWindow(for: screen)
         window.setFrame(screen.frame, display: true)
-        window.contentView?.layer?.backgroundColor = NSColor.black.withAlphaComponent(alpha).cgColor
+        window.contentView?.layer?.backgroundColor = NSColor.black.withAlphaComponent(alpha.value).cgColor
         window.orderFrontRegardless()
         dimmingWindows[displayID] = window
     }
