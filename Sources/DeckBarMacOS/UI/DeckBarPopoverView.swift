@@ -113,6 +113,11 @@ struct DeckBarPopoverView: View {
                 }
             )
 
+            if model.shouldShowUpdateBanner {
+                UpdateBannerView(model: model)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
             QuickActionsRow(model: model)
 
             SegmentedTabBar(selection: $selectedTab, namespaceID: tabSelectionAnimation)
@@ -183,6 +188,118 @@ private struct BatteryCapsule: View {
         if value >= 50 { return "battery.75" }
         if value >= 25 { return "battery.50" }
         return "battery.25"
+    }
+}
+
+private struct UpdateBannerView: View {
+    @ObservedObject var model: DeckBarAppModel
+
+    var body: some View {
+        Group {
+            if case .available(let update) = model.updateState {
+                availableBanner(update)
+            } else if case .downloading(_, let progress) = model.updateState {
+                progressBanner(
+                    title: "正在下载 \(Int((progress * 100).rounded()))%",
+                    systemImage: "arrow.down.circle.fill",
+                    progress: progress
+                )
+            } else if case .verifying = model.updateState {
+                progressBanner(
+                    title: "正在校验文件完整性…",
+                    systemImage: "checkmark.shield.fill",
+                    progress: nil
+                )
+            } else if case .installing = model.updateState {
+                progressBanner(
+                    title: "正在安装并重启…",
+                    systemImage: "arrow.triangle.2.circlepath.circle.fill",
+                    progress: nil
+                )
+            }
+        }
+    }
+
+    private func availableBanner(_ update: AvailableUpdate) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(DeckBarTheme.accent)
+                .frame(width: 27, height: 27)
+                .background(DeckBarTheme.accent.opacity(0.15), in: Circle())
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("发现新版本 v\(update.version)")
+                    .font(.caption.weight(.bold))
+                    .lineLimit(1)
+                Text("更新后会自动校验并重启")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            Button("一键更新") {
+                model.installAvailableUpdate()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .tint(DeckBarTheme.accent)
+
+            Button(action: { model.dismissUpdateBanner() }) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 19, height: 19)
+                    .background(Color.primary.opacity(0.08), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("暂时隐藏此版本提示")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                .strokeBorder(DeckBarTheme.accent.opacity(0.22), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.12), radius: 9, x: 0, y: 3)
+    }
+
+    private func progressBanner(title: String, systemImage: String, progress: Double?) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(DeckBarTheme.green)
+                .frame(width: 27, height: 27)
+                .background(DeckBarTheme.green.opacity(0.15), in: Circle())
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title)
+                    .font(.caption.weight(.bold))
+                    .lineLimit(1)
+                if let progress {
+                    ProgressView(value: min(1, max(0, progress)))
+                        .progressViewStyle(.linear)
+                        .tint(DeckBarTheme.accent)
+                } else {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                        .tint(DeckBarTheme.accent)
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                .strokeBorder(DeckBarTheme.green.opacity(0.2), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.12), radius: 9, x: 0, y: 3)
     }
 }
 

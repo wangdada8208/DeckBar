@@ -7,6 +7,8 @@ struct SettingsView: View {
     @ObservedObject var model: DeckBarAppModel
     let onBack: () -> Void
     let onShowOnboarding: () -> Void
+    @State private var gitHubTokenInput = ""
+    @State private var showsTokenEditor = false
 
     var body: some View {
         VStack(spacing: 10) {
@@ -16,6 +18,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
                     startupSection
                     menuBarSection
+                    updateSection
                     helpSection
                     aboutSection
                 }
@@ -23,6 +26,9 @@ struct SettingsView: View {
                 .padding(.vertical, 2)
             }
             .scrollIndicators(.hidden)
+        }
+        .onAppear {
+            model.refreshUpdateAuthenticationStatus()
         }
     }
 
@@ -108,6 +114,242 @@ struct SettingsView: View {
         }
     }
 
+    private var updateSection: some View {
+        SettingsSection(title: "应用更新", systemImage: "arrow.triangle.2.circlepath", color: DeckBarTheme.green) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 9) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("当前版本")
+                            .font(.subheadline.weight(.semibold))
+                        Text(model.currentVersionDisplay)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button {
+                        model.checkForUpdates(manual: true)
+                    } label: {
+                        HStack(spacing: 5) {
+                            if case .checking = model.updateState {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            Text("检查更新")
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isCheckingForUpdates)
+                }
+
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: updateStatusSymbol)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(updateStatusColor)
+                        .frame(width: 18)
+                    Text(updateStatusText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                }
+
+                if case .available(let update) = model.updateState {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Divider()
+                            .opacity(0.35)
+                        HStack {
+                            Text("新版本 v\(update.version)")
+                                .font(.subheadline.weight(.bold))
+                            Spacer()
+                            Button("一键更新") {
+                                model.installAvailableUpdate()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .tint(DeckBarTheme.accent)
+                        }
+                        Text(update.releaseNotes.isEmpty ? "暂无更新说明。" : update.releaseNotes)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                if case .downloading(_, let progress) = model.updateState {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("正在下载 \(Int((progress * 100).rounded()))%")
+                            .font(.caption.weight(.semibold))
+                        ProgressView(value: min(1, max(0, progress)))
+                            .progressViewStyle(.linear)
+                            .tint(DeckBarTheme.accent)
+                    }
+                } else if case .verifying = model.updateState {
+                    inProgressRow(text: "正在校验文件完整性…")
+                } else if case .installing = model.updateState {
+                    inProgressRow(text: "正在安装并重启…")
+                }
+
+                Divider()
+                    .opacity(0.35)
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("启动时自动检查更新")
+                            .font(.subheadline.weight(.semibold))
+                        Text("每 6 小时安静检查一次。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { model.autoCheckUpdates },
+                        set: { model.setAutoCheckUpdates($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                }
+
+                Divider()
+                    .opacity(0.35)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "key.fill")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(DeckBarTheme.violet)
+                            .frame(width: 20, height: 20)
+                            .background(DeckBarTheme.violet.opacity(0.13), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("私有仓库凭据")
+                                .font(.subheadline.weight(.semibold))
+                            Text("只用于访问 GitHub 更新，不会写入日志。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        DeckBarPill(text: updateAuthBadgeText, color: updateAuthBadgeColor)
+                    }
+
+                    DisclosureGroup(isExpanded: $showsTokenEditor) {
+                        VStack(alignment: .leading, spacing: 7) {
+                            SecureField("粘贴个人访问令牌", text: $gitHubTokenInput)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.caption)
+                            HStack(spacing: 8) {
+                                Button("保存到钥匙串") {
+                                    model.saveGitHubToken(gitHubTokenInput)
+                                    gitHubTokenInput = ""
+                                    showsTokenEditor = false
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(gitHubTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                                Button("清除已存令牌") {
+                                    model.clearGitHubToken()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                Spacer()
+                            }
+                        }
+                        .padding(.top, 5)
+                    } label: {
+                        Text("个人访问令牌（可选）")
+                            .font(.caption.weight(.medium))
+                    }
+                    .tint(.secondary)
+                }
+            }
+        }
+    }
+
+    private var isCheckingForUpdates: Bool {
+        if case .checking = model.updateState { return true }
+        return false
+    }
+
+    private func inProgressRow(text: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(text)
+                .font(.caption.weight(.semibold))
+            ProgressView()
+                .progressViewStyle(.linear)
+                .tint(DeckBarTheme.accent)
+        }
+    }
+
+    private var updateStatusSymbol: String {
+        switch model.updateState {
+        case .idle: "arrow.clockwise.circle"
+        case .checking: "arrow.clockwise.circle.fill"
+        case .upToDate: "checkmark.circle.fill"
+        case .available: "sparkles"
+        case .downloading: "arrow.down.circle.fill"
+        case .verifying: "checkmark.shield.fill"
+        case .installing: "arrow.triangle.2.circlepath.circle.fill"
+        case .failed: "exclamationmark.triangle.fill"
+        }
+    }
+
+    private var updateStatusColor: Color {
+        switch model.updateState {
+        case .upToDate: DeckBarTheme.green
+        case .available, .downloading, .verifying, .installing: DeckBarTheme.accent
+        case .failed: DeckBarTheme.amber
+        case .idle, .checking: .secondary
+        }
+    }
+
+    private var updateStatusText: String {
+        switch model.updateState {
+        case .idle:
+            return "尚未检查更新。"
+        case .checking:
+            return "正在检查更新…"
+        case .upToDate(let checkedAt):
+            return "已是最新版本。上次检查 \(checkedAt.formatted(date: .omitted, time: .shortened))。"
+        case .available(let update):
+            return "发现新版本 v\(update.version)。"
+        case .downloading(_, let progress):
+            return "正在下载更新，已完成 \(Int((progress * 100).rounded()))%。"
+        case .verifying:
+            return "正在校验文件完整性。"
+        case .installing:
+            return "正在安装并准备重启。"
+        case .failed(let message):
+            return message
+        }
+    }
+
+    private var updateAuthBadgeText: String {
+        switch model.updateAuthSource {
+        case .ghCLI:
+            return "已自动检测到本机 gh 登录"
+        case .keychainToken:
+            return "已使用钥匙串令牌"
+        case .environmentToken:
+            return "已使用环境令牌"
+        case .none:
+            return "公开仓库模式"
+        }
+    }
+
+    private var updateAuthBadgeColor: Color {
+        switch model.updateAuthSource {
+        case .ghCLI, .keychainToken, .environmentToken:
+            return DeckBarTheme.green
+        case .none:
+            return .secondary
+        }
+    }
+
     private var helpSection: some View {
         SettingsSection(title: "帮助", systemImage: "questionmark.circle", color: DeckBarTheme.violet) {
             HStack(spacing: 10) {
@@ -137,7 +379,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("DeckBar")
                             .font(.subheadline.weight(.bold))
-                        Text("v0.2.0（build 2）")
+                        Text(model.currentVersionDisplay)
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }

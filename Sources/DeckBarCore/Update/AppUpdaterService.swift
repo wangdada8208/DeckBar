@@ -1,0 +1,188 @@
+import Foundation
+
+public protocol UpdateNetworkBackend: Sendable {
+    func fetchLatestRelease(config: AppUpdateConfig, authentication: UpdateAuthentication) async throws -> UpdateHTTPResponse
+    func downloadAssetData(_ asset: ReleaseAsset, authentication: UpdateAuthentication) async throws -> Data
+    func downloadAssetToFile(
+        _ asset: ReleaseAsset,
+        authentication: UpdateAuthentication,
+        progress: @escaping @Sendable (Double) async -> Void
+    ) async throws -> URL
+}
+
+public protocol UpdateInstallerBackend: Sendable {
+    func verifyAndStage(update: AvailableUpdate, archiveURL: URL, expectedSHA256: String) async throws -> UpdateStagedInstallation
+    func scheduleInstallation(of stagedInstallation: UpdateStagedInstallation) async throws
+}
+
+public protocol UpdateAuthProvider: Sendable {
+    func authentication() async -> UpdateAuthentication
+    func saveToken(_ token: String) async throws
+    func clearToken() async throws
+}
+
+public actor AppUpdaterService {
+    public private(set) var state: UpdateState = .idle
+    public private(set) var authenticationSource: UpdateAuthSource = .none
+
+    private var config: AppUpdateConfig
+    private let currentVersion: SemanticVersion
+    private let architecture: String
+    private let networkBackend: any UpdateNetworkBackend
+    private let installerBackend: any UpdateInstallerBackend
+    private let authProvider: any UpdateAuthProvider
+    private let clock: any Clock
+    private var finishInstallation: @Sendable () async -> Void
+    private var stateObserver: (@Sendable (UpdateState) -> Void)?
+    private var lastAutomaticCheckAt: Date?
+    private var isChecking = false
+    private var isInstalling = false
+
+    public init(
+        config: AppUpdateConfig = AppUpdateConfig(),
+        currentVersion: SemanticVersion,
+        architecture: String = GitHubReleaseParser.currentArchitecture,
+        networkBackend: any UpdateNetworkBackend,
+        installerBackend: any UpdateInstallerBackend,
+        authProvider: any UpdateAuthProvider,
+        clock: any Clock = SystemClock(),
+        finishInstallation: (@Sendable () async -> Void)? = nil
+    ) {
+        self.config = config
+        self.currentVersion = currentVersion
+        self.architecture = architecture
+        self.networkBackend = networkBackend
+        self.installerBackend = installerBackend
+        self.authProvider = authProvider
+        self.clock = clock
+        self.finishInstallation = finishInstallation ?? {}
+    }
+
+    public func setStateObserver(_ observer: (@Sendable (UpdateState) -> Void)?) {
+        stateObserver = observer
+        observer?(state)
+    }
+
+    public func setFinishInstallationHandler(_ handler: @escaping @Sendable () async -> Void) {
+        finishInstallation = handler
+    }
+
+    public func setAutoCheckEnabled(_ enabled: Bool) {
+        config.autoCheckEnabled = enabled
+    }
+
+    @discardableResult
+    public func refreshAuthentication() async -> UpdateAuthentication {
+        let authentication = await authProvider.authentication()
+        authenticationSource = authentication.source
+        return authentication
+    }
+
+    public func saveToken(_ token: String) async throws {
+        try await authProvider.saveToken(token)
+        authenticationSource = .keychainToken
+    }
+
+    public func clearToken() async throws {
+        try await authProvider.clearToken()
+        let authentication = await authProvider.authentication()
+        authenticationSource = authentication.source
+    }
+
+    @discardableResult
+    public func checkForUpdates(manual: Bool = false) async -> Bool {
+        guard !isChecking, !isInstalling else { return false }
+        if !manual {
+            guard config.autoCheckEnabled else { return false }
+            if let lastAutomaticCheckAt,
+               clock.now().timeIntervalSince(lastAutomaticCheckAt) < config.checkIntervalSeconds {
+                return false
+            }
+        }
+
+        isChecking = true
+        transition(to: .checking)
+        var authentication = UpdateAuthentication.none
+
+        do {
+            authentication = await refreshAuthentication()
+            let response = try await networkBackend.fetchLatestRelease(config: config, authentication: authentication)
+            if let failure = GitHubReleaseParser.failure(forHTTPStatus: response.statusCode, responseBody: response.data) {
+                throw failure
+            }
+            let update = try GitHubReleaseParser.parseLatestRelease(data: response.data, architecture: architecture)
+            let checkedAt = clock.now()
+            lastAutomaticCheckAt = checkedAt
+            isChecking = false
+
+            if update.version > currentVersion {
+                transition(to: .available(update))
+                return true
+            }
+            transition(to: .upToDate(checkedAt: checkedAt))
+            return false
+        } catch {
+            isChecking = false
+            let secrets = authentication.token.map { [$0] } ?? []
+            transition(to: .failed(message: UpdateUserMessage.message(for: error, secrets: secrets)))
+            return false
+        }
+    }
+
+    @discardableResult
+    public func installAvailableUpdate() async -> Bool {
+        guard !isInstalling, case .available(let update) = state else { return false }
+        isInstalling = true
+        var authentication = UpdateAuthentication.none
+
+        do {
+            authentication = await refreshAuthentication()
+            guard let checksumAsset = update.checksumAsset else {
+                throw UpdateFailure.checksumManifestMissing
+            }
+            let checksumData = try await networkBackend.downloadAssetData(checksumAsset, authentication: authentication)
+            guard let checksumText = String(data: checksumData, encoding: .utf8) else {
+                throw UpdateFailure.invalidChecksumManifest
+            }
+            let expectedSHA256 = try GitHubReleaseParser.parseSHA256Sums(checksumText, fileName: update.zipAsset.name)
+
+            transition(to: .downloading(version: update.version, progress: 0))
+            let progressHandler: @Sendable (Double) async -> Void = { [weak self] progress in
+                await self?.updateDownloadProgress(version: update.version, progress: progress)
+            }
+            let archiveURL = try await networkBackend.downloadAssetToFile(
+                update.zipAsset,
+                authentication: authentication,
+                progress: progressHandler
+            )
+
+            transition(to: .verifying(version: update.version))
+            let stagedInstallation = try await installerBackend.verifyAndStage(
+                update: update,
+                archiveURL: archiveURL,
+                expectedSHA256: expectedSHA256
+            )
+
+            transition(to: .installing(version: update.version))
+            try await installerBackend.scheduleInstallation(of: stagedInstallation)
+            await finishInstallation()
+            isInstalling = false
+            return true
+        } catch {
+            isInstalling = false
+            let secrets = authentication.token.map { [$0] } ?? []
+            transition(to: .failed(message: UpdateUserMessage.message(for: error, secrets: secrets)))
+            return false
+        }
+    }
+
+    private func updateDownloadProgress(version: SemanticVersion, progress: Double) {
+        guard case .downloading(let currentVersion, _) = state, currentVersion == version else { return }
+        transition(to: .downloading(version: version, progress: min(1, max(0, progress))))
+    }
+
+    private func transition(to newState: UpdateState) {
+        state = newState
+        stateObserver?(newState)
+    }
+}
