@@ -17,14 +17,14 @@ struct AgentQuotaTabView: View {
                 header
 
                 if let error = model.state.agentQuotaError {
-                    InfoBanner(text: error, systemImage: "exclamationmark.triangle", color: DeckBarTheme.amber)
+                    InfoBanner(text: error, systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
                 }
 
                 if snapshots.isEmpty {
                     EmptyStateCard(
                         title: "未检测到本地 Agent",
                         message: "安装并登录 Claude Code、Codex、Gemini、Devin 或 Cursor 后，这里会自动显示额度。打开“显示未安装”也能查看未安装项。",
-                        systemImage: "brain.head.profile",
+                        systemImage: DeckBarSymbols.quota,
                         buttonTitle: "立即刷新"
                     ) {
                         refreshNow()
@@ -77,18 +77,15 @@ struct AgentQuotaTabView: View {
                         .controlSize(.small)
                         .scaleEffect(0.72)
                 } else {
-                    Image(systemName: "arrow.clockwise")
+                    Image(systemName: DeckBarSymbols.refresh)
                         .font(.system(size: 12, weight: .bold))
                 }
             }
             .frame(width: 28, height: 28)
-            .background(DeckBarTheme.quietFill, in: Circle())
-            .overlay(
-                Circle()
-                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.8)
-            )
+            .contentShape(Circle())
+            .deckBarGlass(in: Circle(), interactive: true)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DeckBarPressButtonStyle())
         .disabled(isRefreshing)
         .help("刷新全部额度")
     }
@@ -135,11 +132,8 @@ private struct CompactCapsuleToggle: View {
             }
             .padding(.horizontal, 7)
             .padding(.vertical, 5)
-            .background(DeckBarTheme.quietFill, in: Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.8)
-            )
+            .contentShape(Capsule())
+            .deckBarGlass(in: Capsule(), interactive: true)
         }
         .buttonStyle(.plain)
         .animation(.easeInOut(duration: 0.16), value: isOn)

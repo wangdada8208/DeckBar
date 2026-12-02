@@ -264,6 +264,25 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
         }
     }
 
+
+    func retryClamshellHelperDetection() {
+        Task {
+            _ = await coordinator.evaluateClamshellSafety()
+            await publishState()
+        }
+    }
+
+    func installClamshellHelper() {
+        Task {
+            _ = await coordinator.installClamshellHelper()
+            await publishState()
+        }
+    }
+
+    func openLoginItemsSettings() {
+        SMAppService.openSystemSettingsLoginItems()
+    }
+
     func refreshUsbCPorts() {
         Task {
             await performUsbCRefresh()

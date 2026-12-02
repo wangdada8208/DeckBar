@@ -31,19 +31,20 @@ public struct MenuBarSummaryInput: Equatable, Sendable {
 }
 
 public enum MenuBarSummaryFormatter {
+    public static let separator = "  "
+
     public static func text(input: MenuBarSummaryInput, enabledMetrics: Set<MenuBarMetric>) -> String {
         orderedMetrics(enabledMetrics).compactMap { metric in
             segment(for: metric, input: input)
-        }.joined(separator: " ")
+        }.joined(separator: separator)
     }
 
     public static func referenceText(enabledMetrics: Set<MenuBarMetric>) -> String {
-        orderedMetrics(enabledMetrics).map(referenceSegment(for:)).joined(separator: " ")
+        orderedMetrics(enabledMetrics).map(referenceSegment(for:)).joined(separator: separator)
     }
 
     public static func fixedCharacterWidth(enabledMetrics: Set<MenuBarMetric>) -> Int {
-        let widths = orderedMetrics(enabledMetrics).map { referenceSegment(for: $0).count }
-        return widths.reduce(0, +) + max(0, widths.count - 1)
+        referenceText(enabledMetrics: enabledMetrics).count
     }
 
     public static func fixedPointWidth(
@@ -56,7 +57,7 @@ public enum MenuBarSummaryFormatter {
         return (accessoryWidth + Double(characterCount) * characterWidth).rounded(.up)
     }
 
-    public static func fixedWidthNetworkRate(_ bytesPerSecond: UInt64) -> String {
+    public static func compactNetworkRate(_ bytesPerSecond: UInt64) -> String {
         let units = ["B", "K", "M", "G", "T"]
         var value = Double(bytesPerSecond)
         var unitIndex = 0
@@ -65,30 +66,32 @@ public enum MenuBarSummaryFormatter {
             unitIndex += 1
         }
 
-        let body: String
         if unitIndex == 0 {
-            body = "\(bytesPerSecond)B"
-        } else {
-            let oneDecimal = (value * 10).rounded() / 10
-            if oneDecimal < 10 {
-                body = String(format: "%.1f%@", oneDecimal, units[unitIndex])
-            } else {
-                let integerValue = Int(value.rounded())
-                if integerValue < 1000 {
-                    body = "\(integerValue)\(units[unitIndex])"
-                } else if unitIndex < units.count - 1 {
-                    body = "1.0\(units[unitIndex + 1])"
-                } else {
-                    body = "999\(units[unitIndex])"
-                }
-            }
+            return "\(bytesPerSecond)B"
         }
 
-        let boundedBody = body.count > 4 ? "999\(units[unitIndex])" : body
-        if boundedBody.count >= 4 {
-            return boundedBody
+        let oneDecimal = (value * 10).rounded() / 10
+        if oneDecimal < 10 {
+            return String(format: "%.1f%@", oneDecimal, units[unitIndex])
         }
-        return String(repeating: " ", count: 4 - boundedBody.count) + boundedBody
+
+        let integerValue = Int(value.rounded())
+        if integerValue < 1000 {
+            return "\(integerValue)\(units[unitIndex])"
+        }
+        if unitIndex < units.count - 1 {
+            return "1.0\(units[unitIndex + 1])"
+        }
+        return "999\(units[unitIndex])"
+    }
+
+    public static func fixedWidthNetworkRate(_ bytesPerSecond: UInt64) -> String {
+        let compact = compactNetworkRate(bytesPerSecond)
+        let bounded = compact.count > 4 ? String(compact.suffix(4)) : compact
+        if bounded.count >= 4 {
+            return bounded
+        }
+        return String(repeating: " ", count: 4 - bounded.count) + bounded
     }
 
     private static func segment(for metric: MenuBarMetric, input: MenuBarSummaryInput) -> String? {
@@ -98,33 +101,33 @@ public enum MenuBarSummaryFormatter {
             return percentSegment(prefix: "CPU", percent: fractionToPercent(fraction))
         case .network:
             guard let bytes = input.networkDownBytesPerSecond else { return nil }
-            return "↓\(fixedWidthNetworkRate(bytes))"
+            return "↓\(compactNetworkRate(bytes))"
         case .memory:
             guard let fraction = input.memoryFraction else { return nil }
             return percentSegment(prefix: "MEM", percent: fractionToPercent(fraction))
         case .temperature:
             guard let temperature = input.temperatureCelsius, temperature.isFinite else { return nil }
-            let bounded = min(999, max(-99, temperature))
-            return "TMP\(String(format: "%3d", Int(bounded.rounded())))°C"
+            let bounded = min(999, max(0, temperature))
+            return "\(Int(bounded.rounded()))°"
         case .quota:
             guard let percent = input.quotaRemainingPercent else { return nil }
-            return percentSegment(prefix: "🤖", percent: percent)
+            return percentSegment(prefix: "AI", percent: percent)
         }
     }
 
     private static func referenceSegment(for metric: MenuBarMetric) -> String {
         switch metric {
-        case .cpu: "CPU100%"
-        case .network: "↓999B"
-        case .memory: "MEM100%"
-        case .temperature: "TMP100°C"
-        case .quota: "🤖100%"
+        case .cpu: "CPU 100%"
+        case .network: "↓999M"
+        case .memory: "MEM 100%"
+        case .temperature: "999°"
+        case .quota: "AI 100%"
         }
     }
 
     private static func percentSegment(prefix: String, percent: Double) -> String {
         let bounded = min(100, max(0, percent.isFinite ? percent : 0))
-        return "\(prefix)\(String(format: "%3d", Int(bounded.rounded())))%"
+        return "\(prefix) \(Int(bounded.rounded()))%"
     }
 
     private static func fractionToPercent(_ fraction: Double) -> Double {
