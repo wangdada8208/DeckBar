@@ -658,7 +658,7 @@ private struct SegmentedTabBar: View {
                             Text(tab.title)
                                 .font(.caption.weight(.semibold))
                         }
-                        .foregroundStyle(selection == tab ? .primary : .primary.opacity(0.62))
+                        .foregroundStyle(selection == tab ? Color.primary : Color.primary.opacity(0.62))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 6)
                     }
