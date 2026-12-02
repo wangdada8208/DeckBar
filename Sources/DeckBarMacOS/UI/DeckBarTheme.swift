@@ -42,7 +42,7 @@ struct VisualEffectBackground: NSViewRepresentable {
     }
 }
 
-private struct DeckBarLegacyGlassBackground<ShapeType: Shape>: View {
+private struct DeckBarLegacyGlassBackground<ShapeType: InsettableShape>: View {
     let shape: ShapeType
     let tint: Color?
     let interactive: Bool
@@ -84,7 +84,7 @@ private struct DeckBarLegacyGlassBackground<ShapeType: Shape>: View {
 
 extension View {
     @ViewBuilder
-    func deckBarGlass<ShapeType: Shape>(
+    func deckBarGlass<ShapeType: InsettableShape>(
         in shape: ShapeType,
         tint: Color? = nil,
         interactive: Bool = false
