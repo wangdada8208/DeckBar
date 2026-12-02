@@ -1,11 +1,12 @@
 #if os(macOS)
+import AppKit
 import Combine
 import DeckBarCore
 import Foundation
 import ServiceManagement
 
 @MainActor
-final class DeckBarAppModel: ObservableObject {
+final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
     @Published private(set) var state = DeckBarState()
     @Published private(set) var cpuHistory: [Double] = []
     @Published private(set) var memoryHistory: [Double] = []
@@ -21,6 +22,10 @@ final class DeckBarAppModel: ObservableObject {
     @Published private(set) var isRefreshingUsbC = false
     @Published private(set) var usbCLastUpdatedAt: Date?
     @Published private(set) var usbCError: String?
+    @Published private(set) var updateState: UpdateState = .idle
+    @Published private(set) var updateAuthSource: UpdateAuthSource = .none
+    @Published private(set) var autoCheckUpdates: Bool
+    @Published private(set) var dismissedUpdateTagName: String?
     @Published var hasCompletedOnboarding: Bool {
         didSet {
             UserDefaults.standard.set(hasCompletedOnboarding, forKey: "app.hasCompletedOnboarding")
@@ -32,8 +37,11 @@ final class DeckBarAppModel: ObservableObject {
     let agentQuotaHub: AgentQuotaHub
     let quotaNotifier: MacQuotaNotifier
     private let coordinator: DeckBarCoordinator
+    private let updateService: AppUpdaterService
     private var telemetryTask: Task<Void, Never>?
     private var powerTask: Task<Void, Never>?
+    private var updateAutoCheckTask: Task<Void, Never>?
+    private var updateConfigurationTask: Task<Void, Never>?
     private var isPopoverOpen = false
     private var lastBrightnessLiveWriteAt: [DisplayID: Date] = [:]
     private var lastVolumeLiveWriteAt: [DisplayID: Date] = [:]
@@ -55,14 +63,21 @@ final class DeckBarAppModel: ObservableObject {
                 agentQuotaHub: quotaHub
             ),
             agentQuotaHub: quotaHub,
-            quotaNotifier: notifier
+            quotaNotifier: notifier,
+            updateService: Self.makeDefaultUpdateService()
         )
     }
 
-    init(coordinator: DeckBarCoordinator, agentQuotaHub: AgentQuotaHub, quotaNotifier: MacQuotaNotifier) {
+    init(
+        coordinator: DeckBarCoordinator,
+        agentQuotaHub: AgentQuotaHub,
+        quotaNotifier: MacQuotaNotifier,
+        updateService: AppUpdaterService? = nil
+    ) {
         self.coordinator = coordinator
         self.agentQuotaHub = agentQuotaHub
         self.quotaNotifier = quotaNotifier
+        self.updateService = updateService ?? Self.makeDefaultUpdateService()
         let defaults = UserDefaults.standard
         launchAtLogin = SMAppService.mainApp.status == .enabled
         showsMenuBarSummary = defaults.object(forKey: "menuBar.showsSummary") as? Bool ?? true
@@ -72,10 +87,25 @@ final class DeckBarAppModel: ObservableObject {
         menuBarShowsTemperature = defaults.object(forKey: "menuBar.showsTemperature") as? Bool ?? false
         menuBarShowsQuota = defaults.object(forKey: "menuBar.showsQuota") as? Bool ?? true
         hasCompletedOnboarding = defaults.object(forKey: "app.hasCompletedOnboarding") as? Bool ?? false
+        autoCheckUpdates = defaults.object(forKey: "updates.autoCheckEnabled") as? Bool ?? true
+        dismissedUpdateTagName = defaults.string(forKey: "updates.dismissedTagName")
     }
 
     func start() {
         guard telemetryTask == nil else { return }
+        updateConfigurationTask = Task { [weak self] in
+            await self?.configureUpdateService()
+        }
+        updateAutoCheckTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            await self.performUpdateCheck(manual: false)
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 21_600_000_000_000)
+                guard !Task.isCancelled else { return }
+                await self.performUpdateCheck(manual: false)
+            }
+        }
         telemetryTask = Task { [weak self] in
             guard let self else { return }
             await self.initialLoad()
@@ -98,8 +128,10 @@ final class DeckBarAppModel: ObservableObject {
     func stop() {
         telemetryTask?.cancel()
         powerTask?.cancel()
+        updateAutoCheckTask?.cancel()
         telemetryTask = nil
         powerTask = nil
+        updateAutoCheckTask = nil
     }
 
     func prepareForTermination() async {
@@ -291,6 +323,77 @@ final class DeckBarAppModel: ObservableObject {
         errorMessage = nil
     }
 
+    func checkForUpdates(manual: Bool) {
+        Task {
+            await performUpdateCheck(manual: manual)
+        }
+    }
+
+    func installAvailableUpdate() {
+        Task {
+            _ = await updateService.installAvailableUpdate()
+            updateAuthSource = await updateService.authenticationSource
+        }
+    }
+
+    func refreshUpdateAuthenticationStatus() {
+        Task {
+            let authentication = await updateService.refreshAuthentication()
+            updateAuthSource = authentication.source
+        }
+    }
+
+    func setAutoCheckUpdates(_ enabled: Bool) {
+        autoCheckUpdates = enabled
+        UserDefaults.standard.set(enabled, forKey: "updates.autoCheckEnabled")
+        Task {
+            await updateService.setAutoCheckEnabled(enabled)
+        }
+    }
+
+    func saveGitHubToken(_ token: String) {
+        Task {
+            do {
+                try await updateService.saveToken(token)
+                updateAuthSource = .keychainToken
+            } catch {
+                errorMessage = UpdateUserMessage.message(for: error)
+            }
+        }
+    }
+
+    func clearGitHubToken() {
+        Task {
+            do {
+                try await updateService.clearToken()
+                updateAuthSource = await updateService.authenticationSource
+            } catch {
+                errorMessage = UpdateUserMessage.message(for: error)
+            }
+        }
+    }
+
+    func dismissUpdateBanner() {
+        guard case .available(let update) = updateState else { return }
+        dismissedUpdateTagName = update.tagName
+        UserDefaults.standard.set(update.tagName, forKey: "updates.dismissedTagName")
+    }
+
+    var shouldShowUpdateBanner: Bool {
+        switch updateState {
+        case .available(let update):
+            return update.tagName != dismissedUpdateTagName
+        case .downloading, .verifying, .installing:
+            return true
+        case .idle, .checking, .upToDate, .failed:
+            return false
+        }
+    }
+
+    var currentVersionDisplay: String {
+        MacAppVersionInfo.displayVersion
+    }
+
     var keepAwakeDescription: String {
         switch state.powerKeep.preventIdleSleep {
         case .off:
@@ -330,6 +433,39 @@ final class DeckBarAppModel: ObservableObject {
             ),
             enabledMetrics: enabledMenuBarMetrics
         )
+    }
+
+
+    private static func makeDefaultUpdateService() -> AppUpdaterService {
+        AppUpdaterService(
+            currentVersion: MacAppVersionInfo.semanticVersion,
+            networkBackend: MacUpdateNetworkBackend(),
+            installerBackend: MacUpdateInstallerBackend(),
+            authProvider: MacUpdateAuthProvider()
+        )
+    }
+
+    private func configureUpdateService() async {
+        await updateService.setAutoCheckEnabled(autoCheckUpdates)
+        await updateService.setStateObserver { [weak self] newState in
+            Task { @MainActor in
+                self?.updateState = newState
+            }
+        }
+        await updateService.setFinishInstallationHandler { [weak self] in
+            guard let self else { return }
+            await self.prepareForTermination()
+            await MainActor.run {
+                NSApp.terminate(nil)
+            }
+        }
+        let authentication = await updateService.refreshAuthentication()
+        updateAuthSource = authentication.source
+    }
+
+    private func performUpdateCheck(manual: Bool) async {
+        _ = await updateService.checkForUpdates(manual: manual)
+        updateAuthSource = await updateService.authenticationSource
     }
 
     private func setSleepMode(_ mode: SleepKeepMode) {

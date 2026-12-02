@@ -1,0 +1,172 @@
+#if os(macOS)
+import CryptoKit
+import XCTest
+@testable import DeckBarCore
+@testable import DeckBarMacOS
+
+final class MacUpdateInstallerIntegrationTests: XCTestCase {
+    func testRealArchiveVerificationAtomicReplacementAndRollback() async throws {
+        let fileManager = FileManager.default
+        let rootURL = fileManager.temporaryDirectory
+            .appendingPathComponent("DeckBarUpdaterIntegration-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: rootURL) }
+
+        let backend = MacUpdateInstallerBackend(openCommandForTesting: "/usr/bin/true")
+        let sourceAppURL = rootURL.appendingPathComponent("source/DeckBar.app", isDirectory: true)
+        try await makeFakeApp(at: sourceAppURL, marker: "new-version")
+
+        let archiveName = "DeckBar-v9.9.9-arm64.zip"
+        let archiveURL = rootURL.appendingPathComponent(archiveName)
+        try await runCommand("/usr/bin/ditto", [
+            "-c", "-k", "--sequesterRsrc", "--keepParent",
+            sourceAppURL.path,
+            archiveURL.path
+        ])
+        let expectedSHA256 = try sha256Hex(forFileAt: archiveURL)
+        let archiveAttributes = try fileManager.attributesOfItem(atPath: archiveURL.path)
+        let archiveSizeBytes = (archiveAttributes[.size] as? NSNumber)?.int64Value ?? 0
+        let zipAsset = ReleaseAsset(
+            id: 1,
+            name: archiveName,
+            apiURL: "https://api.github.com/repos/wangdada8208/DeckBar/releases/assets/1",
+            browserDownloadURL: "https://github.com/wangdada8208/DeckBar/releases/download/v9.9.9/\(archiveName)",
+            sizeBytes: archiveSizeBytes
+        )
+        let update = AvailableUpdate(
+            version: SemanticVersion(major: 9, minor: 9, patch: 9),
+            tagName: "v9.9.9",
+            releaseURL: "https://github.com/wangdada8208/DeckBar/releases/tag/v9.9.9",
+            releaseNotes: "integration test",
+            zipAsset: zipAsset,
+            checksumAsset: nil,
+            publishedAt: nil
+        )
+
+        let staged = try await backend.verifyAndStage(
+            update: update,
+            archiveURL: archiveURL,
+            expectedSHA256: expectedSHA256
+        )
+        let extractedMarker = try String(
+            contentsOf: staged.stagedAppURL.appendingPathComponent("Contents/Resources/version-marker.txt"),
+            encoding: .utf8
+        )
+        XCTAssertEqual(extractedMarker, "new-version")
+
+        let installDirectoryURL = rootURL.appendingPathComponent("install", isDirectory: true)
+        try fileManager.createDirectory(at: installDirectoryURL, withIntermediateDirectories: true)
+        let targetAppURL = installDirectoryURL.appendingPathComponent("DeckBar.app", isDirectory: true)
+        try await makeFakeApp(at: targetAppURL, marker: "old-version")
+
+        try await backend.scheduleInstallation(
+            of: staged,
+            replacingAppAt: targetAppURL,
+            processID: 999_999
+        )
+
+        let replacementSucceeded = try await waitForMarker("new-version", in: targetAppURL)
+        XCTAssertTrue(replacementSucceeded)
+        XCTAssertFalse(fileManager.fileExists(atPath: installDirectoryURL.appendingPathComponent(".DeckBar.app.backup.999999").path))
+        XCTAssertFalse(fileManager.fileExists(atPath: installDirectoryURL.appendingPathComponent(".DeckBar.app.incoming.999999").path))
+        XCTAssertFalse(fileManager.fileExists(atPath: staged.stagingDirectoryURL.path))
+        XCTAssertFalse(fileManager.fileExists(atPath: archiveURL.path))
+
+        let rollbackDirectoryURL = rootURL.appendingPathComponent("rollback", isDirectory: true)
+        try fileManager.createDirectory(at: rollbackDirectoryURL, withIntermediateDirectories: true)
+        let rollbackTargetURL = rollbackDirectoryURL.appendingPathComponent("DeckBar.app", isDirectory: true)
+        try await makeFakeApp(at: rollbackTargetURL, marker: "rollback-original")
+        let rollbackIncomingURL = rollbackDirectoryURL.appendingPathComponent(".DeckBar.app.incoming.999999", isDirectory: true)
+        try fileManager.createDirectory(at: rollbackIncomingURL, withIntermediateDirectories: true)
+        let rollbackBackupURL = rollbackDirectoryURL.appendingPathComponent(".DeckBar.app.backup.999999", isDirectory: true)
+        let rollbackScriptURL = rootURL.appendingPathComponent("rollback-test.sh")
+        try MacUpdateInstallerBackend.replacementShellScript(
+            openCommand: "/usr/bin/true",
+            simulateIncomingRemovalForRollbackTest: true
+        ).write(to: rollbackScriptURL, atomically: true, encoding: .utf8)
+        try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: rollbackScriptURL.path)
+
+        let rollbackResult = try await MacUpdateCommandRunner.run(
+            executablePath: "/bin/sh",
+            arguments: [
+                rollbackScriptURL.path,
+                "999999",
+                rollbackTargetURL.path,
+                rollbackIncomingURL.path,
+                rollbackBackupURL.path,
+                "",
+                ""
+            ],
+            timeout: 10
+        )
+        XCTAssertNotEqual(rollbackResult.terminationStatus, 0)
+        let rollbackMarker = try String(
+            contentsOf: rollbackTargetURL.appendingPathComponent("Contents/Resources/version-marker.txt"),
+            encoding: .utf8
+        )
+        XCTAssertEqual(rollbackMarker, "rollback-original")
+        XCTAssertFalse(fileManager.fileExists(atPath: rollbackBackupURL.path))
+    }
+
+    private func makeFakeApp(at appURL: URL, marker: String) async throws {
+        let fileManager = FileManager.default
+        let macOSDirectory = appURL.appendingPathComponent("Contents/MacOS", isDirectory: true)
+        let resourcesDirectory = appURL.appendingPathComponent("Contents/Resources", isDirectory: true)
+        try fileManager.createDirectory(at: macOSDirectory, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: resourcesDirectory, withIntermediateDirectories: true)
+        try marker.write(to: resourcesDirectory.appendingPathComponent("version-marker.txt"), atomically: true, encoding: .utf8)
+
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+          <key>CFBundleIdentifier</key>
+          <string>com.wangdada8208.deckbar</string>
+          <key>CFBundleExecutable</key>
+          <string>DeckBar</string>
+          <key>CFBundlePackageType</key>
+          <string>APPL</string>
+        </dict>
+        </plist>
+        """
+        try plist.write(to: appURL.appendingPathComponent("Contents/Info.plist"), atomically: true, encoding: .utf8)
+
+        let sourceURL = appURL.appendingPathComponent("Contents/Resources/main.c")
+        try "int main() { return 0; }\n".write(to: sourceURL, atomically: true, encoding: .utf8)
+        let executableURL = macOSDirectory.appendingPathComponent("DeckBar")
+        try await runCommand("/usr/bin/clang", [sourceURL.path, "-o", executableURL.path])
+        try await runCommand("/usr/bin/codesign", [
+            "--force", "--deep", "--sign", "-", "--timestamp=none", appURL.path
+        ])
+    }
+
+    private func sha256Hex(forFileAt fileURL: URL) throws -> String {
+        let data = try Data(contentsOf: fileURL)
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func waitForMarker(_ expectedMarker: String, in appURL: URL) async throws -> Bool {
+        let markerURL = appURL.appendingPathComponent("Contents/Resources/version-marker.txt")
+        for _ in 0..<60 {
+            if let marker = try? String(contentsOf: markerURL, encoding: .utf8), marker == expectedMarker {
+                return true
+            }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return false
+    }
+
+    @discardableResult
+    private func runCommand(_ executablePath: String, _ arguments: [String]) async throws -> UpdateCommandResult {
+        let result = try await MacUpdateCommandRunner.run(
+            executablePath: executablePath,
+            arguments: arguments,
+            timeout: 30
+        )
+        let stderr = String(data: result.stderr, encoding: .utf8) ?? ""
+        XCTAssertEqual(result.terminationStatus, 0, stderr)
+        return result
+    }
+}
+#endif
