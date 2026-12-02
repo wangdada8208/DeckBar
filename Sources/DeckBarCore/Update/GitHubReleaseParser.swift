@@ -1,0 +1,138 @@
+import Foundation
+
+public enum GitHubReleaseParser {
+    public static var currentArchitecture: String {
+        #if arch(arm64)
+        "arm64"
+        #elseif arch(x86_64)
+        "x86_64"
+        #else
+        "unknown"
+        #endif
+    }
+
+    public static func parseLatestRelease(data: Data, architecture: String = currentArchitecture) throws -> AvailableUpdate {
+        guard let object = try? JSONSerialization.jsonObject(with: data),
+              let release = object as? [String: Any] else {
+            throw UpdateFailure.invalidReleasePayload
+        }
+
+        guard let tagName = release["tag_name"] as? String,
+              let releaseURL = release["html_url"] as? String,
+              let assetObjects = release["assets"] as? [[String: Any]] else {
+            throw UpdateFailure.invalidReleasePayload
+        }
+        guard let version = SemanticVersion(parsing: tagName) else {
+            throw UpdateFailure.invalidReleaseVersion(tagName)
+        }
+
+        let assets = try assetObjects.map { assetObject -> ReleaseAsset in
+            guard let idNumber = assetObject["id"] as? NSNumber,
+                  let sizeNumber = assetObject["size"] as? NSNumber,
+                  let name = assetObject["name"] as? String,
+                  let apiURL = assetObject["url"] as? String,
+                  let browserDownloadURL = assetObject["browser_download_url"] as? String else {
+                throw UpdateFailure.invalidReleasePayload
+            }
+            return ReleaseAsset(
+                id: idNumber.intValue,
+                name: name,
+                apiURL: apiURL,
+                browserDownloadURL: browserDownloadURL,
+                sizeBytes: sizeNumber.int64Value
+            )
+        }
+
+        let architectureLowercase = architecture.lowercased()
+        let zipAssets = assets.filter { asset in
+            isCompatibleZipAsset(named: asset.name, architecture: architectureLowercase)
+        }
+        guard let zipAsset = zipAssets.sorted(by: { lhs, rhs in
+            compatibilityScore(named: lhs.name, architecture: architectureLowercase) > compatibilityScore(named: rhs.name, architecture: architectureLowercase)
+        }).first else {
+            throw UpdateFailure.noCompatibleAsset(architecture: architecture)
+        }
+
+        let checksumAsset = assets.first { asset in
+            asset.name.caseInsensitiveCompare("SHA256SUMS.txt") == .orderedSame
+        }
+        let publishedAt = (release["published_at"] as? String).flatMap(parseGitHubDate)
+
+        return AvailableUpdate(
+            version: version,
+            tagName: tagName,
+            releaseURL: releaseURL,
+            releaseNotes: release["body"] as? String ?? "",
+            zipAsset: zipAsset,
+            checksumAsset: checksumAsset,
+            publishedAt: publishedAt
+        )
+    }
+
+    public static func failure(forHTTPStatus statusCode: Int, responseBody: Data? = nil) -> UpdateFailure? {
+        if (200...299).contains(statusCode) { return nil }
+        let bodyText = responseBody.flatMap { String(data: $0, encoding: .utf8) }?.lowercased() ?? ""
+        if bodyText.contains("api rate limit exceeded") || bodyText.contains("secondary rate limit") {
+            return .apiRateLimited
+        }
+        switch statusCode {
+        case 401, 403:
+            return .unauthorizedPrivateRepository
+        case 404:
+            return .releaseNotFound
+        default:
+            return .unexpectedHTTPStatus(statusCode)
+        }
+    }
+
+    public static func parseSHA256Sums(_ text: String, fileName: String) throws -> String {
+        for rawLine in text.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty, !line.hasPrefix("#") else { continue }
+            guard let separatorIndex = line.firstIndex(where: { $0 == " " || $0 == "\t" }) else { continue }
+
+            let hash = String(line[..<separatorIndex]).lowercased()
+            var listedName = String(line[separatorIndex...]).trimmingCharacters(in: .whitespaces)
+            if listedName.hasPrefix("*") {
+                listedName.removeFirst()
+            }
+            let baseName = (listedName as NSString).lastPathComponent
+            guard baseName == fileName else { continue }
+            guard isValidSHA256Hex(hash) else {
+                throw UpdateFailure.invalidChecksumManifest
+            }
+            return hash
+        }
+        throw UpdateFailure.checksumMissing(fileName: fileName)
+    }
+
+    public static func isValidSHA256Hex(_ value: String) -> Bool {
+        guard value.count == 64 else { return false }
+        return value.allSatisfy { character in
+            character.isNumber || ("a"..."f").contains(character)
+        }
+    }
+
+    private static func isCompatibleZipAsset(named name: String, architecture: String) -> Bool {
+        let lowercased = name.lowercased()
+        guard lowercased.hasPrefix("deckbar-"), lowercased.hasSuffix(".zip") else { return false }
+        return lowercased.hasSuffix("-\(architecture).zip") || lowercased.contains(architecture)
+    }
+
+    private static func compatibilityScore(named name: String, architecture: String) -> Int {
+        let lowercased = name.lowercased()
+        if lowercased.hasSuffix("-\(architecture).zip") { return 2 }
+        if lowercased.contains(architecture) { return 1 }
+        return 0
+    }
+
+    private static func parseGitHubDate(_ value: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: value) {
+            return date
+        }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: value)
+    }
+}

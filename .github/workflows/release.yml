@@ -57,7 +57,7 @@ jobs:
         run: swift test
 
       - name: Assemble and sign DeckBar.app
-        run: bash scripts/build-app.sh dist/DeckBar.app "${VERSION#v}"
+        run: DECKBAR_VERSION="${VERSION#v}" bash scripts/build-app.sh dist/DeckBar.app
 
       - name: Build DMG ZIP and SHA256 sums
         run: bash scripts/build-dmg.sh dist/DeckBar.app "dist/DeckBar-${VERSION}-arm64.dmg"
@@ -84,6 +84,16 @@ jobs:
         run: |
           cat > dist/RELEASE_NOTES.md <<'NOTES'
           # DeckBar __VERSION__
+
+          ## 新功能
+
+          - 应用内一键更新：自动检查新版本、显示下载进度、校验 SHA-256、原子替换并重启。
+          - 兼容私有 GitHub 仓库：可自动使用本机 gh 登录，也可把个人访问令牌保存到钥匙串。
+
+          ## New in this version
+
+          - One-click in-app updates with download progress, SHA-256 verification, atomic replacement, and automatic relaunch.
+          - Private GitHub repository support through the local gh login or a keychain-stored personal access token.
 
           ## 安装（macOS 14 或更新，Apple Silicon）
 
