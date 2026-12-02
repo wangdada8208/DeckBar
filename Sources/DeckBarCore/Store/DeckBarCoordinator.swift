@@ -140,6 +140,17 @@ public actor DeckBarCoordinator {
     }
 
     @discardableResult
+    public func installClamshellHelper() async -> ClamshellHelperStatus? {
+        guard let clamshellBackend else {
+            state.clamshellError = "Clamshell backend is not configured"
+            return nil
+        }
+        state.clamshellHelperStatus = clamshellBackend.installHelper()
+        _ = await evaluateClamshellSafety()
+        return state.clamshellHelperStatus
+    }
+
+    @discardableResult
     public func evaluateClamshellSafety(isAppTerminating: Bool = false) async -> ClamshellSafetyDecision? {
         guard let clamshellBackend else {
             state.clamshellError = "Clamshell backend is not configured"

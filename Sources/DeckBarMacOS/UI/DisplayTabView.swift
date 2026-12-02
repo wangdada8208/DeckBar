@@ -11,14 +11,14 @@ struct DisplayTabView: View {
                 toolbar
 
                 if let error = model.state.displayError {
-                    InfoBanner(text: error, systemImage: "exclamationmark.triangle", color: DeckBarTheme.amber)
+                    InfoBanner(text: error, systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
                 }
 
                 if model.state.displays.isEmpty {
                     EmptyStateCard(
                         title: "未找到显示器",
                         message: "点右上角“重新识别”，DeckBar 会重新检查内置屏和外接屏。",
-                        systemImage: "display.trianglebadge.exclamationmark",
+                        systemImage: DeckBarSymbols.displayWarning,
                         buttonTitle: "重新识别"
                     ) {
                         model.refreshDisplays()
@@ -39,11 +39,11 @@ struct DisplayTabView: View {
 
     private var toolbar: some View {
         HStack(spacing: 7) {
-            DeckBarSmallActionButton(title: "同步全部亮度", systemImage: "arrow.triangle.2.circlepath") {
+            DeckBarSmallActionButton(title: "同步全部亮度", systemImage: DeckBarSymbols.update) {
                 model.synchronizeBrightness()
             }
             Spacer()
-            DeckBarSmallActionButton(title: "重新识别", systemImage: "display") {
+            DeckBarSmallActionButton(title: "重新识别", systemImage: DeckBarSymbols.display) {
                 model.refreshDisplays()
             }
         }
@@ -58,7 +58,7 @@ private struct DisplayControlCard: View {
         DeckBarCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    Image(systemName: display.isBuiltIn ? "laptopcomputer" : "display")
+                    Image(systemName: display.isBuiltIn ? DeckBarSymbols.laptop : DeckBarSymbols.display)
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(display.isBuiltIn ? DeckBarTheme.cyan : DeckBarTheme.accent)
                         .frame(width: 31, height: 31)
@@ -78,7 +78,7 @@ private struct DisplayControlCard: View {
                 }
 
                 ControlCenterSlider(
-                    systemImage: "sun.max.fill",
+                    systemImage: DeckBarSymbols.brightness,
                     level: display.brightness.value,
                     tint: Color(red: 1.0, green: 0.79, blue: 0.35),
                     minimumLabel: "黑屏",
@@ -93,7 +93,7 @@ private struct DisplayControlCard: View {
                 if let volume = display.volume {
                     HStack(spacing: 7) {
                         ControlCenterSlider(
-                            systemImage: "speaker.wave.2.fill",
+                            systemImage: DeckBarSymbols.speaker,
                             level: volume.value,
                             tint: Color(red: 0.48, green: 0.69, blue: 1.0),
                             onLiveChange: { value in
@@ -107,17 +107,14 @@ private struct DisplayControlCard: View {
                         Button {
                             model.setMuted(displayID: display.id, muted: !display.isMuted)
                         } label: {
-                            Image(systemName: display.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            Image(systemName: display.isMuted ? DeckBarSymbols.speakerMuted : DeckBarSymbols.speaker)
                                 .font(.system(size: 12, weight: .bold))
                                 .foregroundStyle(display.isMuted ? DeckBarTheme.red : .secondary)
                                 .frame(width: 28, height: 28)
-                                .background(Color.primary.opacity(0.08), in: Circle())
-                                .overlay(
-                                    Circle()
-                                        .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.8)
-                                )
+                                .contentShape(Circle())
+                                .deckBarGlass(in: Circle(), interactive: true)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(DeckBarPressButtonStyle())
                         .help(display.isMuted ? "取消静音" : "静音")
                     }
                 }
@@ -155,7 +152,7 @@ private struct ExternalOnlyCard: View {
     var body: some View {
         DeckBarCard {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "rectangle.fill.on.rectangle.fill")
+                Image(systemName: DeckBarSymbols.externalOnly)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DeckBarTheme.violet)
                     .frame(width: 31, height: 31)

@@ -3,6 +3,7 @@ import AppKit
 import Combine
 import CoreGraphics
 import DeckBarCore
+import QuartzCore
 import SwiftUI
 
 private func deckBarDisplayReconfigurationCallback(
@@ -31,17 +32,22 @@ final class MenuBarController: NSObject {
         popover = NSPopover()
         super.init()
 
-        popover.contentSize = NSSize(width: 396, height: 580)
+        popover.contentSize = NSSize(width: DeckBarTheme.windowWidth, height: DeckBarTheme.defaultWindowHeight)
         popover.behavior = .transient
         popover.delegate = self
-        popover.contentViewController = NSHostingController(rootView: DeckBarPopoverView(model: model))
+        popover.animates = true
+
+        let rootView = DeckBarPopoverView(model: model) { [weak self] preferredHeight in
+            Task { @MainActor in
+                self?.updatePopoverHeight(preferredHeight)
+            }
+        }
+        let hostingController = NSHostingController(rootView: rootView)
+        hostingController.sizingOptions = [.preferredContentSize]
+        popover.contentViewController = hostingController
 
         if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "menubar.rectangle", accessibilityDescription: "DeckBar")
-            button.imagePosition = .imageLeft
-            button.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-            button.action = #selector(togglePopover(_:))
-            button.target = self
+            configureStatusButton(button)
         }
 
         model.onRequestClosePopover = { [weak self] in
@@ -74,10 +80,30 @@ final class MenuBarController: NSObject {
         model.refreshDisplays()
     }
 
+    private func configureStatusButton(_ button: NSStatusBarButton) {
+        let baseImage = NSImage(systemSymbolName: DeckBarSymbols.appMenuBar, accessibilityDescription: "DeckBar")
+        let configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        button.image = baseImage?.withSymbolConfiguration(configuration) ?? baseImage
+        button.image?.isTemplate = true
+        button.imagePosition = .imageLeft
+        button.font = MenuBarWidthMeasurement.font
+        button.action = #selector(togglePopover(_:))
+        button.target = self
+        button.cell?.usesSingleLineMode = true
+        button.cell?.lineBreakMode = .byClipping
+        button.cell?.wraps = false
+    }
+
     private func updateStatusItemTitle() {
         guard let button = statusItem.button else { return }
-        button.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        button.title = model.menuBarSummaryText
+        button.font = MenuBarWidthMeasurement.font
+        button.cell?.usesSingleLineMode = true
+        button.cell?.lineBreakMode = .byClipping
+        button.cell?.wraps = false
+        button.attributedTitle = NSAttributedString(
+            string: model.menuBarSummaryText,
+            attributes: MenuBarWidthMeasurement.titleAttributes()
+        )
         guard !isPopoverOpen, !popover.isShown else { return }
 
         let targetLength = targetStatusItemLength()
@@ -87,16 +113,37 @@ final class MenuBarController: NSObject {
     }
 
     private func targetStatusItemLength() -> CGFloat {
-        guard model.showsMenuBarSummary else { return 32 }
+        guard model.showsMenuBarSummary else { return 34 }
         let metrics = model.enabledMenuBarMetrics
-        guard !metrics.isEmpty else { return 32 }
+        guard !metrics.isEmpty else { return 34 }
 
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         let reference = MenuBarSummaryFormatter.referenceText(enabledMetrics: metrics)
-        let titleWidth = (reference as NSString).size(withAttributes: [.font: font]).width
-        let measuredWidth = (36 + titleWidth).rounded(.up)
-        let estimatedWidth = CGFloat(MenuBarSummaryFormatter.fixedPointWidth(enabledMetrics: metrics))
-        return max(measuredWidth, estimatedWidth)
+        let imageWidth = statusItem.button?.image?.size.width ?? MenuBarWidthMeasurement.fallbackImageWidth
+        return MenuBarWidthMeasurement.statusItemLength(
+            referenceText: reference,
+            font: MenuBarWidthMeasurement.font,
+            imageWidth: imageWidth
+        )
+    }
+
+    private func updatePopoverHeight(_ preferredHeight: CGFloat) {
+        let boundedHeight = min(
+            CGFloat(DeckBarPopoverHeightPlanner.maximumHeight),
+            max(CGFloat(DeckBarPopoverHeightPlanner.minimumHeight), preferredHeight)
+        )
+        let targetSize = NSSize(width: DeckBarTheme.windowWidth, height: boundedHeight)
+        guard abs(popover.contentSize.height - targetSize.height) > 0.5 else { return }
+
+        if popover.isShown && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.28
+                context.allowsImplicitAnimation = true
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                popover.contentSize = targetSize
+            }
+        } else {
+            popover.contentSize = targetSize
+        }
     }
 
     private func closePopover() {

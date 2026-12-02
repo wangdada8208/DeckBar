@@ -70,10 +70,10 @@ struct OnboardingView: View {
             }
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                CapabilityTile(title: "显示控制", detail: "亮度、音量、息屏", systemImage: "display", color: DeckBarTheme.accent)
-                CapabilityTile(title: "系统仪表盘", detail: "CPU、内存、网速", systemImage: "cpu", color: DeckBarTheme.green)
-                CapabilityTile(title: "接口体检", detail: "速率、供电、视频", systemImage: "cable.connector", color: DeckBarTheme.violet)
-                CapabilityTile(title: "额度中心", detail: "本地 Agent 余量", systemImage: "brain.head.profile", color: DeckBarTheme.amber)
+                CapabilityTile(title: "显示控制", detail: "亮度、音量、息屏", systemImage: DeckBarSymbols.display, color: DeckBarTheme.accent)
+                CapabilityTile(title: "系统仪表盘", detail: "CPU、内存、网速", systemImage: DeckBarSymbols.cpu, color: DeckBarTheme.green)
+                CapabilityTile(title: "接口体检", detail: "速率、供电、视频", systemImage: DeckBarSymbols.ports, color: DeckBarTheme.violet)
+                CapabilityTile(title: "额度中心", detail: "本地 Agent 余量", systemImage: DeckBarSymbols.quota, color: DeckBarTheme.amber)
             }
             Spacer(minLength: 2)
         }
@@ -92,7 +92,7 @@ struct OnboardingView: View {
 
                 DeckBarCard {
                     HStack(spacing: 10) {
-                        Image(systemName: "power")
+                        Image(systemName: DeckBarSymbols.power)
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(DeckBarTheme.green)
                             .frame(width: 30, height: 30)
@@ -118,7 +118,7 @@ struct OnboardingView: View {
                 DeckBarCard {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 10) {
-                            Image(systemName: "menubar.rectangle")
+                            Image(systemName: DeckBarSymbols.appMenuBar)
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(DeckBarTheme.accent)
                                 .frame(width: 30, height: 30)
@@ -164,7 +164,7 @@ struct OnboardingView: View {
         VStack(spacing: 13) {
             Spacer(minLength: 5)
             VStack(spacing: 6) {
-                Image(systemName: "checkmark.shield.fill")
+                Image(systemName: DeckBarSymbols.verified)
                     .font(.system(size: 34, weight: .semibold))
                     .foregroundStyle(DeckBarTheme.green)
                 Text("权限与小贴士")
@@ -179,19 +179,19 @@ struct OnboardingView: View {
                 PermissionRow(
                     title: "亮度、音量和息屏",
                     detail: "开箱即用。外接屏优先走硬件控制，不支持时才会用软件调光。",
-                    systemImage: "sun.max.fill",
+                    systemImage: DeckBarSymbols.brightness,
                     color: DeckBarTheme.amber
                 )
                 PermissionRow(
                     title: "合盖运行",
                     detail: "需要安装并授权系统助手。低电量或过热时会自动解除保护。",
-                    systemImage: "laptopcomputer",
+                    systemImage: DeckBarSymbols.laptop,
                     color: DeckBarTheme.violet
                 )
                 PermissionRow(
                     title: "Agent 额度",
                     detail: "只读取本地客户端公开显示的额度信息，不读取、不上传任何密钥。",
-                    systemImage: "lock.fill",
+                    systemImage: DeckBarSymbols.lock,
                     color: DeckBarTheme.green
                 )
             }
@@ -249,7 +249,7 @@ struct OnboardingView: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             HStack {
-                Image(systemName: "menubar.rectangle")
+                Image(systemName: DeckBarSymbols.appMenuBar)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text(previewText)
@@ -317,7 +317,7 @@ private struct OnboardingAppIcon: View {
 private struct MenuBarHint: View {
     var body: some View {
         VStack(spacing: 2) {
-            Image(systemName: "arrowtriangle.up.fill")
+            Image(systemName: DeckBarSymbols.menuBarHintArrow)
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(DeckBarTheme.accent)
             HStack(spacing: 5) {
@@ -325,13 +325,13 @@ private struct MenuBarHint: View {
                 Text("我常驻在右上角菜单栏")
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.secondary)
-                Image(systemName: "menubar.rectangle")
+                Image(systemName: DeckBarSymbols.appMenuBar)
                     .font(.caption)
                     .foregroundStyle(DeckBarTheme.accent)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 6)
-            .background(Color.primary.opacity(0.07), in: Capsule())
+            .deckBarGlass(in: Capsule())
         }
     }
 }
@@ -359,11 +359,7 @@ private struct CapabilityTile: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(9)
-        .background(DeckBarTheme.cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(DeckBarTheme.cardStroke, lineWidth: 0.8)
-        )
+        .deckBarGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -392,11 +388,7 @@ private struct PermissionRow: View {
         }
         .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DeckBarTheme.cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(DeckBarTheme.cardStroke, lineWidth: 0.8)
-        )
+        .deckBarGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 #endif
