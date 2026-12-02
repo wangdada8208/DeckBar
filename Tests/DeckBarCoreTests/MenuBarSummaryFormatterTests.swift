@@ -14,7 +14,7 @@ final class MenuBarSummaryFormatterTests: XCTestCase {
             ),
             enabledMetrics: metrics
         )
-        XCTAssertEqual(text, "CPU 23%  ↓14K  MEM 78%  40°  AI 40%")
+        XCTAssertEqual(text, "CPU 23% ↓14K MEM 78% 40° AI 40%")
         XCTAssertFalse(text.contains("\n"))
     }
 
@@ -37,16 +37,16 @@ final class MenuBarSummaryFormatterTests: XCTestCase {
         let metrics: Set<MenuBarMetric> = [.quota, .temperature, .memory, .network, .cpu]
         XCTAssertEqual(
             MenuBarSummaryFormatter.referenceText(enabledMetrics: metrics),
-            "CPU 100%  ↓999M  MEM 100%  999°  AI 100%"
+            "CPU 100% ↓999M MEM 100% 999° AI 100%"
         )
-        XCTAssertEqual(MenuBarSummaryFormatter.fixedCharacterWidth(enabledMetrics: metrics), 40)
+        XCTAssertEqual(MenuBarSummaryFormatter.fixedCharacterWidth(enabledMetrics: metrics), 36)
     }
 
     func testMetricOrderIsStableRegardlessOfSetInsertionOrder() {
         let first = MenuBarSummaryFormatter.referenceText(enabledMetrics: [.quota, .cpu, .temperature])
         let second = MenuBarSummaryFormatter.referenceText(enabledMetrics: [.temperature, .quota, .cpu])
         XCTAssertEqual(first, second)
-        XCTAssertEqual(first, "CPU 100%  999°  AI 100%")
+        XCTAssertEqual(first, "CPU 100% 999° AI 100%")
     }
 
     func testDisabledAndMissingMetricsProduceNoOrphanSeparators() {
@@ -56,7 +56,7 @@ final class MenuBarSummaryFormatterTests: XCTestCase {
                 input: MenuBarSummaryInput(cpuFraction: 0.5, quotaRemainingPercent: 88),
                 enabledMetrics: [.cpu, .network, .quota]
             ),
-            "CPU 50%  AI 88%"
+            "CPU 50% AI 88%"
         )
     }
 

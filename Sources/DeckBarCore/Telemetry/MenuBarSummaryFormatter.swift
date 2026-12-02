@@ -31,7 +31,7 @@ public struct MenuBarSummaryInput: Equatable, Sendable {
 }
 
 public enum MenuBarSummaryFormatter {
-    public static let separator = "  "
+    public static let separator = " "
 
     public static func text(input: MenuBarSummaryInput, enabledMetrics: Set<MenuBarMetric>) -> String {
         orderedMetrics(enabledMetrics).compactMap { metric in
