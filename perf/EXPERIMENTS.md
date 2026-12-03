@@ -7,4 +7,4 @@
 | Observation | Publish one telemetry presentation. Keep display card identity and avoid assigning unchanged titles. | 20 stable telemetry fixtures and macOS Observation tracking. |
 | Effects | Give static cards and badges a translucent fill and highlight stroke. Keep native glass on header controls, shortcuts, and the active tab. | Layer placement in source and macOS hosted layout checks. GPU frame timing remains unmeasured. |
 | Telemetry | Reuse hardware metadata and sensor handles. Cache disk capacity for 15 seconds and gate expensive sensors by presentation and power safety. | Cadence policy tests and cache boundaries in source. |
-| Hot helpers | Match CPU samples by index when ordered, build menu decimals directly, and normalize ASCII profiler keys without Unicode traversal. | Paired release benchmark and unchanged result checksums. |
+| Hot helpers | Build rounded menu decimals directly. Revert the CPU indexing experiment after p75 rose, and revert the ASCII parser experiment after p75 barely moved and tail latency increased. | Paired release benchmark and unchanged result checksums. |
