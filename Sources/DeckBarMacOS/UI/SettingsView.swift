@@ -105,6 +105,15 @@ struct SettingsView: View {
                 Divider()
                     .opacity(0.35)
 
+                Toggle("显示 DeckBar 图标", isOn: Binding(
+                    get: { model.menuBarShowsIcon },
+                    set: { model.setMenuBarShowsIcon($0) }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .font(.subheadline)
+                .disabled(!model.showsMenuBarSummary || model.enabledMenuBarMetrics.isEmpty)
+
                 ForEach(MenuBarMetric.allCases, id: \.defaultsKey) { item in
                     Toggle(item.title, isOn: menuBarMetricBinding(item))
                         .toggleStyle(.switch)

@@ -32,6 +32,7 @@ final class DeckBarAppModel {
 
     var launchAtLogin: Bool
     var showsMenuBarSummary: Bool
+    private(set) var menuBarShowsIcon: Bool
     var menuBarShowsCPU: Bool
     var menuBarShowsNetwork: Bool
     var menuBarShowsMemory: Bool
@@ -118,6 +119,7 @@ final class DeckBarAppModel {
         let defaults = UserDefaults.standard
         launchAtLogin = SMAppService.mainApp.status == .enabled
         showsMenuBarSummary = defaults.object(forKey: "menuBar.showsSummary") as? Bool ?? true
+        menuBarShowsIcon = defaults.bool(forKey: "menuBar.showsIcon")
         menuBarShowsCPU = defaults.object(forKey: "menuBar.showsCPU") as? Bool ?? true
         menuBarShowsNetwork = defaults.object(forKey: "menuBar.showsNetwork") as? Bool ?? true
         menuBarShowsMemory = defaults.object(forKey: "menuBar.showsMemory") as? Bool ?? false
@@ -363,6 +365,12 @@ final class DeckBarAppModel {
         updateTelemetrySchedule()
     }
 
+    func setMenuBarShowsIcon(_ enabled: Bool) {
+        menuBarShowsIcon = enabled
+        UserDefaults.standard.set(enabled, forKey: "menuBar.showsIcon")
+        onMenuBarChange?()
+    }
+
     func setMenuBarItem(_ item: MenuBarMetric, enabled: Bool) {
         switch item {
         case .cpu: menuBarShowsCPU = enabled
@@ -483,11 +491,12 @@ final class DeckBarAppModel {
         return metrics
     }
 
-    func menuBarVisualSnapshot(for metrics: Set<MenuBarMetric>) -> MenuBarVisualSnapshot {
+    func menuBarVisualSnapshot(for metrics: Set<MenuBarMetric>, showsIcon: Bool) -> MenuBarVisualSnapshot {
         MenuBarVisualSnapshot(
             metrics: metrics,
             telemetry: latestState.telemetry,
-            quotaRemaining: latestState.agentQuotaMenuSummary?.lowestRemainingPercent
+            quotaRemaining: latestState.agentQuotaMenuSummary?.lowestRemainingPercent,
+            showsIcon: showsIcon
         )
     }
 

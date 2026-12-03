@@ -23,7 +23,7 @@ final class MenuBarController: NSObject {
     let statusItem: NSStatusItem
     private let popover: NSPopover
     private let statusView = MenuBarStatusView(frame: .zero)
-    private var pinnedMetrics: Set<MenuBarMetric>?
+    private var pinnedModules: (metrics: Set<MenuBarMetric>, showsIcon: Bool)?
 
     init(model: DeckBarAppModel) {
         self.model = model
@@ -82,8 +82,9 @@ final class MenuBarController: NSObject {
     }
 
     private func updateStatusItem() {
-        let snapshot = model.menuBarVisualSnapshot(for: pinnedMetrics ?? configuredMetrics)
-        statusView.apply(snapshot)
+        let modules = pinnedModules ?? (configuredMetrics, model.menuBarShowsIcon)
+        let snapshot = model.menuBarVisualSnapshot(for: modules.metrics, showsIcon: modules.showsIcon)
+        guard statusView.apply(snapshot) else { return }
         if statusItem.length != statusView.preferredWidth {
             statusItem.length = statusView.preferredWidth
         }
@@ -128,12 +129,12 @@ final class MenuBarController: NSObject {
 
 extension MenuBarController: NSPopoverDelegate {
     func popoverWillShow(_ notification: Notification) {
-        pinnedMetrics = configuredMetrics
+        pinnedModules = (configuredMetrics, model.menuBarShowsIcon)
         model.setPopoverVisible(true)
     }
 
     func popoverDidClose(_ notification: Notification) {
-        pinnedMetrics = nil
+        pinnedModules = nil
         model.setPopoverVisible(false)
         updateStatusItem()
     }

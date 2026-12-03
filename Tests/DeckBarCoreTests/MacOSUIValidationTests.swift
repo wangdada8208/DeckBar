@@ -10,22 +10,22 @@ private struct UITestQuotaNotifier: QuotaAlertSending {
 }
 
 private let uiTestTelemetry = SystemSnapshot(
-        timestamp: Date(),
-        cpuTotal: 1,
-        cpuPerformanceCores: nil,
-        cpuEfficiencyCores: nil,
-        memoryUsedBytes: 1,
-        memoryTotalBytes: 1,
-        memoryPressure: .normal,
-        diskFreeBytes: 0,
-        diskReadBytesPerSec: 0,
-        diskWriteBytesPerSec: 0,
-        cpuTempCelsius: 99,
-        fanRpm: [],
-        systemPowerWatts: nil,
-        netDownBytesPerSec: 999_000_000,
-        netUpBytesPerSec: 0
-    )
+timestamp: Date(),
+cpuTotal: 1,
+cpuPerformanceCores: nil,
+cpuEfficiencyCores: nil,
+memoryUsedBytes: 1,
+memoryTotalBytes: 1,
+memoryPressure: .normal,
+diskFreeBytes: 0,
+diskReadBytesPerSec: 0,
+diskWriteBytesPerSec: 0,
+cpuTempCelsius: 99,
+fanRpm: [],
+systemPowerWatts: nil,
+netDownBytesPerSec: 999_000_000,
+netUpBytesPerSec: 0
+)
 
 @MainActor
 private func makeUIModel() -> DeckBarAppModel {
@@ -115,7 +115,7 @@ final class MenuBarStatusViewTests: XCTestCase {
         let closed = Notification(name: NSPopover.didCloseNotification)
         let originalLength = item.length
         controller.popoverWillShow(shown)
-        model.menuBarShowsCPU = false
+        model.setMenuBarItem(.cpu, enabled: false)
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(item.length, originalLength)
         controller.popoverDidClose(closed)
@@ -128,7 +128,9 @@ final class MenuBarStatusViewTests: XCTestCase {
         let cases: [Set<MenuBarMetric>] = [[.cpu], [.cpu, .network, .quota], Set(MenuBarMetric.allCases)]
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             for metrics in cases {
-                let sample = MenuBarVisualSnapshot(metrics: metrics, telemetry: uiTestTelemetry, quotaRemaining: 100)
+                let sample = MenuBarVisualSnapshot(
+                    metrics: metrics, telemetry: uiTestTelemetry, quotaRemaining: 100, showsIcon: metrics.count == 5
+                )
                 let view = MenuBarStatusView(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
                 view.appearance = try XCTUnwrap(NSAppearance(named: appearance))
                 view.apply(sample)
