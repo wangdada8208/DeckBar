@@ -6,8 +6,6 @@ public final class LatestValueWriter<Key: Hashable & Sendable, Value: Equatable 
 
     public init() {}
 
-    public func isWriting(_ key: Key) -> Bool { workers[key] != nil }
-
     public func submit(
         _ value: Value,
         for key: Key,
