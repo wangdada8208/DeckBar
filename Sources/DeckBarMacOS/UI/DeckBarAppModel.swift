@@ -35,7 +35,7 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
     var onRequestClosePopover: (() -> Void)?
 
     let agentQuotaHub: AgentQuotaHub
-    let quotaNotifier: MacQuotaNotifier
+    let quotaNotifier: any QuotaAlertSending
     private let coordinator: DeckBarCoordinator
     private let updateService: AppUpdaterService
     private var telemetryTask: Task<Void, Never>?
@@ -71,7 +71,7 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
     init(
         coordinator: DeckBarCoordinator,
         agentQuotaHub: AgentQuotaHub,
-        quotaNotifier: MacQuotaNotifier,
+        quotaNotifier: any QuotaAlertSending,
         updateService: AppUpdaterService? = nil
     ) {
         self.coordinator = coordinator
