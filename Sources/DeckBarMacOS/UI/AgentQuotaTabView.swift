@@ -37,7 +37,6 @@ struct AgentQuotaTabView: View {
             }
             .padding(.horizontal, 1)
             .padding(.vertical, 2)
-            .reportPopoverHeight(.content)
         }
         .scrollIndicators(.hidden)
         .task {
@@ -156,30 +155,14 @@ private struct AgentQuotaCardView: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                     Spacer()
-                    if let remainingPercent = snapshot.remainingPercent {
-                        Text(QuotaFormatting.percentString(remainingPercent))
-                            .font(.system(size: 21, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(statusColor)
-                    } else {
-                        DeckBarPill(text: statusText, color: statusColor)
-                    }
+                    DeckBarPill(text: statusText, color: statusColor)
                 }
 
-                if let remainingPercent = snapshot.remainingPercent {
-                    VStack(alignment: .leading, spacing: 5) {
-                        DeckBarProgressBar(value: remainingPercent / 100, color: statusColor, height: 7)
-                        HStack {
-                            Text("剩余额度")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            if let resetsAt = snapshot.resetsAt {
-                                Text(QuotaFormatting.resetCountdown(from: Date(), to: resetsAt))
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                if snapshot.windows.isEmpty, let remainingPercent = snapshot.remainingPercent {
+                    quotaRow(AgentQuotaWindow(label: "剩余额度", remainingPercent: remainingPercent, resetsAt: snapshot.resetsAt))
+                } else {
+                    ForEach(Array(snapshot.windows.enumerated()), id: \.offset) { _, window in
+                        quotaRow(window)
                     }
                 }
 
@@ -189,12 +172,42 @@ private struct AgentQuotaCardView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 HStack {
-                    DeckBarPill(text: statusText, color: statusColor)
                     Spacer()
                     Text("更新于 \(snapshot.updatedAt.formatted(date: .omitted, time: .shortened))")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.tertiary)
                 }
+            }
+        }
+    }
+
+    private func quotaRow(_ window: AgentQuotaWindow) -> some View {
+        let remaining = window.remainingPercent
+        let color = remaining <= QuotaStatusPolicy.criticalRemainingPercent ? DeckBarTheme.red
+            : remaining <= QuotaStatusPolicy.warningRemainingPercent ? DeckBarTheme.amber : DeckBarTheme.green
+
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 7) {
+                Text(window.label)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if let resetsAt = window.resetsAt {
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        Text(QuotaFormatting.resetCountdown(from: context.date, to: resetsAt))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Text(QuotaFormatting.percentString(remaining))
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(color)
+                    .frame(minWidth: 43, alignment: .trailing)
+            }
+            DeckBarProgressBar(value: remaining / 100, color: color, height: 5)
+            if let detail = window.detail {
+                Text(detail).font(.caption2).foregroundStyle(.secondary)
             }
         }
     }

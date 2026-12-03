@@ -87,7 +87,7 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
                         onlineProblem = "当前 Cursor 账号无权访问用量接口"
                     } else if (200..<300).contains(response.statusCode) {
                         let windows = Self.parseUsageWindows(from: response.data)
-                        if let window = QuotaWindow.mostConstrained(windows) {
+                        if let window = AgentQuotaWindow.mostConstrained(windows) {
                             let status = QuotaStatusPolicy.status(forRemainingPercent: window.remainingPercent)
                             let summary = QuotaSecretRedactor.redact(
                                 QuotaFormatting.summary(for: window, now: now()),
@@ -98,7 +98,8 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
                                 remainingPercent: window.remainingPercent,
                                 summary: summary,
                                 resetsAt: window.resetsAt,
-                                updatedAt: now()
+                                updatedAt: now(),
+                                windows: AgentQuotaWindow.redacting(windows, secrets: credentials.secrets)
                             )
                         }
                         onlineProblem = "Cursor 用量接口返回格式无法识别"
@@ -122,7 +123,7 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
                 continue
             }
             let windows = Self.parseUsageWindows(from: data)
-            if let window = QuotaWindow.mostConstrained(windows) {
+            if let window = AgentQuotaWindow.mostConstrained(windows) {
                 let observedAt = fileSystem.modificationDate(atPath: path) ?? now()
                 let status = QuotaStatusPolicy.status(forRemainingPercent: window.remainingPercent)
                 let summary = QuotaFormatting.summary(for: window, now: now(), prefix: "本地缓存")
@@ -131,7 +132,8 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
                     remainingPercent: window.remainingPercent,
                     summary: summary,
                     resetsAt: window.resetsAt,
-                    updatedAt: observedAt
+                    updatedAt: observedAt,
+                    windows: windows
                 )
             }
             sawUnreadableCache = true
@@ -151,12 +153,12 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
         return snapshot(status: .unavailable, summary: summary, updatedAt: now())
     }
 
-    static func parseUsageWindows(from data: Data) -> [QuotaWindow] {
+    static func parseUsageWindows(from data: Data) -> [AgentQuotaWindow] {
         guard let root = QuotaJSON.object(from: data) else { return [] }
         let inheritedReset = resetDate(from: root)
-        var windows: [QuotaWindow] = []
+        var windows: [AgentQuotaWindow] = []
         collectWindows(from: root, keyHint: nil, inheritedReset: inheritedReset, depth: 0, into: &windows)
-        var result: [QuotaWindow] = []
+        var result: [AgentQuotaWindow] = []
         for window in windows where !result.contains(window) {
             result.append(window)
         }
@@ -168,7 +170,7 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
         keyHint: String?,
         inheritedReset: Date?,
         depth: Int,
-        into windows: inout [QuotaWindow]
+        into windows: inout [AgentQuotaWindow]
     ) {
         guard depth <= 6 else { return }
         if let object = QuotaJSON.dictionary(value) {
@@ -185,7 +187,7 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
         }
     }
 
-    private static func window(from object: [String: Any], keyHint: String?, inheritedReset: Date?) -> QuotaWindow? {
+    private static func window(from object: [String: Any], keyHint: String?, inheritedReset: Date?) -> AgentQuotaWindow? {
         var remainingPercent: Double?
         if let direct = QuotaJSON.firstNumber(in: object, keys: CursorUsageKeys.directRemaining) {
             remainingPercent = clampPercent(direct)
@@ -211,7 +213,7 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
         guard let remainingPercent else { return nil }
 
         let resetsAt = resetDate(from: object) ?? inheritedReset
-        return QuotaWindow(label: label(for: object, keyHint: keyHint), remainingPercent: remainingPercent, resetsAt: resetsAt)
+        return AgentQuotaWindow(label: label(for: object, keyHint: keyHint), remainingPercent: remainingPercent, resetsAt: resetsAt)
     }
 
     private static func resetDate(from object: [String: Any]) -> Date? {
@@ -326,7 +328,8 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
         remainingPercent: Double? = nil,
         summary: String,
         resetsAt: Date? = nil,
-        updatedAt: Date
+        updatedAt: Date,
+        windows: [AgentQuotaWindow] = []
     ) -> AgentQuotaSnapshot {
         AgentQuotaSnapshot(
             id: providerID,
@@ -335,7 +338,8 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
             remainingPercent: remainingPercent,
             usageSummary: summary,
             resetsAt: resetsAt,
-            updatedAt: updatedAt
+            updatedAt: updatedAt,
+            windows: windows
         )
     }
 }

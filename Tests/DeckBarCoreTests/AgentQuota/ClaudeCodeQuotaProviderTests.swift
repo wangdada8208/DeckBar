@@ -12,6 +12,10 @@ final class ClaudeCodeQuotaProviderTests: XCTestCase {
                 "utilization": 25,
                 "resets_at": iso8601String(TestClock.date(secondsFromNow: 2 * 3600))
             ],
+            "seven_day_sonnet": [
+                "utilization": 30,
+                "resets_at": iso8601String(TestClock.date(secondsFromNow: 48 * 3600))
+            ],
             "seven_day": [
                 "utilization": 74,
                 "resets_at": iso8601String(TestClock.date(secondsFromNow: 24 * 3600))
@@ -24,8 +28,15 @@ final class ClaudeCodeQuotaProviderTests: XCTestCase {
 
         XCTAssertEqual(snapshot.status, .ok)
         XCTAssertEqual(snapshot.remainingPercent ?? -1, 26, accuracy: 0.001)
-        XCTAssertTrue(snapshot.usageSummary.contains("7 天窗口"))
+        XCTAssertTrue(snapshot.usageSummary.contains("周额度"))
         XCTAssertEqual(snapshot.resetsAt, TestClock.date(secondsFromNow: 24 * 3600))
+        XCTAssertEqual(snapshot.windows.map(\.label), ["5 小时额度", "周额度", "Sonnet 周额度"])
+        XCTAssertEqual(snapshot.windows.map(\.remainingPercent), [75, 26, 70])
+        XCTAssertEqual(snapshot.windows.map(\.resetsAt), [
+            TestClock.date(secondsFromNow: 2 * 3600),
+            TestClock.date(secondsFromNow: 24 * 3600),
+            TestClock.date(secondsFromNow: 48 * 3600)
+        ])
     }
 
     func testLowRemainingMapsToWarning() async {

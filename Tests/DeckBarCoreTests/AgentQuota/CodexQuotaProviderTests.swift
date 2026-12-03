@@ -12,7 +12,12 @@ final class CodexQuotaProviderTests: XCTestCase {
 
         XCTAssertEqual(snapshot.status, .warning)
         XCTAssertEqual(snapshot.remainingPercent ?? -1, 19, accuracy: 0.001)
-        XCTAssertTrue(snapshot.usageSummary.contains("周窗口"))
+        XCTAssertTrue(snapshot.usageSummary.contains("周额度"))
+        XCTAssertEqual(snapshot.windows.map(\.label), ["5 小时额度", "周额度"])
+        XCTAssertEqual(snapshot.windows.map(\.remainingPercent), [80, 19])
+        XCTAssertEqual(snapshot.windows.map(\.resetsAt), [
+            TestClock.date(secondsFromNow: 3600), TestClock.date(secondsFromNow: 7 * 24 * 3600)
+        ])
     }
 
     func testLimitReachedWithoutPercentagesMapsToExhausted() async {
@@ -93,6 +98,11 @@ final class CodexQuotaProviderTests: XCTestCase {
         XCTAssertEqual(snapshot.remainingPercent ?? -1, 12, accuracy: 0.001)
         XCTAssertTrue(snapshot.usageSummary.contains("本地最近会话快照"))
         XCTAssertEqual(snapshot.updatedAt, observedAt)
+        XCTAssertEqual(snapshot.windows.map(\.label), ["5 小时额度", "周额度"])
+        XCTAssertEqual(snapshot.windows.map(\.remainingPercent), [12, 90])
+        XCTAssertEqual(snapshot.windows.map(\.resetsAt), [
+            TestClock.date(secondsFromNow: 2 * 3600), observedAt.addingTimeInterval(4 * 24 * 3600)
+        ])
     }
 
     func testNetworkFailureWithoutLocalSnapshotReturnsUnavailable() async {
@@ -177,7 +187,7 @@ final class CodexQuotaProviderTests: XCTestCase {
     private func sessionLine(used: Double, observedAt: Date = TestClock.now) -> String {
         let reset = Int(TestClock.date(secondsFromNow: 2 * 3600).timeIntervalSince1970)
         return """
-        {"timestamp":"\(iso8601String(observedAt))","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":\(used),"window_minutes":300,"resets_at":\(reset)},"secondary":{"used_percent":10,"window_minutes":10080,"resets_at":\(reset)}}}}
+        {"timestamp":"\(iso8601String(observedAt))","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":\(used),"window_minutes":300,"resets_at":\(reset)},"seven_day":{"remaining_percent":90,"window_minutes":10080,"reset_after_seconds":345600}}}}
         """
     }
 }

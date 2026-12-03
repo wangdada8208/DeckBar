@@ -146,6 +146,7 @@ struct StubQuotaProvider: AgentQuotaProvider {
     let status: QuotaStatus
     let remainingPercent: Double?
     let delay: TimeInterval
+    let windows: [AgentQuotaWindow]
 
     init(
         providerID: String,
@@ -153,7 +154,8 @@ struct StubQuotaProvider: AgentQuotaProvider {
         installed: Bool = true,
         status: QuotaStatus = .ok,
         remainingPercent: Double? = 80,
-        delay: TimeInterval = 0
+        delay: TimeInterval = 0,
+        windows: [AgentQuotaWindow] = []
     ) {
         self.providerID = providerID
         self.displayName = displayName ?? providerID
@@ -161,6 +163,7 @@ struct StubQuotaProvider: AgentQuotaProvider {
         self.status = status
         self.remainingPercent = remainingPercent
         self.delay = delay
+        self.windows = windows
     }
 
     func isInstalledLocally() -> Bool {
@@ -178,7 +181,8 @@ struct StubQuotaProvider: AgentQuotaProvider {
             remainingPercent: remainingPercent,
             usageSummary: "测试快照",
             resetsAt: nil,
-            updatedAt: TestClock.now
+            updatedAt: TestClock.now,
+            windows: windows
         )
     }
 }
