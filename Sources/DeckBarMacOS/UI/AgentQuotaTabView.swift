@@ -3,12 +3,12 @@ import DeckBarCore
 import SwiftUI
 
 struct AgentQuotaTabView: View {
-    @ObservedObject var model: DeckBarAppModel
+    let model: DeckBarAppModel
     @State private var showUninstalled = false
     @State private var isRefreshing = false
 
     private var snapshots: [AgentQuotaSnapshot] {
-        AgentQuotaHub.sorted(model.state.agentQuotaSnapshots)
+        AgentQuotaHub.sorted(model.agentQuotaSnapshots)
     }
 
     var body: some View {
@@ -16,7 +16,7 @@ struct AgentQuotaTabView: View {
             VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
                 header
 
-                if let error = model.state.agentQuotaError {
+                if let error = model.agentQuotaError {
                     InfoBanner(text: error, systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
                 }
 
@@ -46,7 +46,7 @@ struct AgentQuotaTabView: View {
                 showUninstalled = initialValue
             }
         }
-        .onChange(of: model.state.agentQuotaSnapshots) { _, _ in
+        .onChange(of: model.agentQuotaSnapshots) { _, _ in
             isRefreshing = false
         }
     }

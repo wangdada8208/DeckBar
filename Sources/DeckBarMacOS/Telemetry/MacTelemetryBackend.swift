@@ -12,18 +12,26 @@ actor MacTelemetryBackend: TelemetryBackend {
     private var previousDiskCounters: DiskIOCounters?
     private var previousDiskDate: Date?
 
-    private let smcReader = SMCSensorReader()
-    private let hidTemperatureReader = HIDTemperatureReader()
+    private lazy var smcReader = SMCSensorReader()
+    private lazy var hidTemperatureReader = HIDTemperatureReader()
+    private lazy var memoryTotal = Self.sysctlUInt64("hw.memsize") ?? ProcessInfo.processInfo.physicalMemory
+    private lazy var pageSize = Self.sysctlUInt64("hw.pagesize") ?? UInt64(getpagesize())
+    private var cpuClusters: [CPUCoreCluster] = []
+    private var diskCapacity: (value: UInt64, expiresAt: ContinuousClock.Instant)?
 
     func captureSnapshot(using profile: TelemetryRateProfile) async throws -> SystemSnapshot {
         let now = Date()
 
-        let cpuTicks = Self.readCPUTicks()
+        let cpuTicks = readCPUTicks()
         let cpuLoad = previousCPUTicks.flatMap { CPUUsageCalculator.calculate(previous: $0, current: cpuTicks) }
         previousCPUTicks = cpuTicks
 
-        let memory = Self.readMemoryInfo()
-        let diskFreeBytes = Self.readDiskFreeBytes()
+        let memory = readMemoryInfo()
+        let nowMonotonic = ContinuousClock.now
+        if diskCapacity.map({ nowMonotonic >= $0.expiresAt }) ?? true {
+            diskCapacity = (Self.readDiskFreeBytes(), nowMonotonic.advanced(by: .seconds(15)))
+        }
+        let diskFreeBytes = diskCapacity?.value ?? 0
 
         let diskCounters = Self.readDiskIOCounters()
         var diskRates = DiskIORates.zero
@@ -51,7 +59,9 @@ actor MacTelemetryBackend: TelemetryBackend {
         previousNetworkDate = now
 
         let includeSensors = profile.includesExpensiveSensors
-        let cpuTemperature = hidTemperatureReader.cpuTemperatureCelsius() ?? smcReader.temperatureCelsius()
+        let cpuTemperature = profile.includesTemperature
+            ? hidTemperatureReader.cpuTemperatureCelsius() ?? smcReader.temperatureCelsius()
+            : nil
         let fanRPMs = includeSensors ? smcReader.fanRPMs() : []
         let systemPower = includeSensors ? smcReader.systemPowerWatts() : nil
 
@@ -74,7 +84,7 @@ actor MacTelemetryBackend: TelemetryBackend {
         )
     }
 
-    private static func readCPUTicks() -> [CPUCoreTicks] {
+    private func readCPUTicks() -> [CPUCoreTicks] {
         var cpuInfo: processor_info_array_t?
         var cpuInfoCount: mach_msg_type_number_t = 0
         var cpuCount: natural_t = 0
@@ -91,14 +101,16 @@ actor MacTelemetryBackend: TelemetryBackend {
             vm_deallocate(mach_task_self_, vm_address_t(bitPattern: cpuInfo), byteCount)
         }
 
-        let clusters = coreClusters(totalCoreCount: Int(cpuCount))
+        if cpuClusters.count != Int(cpuCount) {
+            cpuClusters = Self.coreClusters(totalCoreCount: Int(cpuCount))
+        }
         var ticks: [CPUCoreTicks] = []
         for index in 0..<Int(cpuCount) {
             let base = index * Int(CPU_STATE_MAX)
             guard base + Int(CPU_STATE_NICE) < Int(cpuInfoCount) else { break }
             ticks.append(CPUCoreTicks(
                 coreID: index,
-                cluster: clusters.indices.contains(index) ? clusters[index] : .unknown,
+                cluster: cpuClusters[index],
                 user: UInt64(UInt32(bitPattern: cpuInfo[base + Int(CPU_STATE_USER)])),
                 system: UInt64(UInt32(bitPattern: cpuInfo[base + Int(CPU_STATE_SYSTEM)])),
                 idle: UInt64(UInt32(bitPattern: cpuInfo[base + Int(CPU_STATE_IDLE)])),
@@ -138,7 +150,7 @@ actor MacTelemetryBackend: TelemetryBackend {
         return clusters
     }
 
-    private static func readMemoryInfo() -> (usedBytes: UInt64, totalBytes: UInt64, pressure: MemoryPressureLevel) {
+    private func readMemoryInfo() -> (usedBytes: UInt64, totalBytes: UInt64, pressure: MemoryPressureLevel) {
         var stats = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
         let result = withUnsafeMutablePointer(to: &stats) { statsPointer in
@@ -146,14 +158,13 @@ actor MacTelemetryBackend: TelemetryBackend {
                 host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
             }
         }
-        let totalBytes = sysctlUInt64("hw.memsize") ?? UInt64(ProcessInfo.processInfo.physicalMemory)
+        let totalBytes = memoryTotal
         guard result == KERN_SUCCESS else {
-            return (0, totalBytes, memoryPressureLevel())
+            return (0, totalBytes, Self.memoryPressureLevel())
         }
 
-        let pageSize = sysctlUInt64("hw.pagesize") ?? 4096
         let used = (UInt64(stats.active_count) + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)) * pageSize
-        return (min(used, totalBytes), totalBytes, memoryPressureLevel())
+        return (min(used, totalBytes), totalBytes, Self.memoryPressureLevel())
     }
 
     private static func memoryPressureLevel() -> MemoryPressureLevel {

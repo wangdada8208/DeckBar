@@ -1,6 +1,5 @@
 #if os(macOS)
 import AppKit
-import Combine
 import CoreGraphics
 import DeckBarCore
 import QuartzCore
@@ -23,7 +22,9 @@ final class MenuBarController: NSObject {
     private let model: DeckBarAppModel
     let statusItem: NSStatusItem
     private let popover: NSPopover
-    private var cancellables = Set<AnyCancellable>()
+    private let lastRenderedMenuBarTitle = MenuBarTitle()
+    private var lastMeasuredMetrics: Set<MenuBarMetric>?
+    private var lastLength: CGFloat?
     private var pinnedMetrics: Set<MenuBarMetric>?
 
     init(model: DeckBarAppModel) {
@@ -45,6 +46,8 @@ final class MenuBarController: NSObject {
         let hostingController = NSHostingController(rootView: rootView)
         hostingController.sizingOptions = []
         popover.contentViewController = hostingController
+        hostingController.view.frame.size = popover.contentSize
+        hostingController.view.layoutSubtreeIfNeeded()
 
         if let button = statusItem.button {
             configureStatusButton(button)
@@ -56,15 +59,7 @@ final class MenuBarController: NSObject {
             }
         }
 
-        model.objectWillChange
-            .sink { [weak self] _ in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        self?.updateStatusItemTitle()
-                    }
-                }
-            }
-            .store(in: &cancellables)
+        model.onMenuBarChange = { [weak self] in self?.updateStatusItemTitle() }
         updateStatusItemTitle()
 
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
@@ -89,23 +84,25 @@ final class MenuBarController: NSObject {
         button.font = MenuBarWidthMeasurement.font
         button.action = #selector(togglePopover(_:))
         button.target = self
+        button.cell?.wraps = false
+        button.cell?.lineBreakMode = .byClipping
+        button.cell?.usesSingleLineMode = true
     }
 
     private func updateStatusItemTitle() {
         guard let button = statusItem.button else { return }
         let metrics = pinnedMetrics ?? configuredMetrics
-        button.attributedTitle = NSAttributedString(
-            string: model.menuBarSummaryText(for: metrics),
-            attributes: MenuBarWidthMeasurement.titleAttributes()
-        )
-        button.cell?.wraps = false
-        button.cell?.lineBreakMode = .byClipping
-        button.cell?.usesSingleLineMode = true
-        guard pinnedMetrics == nil else { return }
+        let title = model.menuBarSummaryText(for: metrics)
+        if lastRenderedMenuBarTitle.apply(title) {
+            button.attributedTitle = NSAttributedString(string: title, attributes: MenuBarWidthMeasurement.titleAttributes())
+        }
+        guard pinnedMetrics == nil, lastMeasuredMetrics != metrics else { return }
 
+        lastMeasuredMetrics = metrics
         let targetLength = targetStatusItemLength(for: metrics)
-        if abs(statusItem.length - targetLength) > 0.5 {
+        if lastLength != targetLength {
             statusItem.length = targetLength
+            lastLength = targetLength
         }
     }
 

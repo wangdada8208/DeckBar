@@ -43,14 +43,14 @@ struct VisualEffectBackground: NSViewRepresentable {
     }
 }
 
-private struct DeckBarLegacyGlassBackground<ShapeType: InsettableShape>: View {
+private struct DeckBarGlassFill<ShapeType: InsettableShape>: View {
     let shape: ShapeType
     let tint: Color?
     let interactive: Bool
 
     var body: some View {
         ZStack {
-            shape.fill(.ultraThinMaterial)
+            shape.fill(DeckBarTheme.cardFill)
             shape.fill(
                 LinearGradient(
                     colors: [
@@ -78,14 +78,20 @@ private struct DeckBarLegacyGlassBackground<ShapeType: InsettableShape>: View {
                 lineWidth: 1
             )
         }
-        .shadow(color: .black.opacity(0.13), radius: 10, x: 0, y: 4)
-        .shadow(color: .white.opacity(0.05), radius: 1, x: 0, y: -0.5)
     }
 }
 
 extension View {
-    @ViewBuilder
     func deckBarGlass<ShapeType: InsettableShape>(
+        in shape: ShapeType,
+        tint: Color? = nil,
+        interactive: Bool = false
+    ) -> some View {
+        background(DeckBarGlassFill(shape: shape, tint: tint, interactive: interactive))
+    }
+
+    @ViewBuilder
+    func deckBarNativeGlass<ShapeType: InsettableShape>(
         in shape: ShapeType,
         tint: Color? = nil,
         interactive: Bool = false
@@ -102,10 +108,10 @@ extension View {
                 self.glassEffect(.regular, in: shape)
             }
         } else {
-            self.background(DeckBarLegacyGlassBackground(shape: shape, tint: tint, interactive: interactive))
+            self.background(DeckBarGlassFill(shape: shape, tint: tint, interactive: interactive))
         }
         #else
-        self.background(DeckBarLegacyGlassBackground(shape: shape, tint: tint, interactive: interactive))
+        self.background(DeckBarGlassFill(shape: shape, tint: tint, interactive: interactive))
         #endif
     }
 }
@@ -233,23 +239,29 @@ struct DeckBarMiniBadge: View {
 
 struct DeckBarIconButton: View {
     let systemImage: String
+    var nativeGlass = false
     let helpText: String
     let action: () -> Void
 
-    init(systemImage: String, helpText: String, action: @escaping () -> Void) {
+    init(systemImage: String, nativeGlass: Bool = false, helpText: String, action: @escaping () -> Void) {
         self.systemImage = systemImage
+        self.nativeGlass = nativeGlass
         self.helpText = helpText
         self.action = action
     }
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: systemImage)
+            let icon = Image(systemName: systemImage)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Color.primary.opacity(0.86))
                 .frame(width: 29, height: 29)
                 .contentShape(Circle())
-                .deckBarGlass(in: Circle(), interactive: true)
+            if nativeGlass {
+                icon.deckBarNativeGlass(in: Circle(), interactive: true)
+            } else {
+                icon.deckBarGlass(in: Circle(), interactive: true)
+            }
         }
         .buttonStyle(DeckBarPressButtonStyle())
         .help(helpText)

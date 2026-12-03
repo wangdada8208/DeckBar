@@ -3,7 +3,7 @@ import DeckBarCore
 import SwiftUI
 
 struct UsbCPortsTabView: View {
-    @ObservedObject var model: DeckBarAppModel
+    let model: DeckBarAppModel
 
     var body: some View {
         ScrollView {
@@ -11,13 +11,13 @@ struct UsbCPortsTabView: View {
                 header
                 InfoBanner(text: "这里只展示设备当前已经协商成功的真实规格，不推测线材或接口没有启用时的理论上限。")
 
-                if let error = model.usbCError ?? model.state.usbCError {
+                if let error = model.usbCError {
                     InfoBanner(text: "接口信息暂时不可用：\(error)", systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
                 }
 
-                if model.isRefreshingUsbC && model.state.usbCPorts.isEmpty {
+                if model.isRefreshingUsbC && model.usbCPorts.isEmpty {
                     scanningState
-                } else if !model.isRefreshingUsbC && model.state.usbCPorts.isEmpty {
+                } else if !model.isRefreshingUsbC && model.usbCPorts.isEmpty {
                     EmptyStateCard(
                         title: "已完成扫描",
                         message: "当前未检测到外接 Type-C 设备。接入扩展坞、硬盘、显示器或充电器后，可重新扫描。",
@@ -27,7 +27,7 @@ struct UsbCPortsTabView: View {
                         model.refreshUsbCPorts()
                     }
                 } else {
-                    ForEach(model.state.usbCPorts) { port in
+                    ForEach(model.usbCPorts) { port in
                         UsbCPortCardView(port: port)
                     }
                 }

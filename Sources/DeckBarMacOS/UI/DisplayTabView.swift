@@ -3,18 +3,18 @@ import DeckBarCore
 import SwiftUI
 
 struct DisplayTabView: View {
-    @ObservedObject var model: DeckBarAppModel
+    let model: DeckBarAppModel
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
                 toolbar
 
-                if let error = model.state.displayError {
+                if let error = model.displayError {
                     InfoBanner(text: error, systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
                 }
 
-                if model.state.displays.isEmpty {
+                if model.displays.cards.isEmpty {
                     EmptyStateCard(
                         title: "未找到显示器",
                         message: "点右上角“重新识别”，DeckBar 会重新检查内置屏和外接屏。",
@@ -24,8 +24,8 @@ struct DisplayTabView: View {
                         model.refreshDisplays()
                     }
                 } else {
-                    ForEach(model.state.displays) { display in
-                        DisplayControlCard(display: display, model: model)
+                    ForEach(model.displays.cards) { display in
+                        DisplayControlCard(card: display, model: model)
                     }
                 }
 
@@ -52,8 +52,9 @@ struct DisplayTabView: View {
 }
 
 private struct DisplayControlCard: View {
-    let display: DisplayItem
-    @ObservedObject var model: DeckBarAppModel
+    let card: DisplayPresentation
+    private var display: DisplayItem { card.item }
+    let model: DeckBarAppModel
 
     var body: some View {
         DeckBarCard {
@@ -84,7 +85,7 @@ private struct DisplayControlCard: View {
                     tint: Color(red: 1.0, green: 0.79, blue: 0.35),
                     minimumLabel: "黑屏",
                     onLiveChange: { value in
-                        model.setBrightnessLive(displayID: display.id, value: value)
+                        model.setBrightness(displayID: display.id, value: value)
                     },
                     onCommit: { value in
                         model.setBrightness(displayID: display.id, value: value)
@@ -98,7 +99,7 @@ private struct DisplayControlCard: View {
                             level: volume.value,
                             tint: Color(red: 0.48, green: 0.69, blue: 1.0),
                             onLiveChange: { value in
-                                model.setVolumeLive(displayID: display.id, value: value)
+                                model.setVolume(displayID: display.id, value: value)
                             },
                             onCommit: { value in
                                 model.setVolume(displayID: display.id, value: value)
@@ -148,7 +149,7 @@ private struct DisplayControlCard: View {
 }
 
 private struct ExternalOnlyCard: View {
-    @ObservedObject var model: DeckBarAppModel
+    let model: DeckBarAppModel
 
     var body: some View {
         DeckBarCard {
@@ -165,7 +166,7 @@ private struct ExternalOnlyCard: View {
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         Toggle("", isOn: Binding(
-                            get: { model.state.externalOnlyModeRequested },
+                            get: { model.externalOnlyModeRequested },
                             set: { model.setExternalOnlyMode(enabled: $0) }
                         ))
                         .labelsHidden()

@@ -10,6 +10,8 @@ public actor DeckBarCoordinator {
     private let usbCInspector: UsbCInspectorService?
     private let clamshellBackend: (any ClamshellBackend)?
     private let agentQuotaHub: AgentQuotaHub?
+    private var telemetryCaptureGeneration = 0
+    private var clamshellRequestGeneration = 0
     private var quotaAlertEvaluator = QuotaAlertEvaluator()
 
     public init(
@@ -30,6 +32,11 @@ public actor DeckBarCoordinator {
         self.clamshellBackend = clamshellBackend
         self.agentQuotaHub = agentQuotaHub
         self.state = initialState
+    }
+
+    public func seedDisplays(_ displays: [DisplayItem]) {
+        guard state.displays.isEmpty else { return }
+        state.displays = displays
     }
 
     @discardableResult
@@ -104,19 +111,32 @@ public actor DeckBarCoordinator {
     }
 
     public func refreshTelemetry() async {
+        guard !Task.isCancelled else { return }
+        telemetryCaptureGeneration += 1
+        let generation = telemetryCaptureGeneration
         do {
-            let snapshot = try await telemetryBackend.captureSnapshot(using: state.telemetryProfile)
+            let profile = state.telemetryProfile
+            let needsSafetyTemperature = state.clamshellRequested || state.clamshellArmed || state.powerKeep.preventIdleSleep != .off
+            let captureProfile: TelemetryRateProfile
+            if needsSafetyTemperature && !profile.includesTemperature {
+                captureProfile = profile == .menuBarVisible ? .menuBarTemperature : .backgroundTemperature
+            } else {
+                captureProfile = profile
+            }
+            let snapshot = try await telemetryBackend.captureSnapshot(using: captureProfile)
+            guard !Task.isCancelled, generation == telemetryCaptureGeneration else { return }
             state.telemetry = snapshot
             state.telemetryError = nil
         } catch {
+            guard !Task.isCancelled, generation == telemetryCaptureGeneration else { return }
             state.telemetryError = String(describing: error)
         }
     }
 
     public func updateTelemetryPresentation(_ context: TelemetryPresentationContext) {
+        guard !Task.isCancelled else { return }
         state.telemetryProfile = TelemetryRatePolicy.profile(for: context)
     }
-
 
     @discardableResult
     public func refreshUsbCPorts() async -> [UsbCPortStatus] {
@@ -135,8 +155,23 @@ public actor DeckBarCoordinator {
     }
 
     public func setClamshellEnabled(_ enabled: Bool) async {
+        clamshellRequestGeneration += 1
+        let generation = clamshellRequestGeneration
+        var temperature = state.telemetry?.cpuTempCelsius
+        let hasFreshTemperature = state.telemetry.map {
+            $0.cpuTempCelsius != nil && clock.now().timeIntervalSince($0.timestamp) < 15
+        } ?? false
+        if enabled, !hasFreshTemperature {
+            // Idle sampling omits sensors. Check the temperature before requesting arming.
+            let sample = try? await telemetryBackend.captureSnapshot(using: .backgroundTemperature)
+            guard generation == clamshellRequestGeneration else { return }
+            temperature = sample?.cpuTempCelsius ?? temperature
+            if let sample, state.telemetry.map({ $0.timestamp <= sample.timestamp }) ?? true {
+                state.telemetry = sample
+            }
+        }
         state.clamshellRequested = enabled
-        _ = await evaluateClamshellSafety()
+        _ = await evaluateClamshellSafety(temperature: temperature)
     }
 
     @discardableResult
@@ -145,24 +180,28 @@ public actor DeckBarCoordinator {
             state.clamshellError = "Clamshell backend is not configured"
             return nil
         }
-        let installationStatus = clamshellBackend.installHelper()
+        let installationStatus = await Task.detached { clamshellBackend.installHelper() }.value
         _ = await evaluateClamshellSafety()
         return installationStatus
     }
 
     @discardableResult
     public func evaluateClamshellSafety(isAppTerminating: Bool = false) async -> ClamshellSafetyDecision? {
+        await evaluateClamshellSafety(temperature: nil, isAppTerminating: isAppTerminating)
+    }
+
+    private func evaluateClamshellSafety(temperature: Double?, isAppTerminating: Bool = false) async -> ClamshellSafetyDecision? {
         guard let clamshellBackend else {
             state.clamshellError = "Clamshell backend is not configured"
             return nil
         }
-        state.clamshellHelperStatus = clamshellBackend.helperStatus()
+        state.clamshellHelperStatus = await Task.detached { clamshellBackend.helperStatus() }.value
         let input = ClamshellSafetyInput(
             requestedEnabled: state.clamshellRequested,
             currentlyArmed: state.clamshellArmed,
             isOnACPower: state.batteryStatus?.isOnACPower ?? false,
             batteryPercent: state.batteryStatus?.percentage?.value,
-            temperatureCelsius: state.telemetry?.cpuTempCelsius,
+            temperatureCelsius: temperature ?? state.telemetry?.cpuTempCelsius,
             isAppTerminating: isAppTerminating
         )
         let decision = ClamshellSafetyController.decision(for: input)
