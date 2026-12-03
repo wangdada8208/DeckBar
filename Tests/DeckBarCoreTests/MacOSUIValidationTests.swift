@@ -10,21 +10,21 @@ private struct UITestQuotaNotifier: QuotaAlertSending {
 }
 
 private let uiTestTelemetry = SystemSnapshot(
-timestamp: Date(),
-cpuTotal: 1,
-cpuPerformanceCores: nil,
-cpuEfficiencyCores: nil,
-memoryUsedBytes: 1,
-memoryTotalBytes: 1,
-memoryPressure: .normal,
-diskFreeBytes: 0,
-diskReadBytesPerSec: 0,
-diskWriteBytesPerSec: 0,
-cpuTempCelsius: 99,
-fanRpm: [],
-systemPowerWatts: nil,
-netDownBytesPerSec: 999_000_000,
-netUpBytesPerSec: 0
+    timestamp: Date(),
+    cpuTotal: 1,
+    cpuPerformanceCores: nil,
+    cpuEfficiencyCores: nil,
+    memoryUsedBytes: 1,
+    memoryTotalBytes: 1,
+    memoryPressure: .normal,
+    diskFreeBytes: 0,
+    diskReadBytesPerSec: 0,
+    diskWriteBytesPerSec: 0,
+    cpuTempCelsius: 99,
+    fanRpm: [],
+    systemPowerWatts: nil,
+    netDownBytesPerSec: 999_000_000,
+    netUpBytesPerSec: 0
 )
 
 @MainActor
@@ -133,16 +133,16 @@ final class MenuBarStatusViewTests: XCTestCase {
                 )
                 let view = MenuBarStatusView(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
                 view.appearance = try XCTUnwrap(NSAppearance(named: appearance))
-                view.apply(sample)
+                XCTAssertTrue(view.apply(sample))
+                XCTAssertTrue(view.needsDisplay)
                 view.setFrameSize(NSSize(width: view.preferredWidth, height: 24))
                 XCTAssertLessThanOrEqual(view.preferredWidth, 240)
                 XCTAssertEqual(view.moduleFrames.count, metrics.count)
                 for (_, frame) in view.moduleFrames {
                     XCTAssertTrue(view.bounds.contains(frame))
                 }
-                XCTAssertTrue(view.needsDisplay)
                 view.needsDisplay = false
-                view.apply(sample)
+                XCTAssertFalse(view.apply(sample))
                 XCTAssertFalse(view.needsDisplay)
                 let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
                 view.cacheDisplay(in: view.bounds, to: bitmap)
