@@ -11,8 +11,10 @@ struct SettingsView: View {
     @State private var showsTokenEditor = false
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: DeckBarTheme.cardSpacing) {
             header
+                .fixedSize(horizontal: false, vertical: true)
+                .reportPopoverHeight(.chrome)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
@@ -24,6 +26,7 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 1)
                 .padding(.vertical, 2)
+                .reportPopoverHeight(.content)
             }
             .scrollIndicators(.hidden)
         }
@@ -36,16 +39,17 @@ struct SettingsView: View {
         HStack(spacing: 8) {
             Button(action: onBack) {
                 HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
+                    Image(systemName: DeckBarSymbols.back)
                         .font(.system(size: 10, weight: .bold))
                     Text("返回")
                         .font(.caption.weight(.semibold))
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 6)
-                .background(DeckBarTheme.quietFill, in: Capsule())
+                .contentShape(Capsule())
+                .deckBarGlass(in: Capsule(), interactive: true)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DeckBarPressButtonStyle())
 
             Spacer()
             Text("设置")
@@ -58,7 +62,7 @@ struct SettingsView: View {
     }
 
     private var startupSection: some View {
-        SettingsSection(title: "启动", systemImage: "power", color: DeckBarTheme.green) {
+        SettingsSection(title: "启动", systemImage: DeckBarSymbols.power, color: DeckBarTheme.green) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("开机自动启动")
@@ -80,7 +84,7 @@ struct SettingsView: View {
     }
 
     private var menuBarSection: some View {
-        SettingsSection(title: "菜单栏信息", systemImage: "menubar.rectangle", color: DeckBarTheme.accent) {
+        SettingsSection(title: "菜单栏信息", systemImage: DeckBarSymbols.appMenuBar, color: DeckBarTheme.accent) {
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -115,7 +119,7 @@ struct SettingsView: View {
     }
 
     private var updateSection: some View {
-        SettingsSection(title: "应用更新", systemImage: "arrow.triangle.2.circlepath", color: DeckBarTheme.green) {
+        SettingsSection(title: "应用更新", systemImage: DeckBarSymbols.update, color: DeckBarTheme.green) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 9) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -134,7 +138,7 @@ struct SettingsView: View {
                                 ProgressView()
                                     .controlSize(.small)
                             } else {
-                                Image(systemName: "arrow.clockwise")
+                                Image(systemName: DeckBarSymbols.refresh)
                                     .font(.system(size: 10, weight: .semibold))
                             }
                             Text("检查更新")
@@ -220,7 +224,7 @@ struct SettingsView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
-                        Image(systemName: "key.fill")
+                        Image(systemName: DeckBarSymbols.key)
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(DeckBarTheme.violet)
                             .frame(width: 20, height: 20)
@@ -287,14 +291,14 @@ struct SettingsView: View {
 
     private var updateStatusSymbol: String {
         switch model.updateState {
-        case .idle: "arrow.clockwise.circle"
-        case .checking: "arrow.clockwise.circle.fill"
-        case .upToDate: "checkmark.circle.fill"
-        case .available: "sparkles"
-        case .downloading: "arrow.down.circle.fill"
-        case .verifying: "checkmark.shield.fill"
-        case .installing: "arrow.triangle.2.circlepath.circle.fill"
-        case .failed: "exclamationmark.triangle.fill"
+        case .idle: DeckBarSymbols.refresh
+        case .checking: DeckBarSymbols.refresh
+        case .upToDate: DeckBarSymbols.checkmarkCircle
+        case .available: DeckBarSymbols.updateAvailable
+        case .downloading: DeckBarSymbols.download
+        case .verifying: DeckBarSymbols.verified
+        case .installing: DeckBarSymbols.updateInProgress
+        case .failed: DeckBarSymbols.warningFill
         }
     }
 
@@ -351,7 +355,7 @@ struct SettingsView: View {
     }
 
     private var helpSection: some View {
-        SettingsSection(title: "帮助", systemImage: "questionmark.circle", color: DeckBarTheme.violet) {
+        SettingsSection(title: "帮助", systemImage: DeckBarSymbols.help, color: DeckBarTheme.violet) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("重新查看使用引导")
@@ -372,7 +376,7 @@ struct SettingsView: View {
     }
 
     private var aboutSection: some View {
-        SettingsSection(title: "关于", systemImage: "info.circle", color: DeckBarTheme.amber) {
+        SettingsSection(title: "关于", systemImage: DeckBarSymbols.info, color: DeckBarTheme.amber) {
             VStack(spacing: 9) {
                 HStack {
                     DeckBarMiniBadge(size: 30)

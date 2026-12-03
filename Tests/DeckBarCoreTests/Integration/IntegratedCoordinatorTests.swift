@@ -77,6 +77,16 @@ final class IntegratedCoordinatorTests: XCTestCase {
         return (coordinator, telemetry, power, clamshell)
     }
 
+    func testClamshellHelperInstallationReturnsFailureAfterRefreshingStatus() async {
+        let (coordinator, _, _, _) = makeBase()
+
+        let result = await coordinator.installClamshellHelper()
+        let state = await coordinator.state
+
+        XCTAssertEqual(result, .unavailable("当前后端不支持安装特权助手。"))
+        XCTAssertEqual(state.clamshellHelperStatus, .ready)
+    }
+
     func testLowBatteryDisarmsClamshellThroughCoordinatorSafetyLoop() async {
         let battery = BatteryStatus(percentage: BatteryPercentage(clamping: 80), isCharging: false, isOnACPower: true)
         let (coordinator, _, power, clamshell) = makeBase(battery: battery)

@@ -35,7 +35,7 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
     var onRequestClosePopover: (() -> Void)?
 
     let agentQuotaHub: AgentQuotaHub
-    let quotaNotifier: MacQuotaNotifier
+    let quotaNotifier: any QuotaAlertSending
     private let coordinator: DeckBarCoordinator
     private let updateService: AppUpdaterService
     private var telemetryTask: Task<Void, Never>?
@@ -71,7 +71,7 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
     init(
         coordinator: DeckBarCoordinator,
         agentQuotaHub: AgentQuotaHub,
-        quotaNotifier: MacQuotaNotifier,
+        quotaNotifier: any QuotaAlertSending,
         updateService: AppUpdaterService? = nil
     ) {
         self.coordinator = coordinator
@@ -264,6 +264,27 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
         }
     }
 
+    func retryClamshellHelperDetection() {
+        Task {
+            _ = await coordinator.evaluateClamshellSafety()
+            await publishState()
+        }
+    }
+
+    func installClamshellHelper() {
+        Task {
+            let result = await coordinator.installClamshellHelper()
+            await publishState()
+            if case .unavailable(let message) = result {
+                errorMessage = message
+            }
+        }
+    }
+
+    func openLoginItemsSettings() {
+        SMAppService.openSystemSettingsLoginItems()
+    }
+
     func refreshUsbCPorts() {
         Task {
             await performUsbCRefresh()
@@ -418,8 +439,8 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
         return metrics
     }
 
-    var menuBarSummaryText: String {
-        guard showsMenuBarSummary, let telemetry = state.telemetry else { return "" }
+    func menuBarSummaryText(for metrics: Set<MenuBarMetric>) -> String {
+        guard !metrics.isEmpty, let telemetry = state.telemetry else { return "" }
         let memoryFraction: Double? = telemetry.memoryTotalBytes > 0
             ? Double(telemetry.memoryUsedBytes) / Double(telemetry.memoryTotalBytes)
             : nil
@@ -431,7 +452,7 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
                 temperatureCelsius: telemetry.cpuTempCelsius,
                 quotaRemainingPercent: state.agentQuotaMenuSummary?.lowestRemainingPercent
             ),
-            enabledMetrics: enabledMenuBarMetrics
+            enabledMetrics: metrics
         )
     }
 

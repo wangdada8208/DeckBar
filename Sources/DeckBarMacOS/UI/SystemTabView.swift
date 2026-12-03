@@ -5,42 +5,42 @@ import SwiftUI
 struct SystemTabView: View {
     @ObservedObject var model: DeckBarAppModel
 
-    private let columns = [
-        GridItem(.flexible(), spacing: DeckBarTheme.cardSpacing),
-        GridItem(.flexible(), spacing: DeckBarTheme.cardSpacing)
-    ]
-
     var body: some View {
         ScrollView {
             VStack(spacing: DeckBarTheme.cardSpacing) {
                 if let telemetry = model.state.telemetry {
-                    LazyVGrid(columns: columns, spacing: DeckBarTheme.cardSpacing) {
-                        cpuCard(telemetry)
-                        networkCard(telemetry)
-                        memoryCard(telemetry)
-                        diskCard(telemetry)
+                    Grid(horizontalSpacing: DeckBarTheme.cardSpacing, verticalSpacing: DeckBarTheme.cardSpacing) {
+                        GridRow {
+                            cpuCard(telemetry)
+                            networkCard(telemetry)
+                        }
+                        GridRow {
+                            memoryCard(telemetry)
+                            diskCard(telemetry)
+                        }
                     }
                     SensorStrip(telemetry: telemetry)
                 } else {
                     EmptyStateCard(
                         title: "正在采样",
                         message: "第一份系统快照还没有准备好，通常只需要几秒钟。",
-                        systemImage: "waveform.path.ecg"
+                        systemImage: DeckBarSymbols.waveform
                     )
                 }
 
                 if let error = model.state.telemetryError {
-                    InfoBanner(text: error, systemImage: "exclamationmark.triangle", color: DeckBarTheme.amber)
+                    InfoBanner(text: error, systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
                 }
             }
             .padding(.horizontal, 1)
             .padding(.vertical, 2)
+            .reportPopoverHeight(.content)
         }
         .scrollIndicators(.hidden)
     }
 
     private func cpuCard(_ telemetry: SystemSnapshot) -> some View {
-        BentoMetricCard(title: "CPU", systemImage: "cpu", tint: DeckBarTheme.accent) {
+        BentoMetricCard(title: "CPU", systemImage: DeckBarSymbols.cpu, tint: DeckBarTheme.accent) {
             HStack(alignment: .firstTextBaseline) {
                 Text(TelemetryFormatting.percent(telemetry.cpuTotal))
                     .font(.system(size: 25, weight: .bold, design: .rounded))
@@ -58,14 +58,14 @@ struct SystemTabView: View {
     }
 
     private func networkCard(_ telemetry: SystemSnapshot) -> some View {
-        BentoMetricCard(title: "实时网速", systemImage: "network", tint: DeckBarTheme.green) {
+        BentoMetricCard(title: "实时网速", systemImage: DeckBarSymbols.network, tint: DeckBarTheme.green) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Label(TelemetryFormatting.bytesPerSecond(telemetry.netDownBytesPerSec), systemImage: "arrow.down")
+                    Label(TelemetryFormatting.bytesPerSecond(telemetry.netDownBytesPerSec), systemImage: DeckBarSymbols.downloadArrow)
                         .foregroundStyle(DeckBarTheme.cyan)
                 }
                 Spacer()
-                Label(TelemetryFormatting.bytesPerSecond(telemetry.netUpBytesPerSec), systemImage: "arrow.up")
+                Label(TelemetryFormatting.bytesPerSecond(telemetry.netUpBytesPerSec), systemImage: DeckBarSymbols.uploadArrow)
                     .foregroundStyle(DeckBarTheme.violet)
             }
             .font(.caption.weight(.semibold).monospacedDigit())
@@ -76,7 +76,7 @@ struct SystemTabView: View {
 
     private func memoryCard(_ telemetry: SystemSnapshot) -> some View {
         let ratio = memoryRatio(telemetry)
-        return BentoMetricCard(title: "内存", systemImage: "memorychip", tint: DeckBarTheme.violet) {
+        return BentoMetricCard(title: "内存", systemImage: DeckBarSymbols.memory, tint: DeckBarTheme.violet) {
             HStack(alignment: .firstTextBaseline) {
                 Text(TelemetryFormatting.percent(ratio))
                     .font(.system(size: 23, weight: .bold, design: .rounded))
@@ -93,7 +93,7 @@ struct SystemTabView: View {
     }
 
     private func diskCard(_ telemetry: SystemSnapshot) -> some View {
-        BentoMetricCard(title: "磁盘", systemImage: "internaldrive", tint: DeckBarTheme.amber) {
+        BentoMetricCard(title: "磁盘", systemImage: DeckBarSymbols.disk, tint: DeckBarTheme.amber) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(TelemetryFormatting.byteCount(telemetry.diskFreeBytes))
                     .font(.system(size: 22, weight: .bold, design: .rounded))
@@ -104,9 +104,9 @@ struct SystemTabView: View {
             }
             Spacer(minLength: 0)
             HStack {
-                Label("读 \(TelemetryFormatting.bytesPerSecond(telemetry.diskReadBytesPerSec))", systemImage: "arrow.down.doc")
+                Label("读 \(TelemetryFormatting.bytesPerSecond(telemetry.diskReadBytesPerSec))", systemImage: DeckBarSymbols.diskRead)
                 Spacer()
-                Label("写 \(TelemetryFormatting.bytesPerSecond(telemetry.diskWriteBytesPerSec))", systemImage: "arrow.up.doc")
+                Label("写 \(TelemetryFormatting.bytesPerSecond(telemetry.diskWriteBytesPerSec))", systemImage: DeckBarSymbols.diskWrite)
             }
             .font(.caption2.monospacedDigit())
             .foregroundStyle(.secondary)
@@ -167,14 +167,7 @@ private struct BentoMetricCard<Content: View>: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous)
-                .fill(DeckBarTheme.cardFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous)
-                .strokeBorder(DeckBarTheme.cardStroke, lineWidth: 1)
-        )
+        .deckBarGlass(in: RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous), tint: tint.opacity(0.35))
     }
 }
 
@@ -186,19 +179,19 @@ private struct SensorStrip: View {
             SensorCapsule(
                 title: "温度",
                 value: TelemetryFormatting.temperature(telemetry.cpuTempCelsius),
-                systemImage: "thermometer.medium",
+                systemImage: DeckBarSymbols.temperature,
                 color: temperatureColor
             )
             SensorCapsule(
                 title: "风扇",
                 value: fanText,
-                systemImage: "fan",
+                systemImage: DeckBarSymbols.fan,
                 color: telemetry.fanRpm.isEmpty ? .gray : DeckBarTheme.cyan
             )
             SensorCapsule(
                 title: "功耗",
                 value: TelemetryFormatting.power(telemetry.systemPowerWatts),
-                systemImage: "bolt.fill",
+                systemImage: DeckBarSymbols.bolt,
                 color: telemetry.systemPowerWatts == nil ? .gray : DeckBarTheme.amber
             )
         }
@@ -242,11 +235,7 @@ private struct SensorCapsule: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity)
-        .background(DeckBarTheme.cardFill, in: Capsule())
-        .overlay(
-            Capsule()
-                .strokeBorder(DeckBarTheme.cardStroke, lineWidth: 0.8)
-        )
+        .deckBarGlass(in: Capsule())
     }
 }
 #endif
