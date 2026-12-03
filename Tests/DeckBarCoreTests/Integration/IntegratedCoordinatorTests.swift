@@ -102,6 +102,19 @@ final class IntegratedCoordinatorTests: XCTestCase {
         XCTAssertFalse(state.clamshellRequested)
     }
 
+    func testClamshellChecksTemperatureBeforeArmingWhenIdleSamplingSkippedIt() async {
+        let (coordinator, telemetry, _, helper) = makeBase(temperature: 100)
+        await coordinator.setClamshellEnabled(true)
+
+        let profiles = await telemetry.requestedProfiles
+        let writes = await helper.writes
+        let state = await coordinator.state
+        XCTAssertEqual(profiles, [.backgroundTemperature])
+        XCTAssertTrue(writes.isEmpty)
+        XCTAssertFalse(state.clamshellArmed)
+        XCTAssertEqual(state.telemetry?.cpuTempCelsius, 100)
+    }
+
     func testHighTemperatureDisarmsClamshellThroughCoordinatorSafetyLoop() async {
         let (coordinator, telemetry, _, clamshell) = makeBase()
         await coordinator.setClamshellEnabled(true)
