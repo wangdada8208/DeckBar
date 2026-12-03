@@ -5,6 +5,42 @@ import XCTest
 @testable import DeckBarCore
 @testable import DeckBarMacOS
 
+private struct UITestQuotaNotifier: QuotaAlertSending {
+    func send(_ alert: QuotaAlert) async -> Bool { false }
+}
+
+@MainActor
+private func makeUIModel() -> DeckBarAppModel {
+    let quotaHub = AgentQuotaHub(providers: [])
+    let sample = SystemSnapshot(
+        timestamp: Date(),
+        cpuTotal: 1,
+        cpuPerformanceCores: nil,
+        cpuEfficiencyCores: nil,
+        memoryUsedBytes: 1,
+        memoryTotalBytes: 1,
+        memoryPressure: .normal,
+        diskFreeBytes: 0,
+        diskReadBytesPerSec: 0,
+        diskWriteBytesPerSec: 0,
+        cpuTempCelsius: 99,
+        fanRpm: [],
+        systemPowerWatts: nil,
+        netDownBytesPerSec: 999_000_000,
+        netUpBytesPerSec: 0
+    )
+    return DeckBarAppModel(
+        coordinator: DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: MockTelemetryBackend(snapshot: sample),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            agentQuotaHub: quotaHub
+        ),
+        agentQuotaHub: quotaHub,
+        quotaNotifier: UITestQuotaNotifier()
+    )
+}
+
 final class SFSymbolValidationTests: XCTestCase {
     func testEveryDeckBarSymbolExistsOnMacOS() {
         XCTAssertFalse(DeckBarSymbols.all.isEmpty)
@@ -45,7 +81,7 @@ final class MenuBarWidthMeasurementTests: XCTestCase {
     @MainActor
     func testFiveMetricsFitOnSingleLineOfRealStatusBarButton() async throws {
         _ = NSApplication.shared
-        let model = DeckBarAppModel()
+        let model = makeUIModel()
         model.showsMenuBarSummary = true
         model.menuBarShowsCPU = true
         model.menuBarShowsNetwork = true
@@ -111,7 +147,7 @@ final class PopoverFittingSizeTests: XCTestCase {
     @MainActor
     private func assertPopoverFitsEachPage(appearance: NSAppearance.Name, colorScheme: ColorScheme) async throws {
         _ = NSApplication.shared
-        let model = DeckBarAppModel()
+        let model = makeUIModel()
         let pages: [(DeckBarPopoverSurfaceKind, DeckBarPopoverTabKind, ClosedRange<CGFloat>)] = [
             (.main, .display, 290...430),
             (.main, .system, 190...300),
