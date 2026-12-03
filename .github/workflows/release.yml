@@ -74,8 +74,28 @@ jobs:
           lipo -info dist/DeckBar.app/Contents/Library/LaunchDaemons/com.deckbar.power-helper | tee -a dist/architectures.txt
           grep -q arm64 dist/architectures.txt
           codesign --verify --deep --strict --verbose=4 dist/DeckBar.app
-          hdiutil verify "$DMG_PATH" | tee dist/hdiutil-verify.log
-          unzip -t "$ZIP_PATH" | tee dist/unzip-test.log
+          hdiutil verify "$DMG_PATH"
+          unzip -t "$ZIP_PATH"
+          VERIFY_DIR="$(mktemp -d)"
+          MOUNT_POINT="$VERIFY_DIR/dmg"
+          mkdir -p "$MOUNT_POINT" "$VERIFY_DIR/zip"
+          cleanup() {
+            hdiutil detach "$MOUNT_POINT" >/dev/null 2>&1 || true
+            rm -rf "$VERIFY_DIR"
+          }
+          trap cleanup EXIT
+          hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT_POINT" "$DMG_PATH"
+          ditto -x -k "$ZIP_PATH" "$VERIFY_DIR/zip"
+          for package in "$MOUNT_POINT" "$VERIFY_DIR/zip"; do
+            PLIST="$package/DeckBar.app/Contents/Info.plist"
+            PACKAGE_VERSION="$(plutil -extract CFBundleShortVersionString raw "$PLIST")"
+            PACKAGE_BUILD="$(plutil -extract CFBundleVersion raw "$PLIST")"
+            printf '%s: version %s, build %s\n' "${package##*/}" "$PACKAGE_VERSION" "$PACKAGE_BUILD"
+            test "$PACKAGE_VERSION" = "${VERSION#v}"
+            if [[ "$VERSION" == "v0.4.0" ]]; then
+              test "$PACKAGE_BUILD" = "4"
+            fi
+          done
           (cd dist && shasum -a 256 -c SHA256SUMS.txt)
           wc -c "$DMG_PATH" "$ZIP_PATH" "$SUMS_PATH"
 

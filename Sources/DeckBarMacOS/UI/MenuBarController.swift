@@ -21,10 +21,10 @@ private func deckBarDisplayReconfigurationCallback(
 @MainActor
 final class MenuBarController: NSObject {
     private let model: DeckBarAppModel
-    private let statusItem: NSStatusItem
+    let statusItem: NSStatusItem
     private let popover: NSPopover
     private var cancellables = Set<AnyCancellable>()
-    private var isPopoverOpen = false
+    private var pinnedMetrics: Set<MenuBarMetric>?
 
     init(model: DeckBarAppModel) {
         self.model = model
@@ -43,7 +43,7 @@ final class MenuBarController: NSObject {
             }
         }
         let hostingController = NSHostingController(rootView: rootView)
-        hostingController.sizingOptions = [.preferredContentSize]
+        hostingController.sizingOptions = []
         popover.contentViewController = hostingController
 
         if let button = statusItem.button {
@@ -89,32 +89,31 @@ final class MenuBarController: NSObject {
         button.font = MenuBarWidthMeasurement.font
         button.action = #selector(togglePopover(_:))
         button.target = self
-        button.cell?.usesSingleLineMode = true
-        button.cell?.lineBreakMode = .byClipping
-        button.cell?.wraps = false
     }
 
     private func updateStatusItemTitle() {
         guard let button = statusItem.button else { return }
-        button.font = MenuBarWidthMeasurement.font
-        button.cell?.usesSingleLineMode = true
-        button.cell?.lineBreakMode = .byClipping
-        button.cell?.wraps = false
+        let metrics = pinnedMetrics ?? configuredMetrics
         button.attributedTitle = NSAttributedString(
-            string: model.menuBarSummaryText,
+            string: model.menuBarSummaryText(for: metrics),
             attributes: MenuBarWidthMeasurement.titleAttributes()
         )
-        guard !isPopoverOpen, !popover.isShown else { return }
+        button.cell?.wraps = false
+        button.cell?.lineBreakMode = .byClipping
+        button.cell?.usesSingleLineMode = true
+        guard pinnedMetrics == nil else { return }
 
-        let targetLength = targetStatusItemLength()
+        let targetLength = targetStatusItemLength(for: metrics)
         if abs(statusItem.length - targetLength) > 0.5 {
             statusItem.length = targetLength
         }
     }
 
-    private func targetStatusItemLength() -> CGFloat {
-        guard model.showsMenuBarSummary else { return 34 }
-        let metrics = model.enabledMenuBarMetrics
+    private var configuredMetrics: Set<MenuBarMetric> {
+        model.showsMenuBarSummary ? model.enabledMenuBarMetrics : []
+    }
+
+    private func targetStatusItemLength(for metrics: Set<MenuBarMetric>) -> CGFloat {
         guard !metrics.isEmpty else { return 34 }
 
         let reference = MenuBarSummaryFormatter.referenceText(enabledMetrics: metrics)
@@ -127,11 +126,7 @@ final class MenuBarController: NSObject {
     }
 
     private func updatePopoverHeight(_ preferredHeight: CGFloat) {
-        let boundedHeight = min(
-            CGFloat(DeckBarPopoverHeightPlanner.maximumHeight),
-            max(CGFloat(DeckBarPopoverHeightPlanner.minimumHeight), preferredHeight)
-        )
-        let targetSize = NSSize(width: DeckBarTheme.windowWidth, height: boundedHeight)
+        let targetSize = NSSize(width: DeckBarTheme.windowWidth, height: preferredHeight)
         guard abs(popover.contentSize.height - targetSize.height) > 0.5 else { return }
 
         if popover.isShown && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -156,7 +151,6 @@ final class MenuBarController: NSObject {
         if popover.isShown {
             popover.performClose(sender)
         } else {
-            isPopoverOpen = true
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             NSApp.activate(ignoringOtherApps: true)
         }
@@ -165,12 +159,12 @@ final class MenuBarController: NSObject {
 
 extension MenuBarController: NSPopoverDelegate {
     func popoverWillShow(_ notification: Notification) {
-        isPopoverOpen = true
+        pinnedMetrics = configuredMetrics
         model.setPopoverVisible(true)
     }
 
     func popoverDidClose(_ notification: Notification) {
-        isPopoverOpen = false
+        pinnedMetrics = nil
         model.setPopoverVisible(false)
         updateStatusItemTitle()
     }

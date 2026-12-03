@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import SwiftUI
 import XCTest
 @testable import DeckBarCore
 @testable import DeckBarMacOS
@@ -41,15 +42,47 @@ final class MenuBarWidthMeasurementTests: XCTestCase {
         XCTAssertFalse(widestActual.contains("\n"))
     }
 
-    func testFiveMetricStatusItemLengthContainsMeasuredReferenceText() {
-        let metrics = Set(MenuBarMetric.allCases)
-        let font = MenuBarWidthMeasurement.font
-        let reference = MenuBarSummaryFormatter.referenceText(enabledMetrics: metrics)
-        let referenceWidth = MenuBarWidthMeasurement.width(of: reference, font: font)
-        let length = MenuBarWidthMeasurement.statusItemLength(referenceText: reference, font: font, imageWidth: 18)
+    @MainActor
+    func testFiveMetricsFitOnSingleLineOfRealStatusBarButton() async throws {
+        _ = NSApplication.shared
+        let model = DeckBarAppModel()
+        model.showsMenuBarSummary = true
+        model.menuBarShowsCPU = true
+        model.menuBarShowsNetwork = true
+        model.menuBarShowsMemory = true
+        model.menuBarShowsTemperature = true
+        model.menuBarShowsQuota = true
 
-        XCTAssertGreaterThanOrEqual(length, (referenceWidth + 18 + MenuBarWidthMeasurement.imageTitleSpacing + MenuBarWidthMeasurement.horizontalPadding).rounded(.up))
-        XCTAssertLessThan(length, 320)
+        let controller = MenuBarController(model: model)
+        let item = controller.statusItem
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        let button = try XCTUnwrap(item.button)
+        let cell = try XCTUnwrap(button.cell)
+        let image = try XCTUnwrap(button.image)
+        let reference = MenuBarSummaryFormatter.referenceText(enabledMetrics: model.enabledMenuBarMetrics)
+        button.attributedTitle = NSAttributedString(string: reference, attributes: MenuBarWidthMeasurement.titleAttributes())
+
+        XCTAssertTrue(cell.usesSingleLineMode)
+        XCTAssertFalse(cell.wraps)
+        XCTAssertEqual(cell.lineBreakMode, .byClipping)
+        XCTAssertEqual(button.imagePosition, .imageLeft)
+        XCTAssertEqual(model.enabledMenuBarMetrics.count, 5)
+        let requiredWidth = button.attributedTitle.size().width
+            + image.size.width
+            + MenuBarWidthMeasurement.imageTitleSpacing
+            + MenuBarWidthMeasurement.horizontalPadding
+        XCTAssertLessThanOrEqual(requiredWidth, item.length)
+        XCTAssertLessThan(item.length, 320)
+
+        let shown = Notification(name: NSPopover.willShowNotification)
+        let closed = Notification(name: NSPopover.didCloseNotification)
+        let originalLength = item.length
+        controller.popoverWillShow(shown)
+        model.menuBarShowsCPU = false
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(item.length, originalLength)
+        controller.popoverDidClose(closed)
+        XCTAssertLessThan(item.length, originalLength)
     }
 
     func testAttributedTitleUsesClippingSingleLineParagraph() {
@@ -60,6 +93,67 @@ final class MenuBarWidthMeasurementTests: XCTestCase {
         }
         XCTAssertEqual(paragraph.lineBreakMode, .byClipping)
         XCTAssertNotNil(attributes[.font] as? NSFont)
+    }
+}
+
+final class PopoverFittingSizeTests: XCTestCase {
+    @MainActor
+    func testDarkAquaPopoverFitsEachPage() async throws {
+        try await assertPopoverFitsEachPage(appearance: .darkAqua, colorScheme: .dark)
+    }
+
+    @MainActor
+    func testAquaPopoverFitsEachPage() async throws {
+        try await assertPopoverFitsEachPage(appearance: .aqua, colorScheme: .light)
+    }
+
+    @MainActor
+    private func assertPopoverFitsEachPage(appearance: NSAppearance.Name, colorScheme: ColorScheme) async throws {
+        _ = NSApplication.shared
+        let model = DeckBarAppModel()
+        let pages: [(DeckBarPopoverSurfaceKind, DeckBarPopoverTabKind, ClosedRange<CGFloat>)] = [
+            (.main, .display, 290...405),
+            (.main, .system, 190...300),
+            (.main, .ports, 260...405),
+            (.main, .quota, 230...375),
+            (.settings, .display, 430...520)
+        ]
+
+        for (surface, tab, heightRange) in pages {
+            var preferredHeight: CGFloat = 0
+            let root = DeckBarPopoverView(model: model, initialSurface: surface, initialTab: tab) {
+                preferredHeight = $0
+            }
+            .environment(\.colorScheme, colorScheme)
+            .environment(\.accessibilityReduceMotion, true)
+            let hosting = NSHostingView(rootView: root)
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: DeckBarTheme.windowWidth, height: DeckBarTheme.defaultWindowHeight),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.appearance = try XCTUnwrap(NSAppearance(named: appearance))
+            window.contentView = hosting
+            defer { window.close() }
+
+            // Wait for SwiftUI to deliver the intrinsic heights and lay out the resized root.
+            for _ in 0..<50 {
+                hosting.layoutSubtreeIfNeeded()
+                let size = hosting.fittingSize
+                if heightRange.contains(size.height), abs(size.height - preferredHeight) <= 1 {
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+
+            let size = hosting.fittingSize
+            let page = "\(appearance.rawValue) \(surface)/\(tab)"
+            XCTAssertEqual(size.width, DeckBarTheme.windowWidth, accuracy: 1, page)
+            XCTAssertTrue(heightRange.contains(size.height), "\(page) height \(size.height) outside \(heightRange)")
+            XCTAssertEqual(size.height, preferredHeight, accuracy: 1, page)
+        }
     }
 }
 #endif

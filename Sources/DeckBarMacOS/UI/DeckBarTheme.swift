@@ -5,6 +5,7 @@ import SwiftUI
 enum DeckBarTheme {
     static let windowWidth: CGFloat = 396
     static let defaultWindowHeight: CGFloat = 432
+    static let maximumWindowHeight: CGFloat = 520
     static let outerPadding: CGFloat = 14
     static let cardSpacing: CGFloat = 10
     static let cardCornerRadius: CGFloat = 16
@@ -178,7 +179,7 @@ struct DeckBarPill: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 3.5)
-        .foregroundStyle(color)
+        .foregroundStyle(.primary)
         .background(color.opacity(0.16), in: Capsule())
         .overlay(
             Capsule()
@@ -313,10 +314,6 @@ struct ControlCenterSlider: View {
         min(1, max(0, dragValue ?? level))
     }
 
-    private var valueColor: Color {
-        shownLevel > 0.82 ? Color.black.opacity(0.72) : Color.primary.opacity(0.88)
-    }
-
     var body: some View {
         VStack(spacing: 3) {
             GeometryReader { geometry in
@@ -357,8 +354,11 @@ struct ControlCenterSlider: View {
                         Spacer()
                         Text("\(Int((shownLevel * 100).rounded()))%")
                             .font(.caption.weight(.bold).monospacedDigit())
-                            .foregroundStyle(valueColor)
-                            .padding(.trailing, 11)
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(.background, in: Capsule())
+                            .padding(.trailing, 4)
                     }
                 }
                 .frame(height: 28)
