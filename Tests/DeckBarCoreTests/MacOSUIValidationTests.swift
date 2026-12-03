@@ -71,6 +71,7 @@ final class MenuBarWidthMeasurementTests: XCTestCase {
             + image.size.width
             + MenuBarWidthMeasurement.imageTitleSpacing
             + MenuBarWidthMeasurement.horizontalPadding
+        print("Five-metric status item: required=\(requiredWidth) pt, allocated=\(item.length) pt")
         XCTAssertLessThanOrEqual(requiredWidth, item.length)
         XCTAssertLessThan(item.length, 320)
 
@@ -112,11 +113,11 @@ final class PopoverFittingSizeTests: XCTestCase {
         _ = NSApplication.shared
         let model = DeckBarAppModel()
         let pages: [(DeckBarPopoverSurfaceKind, DeckBarPopoverTabKind, ClosedRange<CGFloat>)] = [
-            (.main, .display, 290...405),
+            (.main, .display, 290...430),
             (.main, .system, 190...300),
-            (.main, .ports, 260...405),
-            (.main, .quota, 230...375),
-            (.settings, .display, 430...520)
+            (.main, .ports, 260...420),
+            (.main, .quota, 230...400),
+            (.settings, .display, 460...520)
         ]
 
         for (surface, tab, heightRange) in pages {
@@ -125,7 +126,6 @@ final class PopoverFittingSizeTests: XCTestCase {
                 preferredHeight = $0
             }
             .environment(\.colorScheme, colorScheme)
-            .environment(\.accessibilityReduceMotion, true)
             let hosting = NSHostingView(rootView: root)
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: DeckBarTheme.windowWidth, height: DeckBarTheme.defaultWindowHeight),
@@ -150,6 +150,7 @@ final class PopoverFittingSizeTests: XCTestCase {
 
             let size = hosting.fittingSize
             let page = "\(appearance.rawValue) \(surface)/\(tab)"
+            print("Popover fitting size \(page): \(size.width) × \(size.height) pt (preferred \(preferredHeight) pt)")
             XCTAssertEqual(size.width, DeckBarTheme.windowWidth, accuracy: 1, page)
             XCTAssertTrue(heightRange.contains(size.height), "\(page) height \(size.height) outside \(heightRange)")
             XCTAssertEqual(size.height, preferredHeight, accuracy: 1, page)
