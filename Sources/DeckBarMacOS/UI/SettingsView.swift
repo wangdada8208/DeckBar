@@ -14,7 +14,6 @@ struct SettingsView: View {
         VStack(spacing: DeckBarTheme.cardSpacing) {
             header
                 .fixedSize(horizontal: false, vertical: true)
-                .reportPopoverHeight(.chrome)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
@@ -26,7 +25,6 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 1)
                 .padding(.vertical, 2)
-                .reportPopoverHeight(.content)
             }
             .scrollIndicators(.hidden)
         }

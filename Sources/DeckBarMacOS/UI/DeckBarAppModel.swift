@@ -483,6 +483,14 @@ final class DeckBarAppModel {
         return metrics
     }
 
+    func menuBarVisualSnapshot(for metrics: Set<MenuBarMetric>) -> MenuBarVisualSnapshot {
+        MenuBarVisualSnapshot(
+            metrics: metrics,
+            telemetry: latestState.telemetry,
+            quotaRemaining: latestState.agentQuotaMenuSummary?.lowestRemainingPercent
+        )
+    }
+
     func menuBarSummaryText(for metrics: Set<MenuBarMetric>, tracksTelemetry: Bool = false) -> String {
         let snapshot = tracksTelemetry ? telemetry.snapshot : latestState.telemetry
         guard !metrics.isEmpty, let telemetry = snapshot else { return "" }
