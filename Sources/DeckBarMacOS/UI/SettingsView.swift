@@ -14,7 +14,6 @@ struct SettingsView: View {
         VStack(spacing: DeckBarTheme.cardSpacing) {
             header
                 .fixedSize(horizontal: false, vertical: true)
-                .reportPopoverHeight(.chrome)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
@@ -26,7 +25,6 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 1)
                 .padding(.vertical, 2)
-                .reportPopoverHeight(.content)
             }
             .scrollIndicators(.hidden)
         }
@@ -106,6 +104,15 @@ struct SettingsView: View {
 
                 Divider()
                     .opacity(0.35)
+
+                Toggle("显示 DeckBar 图标", isOn: Binding(
+                    get: { model.menuBarShowsIcon },
+                    set: { model.setMenuBarShowsIcon($0) }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .font(.subheadline)
+                .disabled(!model.showsMenuBarSummary || model.enabledMenuBarMetrics.isEmpty)
 
                 ForEach(MenuBarMetric.allCases, id: \.defaultsKey) { item in
                     Toggle(item.title, isOn: menuBarMetricBinding(item))

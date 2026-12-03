@@ -1,21 +1,35 @@
 import Foundation
 
-public struct QuotaWindow: Equatable, Sendable {
+public struct AgentQuotaWindow: Identifiable, Equatable, Sendable, Codable {
+    public let id: String
+    public let detail: String?
     public let label: String
     public let remainingPercent: Double
     public let resetsAt: Date?
 
-    public init(label: String, remainingPercent: Double, resetsAt: Date?) {
+    public init(id: String? = nil, label: String, remainingPercent: Double, resetsAt: Date?, detail: String? = nil) {
+        self.id = id ?? label
+        self.detail = detail
         self.label = label
         self.remainingPercent = clampPercent(remainingPercent)
         self.resetsAt = resetsAt
+    }
+
+    static func redacting(_ windows: [Self], secrets: [String]) -> [Self] {
+        windows.map { window in
+            Self(id: QuotaSecretRedactor.redact(window.id, secrets: secrets),
+                 label: QuotaSecretRedactor.redact(window.label, secrets: secrets),
+                 remainingPercent: window.remainingPercent,
+                 resetsAt: window.resetsAt,
+                 detail: window.detail.map { QuotaSecretRedactor.redact($0, secrets: secrets) })
+        }
     }
 
     public var usedPercent: Double {
         clampPercent(100 - remainingPercent)
     }
 
-    public static func mostConstrained(_ windows: [QuotaWindow]) -> QuotaWindow? {
+    public static func mostConstrained(_ windows: [AgentQuotaWindow]) -> AgentQuotaWindow? {
         windows.min { lhs, rhs in
             if lhs.remainingPercent != rhs.remainingPercent {
                 return lhs.remainingPercent < rhs.remainingPercent
@@ -33,6 +47,8 @@ public struct QuotaWindow: Equatable, Sendable {
         }
     }
 }
+
+public typealias QuotaWindow = AgentQuotaWindow
 
 public enum QuotaStatusPolicy {
     public static let warningRemainingPercent: Double = 20
@@ -85,7 +101,7 @@ public enum QuotaFormatting {
     }
 
     public static func summary(
-        for window: QuotaWindow,
+        for window: AgentQuotaWindow,
         now: Date,
         prefix: String? = nil,
         note: String? = nil

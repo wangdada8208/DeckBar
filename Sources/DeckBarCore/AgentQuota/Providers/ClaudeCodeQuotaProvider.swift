@@ -77,19 +77,19 @@ public struct ClaudeCodeQuotaProvider: AgentQuotaProvider {
         }
     }
 
-    static func parseUsageWindows(from data: Data) -> [QuotaWindow] {
+    static func parseUsageWindows(from data: Data) -> [AgentQuotaWindow] {
         guard let root = QuotaJSON.object(from: data) else { return [] }
 
         let bucketSpecs: [(key: String, label: String)] = [
-            ("five_hour", "5 小时窗口"),
-            ("fiveHour", "5 小时窗口"),
-            ("seven_day", "7 天窗口"),
-            ("sevenDay", "7 天窗口"),
-            ("seven_day_opus", "Opus 7 天窗口"),
-            ("seven_day_sonnet", "Sonnet 7 天窗口")
+            ("five_hour", "5 小时额度"),
+            ("fiveHour", "5 小时额度"),
+            ("seven_day", "周额度"),
+            ("sevenDay", "周额度"),
+            ("seven_day_opus", "Opus 周额度"),
+            ("seven_day_sonnet", "Sonnet 周额度")
         ]
 
-        var windows: [QuotaWindow] = []
+        var windows: [AgentQuotaWindow] = []
         for spec in bucketSpecs {
             guard let bucket = QuotaJSON.dictionary(root[spec.key]) else { continue }
             let usedPercent = QuotaJSON.firstNumber(in: bucket, keys: ["utilization", "used_percent", "usedPercent"])
@@ -106,8 +106,8 @@ public struct ClaudeCodeQuotaProvider: AgentQuotaProvider {
 
             guard let remainingPercent else { continue }
             let resetsAt = QuotaDateParser.parse(bucket["resets_at"] ?? bucket["reset_at"] ?? bucket["resetsAt"] ?? bucket["resetAt"])
-            let window = QuotaWindow(label: spec.label, remainingPercent: remainingPercent, resetsAt: resetsAt)
-            if !windows.contains(window) {
+            let window = AgentQuotaWindow(label: spec.label, remainingPercent: remainingPercent, resetsAt: resetsAt)
+            if !windows.contains(where: { $0.id == window.id }) {
                 windows.append(window)
             }
         }
@@ -129,7 +129,7 @@ public struct ClaudeCodeQuotaProvider: AgentQuotaProvider {
         }
 
         let windows = Self.parseUsageWindows(from: response.data)
-        guard let window = QuotaWindow.mostConstrained(windows) else {
+        guard let window = AgentQuotaWindow.mostConstrained(windows) else {
             return snapshot(status: .unavailable, summary: "Claude Code 用量接口返回格式无法识别", updatedAt: updatedAt)
         }
 
@@ -140,7 +140,8 @@ public struct ClaudeCodeQuotaProvider: AgentQuotaProvider {
             remainingPercent: window.remainingPercent,
             summary: QuotaSecretRedactor.redact(rawSummary, secrets: secrets),
             resetsAt: window.resetsAt,
-            updatedAt: updatedAt
+            updatedAt: updatedAt,
+            windows: AgentQuotaWindow.redacting(windows, secrets: secrets)
         )
     }
 
@@ -201,7 +202,8 @@ public struct ClaudeCodeQuotaProvider: AgentQuotaProvider {
         remainingPercent: Double? = nil,
         summary: String,
         resetsAt: Date? = nil,
-        updatedAt: Date
+        updatedAt: Date,
+        windows: [AgentQuotaWindow] = []
     ) -> AgentQuotaSnapshot {
         AgentQuotaSnapshot(
             id: providerID,
@@ -210,7 +212,8 @@ public struct ClaudeCodeQuotaProvider: AgentQuotaProvider {
             remainingPercent: remainingPercent,
             usageSummary: summary,
             resetsAt: resetsAt,
-            updatedAt: updatedAt
+            updatedAt: updatedAt,
+            windows: windows
         )
     }
 }
