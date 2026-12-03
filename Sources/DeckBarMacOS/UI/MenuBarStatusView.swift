@@ -4,6 +4,7 @@ import DeckBarCore
 
 struct MenuBarVisualSnapshot: Equatable {
     let metrics: Set<MenuBarMetric>
+    let showsIcon: Bool
     let cpu: Int?
     let upload: String?
     let download: String?
@@ -11,8 +12,9 @@ struct MenuBarVisualSnapshot: Equatable {
     let temperature: Int?
     let quota: Int?
 
-    init(metrics: Set<MenuBarMetric>, telemetry: SystemSnapshot?, quotaRemaining: Double?) {
+    init(metrics: Set<MenuBarMetric>, telemetry: SystemSnapshot?, quotaRemaining: Double?, showsIcon: Bool = false) {
         self.metrics = metrics
+        self.showsIcon = metrics.isEmpty || showsIcon
         cpu = metrics.contains(.cpu) ? Self.rounded(telemetry.map { $0.cpuTotal * 100 }) : nil
         upload = metrics.contains(.network) ? Self.rate(telemetry?.netUpBytesPerSec) : nil
         download = metrics.contains(.network) ? Self.rate(telemetry?.netDownBytesPerSec) : nil
@@ -48,10 +50,11 @@ final class MenuBarStatusView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func apply(_ newSnapshot: MenuBarVisualSnapshot) {
-        guard newSnapshot != snapshot else { return }
-        if snapshot?.metrics != newSnapshot.metrics {
-            var x: CGFloat = 5
+    @discardableResult
+    func apply(_ newSnapshot: MenuBarVisualSnapshot) -> Bool {
+        guard newSnapshot != snapshot else { return false }
+        if snapshot?.metrics != newSnapshot.metrics || snapshot?.showsIcon != newSnapshot.showsIcon {
+            var x: CGFloat = newSnapshot.showsIcon ? 24 : 5
             moduleFrames = MenuBarMetric.allCases.filter(newSnapshot.metrics.contains).map { metric in
                 let width: CGFloat
                 switch metric {
@@ -68,6 +71,7 @@ final class MenuBarStatusView: NSView {
         snapshot = newSnapshot
         setAccessibilityLabel(accessibilitySummary(newSnapshot))
         needsDisplay = true
+        return true
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -81,16 +85,16 @@ final class MenuBarStatusView: NSView {
         let muted = NSColor.secondaryLabelColor
         let midY = (bounds.midY * 2).rounded() / 2
 
-        if moduleFrames.isEmpty, let icon = Self.icon {
+        if snapshot.showsIcon, let icon = Self.icon {
             let symbol = NSImage(size: icon.size, flipped: false) { rect in
                 icon.draw(in: rect)
                 NSColor.labelColor.setFill()
-                rect.fill(using: .sourceIn)
+                NSRectFillUsingOperation(rect, .sourceIn)
                 return true
             }
-            symbol.draw(at: NSPoint(x: (bounds.midX - icon.size.width / 2).rounded(),
+            let centerX = moduleFrames.isEmpty ? bounds.midX : 11
+            symbol.draw(at: NSPoint(x: (centerX - icon.size.width / 2).rounded(),
                                     y: (midY - icon.size.height / 2).rounded()), from: .zero, operation: .sourceOver, fraction: 1)
-            return
         }
 
         for (metric, rect) in moduleFrames {
