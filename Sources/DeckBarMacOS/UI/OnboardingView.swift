@@ -265,7 +265,7 @@ struct OnboardingView: View {
     }
 
     private var previewText: String {
-        let liveText = model.menuBarSummaryText
+        let liveText = model.menuBarSummaryText(for: model.showsMenuBarSummary ? model.enabledMenuBarMetrics : [])
         if !liveText.isEmpty {
             return liveText
         }

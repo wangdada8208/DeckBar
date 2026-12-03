@@ -9,7 +9,7 @@ struct SystemTabView: View {
         ScrollView {
             VStack(spacing: DeckBarTheme.cardSpacing) {
                 if let telemetry = model.state.telemetry {
-                    Grid(horizontalSpacing: DeckBarTheme.cardSpacing, spacing: DeckBarTheme.cardSpacing) {
+                    Grid(horizontalSpacing: DeckBarTheme.cardSpacing, verticalSpacing: DeckBarTheme.cardSpacing) {
                         GridRow {
                             cpuCard(telemetry)
                             networkCard(telemetry)
