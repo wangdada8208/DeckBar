@@ -145,9 +145,9 @@ public actor DeckBarCoordinator {
             state.clamshellError = "Clamshell backend is not configured"
             return nil
         }
-        state.clamshellHelperStatus = clamshellBackend.installHelper()
+        let installationStatus = clamshellBackend.installHelper()
         _ = await evaluateClamshellSafety()
-        return state.clamshellHelperStatus
+        return installationStatus
     }
 
     @discardableResult

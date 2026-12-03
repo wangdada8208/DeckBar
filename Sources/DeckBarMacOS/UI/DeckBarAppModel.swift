@@ -264,7 +264,6 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
         }
     }
 
-
     func retryClamshellHelperDetection() {
         Task {
             _ = await coordinator.evaluateClamshellSafety()
@@ -274,8 +273,11 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
 
     func installClamshellHelper() {
         Task {
-            _ = await coordinator.installClamshellHelper()
+            let result = await coordinator.installClamshellHelper()
             await publishState()
+            if case .unavailable(let message) = result {
+                errorMessage = message
+            }
         }
     }
 
