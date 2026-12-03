@@ -48,19 +48,8 @@ public enum CPUUsageCalculator {
         var efficiencyBusyDelta: UInt64 = 0
         var efficiencyDelta: UInt64 = 0
 
-        // The OS emits both samples in core order. Match by ID if topology or ordering changes.
-        var previousByID: [Int: CPUCoreTicks]?
-        for (index, currentCore) in current.enumerated() {
-            let previousCore: CPUCoreTicks
-            if previous.indices.contains(index), previous[index].coreID == currentCore.coreID {
-                previousCore = previous[index]
-            } else {
-                if previousByID == nil {
-                    previousByID = Dictionary(previous.map { ($0.coreID, $0) }, uniquingKeysWith: { first, _ in first })
-                }
-                guard let matched = previousByID?[currentCore.coreID] else { continue }
-                previousCore = matched
-            }
+        for currentCore in current {
+            guard let previousCore = previous.first(where: { $0.coreID == currentCore.coreID }) else { continue }
             guard currentCore.total >= previousCore.total, currentCore.busy >= previousCore.busy else { continue }
             let deltaTotal = currentCore.total - previousCore.total
             let deltaBusy = currentCore.busy - previousCore.busy

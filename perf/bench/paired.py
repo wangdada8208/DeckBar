@@ -27,12 +27,13 @@ def main():
         subprocess.run(["tar", "-x", "-C", directory], input=archive, check=True)
         (Path(directory) / FIXTURE).write_bytes((ROOT / FIXTURE).read_bytes())
         run(directory, "-Xswiftc", "-DDECKBAR_BASELINE")
-        run(ROOT)
+        run(ROOT, "-Xswiftc", "-DDECKBAR_BASELINE")
         rows = []
         writer = csv.writer(sys.stdout)
         writer.writerow(["round", "version", "path", "milliseconds", "checksum"])
         for iteration in range(1, rounds + 1):
-            for version, package in (("before", directory), ("after", ROOT)):
+            pair = (("before", directory), ("after", ROOT))
+            for version, package in pair if iteration % 2 else reversed(pair):
                 output = run(package, "--skip-build")
                 results = re.findall(r"^PERF (\S+) ([\d.]+) (\d+)$", output, re.MULTILINE)
                 if len(results) != 5:
