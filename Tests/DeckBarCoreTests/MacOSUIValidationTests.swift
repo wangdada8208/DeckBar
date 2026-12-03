@@ -149,19 +149,21 @@ final class PopoverFittingSizeTests: XCTestCase {
         _ = NSApplication.shared
         let model = makeUIModel()
         let pages: [(DeckBarPopoverSurfaceKind, DeckBarPopoverTabKind, ClosedRange<CGFloat>)] = [
-            (.main, .display, 290...430),
-            (.main, .system, 190...300),
-            (.main, .ports, 260...420),
-            (.main, .quota, 230...400),
-            (.settings, .display, 460...520)
+            (.main, .display, 420...475),
+            (.main, .system, 270...325),
+            (.main, .ports, 410...465),
+            (.main, .quota, 350...415),
+            (.settings, .display, 520...520)
         ]
 
         for (surface, tab, heightRange) in pages {
             var preferredHeight: CGFloat = 0
+            var measuredHeights: [PopoverHeightRegion: CGFloat] = [:]
             let root = DeckBarPopoverView(model: model, initialSurface: surface, initialTab: tab) {
                 preferredHeight = $0
             }
             .environment(\.colorScheme, colorScheme)
+            .onPreferenceChange(PopoverRegionHeightKey.self) { measuredHeights = $0 }
             let hosting = NSHostingView(rootView: root)
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: DeckBarTheme.windowWidth, height: DeckBarTheme.defaultWindowHeight),
@@ -178,7 +180,7 @@ final class PopoverFittingSizeTests: XCTestCase {
             for _ in 0..<50 {
                 hosting.layoutSubtreeIfNeeded()
                 let size = hosting.fittingSize
-                if heightRange.contains(size.height), abs(size.height - preferredHeight) <= 1 {
+                if heightRange.contains(size.height), abs(size.height - preferredHeight) <= 1, measuredHeights.count == 2 {
                     break
                 }
                 try await Task.sleep(for: .milliseconds(20))
@@ -190,6 +192,13 @@ final class PopoverFittingSizeTests: XCTestCase {
             XCTAssertEqual(size.width, DeckBarTheme.windowWidth, accuracy: 1, page)
             XCTAssertTrue(heightRange.contains(size.height), "\(page) height \(size.height) outside \(heightRange)")
             XCTAssertEqual(size.height, preferredHeight, accuracy: 1, page)
+            let chrome = try XCTUnwrap(measuredHeights[.chrome], page)
+            let content = try XCTUnwrap(measuredHeights[.content], page)
+            let naturalHeight = chrome + content + DeckBarTheme.cardSpacing + 2 * DeckBarTheme.outerPadding
+            XCTAssertEqual(size.height, min(520, naturalHeight.rounded(.up)), accuracy: 1, page)
+            if surface == .settings {
+                XCTAssertGreaterThan(naturalHeight, size.height, page)
+            }
         }
     }
 }
