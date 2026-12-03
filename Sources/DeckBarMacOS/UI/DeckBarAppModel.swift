@@ -437,8 +437,8 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
         return metrics
     }
 
-    var menuBarSummaryText: String {
-        guard showsMenuBarSummary, let telemetry = state.telemetry else { return "" }
+    func menuBarSummaryText(for metrics: Set<MenuBarMetric>) -> String {
+        guard !metrics.isEmpty, let telemetry = state.telemetry else { return "" }
         let memoryFraction: Double? = telemetry.memoryTotalBytes > 0
             ? Double(telemetry.memoryUsedBytes) / Double(telemetry.memoryTotalBytes)
             : nil
@@ -450,7 +450,7 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
                 temperatureCelsius: telemetry.cpuTempCelsius,
                 quotaRemainingPercent: state.agentQuotaMenuSummary?.lowestRemainingPercent
             ),
-            enabledMetrics: enabledMenuBarMetrics
+            enabledMetrics: metrics
         )
     }
 

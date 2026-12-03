@@ -5,20 +5,19 @@ import SwiftUI
 struct SystemTabView: View {
     @ObservedObject var model: DeckBarAppModel
 
-    private let columns = [
-        GridItem(.flexible(), spacing: DeckBarTheme.cardSpacing),
-        GridItem(.flexible(), spacing: DeckBarTheme.cardSpacing)
-    ]
-
     var body: some View {
         ScrollView {
             VStack(spacing: DeckBarTheme.cardSpacing) {
                 if let telemetry = model.state.telemetry {
-                    LazyVGrid(columns: columns, spacing: DeckBarTheme.cardSpacing) {
-                        cpuCard(telemetry)
-                        networkCard(telemetry)
-                        memoryCard(telemetry)
-                        diskCard(telemetry)
+                    Grid(horizontalSpacing: DeckBarTheme.cardSpacing, spacing: DeckBarTheme.cardSpacing) {
+                        GridRow {
+                            cpuCard(telemetry)
+                            networkCard(telemetry)
+                        }
+                        GridRow {
+                            memoryCard(telemetry)
+                            diskCard(telemetry)
+                        }
                     }
                     SensorStrip(telemetry: telemetry)
                 } else {
@@ -35,6 +34,7 @@ struct SystemTabView: View {
             }
             .padding(.horizontal, 1)
             .padding(.vertical, 2)
+            .reportPopoverHeight(.content)
         }
         .scrollIndicators(.hidden)
     }

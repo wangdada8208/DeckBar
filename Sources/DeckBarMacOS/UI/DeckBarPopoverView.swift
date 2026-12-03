@@ -3,7 +3,17 @@ import AppKit
 import DeckBarCore
 import SwiftUI
 
-extension DeckBarPopoverTabKind {
+enum DeckBarPopoverSurfaceKind {
+    case main, settings, onboarding
+}
+
+private enum DeckBarQuickPanelKind {
+    case none, keepAwake, clamshell
+}
+
+enum DeckBarPopoverTabKind: CaseIterable {
+    case display, system, ports, quota
+
     var title: String {
         switch self {
         case .display: "显示"
@@ -23,15 +33,50 @@ extension DeckBarPopoverTabKind {
     }
 }
 
+enum PopoverHeightRegion: Hashable {
+    case chrome, content
+}
+
+private struct PopoverRegionHeightKey: PreferenceKey {
+    static let defaultValue: [PopoverHeightRegion: CGFloat] = [:]
+
+    static func reduce(value: inout [PopoverHeightRegion: CGFloat], nextValue: () -> [PopoverHeightRegion: CGFloat]) {
+        value.merge(nextValue(), uniquingKeysWith: max)
+    }
+}
+
+extension View {
+    func reportPopoverHeight(_ region: PopoverHeightRegion) -> some View {
+        background {
+            GeometryReader { geometry in
+                Color.clear.preference(key: PopoverRegionHeightKey.self, value: [region: geometry.size.height])
+            }
+        }
+    }
+}
+
 struct DeckBarPopoverView: View {
     @ObservedObject var model: DeckBarAppModel
-    var onPreferredHeightChange: ((CGFloat) -> Void)? = nil
+    var onPreferredHeightChange: ((CGFloat) -> Void)?
 
-    @State private var selectedTab: DeckBarPopoverTabKind = .display
-    @State private var surface: DeckBarPopoverSurfaceKind = .main
+    @State private var selectedTab: DeckBarPopoverTabKind
+    @State private var surface: DeckBarPopoverSurfaceKind
+    @State private var measuredHeights: [PopoverHeightRegion: CGFloat] = [:]
     @State private var activeQuickPanel: DeckBarQuickPanelKind = .none
     @Namespace private var tabSelectionAnimation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(
+        model: DeckBarAppModel,
+        initialSurface: DeckBarPopoverSurfaceKind? = nil,
+        initialTab: DeckBarPopoverTabKind = .display,
+        onPreferredHeightChange: ((CGFloat) -> Void)? = nil
+    ) {
+        self.model = model
+        self.onPreferredHeightChange = onPreferredHeightChange
+        _surface = State(initialValue: initialSurface ?? (model.hasCompletedOnboarding ? .main : .onboarding))
+        _selectedTab = State(initialValue: initialTab)
+    }
 
     var body: some View {
         ZStack {
@@ -84,10 +129,10 @@ struct DeckBarPopoverView: View {
         .animation(reduceMotion ? nil : DeckBarTheme.spring, value: surface)
         .animation(reduceMotion ? nil : DeckBarTheme.spring, value: preferredHeight)
         .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: model.errorMessage)
+        .onPreferenceChange(PopoverRegionHeightKey.self) { heights in
+            measuredHeights = heights
+        }
         .onAppear {
-            if !model.hasCompletedOnboarding {
-                surface = .onboarding
-            }
             onPreferredHeightChange?(preferredHeight)
         }
         .onChange(of: preferredHeight) { _, newHeight in
@@ -96,52 +141,42 @@ struct DeckBarPopoverView: View {
     }
 
     private var preferredHeight: CGFloat {
-        CGFloat(DeckBarPopoverHeightPlanner.preferredHeight(for: layoutInput))
-    }
-
-    private var layoutInput: DeckBarPopoverLayoutInput {
-        DeckBarPopoverLayoutInput(
-            surface: surface,
-            selectedTab: selectedTab,
-            showsUpdateBanner: model.shouldShowUpdateBanner,
-            quickPanel: activeQuickPanel,
-            displayCount: model.state.displays.count,
-            displayVolumeControlCount: model.state.displays.filter { $0.volume != nil }.count,
-            hasDisplayError: model.state.displayError != nil,
-            telemetryIsAvailable: model.state.telemetry != nil,
-            hasTelemetryError: model.state.telemetryError != nil,
-            usbCPortCount: model.state.usbCPorts.count,
-            usbCIsRefreshing: model.isRefreshingUsbC,
-            hasUSBError: (model.usbCError ?? model.state.usbCError) != nil,
-            quotaSnapshotCount: model.state.agentQuotaSnapshots.count,
-            hasQuotaError: model.state.agentQuotaError != nil
-        )
+        if surface == .onboarding { return 500 }
+        guard let chrome = measuredHeights[.chrome], let content = measuredHeights[.content] else {
+            return DeckBarTheme.defaultWindowHeight
+        }
+        let height = chrome + content + DeckBarTheme.cardSpacing + 2 * DeckBarTheme.outerPadding
+        return min(DeckBarTheme.maximumWindowHeight, height.rounded(.up))
     }
 
     private var mainSurface: some View {
         VStack(spacing: DeckBarTheme.cardSpacing) {
-            HeaderView(
-                model: model,
-                onShowOnboarding: {
-                    animate {
-                        surface = .onboarding
+            VStack(spacing: DeckBarTheme.cardSpacing) {
+                HeaderView(
+                    model: model,
+                    onShowOnboarding: {
+                        animate {
+                            surface = .onboarding
+                        }
+                    },
+                    onShowSettings: {
+                        animate {
+                            surface = .settings
+                        }
                     }
-                },
-                onShowSettings: {
-                    animate {
-                        surface = .settings
-                    }
+                )
+
+                if model.shouldShowUpdateBanner {
+                    UpdateBannerView(model: model)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
-            )
 
-            if model.shouldShowUpdateBanner {
-                UpdateBannerView(model: model)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                QuickActionsRow(model: model, activePanel: $activeQuickPanel)
+
+                SegmentedTabBar(selection: $selectedTab, namespaceID: tabSelectionAnimation)
             }
-
-            QuickActionsRow(model: model, activePanel: $activeQuickPanel)
-
-            SegmentedTabBar(selection: $selectedTab, namespaceID: tabSelectionAnimation)
+            .fixedSize(horizontal: false, vertical: true)
+            .reportPopoverHeight(.chrome)
 
             Group {
                 switch selectedTab {
@@ -372,11 +407,10 @@ private struct QuickActionsRow: View {
                 KeepAwakePresetBar(model: model) {
                     togglePanel(.none)
                 }
-                .frame(height: CGFloat(DeckBarPopoverHeightPlanner.keepAwakePanelHeight))
+                .padding(.vertical, 2)
                 .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
             } else if activePanel == .clamshell {
                 ClamshellHelpPanel(model: model)
-                    .frame(height: CGFloat(DeckBarPopoverHeightPlanner.clamshellPanelHeight))
                     .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
             }
         }
@@ -482,7 +516,7 @@ private struct QuickActionTileContent: View {
                     .strokeBorder(.white.opacity(isActive ? 0.34 : 0.18), lineWidth: 0.8)
                 Image(systemName: systemImage)
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(isActive ? .white : tint)
+                    .foregroundStyle(isActive ? Color.black.opacity(0.88) : Color.primary)
             }
             .frame(width: 29, height: 29)
             .shadow(color: tint.opacity(isActive ? 0.35 : 0.16), radius: 5, x: 0, y: 2)
@@ -494,7 +528,7 @@ private struct QuickActionTileContent: View {
                     .lineLimit(1)
                 Text(subtitle)
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.primary.opacity(0.66))
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
             }
@@ -514,7 +548,6 @@ private struct QuickActionTileContent: View {
 private struct KeepAwakePresetBar: View {
     @ObservedObject var model: DeckBarAppModel
     let close: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let presets: [(title: String, action: (DeckBarAppModel) -> Void)] = [
         ("关闭", { $0.setKeepAwakeOff() }),
@@ -531,9 +564,7 @@ private struct KeepAwakePresetBar: View {
                 let preset = presets[index]
                 Button {
                     preset.action(model)
-                    withAnimation(reduceMotion ? nil : DeckBarTheme.quickSpring) {
-                        close()
-                    }
+                    close()
                 } label: {
                     Text(preset.title)
                         .font(.caption2.weight(.bold))
@@ -567,11 +598,10 @@ private struct ClamshellHelpPanel: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(statusTitle)
                     .font(.caption.weight(.bold))
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("插电并接外接屏时，macOS 原生支持合盖运行。不插电合盖需要授权 DeckBar 特权助手。")
                     .font(.caption2)
-                    .foregroundStyle(.primary.opacity(0.68))
-                    .lineLimit(3)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
                     helpButton(title: "重试检测", systemImage: DeckBarSymbols.refresh) {
