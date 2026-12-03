@@ -12,7 +12,7 @@ private struct DevinCredentials: Sendable {
 }
 
 struct DevinParsedUsage: Equatable, Sendable {
-    var windows: [QuotaWindow]
+    var windows: [AgentQuotaWindow]
     var notes: [String]
     var planName: String?
     var unlimited: Bool
@@ -132,7 +132,7 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
 
     static func parseUsage(from data: Data, now: Date) -> DevinParsedUsage? {
         guard let root = QuotaJSON.object(from: data) else { return nil }
-        var windows: [QuotaWindow] = []
+        var windows: [AgentQuotaWindow] = []
         var notes: [String] = []
         var unlimited = false
 
@@ -152,7 +152,7 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
             notes.append(freeModelNote)
         }
 
-        var uniqueWindows: [QuotaWindow] = []
+        var uniqueWindows: [AgentQuotaWindow] = []
         for window in windows where !uniqueWindows.contains(window) {
             uniqueWindows.append(window)
         }
@@ -169,7 +169,7 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
         )
     }
 
-    private static func appendNamedPercentageWindows(from root: [String: Any], into windows: inout [QuotaWindow]) {
+    private static func appendNamedPercentageWindows(from root: [String: Any], into windows: inout [AgentQuotaWindow]) {
         let containers: [[String: Any]?] = [
             root,
             QuotaJSON.dictionary(root["quota"]),
@@ -197,7 +197,7 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
         }
     }
 
-    private static func appendACUWindows(from root: [String: Any], into windows: inout [QuotaWindow]) {
+    private static func appendACUWindows(from root: [String: Any], into windows: inout [AgentQuotaWindow]) {
         let candidateObjects: [[String: Any]?] = [
             QuotaJSON.dictionary(root["acu"]),
             QuotaJSON.dictionary(root["acu_usage"]),
@@ -231,11 +231,11 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
             guard let remainingPercent else { continue }
 
             let resetsAt = QuotaDateParser.parse(object["resets_at"] ?? object["reset_at"] ?? object["resetsAt"] ?? object["resetAt"])
-            windows.append(QuotaWindow(label: "ACU 余额", remainingPercent: remainingPercent, resetsAt: resetsAt))
+            windows.append(AgentQuotaWindow(label: "ACU 余额", remainingPercent: remainingPercent, resetsAt: resetsAt))
         }
     }
 
-    private static func appendCreditBalanceWindow(from root: [String: Any], into windows: inout [QuotaWindow]) {
+    private static func appendCreditBalanceWindow(from root: [String: Any], into windows: inout [AgentQuotaWindow]) {
         guard let available = QuotaJSON.firstNumber(in: root, keys: ["addOnCreditsAvailable", "add_on_credits_available"]),
               let used = QuotaJSON.firstNumber(in: root, keys: ["addOnCreditsUsed", "add_on_credits_used"]) else {
             return
@@ -244,7 +244,7 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
         guard total > 0 else { return }
         let resetsAt = QuotaDateParser.parse(root["billingCycleEnd"] ?? root["billing_cycle_end"] ?? root["resetAt"])
         windows.append(
-            QuotaWindow(
+            AgentQuotaWindow(
                 label: "附加额度余额",
                 remainingPercent: clampPercent(available / total * 100),
                 resetsAt: resetsAt
@@ -252,7 +252,7 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
         )
     }
 
-    private static func collectGenericWindows(from value: Any, depth: Int, into windows: inout [QuotaWindow]) {
+    private static func collectGenericWindows(from value: Any, depth: Int, into windows: inout [AgentQuotaWindow]) {
         guard depth <= 6 else { return }
         if let object = QuotaJSON.dictionary(value) {
             if let window = percentageWindow(from: object, fallbackLabel: "账号额度") {
@@ -269,7 +269,7 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
         }
     }
 
-    private static func percentageWindow(from object: [String: Any], fallbackLabel: String) -> QuotaWindow? {
+    private static func percentageWindow(from object: [String: Any], fallbackLabel: String) -> AgentQuotaWindow? {
         let remainingPercent: Double?
         if let direct = QuotaJSON.firstNumber(
             in: object,
@@ -289,7 +289,7 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
         let resetsAt = QuotaDateParser.parse(
             object["resets_at"] ?? object["reset_at"] ?? object["resetsAt"] ?? object["resetAt"] ?? object["resetTime"]
         )
-        return QuotaWindow(label: label, remainingPercent: remainingPercent, resetsAt: resetsAt)
+        return AgentQuotaWindow(label: label, remainingPercent: remainingPercent, resetsAt: resetsAt)
     }
 
     private static func findFirstString(in value: Any, keys: [String], depth: Int) -> String? {
@@ -378,7 +378,7 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
         }
         let note = notes.isEmpty ? nil : notes.joined(separator: " · ")
 
-        if let window = QuotaWindow.mostConstrained(parsed.windows) {
+        if let window = AgentQuotaWindow.mostConstrained(parsed.windows) {
             let status = QuotaStatusPolicy.status(forRemainingPercent: window.remainingPercent)
             let summary = QuotaSecretRedactor.redact(
                 QuotaFormatting.summary(for: window, now: now(), prefix: prefix, note: note),
@@ -389,7 +389,8 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
                 remainingPercent: window.remainingPercent,
                 summary: summary,
                 resetsAt: window.resetsAt,
-                updatedAt: updatedAt
+                updatedAt: updatedAt,
+                windows: AgentQuotaWindow.redacting(parsed.windows, secrets: secrets)
             )
         }
 
@@ -478,7 +479,8 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
         remainingPercent: Double? = nil,
         summary: String,
         resetsAt: Date? = nil,
-        updatedAt: Date
+        updatedAt: Date,
+        windows: [AgentQuotaWindow] = []
     ) -> AgentQuotaSnapshot {
         AgentQuotaSnapshot(
             id: providerID,
@@ -487,7 +489,8 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
             remainingPercent: remainingPercent,
             usageSummary: summary,
             resetsAt: resetsAt,
-            updatedAt: updatedAt
+            updatedAt: updatedAt,
+            windows: windows
         )
     }
 }
