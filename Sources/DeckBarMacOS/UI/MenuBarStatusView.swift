@@ -89,7 +89,7 @@ final class MenuBarStatusView: NSView {
             let symbol = NSImage(size: icon.size, flipped: false) { rect in
                 icon.draw(in: rect)
                 NSColor.labelColor.setFill()
-                NSRectFillUsingOperation(rect, .sourceIn)
+                rect.fill(using: .sourceIn)
                 return true
             }
             let centerX = moduleFrames.isEmpty ? bounds.midX : 11

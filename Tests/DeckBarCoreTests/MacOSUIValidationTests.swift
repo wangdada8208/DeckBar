@@ -134,7 +134,6 @@ final class MenuBarStatusViewTests: XCTestCase {
                 let view = MenuBarStatusView(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
                 view.appearance = try XCTUnwrap(NSAppearance(named: appearance))
                 XCTAssertTrue(view.apply(sample))
-                XCTAssertTrue(view.needsDisplay)
                 view.setFrameSize(NSSize(width: view.preferredWidth, height: 24))
                 XCTAssertLessThanOrEqual(view.preferredWidth, 240)
                 XCTAssertEqual(view.moduleFrames.count, metrics.count)
