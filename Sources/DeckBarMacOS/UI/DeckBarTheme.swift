@@ -4,11 +4,12 @@ import SwiftUI
 
 enum DeckBarTheme {
     static let windowWidth: CGFloat = 396
-    static let windowHeight: CGFloat = 580
+    static let defaultWindowHeight: CGFloat = 432
+    static let maximumWindowHeight: CGFloat = 520
     static let outerPadding: CGFloat = 14
     static let cardSpacing: CGFloat = 10
-    static let cardCornerRadius: CGFloat = 14
-    static let tileCornerRadius: CGFloat = 15
+    static let cardCornerRadius: CGFloat = 16
+    static let tileCornerRadius: CGFloat = 17
 
     static let accent = Color(red: 0.36, green: 0.61, blue: 1.0)
     static let cyan = Color(red: 0.26, green: 0.78, blue: 0.88)
@@ -18,8 +19,11 @@ enum DeckBarTheme {
     static let red = Color(red: 1.0, green: 0.36, blue: 0.34)
 
     static let cardFill = Color.primary.opacity(0.048)
-    static let cardStroke = Color.primary.opacity(0.08)
+    static let cardStroke = Color.primary.opacity(0.10)
     static let quietFill = Color.primary.opacity(0.075)
+
+    static let spring = Animation.spring(response: 0.34, dampingFraction: 0.72)
+    static let quickSpring = Animation.spring(response: 0.28, dampingFraction: 0.76)
 }
 
 struct VisualEffectBackground: NSViewRepresentable {
@@ -39,6 +43,108 @@ struct VisualEffectBackground: NSViewRepresentable {
     }
 }
 
+private struct DeckBarLegacyGlassBackground<ShapeType: InsettableShape>: View {
+    let shape: ShapeType
+    let tint: Color?
+    let interactive: Bool
+
+    var body: some View {
+        ZStack {
+            shape.fill(.ultraThinMaterial)
+            shape.fill(
+                LinearGradient(
+                    colors: [
+                        .white.opacity(interactive ? 0.20 : 0.15),
+                        .white.opacity(0.035),
+                        .black.opacity(0.035)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            if let tint {
+                shape.fill(tint.opacity(0.10))
+            }
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: [
+                        .white.opacity(0.32),
+                        .white.opacity(0.06),
+                        .white.opacity(0.14)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 1
+            )
+        }
+        .shadow(color: .black.opacity(0.13), radius: 10, x: 0, y: 4)
+        .shadow(color: .white.opacity(0.05), radius: 1, x: 0, y: -0.5)
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func deckBarGlass<ShapeType: InsettableShape>(
+        in shape: ShapeType,
+        tint: Color? = nil,
+        interactive: Bool = false
+    ) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            if interactive, let tint {
+                self.glassEffect(.regular.tint(tint).interactive(), in: shape)
+            } else if interactive {
+                self.glassEffect(.regular.interactive(), in: shape)
+            } else if let tint {
+                self.glassEffect(.regular.tint(tint), in: shape)
+            } else {
+                self.glassEffect(.regular, in: shape)
+            }
+        } else {
+            self.background(DeckBarLegacyGlassBackground(shape: shape, tint: tint, interactive: interactive))
+        }
+        #else
+        self.background(DeckBarLegacyGlassBackground(shape: shape, tint: tint, interactive: interactive))
+        #endif
+    }
+}
+
+struct DeckBarGlassEffectContainer<Content: View>: View {
+    let spacing: CGFloat?
+    @ViewBuilder let content: Content
+
+    init(spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) {
+        self.spacing = spacing
+        self.content = content()
+    }
+
+    var body: some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content
+            }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+struct DeckBarPressButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.965 : 1)
+            .opacity(configuration.isPressed ? 0.86 : 1)
+            .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: configuration.isPressed)
+    }
+}
+
 struct DeckBarCard<Content: View>: View {
     private let padding: CGFloat
     private let content: Content
@@ -52,15 +158,7 @@ struct DeckBarCard<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous)
-                    .fill(DeckBarTheme.cardFill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous)
-                    .strokeBorder(DeckBarTheme.cardStroke, lineWidth: 1)
-            )
-            .shadow(color: .black.opacity(0.08), radius: 8, x: 0, y: 3)
+            .deckBarGlass(in: RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous))
     }
 }
 
@@ -81,12 +179,18 @@ struct DeckBarPill: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 3.5)
-        .foregroundStyle(color)
-        .background(color.opacity(0.14), in: Capsule())
+        .foregroundStyle(.primary)
+        .background(color.opacity(0.16), in: Capsule())
         .overlay(
             Capsule()
-                .strokeBorder(color.opacity(0.16), lineWidth: 0.7)
+                .strokeBorder(color.opacity(0.22), lineWidth: 0.7)
         )
+        .overlay(alignment: .top) {
+            Capsule()
+                .fill(.white.opacity(0.14))
+                .frame(height: 1)
+                .padding(.horizontal, 8)
+        }
     }
 }
 
@@ -105,13 +209,19 @@ struct DeckBarMiniBadge: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                        .strokeBorder(.white.opacity(0.25), lineWidth: 0.8)
+                        .strokeBorder(.white.opacity(0.28), lineWidth: 0.8)
                 )
+                .overlay(alignment: .top) {
+                    RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                        .fill(.white.opacity(0.13))
+                        .frame(height: size * 0.42)
+                        .padding(1)
+                }
             HStack(spacing: 2) {
-                Image(systemName: "sun.max.fill")
+                Image(systemName: DeckBarSymbols.brightness)
                     .font(.system(size: size * 0.28, weight: .bold))
                     .foregroundStyle(Color(red: 1.0, green: 0.77, blue: 0.28))
-                Image(systemName: "bolt.fill")
+                Image(systemName: DeckBarSymbols.bolt)
                     .font(.system(size: size * 0.27, weight: .bold))
                     .foregroundStyle(Color(red: 0.25, green: 0.82, blue: 1.0))
             }
@@ -136,15 +246,12 @@ struct DeckBarIconButton: View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color.primary.opacity(0.78))
-                .frame(width: 27, height: 27)
-                .background(DeckBarTheme.quietFill, in: Circle())
-                .overlay(
-                    Circle()
-                        .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.8)
-                )
+                .foregroundStyle(Color.primary.opacity(0.86))
+                .frame(width: 29, height: 29)
+                .contentShape(Circle())
+                .deckBarGlass(in: Circle(), interactive: true)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DeckBarPressButtonStyle())
         .help(helpText)
     }
 }
@@ -168,15 +275,12 @@ struct DeckBarSmallActionButton: View {
                 Text(title)
                     .font(.caption.weight(.medium))
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(DeckBarTheme.quietFill, in: Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.8)
-            )
+            .contentShape(Capsule())
+            .deckBarGlass(in: Capsule(), interactive: true)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DeckBarPressButtonStyle())
     }
 }
 
@@ -218,7 +322,7 @@ struct ControlCenterSlider: View {
 
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(Color.primary.opacity(0.12))
+                        .fill(Color.primary.opacity(0.13))
                     Capsule()
                         .fill(
                             LinearGradient(
@@ -228,19 +332,33 @@ struct ControlCenterSlider: View {
                             )
                         )
                         .frame(width: fillWidth)
-                        .shadow(color: tint.opacity(0.18), radius: 3, x: 0, y: 1)
+                        .overlay(alignment: .top) {
+                            Capsule()
+                                .fill(.white.opacity(0.24))
+                                .frame(height: 9)
+                                .padding(.horizontal, 7)
+                                .padding(.top, 2)
+                        }
+                        .shadow(color: tint.opacity(0.24), radius: 4, x: 0, y: 1)
                     HStack {
                         Image(systemName: systemImage)
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(Color(red: 0.12, green: 0.18, blue: 0.28))
                             .frame(width: 22, height: 22)
-                            .background(.white.opacity(0.92), in: Circle())
+                            .background(.white.opacity(0.94), in: Circle())
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(.white.opacity(0.55), lineWidth: 0.7)
+                            )
                             .padding(.leading, 3)
                         Spacer()
                         Text("\(Int((shownLevel * 100).rounded()))%")
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(Color.primary.opacity(0.72))
-                            .padding(.trailing, 11)
+                            .font(.caption.weight(.bold).monospacedDigit())
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(.background, in: Capsule())
+                            .padding(.trailing, 4)
                     }
                 }
                 .frame(height: 28)
@@ -265,12 +383,12 @@ struct ControlCenterSlider: View {
             if let minimumLabel {
                 HStack {
                     Text("\(minimumLabel) 0%")
-                        .font(.caption2)
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
                     Spacer()
                     Text("100%")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.tertiary)
+                        .font(.caption2.weight(.medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 3)
             }
@@ -340,10 +458,22 @@ struct DeckBarProgressBar: View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.primary.opacity(0.10))
+                    .fill(Color.primary.opacity(0.12))
                 Capsule()
-                    .fill(color)
+                    .fill(
+                        LinearGradient(
+                            colors: [color.opacity(0.78), color],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
                     .frame(width: geometry.size.width * CGFloat(min(1, max(0, value))))
+                    .overlay(alignment: .top) {
+                        Capsule()
+                            .fill(.white.opacity(0.24))
+                            .frame(height: max(1, height * 0.32))
+                            .padding(.horizontal, 2)
+                    }
             }
         }
         .frame(height: height)
@@ -352,7 +482,7 @@ struct DeckBarProgressBar: View {
 
 struct InfoBanner: View {
     let text: String
-    var systemImage: String = "info.circle"
+    var systemImage: String = DeckBarSymbols.info
     var color: Color = DeckBarTheme.accent
 
     var body: some View {
@@ -362,15 +492,15 @@ struct InfoBanner: View {
                 .foregroundStyle(color)
             Text(text)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary.opacity(0.78))
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(color.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(color.opacity(0.13), lineWidth: 0.8)
+                .strokeBorder(color.opacity(0.18), lineWidth: 0.8)
         )
     }
 }

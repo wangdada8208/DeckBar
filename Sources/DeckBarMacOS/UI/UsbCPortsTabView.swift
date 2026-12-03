@@ -12,7 +12,7 @@ struct UsbCPortsTabView: View {
                 InfoBanner(text: "这里只展示设备当前已经协商成功的真实规格，不推测线材或接口没有启用时的理论上限。")
 
                 if let error = model.usbCError ?? model.state.usbCError {
-                    InfoBanner(text: "接口信息暂时不可用：\(error)", systemImage: "exclamationmark.triangle", color: DeckBarTheme.amber)
+                    InfoBanner(text: "接口信息暂时不可用：\(error)", systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
                 }
 
                 if model.isRefreshingUsbC && model.state.usbCPorts.isEmpty {
@@ -21,7 +21,7 @@ struct UsbCPortsTabView: View {
                     EmptyStateCard(
                         title: "已完成扫描",
                         message: "当前未检测到外接 Type-C 设备。接入扩展坞、硬盘、显示器或充电器后，可重新扫描。",
-                        systemImage: "cable.connector",
+                        systemImage: DeckBarSymbols.ports,
                         buttonTitle: "重新扫描"
                     ) {
                         model.refreshUsbCPorts()
@@ -34,6 +34,7 @@ struct UsbCPortsTabView: View {
             }
             .padding(.horizontal, 1)
             .padding(.vertical, 2)
+            .reportPopoverHeight(.content)
         }
         .scrollIndicators(.hidden)
     }
@@ -57,18 +58,15 @@ struct UsbCPortsTabView: View {
                             .controlSize(.small)
                             .scaleEffect(0.72)
                     } else {
-                        Image(systemName: "arrow.clockwise")
+                        Image(systemName: DeckBarSymbols.refresh)
                             .font(.system(size: 12, weight: .bold))
                     }
                 }
                 .frame(width: 28, height: 28)
-                .background(DeckBarTheme.quietFill, in: Circle())
-                .overlay(
-                    Circle()
-                        .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.8)
-                )
+                .contentShape(Circle())
+                .deckBarGlass(in: Circle(), interactive: true)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DeckBarPressButtonStyle())
             .disabled(model.isRefreshingUsbC)
             .help("重新检测 USB-C / 雷雳接口")
         }
@@ -134,10 +132,10 @@ private struct UsbCPortCardView: View {
                 }
 
                 VStack(spacing: 7) {
-                    metricRow(title: "协商速率", value: UsbCSpeedParser.displaySpeed(port.negotiatedSpeedMbps) ?? "未报告", systemImage: "bolt.horizontal")
-                    metricRow(title: "PD 供电", value: powerText, systemImage: "bolt.fill")
+                    metricRow(title: "协商速率", value: UsbCSpeedParser.displaySpeed(port.negotiatedSpeedMbps) ?? "未报告", systemImage: DeckBarSymbols.speed)
+                    metricRow(title: "PD 供电", value: powerText, systemImage: DeckBarSymbols.bolt)
                     HStack(spacing: 7) {
-                        Image(systemName: "video")
+                        Image(systemName: DeckBarSymbols.video)
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .frame(width: 18)
@@ -147,7 +145,7 @@ private struct UsbCPortCardView: View {
                         Spacer()
                         DeckBarPill(
                             text: port.dpAltModeActive ? "DP 已启用" : "未启用",
-                            systemImage: port.dpAltModeActive ? "checkmark" : nil,
+                            systemImage: port.dpAltModeActive ? DeckBarSymbols.checkmark : nil,
                             color: port.dpAltModeActive ? DeckBarTheme.green : .gray
                         )
                     }
@@ -172,24 +170,24 @@ private struct UsbCPortCardView: View {
 
     private var deviceIcon: String {
         guard let deviceName = port.connectedDeviceName?.lowercased() else {
-            return "cable.connector"
+            return DeckBarSymbols.ports
         }
         if deviceName.contains("display") || deviceName.contains("monitor") || deviceName.contains("studio") {
-            return "display"
+            return DeckBarSymbols.display
         }
         if deviceName.contains("ssd") || deviceName.contains("disk") || deviceName.contains("drive") {
-            return "externaldrive"
+            return DeckBarSymbols.externalDrive
         }
         if deviceName.contains("dock") || deviceName.contains("station") {
-            return "rectangle.connected.to.line"
+            return DeckBarSymbols.dock
         }
         if deviceName.contains("charger") || deviceName.contains("power") {
-            return "bolt.fill"
+            return DeckBarSymbols.bolt
         }
         if deviceName.contains("ethernet") || deviceName.contains("network") {
-            return "network"
+            return DeckBarSymbols.network
         }
-        return "cable.connector"
+        return DeckBarSymbols.ports
     }
 
     private var protocolColor: Color {
@@ -250,7 +248,7 @@ private struct UsbCPortCardView: View {
     private func warningBanner(_ warning: String) -> some View {
         let isCritical = warning.contains("480 Mbps") || warning.contains("USB 2")
         return HStack(alignment: .top, spacing: 7) {
-            Image(systemName: "exclamationmark.triangle.fill")
+            Image(systemName: DeckBarSymbols.warningFill)
                 .font(.caption)
             Text(warning)
                 .font(.caption.weight(.medium))

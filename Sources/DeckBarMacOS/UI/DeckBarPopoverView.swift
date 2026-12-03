@@ -3,17 +3,16 @@ import AppKit
 import DeckBarCore
 import SwiftUI
 
-private enum DeckBarSurface: Equatable {
-    case main
-    case settings
-    case onboarding
+enum DeckBarPopoverSurfaceKind {
+    case main, settings, onboarding
 }
 
-private enum DeckBarTab: CaseIterable, Hashable {
-    case display
-    case system
-    case ports
-    case quota
+private enum DeckBarQuickPanelKind {
+    case none, keepAwake, clamshell
+}
+
+enum DeckBarPopoverTabKind: CaseIterable {
+    case display, system, ports, quota
 
     var title: String {
         switch self {
@@ -26,19 +25,58 @@ private enum DeckBarTab: CaseIterable, Hashable {
 
     var systemImage: String {
         switch self {
-        case .display: "display"
-        case .system: "cpu"
-        case .ports: "cable.connector"
-        case .quota: "brain.head.profile"
+        case .display: DeckBarSymbols.display
+        case .system: DeckBarSymbols.cpu
+        case .ports: DeckBarSymbols.ports
+        case .quota: DeckBarSymbols.quota
+        }
+    }
+}
+
+enum PopoverHeightRegion: Hashable {
+    case chrome, content
+}
+
+struct PopoverRegionHeightKey: PreferenceKey {
+    static let defaultValue: [PopoverHeightRegion: CGFloat] = [:]
+
+    static func reduce(value: inout [PopoverHeightRegion: CGFloat], nextValue: () -> [PopoverHeightRegion: CGFloat]) {
+        value.merge(nextValue(), uniquingKeysWith: max)
+    }
+}
+
+extension View {
+    func reportPopoverHeight(_ region: PopoverHeightRegion) -> some View {
+        background {
+            GeometryReader { geometry in
+                Color.clear.preference(key: PopoverRegionHeightKey.self, value: [region: geometry.size.height])
+            }
         }
     }
 }
 
 struct DeckBarPopoverView: View {
     @ObservedObject var model: DeckBarAppModel
-    @State private var selectedTab: DeckBarTab = .display
-    @State private var surface: DeckBarSurface = .main
+    var onPreferredHeightChange: ((CGFloat) -> Void)?
+
+    @State private var selectedTab: DeckBarPopoverTabKind
+    @State private var surface: DeckBarPopoverSurfaceKind
+    @State private var measuredHeights: [PopoverHeightRegion: CGFloat] = [:]
+    @State private var activeQuickPanel: DeckBarQuickPanelKind = .none
     @Namespace private var tabSelectionAnimation
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(
+        model: DeckBarAppModel,
+        initialSurface: DeckBarPopoverSurfaceKind? = nil,
+        initialTab: DeckBarPopoverTabKind = .display,
+        onPreferredHeightChange: ((CGFloat) -> Void)? = nil
+    ) {
+        self.model = model
+        self.onPreferredHeightChange = onPreferredHeightChange
+        _surface = State(initialValue: initialSurface ?? (model.hasCompletedOnboarding ? .main : .onboarding))
+        _selectedTab = State(initialValue: initialTab)
+    }
 
     var body: some View {
         ZStack {
@@ -47,7 +85,7 @@ struct DeckBarPopoverView: View {
             switch surface {
             case .onboarding:
                 OnboardingView(model: model) {
-                    withAnimation(.easeInOut(duration: 0.22)) {
+                    animate {
                         surface = .main
                     }
                 }
@@ -57,12 +95,12 @@ struct DeckBarPopoverView: View {
                 SettingsView(
                     model: model,
                     onBack: {
-                        withAnimation(.easeInOut(duration: 0.2)) {
+                        animate {
                             surface = .main
                         }
                     },
                     onShowOnboarding: {
-                        withAnimation(.easeInOut(duration: 0.2)) {
+                        animate {
                             surface = .onboarding
                         }
                     }
@@ -87,40 +125,58 @@ struct DeckBarPopoverView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .frame(width: DeckBarTheme.windowWidth, height: DeckBarTheme.windowHeight)
-        .animation(.easeInOut(duration: 0.2), value: surface)
-        .animation(.easeInOut(duration: 0.2), value: model.errorMessage)
-        .onAppear {
-            if !model.hasCompletedOnboarding {
-                surface = .onboarding
-            }
+        .frame(width: DeckBarTheme.windowWidth, height: preferredHeight)
+        .animation(reduceMotion ? nil : DeckBarTheme.spring, value: surface)
+        .animation(reduceMotion ? nil : DeckBarTheme.spring, value: preferredHeight)
+        .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: model.errorMessage)
+        .onPreferenceChange(PopoverRegionHeightKey.self) { heights in
+            measuredHeights = heights
         }
+        .onAppear {
+            onPreferredHeightChange?(preferredHeight)
+        }
+        .onChange(of: preferredHeight) { _, newHeight in
+            onPreferredHeightChange?(newHeight)
+        }
+    }
+
+    private var preferredHeight: CGFloat {
+        if surface == .onboarding { return 500 }
+        guard let chrome = measuredHeights[.chrome], let content = measuredHeights[.content] else {
+            return DeckBarTheme.defaultWindowHeight
+        }
+        let height = chrome + content + DeckBarTheme.cardSpacing + 2 * DeckBarTheme.outerPadding
+        return min(DeckBarTheme.maximumWindowHeight, height.rounded(.up))
     }
 
     private var mainSurface: some View {
         VStack(spacing: DeckBarTheme.cardSpacing) {
-            HeaderView(
-                model: model,
-                onShowOnboarding: {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        surface = .onboarding
+            VStack(spacing: DeckBarTheme.cardSpacing) {
+                HeaderView(
+                    model: model,
+                    onShowOnboarding: {
+                        animate {
+                            surface = .onboarding
+                        }
+                    },
+                    onShowSettings: {
+                        animate {
+                            surface = .settings
+                        }
                     }
-                },
-                onShowSettings: {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        surface = .settings
-                    }
+                )
+
+                if model.shouldShowUpdateBanner {
+                    UpdateBannerView(model: model)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
-            )
 
-            if model.shouldShowUpdateBanner {
-                UpdateBannerView(model: model)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                QuickActionsRow(model: model, activePanel: $activeQuickPanel)
+
+                SegmentedTabBar(selection: $selectedTab, namespaceID: tabSelectionAnimation)
             }
-
-            QuickActionsRow(model: model)
-
-            SegmentedTabBar(selection: $selectedTab, namespaceID: tabSelectionAnimation)
+            .fixedSize(horizontal: false, vertical: true)
+            .reportPopoverHeight(.chrome)
 
             Group {
                 switch selectedTab {
@@ -138,6 +194,10 @@ struct DeckBarPopoverView: View {
             .clipped()
         }
     }
+
+    private func animate(_ changes: @escaping () -> Void) {
+        withAnimation(reduceMotion ? nil : DeckBarTheme.spring, changes)
+    }
 }
 
 private struct HeaderView: View {
@@ -154,10 +214,14 @@ private struct HeaderView: View {
                 BatteryCapsule(battery: battery)
             }
             Spacer()
-            DeckBarIconButton(systemImage: "questionmark.circle", helpText: "使用引导", action: onShowOnboarding)
-            DeckBarIconButton(systemImage: "gearshape", helpText: "设置", action: onShowSettings)
-            DeckBarIconButton(systemImage: "power", helpText: "退出 DeckBar") {
-                NSApp.terminate(nil)
+            DeckBarGlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    DeckBarIconButton(systemImage: DeckBarSymbols.help, helpText: "使用引导", action: onShowOnboarding)
+                    DeckBarIconButton(systemImage: DeckBarSymbols.settings, helpText: "设置", action: onShowSettings)
+                    DeckBarIconButton(systemImage: DeckBarSymbols.power, helpText: "退出 DeckBar") {
+                        NSApp.terminate(nil)
+                    }
+                }
             }
         }
         .frame(height: 30)
@@ -169,25 +233,26 @@ private struct BatteryCapsule: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: battery.isCharging ? "bolt.fill" : batterySymbolName)
+            Image(systemName: battery.isCharging ? DeckBarSymbols.bolt : batterySymbolName)
                 .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(battery.isCharging ? DeckBarTheme.green : .secondary)
             if let percentage = battery.percentage {
                 Text("\(percentage.value)%")
                     .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.primary.opacity(0.86))
             }
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
-        .background(DeckBarTheme.quietFill, in: Capsule())
+        .deckBarGlass(in: Capsule())
     }
 
     private var batterySymbolName: String {
-        guard let value = battery.percentage?.value else { return "battery.25" }
-        if value >= 75 { return "battery.100" }
-        if value >= 50 { return "battery.75" }
-        if value >= 25 { return "battery.50" }
-        return "battery.25"
+        guard let value = battery.percentage?.value else { return DeckBarSymbols.battery25 }
+        if value >= 75 { return DeckBarSymbols.battery100 }
+        if value >= 50 { return DeckBarSymbols.battery75 }
+        if value >= 25 { return DeckBarSymbols.battery50 }
+        return DeckBarSymbols.battery25
     }
 }
 
@@ -201,19 +266,19 @@ private struct UpdateBannerView: View {
             } else if case .downloading(_, let progress) = model.updateState {
                 progressBanner(
                     title: "正在下载 \(Int((progress * 100).rounded()))%",
-                    systemImage: "arrow.down.circle.fill",
+                    systemImage: DeckBarSymbols.download,
                     progress: progress
                 )
             } else if case .verifying = model.updateState {
                 progressBanner(
                     title: "正在校验文件完整性…",
-                    systemImage: "checkmark.shield.fill",
+                    systemImage: DeckBarSymbols.verified,
                     progress: nil
                 )
             } else if case .installing = model.updateState {
                 progressBanner(
                     title: "正在安装并重启…",
-                    systemImage: "arrow.triangle.2.circlepath.circle.fill",
+                    systemImage: DeckBarSymbols.updateInProgress,
                     progress: nil
                 )
             }
@@ -222,7 +287,7 @@ private struct UpdateBannerView: View {
 
     private func availableBanner(_ update: AvailableUpdate) -> some View {
         HStack(spacing: 9) {
-            Image(systemName: "sparkles")
+            Image(systemName: DeckBarSymbols.updateAvailable)
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(DeckBarTheme.accent)
                 .frame(width: 27, height: 27)
@@ -248,7 +313,7 @@ private struct UpdateBannerView: View {
             .tint(DeckBarTheme.accent)
 
             Button(action: { model.dismissUpdateBanner() }) {
-                Image(systemName: "xmark")
+                Image(systemName: DeckBarSymbols.close)
                     .font(.system(size: 8, weight: .bold))
                     .foregroundStyle(.secondary)
                     .frame(width: 19, height: 19)
@@ -259,12 +324,7 @@ private struct UpdateBannerView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 17, style: .continuous)
-                .strokeBorder(DeckBarTheme.accent.opacity(0.22), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.12), radius: 9, x: 0, y: 3)
+        .deckBarGlass(in: RoundedRectangle(cornerRadius: 17, style: .continuous), tint: DeckBarTheme.accent)
     }
 
     private func progressBanner(title: String, systemImage: String, progress: Double?) -> some View {
@@ -294,74 +354,103 @@ private struct UpdateBannerView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 17, style: .continuous)
-                .strokeBorder(DeckBarTheme.green.opacity(0.2), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.12), radius: 9, x: 0, y: 3)
+        .deckBarGlass(in: RoundedRectangle(cornerRadius: 17, style: .continuous), tint: DeckBarTheme.green)
     }
 }
 
 private struct QuickActionsRow: View {
     @ObservedObject var model: DeckBarAppModel
+    @Binding var activePanel: DeckBarQuickPanelKind
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button {
-                model.sleepDisplaysKeepingSystemAwake()
-            } label: {
-                QuickActionTileContent(
-                    title: "一键息屏",
-                    subtitle: "熄屏不停机",
-                    systemImage: "display.slash",
-                    tint: DeckBarTheme.cyan,
-                    isActive: false
-                )
-            }
-            .buttonStyle(.plain)
-            .frame(maxWidth: .infinity)
-            .help("熄灭屏幕，同时保持系统继续运行")
+        VStack(spacing: 8) {
+            DeckBarGlassEffectContainer(spacing: 9) {
+                HStack(spacing: 8) {
+                    quickActionButton(
+                        title: "一键息屏",
+                        subtitle: "熄屏不停机",
+                        systemImage: DeckBarSymbols.sleepDisplays,
+                        tint: DeckBarTheme.cyan,
+                        isActive: false,
+                        help: "熄灭屏幕，同时保持系统继续运行"
+                    ) {
+                        model.sleepDisplaysKeepingSystemAwake()
+                    }
 
-            Menu {
-                Button("关闭") { model.setKeepAwakeOff() }
-                Divider()
-                Button("15 分钟") { model.setKeepAwakeMinutes(15) }
-                Button("1 小时") { model.setKeepAwakeMinutes(60) }
-                Button("4 小时") { model.setKeepAwakeMinutes(240) }
-                Button("永久") { model.setKeepAwakeIndefinite() }
-                Divider()
-                Button("电量高于 20%") { model.setKeepAwakeUntilBatteryBelow(20) }
-            } label: {
-                QuickActionTileContent(
-                    title: "永不休眠",
-                    subtitle: keepAwakeSubtitle,
-                    systemImage: keepAwakeIsOff ? "moon.zzz" : "bolt.fill",
-                    tint: DeckBarTheme.amber,
-                    isActive: !keepAwakeIsOff
-                )
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .frame(maxWidth: .infinity)
-            .help("当前：\(model.keepAwakeDescription)")
+                    quickActionButton(
+                        title: "永不休眠",
+                        subtitle: keepAwakeSubtitle,
+                        systemImage: keepAwakeIsOff ? DeckBarSymbols.keepAwakeOff : DeckBarSymbols.bolt,
+                        tint: DeckBarTheme.amber,
+                        isActive: !keepAwakeIsOff || activePanel == .keepAwake,
+                        help: "当前：\(model.keepAwakeDescription)。点按展开定时预设。"
+                    ) {
+                        togglePanel(.keepAwake)
+                    }
 
-            Button {
-                model.toggleClamshell(enabled: !model.state.clamshellRequested)
-            } label: {
-                QuickActionTileContent(
-                    title: "合盖运行",
-                    subtitle: clamshellSubtitle,
-                    systemImage: model.state.clamshellArmed ? "laptopcomputer.slash" : "laptopcomputer",
-                    tint: DeckBarTheme.violet,
-                    isActive: model.state.clamshellArmed || model.state.clamshellRequested
-                )
+                    quickActionButton(
+                        title: "合盖运行",
+                        subtitle: clamshellSubtitle,
+                        systemImage: model.state.clamshellArmed ? DeckBarSymbols.laptopClosed : DeckBarSymbols.laptop,
+                        tint: DeckBarTheme.violet,
+                        isActive: model.state.clamshellArmed || model.state.clamshellRequested || activePanel == .clamshell,
+                        help: model.state.clamshellSafetyExplanation ?? "合盖运行需要安装并授权系统助手；低电量或过热时会自动保护。"
+                    ) {
+                        handleClamshellTap()
+                    }
+                }
+                .frame(height: 64)
             }
-            .buttonStyle(.plain)
-            .frame(maxWidth: .infinity)
-            .help(model.state.clamshellSafetyExplanation ?? "合盖运行需要安装并授权系统助手；低电量或过热时会自动保护。")
+
+            if activePanel == .keepAwake {
+                KeepAwakePresetBar(model: model) {
+                    togglePanel(.none)
+                }
+                .padding(.vertical, 2)
+                .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
+            } else if activePanel == .clamshell {
+                ClamshellHelpPanel(model: model)
+                    .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
+            }
         }
-        .frame(height: 64)
+    }
+
+    private func quickActionButton(
+        title: String,
+        subtitle: String,
+        systemImage: String,
+        tint: Color,
+        isActive: Bool,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            QuickActionTileContent(
+                title: title,
+                subtitle: subtitle,
+                systemImage: systemImage,
+                tint: tint,
+                isActive: isActive
+            )
+        }
+        .buttonStyle(DeckBarPressButtonStyle())
+        .frame(maxWidth: .infinity)
+        .help(help)
+    }
+
+    private func togglePanel(_ panel: DeckBarQuickPanelKind) {
+        withAnimation(reduceMotion ? nil : DeckBarTheme.spring) {
+            activePanel = activePanel == panel ? .none : panel
+        }
+    }
+
+    private func handleClamshellTap() {
+        if model.state.clamshellArmed || model.state.clamshellRequested || model.state.clamshellHelperStatus == .ready {
+            model.toggleClamshell(enabled: !model.state.clamshellRequested)
+        } else {
+            togglePanel(.clamshell)
+        }
     }
 
     private var keepAwakeIsOff: Bool {
@@ -376,20 +465,20 @@ private struct QuickActionsRow: View {
         case .off:
             return "已关闭"
         case .indefinite:
-            return "已开启 · 永久"
+            return "永久"
         case .timed(let until):
             let minutes = max(0, Int((until.timeIntervalSinceNow / 60).rounded(.up)))
             if minutes >= 60 {
                 let hours = minutes / 60
                 let remainder = minutes % 60
                 if remainder == 0 {
-                    return "已开启 · \(hours) 小时"
+                    return "\(hours) 小时"
                 }
-                return "已开启 · \(hours) 小时 \(remainder) 分"
+                return "\(hours) 小时 \(remainder) 分"
             }
-            return "已开启 · \(minutes) 分钟"
+            return "\(minutes) 分钟"
         case .untilBatteryBelow(let percent):
-            return "已开启 · 电量高于 \(percent.value)%"
+            return "> \(percent.value)%"
         }
     }
 
@@ -402,9 +491,9 @@ private struct QuickActionsRow: View {
         }
         switch model.state.clamshellHelperStatus {
         case .notInstalled, .needsApproval:
-            return "需授权助手"
+            return "需授权"
         case .unavailable:
-            return "不可用"
+            return "点按查看"
         case .ready, .none:
             return "已关闭"
         }
@@ -420,14 +509,18 @@ private struct QuickActionTileContent: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(isActive ? .white : tint)
-                .frame(width: 28, height: 28)
-                .background(
-                    Circle()
-                        .fill(isActive ? tint : tint.opacity(0.18))
-                )
+            ZStack {
+                Circle()
+                    .fill(isActive ? tint : tint.opacity(0.19))
+                Circle()
+                    .strokeBorder(.white.opacity(isActive ? 0.34 : 0.18), lineWidth: 0.8)
+                Image(systemName: systemImage)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(isActive ? Color.black.opacity(0.88) : Color.primary)
+            }
+            .frame(width: 29, height: 29)
+            .shadow(color: tint.opacity(isActive ? 0.35 : 0.16), radius: 5, x: 0, y: 2)
+
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.caption.weight(.bold))
@@ -443,27 +536,132 @@ private struct QuickActionTileContent: View {
         }
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: DeckBarTheme.tileCornerRadius, style: .continuous)
-                .fill(isActive ? tint.opacity(0.20) : DeckBarTheme.cardFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: DeckBarTheme.tileCornerRadius, style: .continuous)
-                .strokeBorder(isActive ? tint.opacity(0.33) : DeckBarTheme.cardStroke, lineWidth: 1)
-        )
         .contentShape(RoundedRectangle(cornerRadius: DeckBarTheme.tileCornerRadius, style: .continuous))
+        .deckBarGlass(
+            in: RoundedRectangle(cornerRadius: DeckBarTheme.tileCornerRadius, style: .continuous),
+            tint: isActive ? tint : nil,
+            interactive: true
+        )
+    }
+}
+
+private struct KeepAwakePresetBar: View {
+    @ObservedObject var model: DeckBarAppModel
+    let close: () -> Void
+
+    private let presets: [(title: String, action: (DeckBarAppModel) -> Void)] = [
+        ("关闭", { $0.setKeepAwakeOff() }),
+        ("15分", { $0.setKeepAwakeMinutes(15) }),
+        ("1小时", { $0.setKeepAwakeMinutes(60) }),
+        ("4小时", { $0.setKeepAwakeMinutes(240) }),
+        ("永久", { $0.setKeepAwakeIndefinite() }),
+        (">20%", { $0.setKeepAwakeUntilBatteryBelow(20) })
+    ]
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(presets.indices, id: \.self) { index in
+                let preset = presets[index]
+                Button {
+                    preset.action(model)
+                    close()
+                } label: {
+                    Text(preset.title)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.primary.opacity(0.84))
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Capsule())
+                        .deckBarGlass(in: Capsule(), interactive: true)
+                }
+                .buttonStyle(DeckBarPressButtonStyle())
+            }
+        }
+        .padding(.horizontal, 4)
+        .deckBarGlass(in: Capsule())
+    }
+}
+
+private struct ClamshellHelpPanel: View {
+    @ObservedObject var model: DeckBarAppModel
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 9) {
+            Image(systemName: DeckBarSymbols.laptop)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(DeckBarTheme.violet)
+                .frame(width: 34, height: 34)
+                .background(DeckBarTheme.violet.opacity(0.16), in: Circle())
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(statusTitle)
+                    .font(.caption.weight(.bold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("插电并接外接屏时，macOS 原生支持合盖运行。不插电合盖需要授权 DeckBar 特权助手。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    helpButton(title: "重试检测", systemImage: DeckBarSymbols.refresh) {
+                        model.retryClamshellHelperDetection()
+                    }
+                    helpButton(title: "安装助手", systemImage: DeckBarSymbols.verified) {
+                        model.installClamshellHelper()
+                    }
+                    helpButton(title: "登录项设置", systemImage: DeckBarSymbols.settings) {
+                        model.openLoginItemsSettings()
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .deckBarGlass(in: RoundedRectangle(cornerRadius: 17, style: .continuous), tint: DeckBarTheme.violet)
+    }
+
+    private var statusTitle: String {
+        switch model.state.clamshellHelperStatus {
+        case .needsApproval:
+            return "助手已安装，等待系统批准"
+        case .notInstalled:
+            return "尚未安装合盖运行助手"
+        case .unavailable(let message):
+            return "助手暂不可用：\(message)"
+        case .ready, .none:
+            return "合盖运行助手尚未启用"
+        }
+    }
+
+    private func helpButton(title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 8, weight: .bold))
+                Text(title)
+                    .font(.caption2.weight(.semibold))
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
+            .contentShape(Capsule())
+            .deckBarGlass(in: Capsule(), interactive: true)
+        }
+        .buttonStyle(DeckBarPressButtonStyle())
     }
 }
 
 private struct SegmentedTabBar: View {
-    @Binding var selection: DeckBarTab
+    @Binding var selection: DeckBarPopoverTabKind
     let namespaceID: Namespace.ID
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 3) {
-            ForEach(DeckBarTab.allCases, id: \.self) { tab in
+            ForEach(DeckBarPopoverTabKind.allCases, id: \.self) { tab in
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.72)) {
                         selection = tab
                     }
                 } label: {
@@ -471,6 +669,17 @@ private struct SegmentedTabBar: View {
                         if selection == tab {
                             Capsule()
                                 .fill(Color.primary.opacity(0.14))
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(
+                                            LinearGradient(
+                                                colors: [.white.opacity(0.30), .white.opacity(0.07)],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            ),
+                                            lineWidth: 0.8
+                                        )
+                                )
                                 .matchedGeometryEffect(id: "selected-tab", in: namespaceID)
                         }
                         HStack(spacing: 5) {
@@ -479,18 +688,18 @@ private struct SegmentedTabBar: View {
                             Text(tab.title)
                                 .font(.caption.weight(.semibold))
                         }
-                        .foregroundStyle(selection == tab ? .primary : .secondary)
+                        .foregroundStyle(selection == tab ? Color.primary : Color.primary.opacity(0.62))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 6)
                     }
                     .frame(maxWidth: .infinity)
                     .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DeckBarPressButtonStyle())
             }
         }
         .padding(3)
-        .background(Color.primary.opacity(0.075), in: Capsule())
+        .deckBarGlass(in: Capsule())
         .frame(height: 32)
     }
 }
@@ -501,7 +710,7 @@ private struct ErrorToast: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
+            Image(systemName: DeckBarSymbols.warningFill)
                 .font(.caption)
                 .foregroundStyle(DeckBarTheme.amber)
             Text(message)
@@ -511,7 +720,7 @@ private struct ErrorToast: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             Button(action: dismiss) {
-                Image(systemName: "xmark")
+                Image(systemName: DeckBarSymbols.close)
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.secondary)
                     .frame(width: 20, height: 20)
@@ -521,12 +730,7 @@ private struct ErrorToast: View {
             .help("关闭提示")
         }
         .padding(10)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.8)
-        )
-        .shadow(color: .black.opacity(0.18), radius: 12, x: 0, y: 5)
+        .deckBarGlass(in: RoundedRectangle(cornerRadius: 13, style: .continuous), tint: DeckBarTheme.amber)
     }
 }
 #endif
