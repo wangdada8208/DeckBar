@@ -37,7 +37,7 @@ enum PopoverHeightRegion: Hashable {
     case chrome, content
 }
 
-private struct PopoverRegionHeightKey: PreferenceKey {
+struct PopoverRegionHeightKey: PreferenceKey {
     static let defaultValue: [PopoverHeightRegion: CGFloat] = [:]
 
     static func reduce(value: inout [PopoverHeightRegion: CGFloat], nextValue: () -> [PopoverHeightRegion: CGFloat]) {
