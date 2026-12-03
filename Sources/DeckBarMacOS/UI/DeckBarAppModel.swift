@@ -1,32 +1,51 @@
 #if os(macOS)
 import AppKit
-import Combine
+import Observation
 import DeckBarCore
 import Foundation
 import ServiceManagement
 
-@MainActor
-final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
-    @Published private(set) var state = DeckBarState()
-    @Published private(set) var cpuHistory: [Double] = []
-    @Published private(set) var memoryHistory: [Double] = []
-    @Published private(set) var networkDownHistory: [Double] = []
-    @Published var launchAtLogin: Bool
-    @Published var showsMenuBarSummary: Bool
-    @Published var menuBarShowsCPU: Bool
-    @Published var menuBarShowsNetwork: Bool
-    @Published var menuBarShowsMemory: Bool
-    @Published var menuBarShowsTemperature: Bool
-    @Published var menuBarShowsQuota: Bool
-    @Published var errorMessage: String?
-    @Published private(set) var isRefreshingUsbC = false
-    @Published private(set) var usbCLastUpdatedAt: Date?
-    @Published private(set) var usbCError: String?
-    @Published private(set) var updateState: UpdateState = .idle
-    @Published private(set) var updateAuthSource: UpdateAuthSource = .none
-    @Published private(set) var autoCheckUpdates: Bool
-    @Published private(set) var dismissedUpdateTagName: String?
-    @Published var hasCompletedOnboarding: Bool {
+@MainActor @Observable
+final class DeckBarAppModel {
+    struct TelemetryPresentation: Equatable {
+        var snapshot: SystemSnapshot?
+        var error: String?
+        var cpuHistory: [Double] = []
+        var networkDownHistory: [Double] = []
+    }
+
+    let displays = DisplayPresentationList()
+    private(set) var telemetry = TelemetryPresentation()
+    private(set) var displayError: String?
+    private(set) var externalOnlyModeRequested = false
+    private(set) var batteryStatus: BatteryStatus?
+    private(set) var powerKeep = PowerKeepState()
+    private(set) var clamshellArmed = false
+    private(set) var clamshellRequested = false
+    private(set) var clamshellHelperStatus: ClamshellHelperStatus?
+    private(set) var clamshellSafetyExplanation: String?
+    private(set) var usbCPorts: [UsbCPortStatus] = []
+    private(set) var agentQuotaSnapshots: [AgentQuotaSnapshot] = []
+    private(set) var agentQuotaError: String?
+    @ObservationIgnored private var latestState = DeckBarState()
+    @ObservationIgnored var onMenuBarChange: (() -> Void)?
+
+    var launchAtLogin: Bool
+    var showsMenuBarSummary: Bool
+    var menuBarShowsCPU: Bool
+    var menuBarShowsNetwork: Bool
+    var menuBarShowsMemory: Bool
+    var menuBarShowsTemperature: Bool
+    var menuBarShowsQuota: Bool
+    var errorMessage: String?
+    private(set) var isRefreshingUsbC = false
+    private(set) var usbCLastUpdatedAt: Date?
+    private(set) var usbCError: String?
+    private(set) var updateState: UpdateState = .idle
+    private(set) var updateAuthSource: UpdateAuthSource = .none
+    private(set) var autoCheckUpdates: Bool
+    private(set) var dismissedUpdateTagName: String?
+    var hasCompletedOnboarding: Bool {
         didSet {
             UserDefaults.standard.set(hasCompletedOnboarding, forKey: "app.hasCompletedOnboarding")
         }
@@ -37,25 +56,39 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
     let agentQuotaHub: AgentQuotaHub
     let quotaNotifier: any QuotaAlertSending
     private let coordinator: DeckBarCoordinator
+    private let startupDisplayBackend: MacDisplayBackend?
     private let updateService: AppUpdaterService
     private var telemetryTask: Task<Void, Never>?
     private var powerTask: Task<Void, Never>?
     private var updateAutoCheckTask: Task<Void, Never>?
     private var updateConfigurationTask: Task<Void, Never>?
-    private var isPopoverOpen = false
-    private var lastBrightnessLiveWriteAt: [DisplayID: Date] = [:]
-    private var lastVolumeLiveWriteAt: [DisplayID: Date] = [:]
-    private var pendingBrightnessLiveTasks: [DisplayID: Task<Void, Never>] = [:]
-    private var pendingVolumeLiveTasks: [DisplayID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var isPopoverOpen = false
+    @ObservationIgnored private var displayedTab: DeckBarPopoverTabKind? = .display
+    @ObservationIgnored private var quotaLastUpdatedAt: Date?
+    @ObservationIgnored private var quotaRefreshInProgress = false
+    @ObservationIgnored private var initialLoadTask: Task<Void, Never>?
+    @ObservationIgnored private var currentTelemetryProfile: TelemetryRateProfile?
+    @ObservationIgnored private var optimisticLevels: [LiveControl: NormalizedLevel] = [:]
+    private let displayWriter = LatestValueWriter<LiveControl, NormalizedLevel>()
 
-    private static let liveUpdateThrottleInterval: TimeInterval = 0.04
+    private enum LiveControl: Hashable, Sendable {
+        case brightness(DisplayID)
+        case volume(DisplayID)
+
+        var displayID: DisplayID {
+            switch self {
+            case .brightness(let id), .volume(let id): id
+            }
+        }
+    }
 
     convenience init() {
         let quotaHub = AgentQuotaHub(providers: MacAgentQuotaProviderFactory.makeDefaultProviders())
         let notifier = MacQuotaNotifier()
+        let displayBackend = MacDisplayBackend()
         self.init(
             coordinator: DeckBarCoordinator(
-                displayBackend: MacDisplayBackend(),
+                displayBackend: displayBackend,
                 telemetryBackend: MacTelemetryBackend(),
                 powerBackend: MacPowerBackend(),
                 usbCInspector: UsbCInspectorService(backend: MacUsbCBackend()),
@@ -64,7 +97,8 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
             ),
             agentQuotaHub: quotaHub,
             quotaNotifier: notifier,
-            updateService: Self.makeDefaultUpdateService()
+            updateService: Self.makeDefaultUpdateService(),
+            startupDisplayBackend: displayBackend
         )
     }
 
@@ -72,9 +106,11 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
         coordinator: DeckBarCoordinator,
         agentQuotaHub: AgentQuotaHub,
         quotaNotifier: any QuotaAlertSending,
-        updateService: AppUpdaterService? = nil
+        updateService: AppUpdaterService? = nil,
+        startupDisplayBackend: MacDisplayBackend? = nil
     ) {
         self.coordinator = coordinator
+        self.startupDisplayBackend = startupDisplayBackend
         self.agentQuotaHub = agentQuotaHub
         self.quotaNotifier = quotaNotifier
         self.updateService = updateService ?? Self.makeDefaultUpdateService()
@@ -106,15 +142,10 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
                 await self.performUpdateCheck(manual: false)
             }
         }
-        telemetryTask = Task { [weak self] in
-            guard let self else { return }
-            await self.initialLoad()
-            while !Task.isCancelled {
-                await self.refreshTelemetryCycle()
-                let interval = max(0.5, self.state.telemetryProfile.interval)
-                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
-            }
+        initialLoadTask = Task { [weak self] in
+            await self?.initialLoad()
         }
+        updateTelemetrySchedule()
         powerTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
@@ -126,31 +157,44 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
     }
 
     func stop() {
+        initialLoadTask?.cancel()
         telemetryTask?.cancel()
         powerTask?.cancel()
         updateAutoCheckTask?.cancel()
         telemetryTask = nil
+        currentTelemetryProfile = nil
         powerTask = nil
         updateAutoCheckTask = nil
     }
 
     func prepareForTermination() async {
         stop()
+        await displayWriter.waitUntilIdle()
         await coordinator.prepareForTermination()
     }
 
     func setPopoverVisible(_ visible: Bool) {
         isPopoverOpen = visible
-        Task {
-            await coordinator.updateTelemetryPresentation(TelemetryPresentationContext(
-                isPopoverOpen: visible,
-                showsMenuBarSummary: showsMenuBarSummary
-            ))
-            if visible {
-                await coordinator.refreshTelemetry()
-                _ = await coordinator.refreshAgentQuota()
-                await publishState()
-            }
+        updateTelemetrySchedule()
+        refreshVisibleTab()
+    }
+
+    func setDisplayedTab(_ tab: DeckBarPopoverTabKind?) {
+        guard displayedTab != tab else { return }
+        displayedTab = tab
+        updateTelemetrySchedule()
+        refreshVisibleTab()
+    }
+
+    private func refreshVisibleTab() {
+        guard isPopoverOpen else { return }
+        switch displayedTab {
+        case .ports where usbCLastUpdatedAt.map({ Date().timeIntervalSince($0) >= 60 }) ?? true:
+            refreshUsbCPorts()
+        case .quota where quotaLastUpdatedAt.map({ Date().timeIntervalSince($0) >= 60 }) ?? true:
+            Task { await performQuotaRefresh(force: false) }
+        default:
+            break
         }
     }
 
@@ -162,37 +206,11 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
     }
 
     func setBrightness(displayID: DisplayID, value: Double) {
-        pendingBrightnessLiveTasks[displayID]?.cancel()
-        pendingBrightnessLiveTasks[displayID] = nil
-        Task {
-            do {
-                try await coordinator.setBrightness(NormalizedLevel(value), for: displayID)
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-            await publishState()
-        }
-    }
-
-    func setBrightnessLive(displayID: DisplayID, value: Double) {
-        scheduleLiveWrite(displayID: displayID, value: value, kind: .brightness)
+        submitLevel(value, for: .brightness(displayID))
     }
 
     func setVolume(displayID: DisplayID, value: Double) {
-        pendingVolumeLiveTasks[displayID]?.cancel()
-        pendingVolumeLiveTasks[displayID] = nil
-        Task {
-            do {
-                try await coordinator.setVolume(NormalizedLevel(value), for: displayID)
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-            await publishState()
-        }
-    }
-
-    func setVolumeLive(displayID: DisplayID, value: Double) {
-        scheduleLiveWrite(displayID: displayID, value: value, kind: .volume)
+        submitLevel(value, for: .volume(displayID))
     }
 
     func setMuted(displayID: DisplayID, muted: Bool) {
@@ -292,13 +310,19 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
     }
 
     func refreshAgentQuota() {
-        Task {
-            let beforeCount = state.quotaAlerts.count
-            _ = await coordinator.refreshAgentQuota(force: true)
-            await publishState()
-            for alert in state.quotaAlerts.dropFirst(beforeCount) {
-                _ = await quotaNotifier.send(alert)
-            }
+        Task { await performQuotaRefresh(force: true) }
+    }
+
+    private func performQuotaRefresh(force: Bool) async {
+        guard !quotaRefreshInProgress else { return }
+        quotaRefreshInProgress = true
+        defer { quotaRefreshInProgress = false }
+        let beforeCount = latestState.quotaAlerts.count
+        _ = await coordinator.refreshAgentQuota(force: force)
+        quotaLastUpdatedAt = Date()
+        await publishState()
+        for alert in latestState.quotaAlerts.dropFirst(beforeCount) {
+            _ = await quotaNotifier.send(alert)
         }
     }
 
@@ -318,7 +342,8 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
     func setShowsMenuBarSummary(_ enabled: Bool) {
         showsMenuBarSummary = enabled
         UserDefaults.standard.set(enabled, forKey: "menuBar.showsSummary")
-        setPopoverVisible(isPopoverOpen)
+        onMenuBarChange?()
+        updateTelemetrySchedule()
     }
 
     func setMenuBarItem(_ item: MenuBarMetric, enabled: Bool) {
@@ -330,6 +355,8 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
         case .quota: menuBarShowsQuota = enabled
         }
         UserDefaults.standard.set(enabled, forKey: item.defaultsKey)
+        onMenuBarChange?()
+        updateTelemetrySchedule()
     }
 
     func completeOnboarding() {
@@ -416,7 +443,7 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
     }
 
     var keepAwakeDescription: String {
-        switch state.powerKeep.preventIdleSleep {
+        switch powerKeep.preventIdleSleep {
         case .off:
             return "关闭"
         case .indefinite:
@@ -439,8 +466,9 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
         return metrics
     }
 
-    func menuBarSummaryText(for metrics: Set<MenuBarMetric>) -> String {
-        guard !metrics.isEmpty, let telemetry = state.telemetry else { return "" }
+    func menuBarSummaryText(for metrics: Set<MenuBarMetric>, tracksTelemetry: Bool = false) -> String {
+        let snapshot = tracksTelemetry ? telemetry.snapshot : latestState.telemetry
+        guard !metrics.isEmpty, let telemetry = snapshot else { return "" }
         let memoryFraction: Double? = telemetry.memoryTotalBytes > 0
             ? Double(telemetry.memoryUsedBytes) / Double(telemetry.memoryTotalBytes)
             : nil
@@ -450,7 +478,7 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
                 networkDownBytesPerSecond: telemetry.netDownBytesPerSec,
                 memoryFraction: memoryFraction,
                 temperatureCelsius: telemetry.cpuTempCelsius,
-                quotaRemainingPercent: state.agentQuotaMenuSummary?.lowestRemainingPercent
+                quotaRemainingPercent: latestState.agentQuotaMenuSummary?.lowestRemainingPercent
             ),
             enabledMetrics: metrics
         )
@@ -500,79 +528,41 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
         }
     }
 
-    private enum LiveWriteKind {
-        case brightness
-        case volume
-    }
-
-    private func scheduleLiveWrite(displayID: DisplayID, value: Double, kind: LiveWriteKind) {
-        let now = Date()
-        let lastWriteAt = kind == .brightness ? lastBrightnessLiveWriteAt[displayID] : lastVolumeLiveWriteAt[displayID]
-        let elapsed = lastWriteAt.map(now.timeIntervalSince) ?? .infinity
-        if elapsed >= Self.liveUpdateThrottleInterval {
-            recordLiveWrite(displayID: displayID, kind: kind, at: now)
-            Task { [weak self] in
-                await self?.performLiveWrite(displayID: displayID, value: value, kind: kind)
+    private func submitLevel(_ value: Double, for control: LiveControl) {
+        guard let card = displays.cards.first(where: { $0.id == control.displayID }) else { return }
+        let level = NormalizedLevel(value)
+        if optimisticLevels[control] == level { return }
+        optimisticLevels[control] = level
+        card.apply(withOptimisticLevels(card.item))
+        displayWriter.submit(level, for: control) { [weak self] control, level in
+            guard let self else { return false }
+            do {
+                switch control {
+                case .brightness(let id): try await coordinator.setBrightness(level, for: id)
+                case .volume(let id): try await coordinator.setVolume(level, for: id)
+                }
+                await publishState()
+                return true
+            } catch {
+                errorMessage = error.localizedDescription
+                await publishState()
+                return false
             }
-            return
-        }
-
-        let delay = max(0.001, Self.liveUpdateThrottleInterval - elapsed)
-        cancelPendingLiveWrite(displayID: displayID, kind: kind)
-        let task = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            guard !Task.isCancelled, let self else { return }
-            self.recordLiveWrite(displayID: displayID, kind: kind, at: Date())
-            await self.performLiveWrite(displayID: displayID, value: value, kind: kind)
-            self.clearPendingLiveWrite(displayID: displayID, kind: kind)
-        }
-        storePendingLiveWrite(task, displayID: displayID, kind: kind)
-    }
-
-    private func performLiveWrite(displayID: DisplayID, value: Double, kind: LiveWriteKind) async {
-        do {
-            switch kind {
-            case .brightness:
-                try await coordinator.setBrightness(NormalizedLevel(value), for: displayID)
-            case .volume:
-                try await coordinator.setVolume(NormalizedLevel(value), for: displayID)
+        } didDrain: { [weak self] control in
+            guard let self else { return }
+            optimisticLevels[control] = nil
+            if let item = latestState.displays.first(where: { $0.id == control.displayID }),
+               let card = displays.cards.first(where: { $0.id == control.displayID }) {
+                card.apply(withOptimisticLevels(item))
             }
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-        await publishState(recordTelemetryHistory: false)
-    }
-
-    private func recordLiveWrite(displayID: DisplayID, kind: LiveWriteKind, at date: Date) {
-        switch kind {
-        case .brightness: lastBrightnessLiveWriteAt[displayID] = date
-        case .volume: lastVolumeLiveWriteAt[displayID] = date
         }
     }
 
-    private func cancelPendingLiveWrite(displayID: DisplayID, kind: LiveWriteKind) {
-        switch kind {
-        case .brightness:
-            pendingBrightnessLiveTasks[displayID]?.cancel()
-            pendingBrightnessLiveTasks[displayID] = nil
-        case .volume:
-            pendingVolumeLiveTasks[displayID]?.cancel()
-            pendingVolumeLiveTasks[displayID] = nil
-        }
-    }
-
-    private func storePendingLiveWrite(_ task: Task<Void, Never>, displayID: DisplayID, kind: LiveWriteKind) {
-        switch kind {
-        case .brightness: pendingBrightnessLiveTasks[displayID] = task
-        case .volume: pendingVolumeLiveTasks[displayID] = task
-        }
-    }
-
-    private func clearPendingLiveWrite(displayID: DisplayID, kind: LiveWriteKind) {
-        switch kind {
-        case .brightness: pendingBrightnessLiveTasks[displayID] = nil
-        case .volume: pendingVolumeLiveTasks[displayID] = nil
-        }
+    private func withOptimisticLevels(_ item: DisplayItem) -> DisplayItem {
+        var item = item
+        if let level = optimisticLevels[.brightness(item.id)] { item.brightness = level }
+        if let level = optimisticLevels[.volume(item.id)], item.supportsVolume { item.volume = level }
+        return item
     }
 
     private func performUsbCRefresh() async {
@@ -580,43 +570,86 @@ final class DeckBarAppModel: ObservableObject, @unchecked Sendable {
         isRefreshingUsbC = true
         defer { isRefreshingUsbC = false }
         _ = await coordinator.refreshUsbCPorts()
-        let refreshedState = await coordinator.state
         usbCLastUpdatedAt = Date()
-        usbCError = refreshedState.usbCError
         await publishState()
     }
 
     private func initialLoad() async {
-        await coordinator.updateTelemetryPresentation(TelemetryPresentationContext(
-            isPopoverOpen: isPopoverOpen,
-            showsMenuBarSummary: showsMenuBarSummary
-        ))
-        _ = await coordinator.refreshDisplays()
-        await coordinator.refreshPowerSource()
-        await performUsbCRefresh()
-        _ = await coordinator.refreshAgentQuota()
-        await refreshTelemetryCycle()
+        async let display: Void = loadDisplays()
+        async let usb: Void = performUsbCRefresh()
+        async let quota: Void = performQuotaRefresh(force: false)
+        _ = await (display, usb, quota)
     }
 
-    private func refreshTelemetryCycle() async {
-        await coordinator.updateTelemetryPresentation(TelemetryPresentationContext(
-            isPopoverOpen: isPopoverOpen,
-            showsMenuBarSummary: showsMenuBarSummary
-        ))
-        await coordinator.refreshTelemetry()
+    private func loadDisplays() async {
+        if let startupDisplayBackend {
+            let builtInDisplays = await startupDisplayBackend.loadBuiltInDisplays()
+            await coordinator.seedDisplays(builtInDisplays)
+            await publishState()
+        }
+        _ = await coordinator.refreshDisplays()
         await publishState()
     }
 
-    private func publishState(recordTelemetryHistory: Bool = true) async {
-        let newState = await coordinator.state
-        state = newState
-        usbCError = newState.usbCError
-        guard recordTelemetryHistory, let telemetry = newState.telemetry else { return }
-        append(&cpuHistory, value: telemetry.cpuTotal)
-        if telemetry.memoryTotalBytes > 0 {
-            append(&memoryHistory, value: Double(telemetry.memoryUsedBytes) / Double(telemetry.memoryTotalBytes))
+    private func updateTelemetrySchedule() {
+        let safetyNeedsTemperature = latestState.clamshellRequested || latestState.clamshellArmed
+            || latestState.powerKeep.preventIdleSleep != .off
+        let context = TelemetryPresentationContext(
+            isPopoverOpen: isPopoverOpen && displayedTab == .system,
+            showsMenuBarSummary: showsMenuBarSummary,
+            needsTemperature: safetyNeedsTemperature || (showsMenuBarSummary && menuBarShowsTemperature)
+        )
+        let profile = TelemetryRatePolicy.profile(for: context)
+        guard currentTelemetryProfile != profile else { return }
+        currentTelemetryProfile = profile
+        telemetryTask?.cancel()
+        telemetryTask = Task { [weak self] in
+            guard let self else { return }
+            await coordinator.updateTelemetryPresentation(context)
+            while !Task.isCancelled {
+                await coordinator.refreshTelemetry()
+                guard !Task.isCancelled else { return }
+                await publishState()
+                try? await Task.sleep(for: .seconds(profile.interval))
+            }
         }
-        append(&networkDownHistory, value: Double(telemetry.netDownBytesPerSec))
+    }
+
+    private func publishState() async {
+        let newState = await coordinator.state
+        let oldState = latestState
+        latestState = newState
+        if oldState.displays != newState.displays { displays.apply(newState.displays.map(withOptimisticLevels)) }
+        if displayError != newState.displayError { displayError = newState.displayError }
+        if externalOnlyModeRequested != newState.externalOnlyModeRequested { externalOnlyModeRequested = newState.externalOnlyModeRequested }
+        if batteryStatus != newState.batteryStatus { batteryStatus = newState.batteryStatus }
+        if powerKeep != newState.powerKeep { powerKeep = newState.powerKeep }
+        if clamshellArmed != newState.clamshellArmed { clamshellArmed = newState.clamshellArmed }
+        if clamshellRequested != newState.clamshellRequested { clamshellRequested = newState.clamshellRequested }
+        if clamshellHelperStatus != newState.clamshellHelperStatus { clamshellHelperStatus = newState.clamshellHelperStatus }
+        if clamshellSafetyExplanation != newState.clamshellSafetyExplanation { clamshellSafetyExplanation = newState.clamshellSafetyExplanation }
+        if usbCPorts != newState.usbCPorts { usbCPorts = newState.usbCPorts }
+        if usbCError != newState.usbCError { usbCError = newState.usbCError }
+        if agentQuotaSnapshots != newState.agentQuotaSnapshots { agentQuotaSnapshots = newState.agentQuotaSnapshots }
+        if agentQuotaError != newState.agentQuotaError { agentQuotaError = newState.agentQuotaError }
+
+        if telemetry.snapshot != newState.telemetry || telemetry.error != newState.telemetryError {
+            var updated = telemetry
+            if let sample = newState.telemetry, updated.snapshot != sample {
+                append(&updated.cpuHistory, value: sample.cpuTotal)
+                append(&updated.networkDownHistory, value: Double(sample.netDownBytesPerSec))
+            }
+            updated.snapshot = newState.telemetry
+            updated.error = newState.telemetryError
+            telemetry = updated
+        }
+        if oldState.telemetry != newState.telemetry || oldState.agentQuotaMenuSummary != newState.agentQuotaMenuSummary {
+            onMenuBarChange?()
+        }
+        if oldState.clamshellRequested != newState.clamshellRequested
+            || oldState.clamshellArmed != newState.clamshellArmed || oldState.powerKeep != newState.powerKeep {
+            updateTelemetrySchedule()
+        }
     }
 
     private func append(_ history: inout [Double], value: Double) {

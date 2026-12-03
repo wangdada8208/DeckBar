@@ -3,12 +3,12 @@ import DeckBarCore
 import SwiftUI
 
 struct SystemTabView: View {
-    @ObservedObject var model: DeckBarAppModel
+    let model: DeckBarAppModel
 
     var body: some View {
         ScrollView {
             VStack(spacing: DeckBarTheme.cardSpacing) {
-                if let telemetry = model.state.telemetry {
+                if let telemetry = model.telemetry.snapshot {
                     Grid(horizontalSpacing: DeckBarTheme.cardSpacing, verticalSpacing: DeckBarTheme.cardSpacing) {
                         GridRow {
                             cpuCard(telemetry)
@@ -28,7 +28,7 @@ struct SystemTabView: View {
                     )
                 }
 
-                if let error = model.state.telemetryError {
+                if let error = model.telemetry.error {
                     InfoBanner(text: error, systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
                 }
             }
@@ -53,7 +53,7 @@ struct SystemTabView: View {
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.secondary)
             }
-            LiveAreaChart(values: model.cpuHistory, color: DeckBarTheme.accent, height: 36)
+            LiveAreaChart(values: model.telemetry.cpuHistory, color: DeckBarTheme.accent, height: 36)
         }
     }
 
@@ -70,7 +70,7 @@ struct SystemTabView: View {
             }
             .font(.caption.weight(.semibold).monospacedDigit())
             .labelStyle(.titleAndIcon)
-            LiveAreaChart(values: model.networkDownHistory, color: DeckBarTheme.cyan, height: 36)
+            LiveAreaChart(values: model.telemetry.networkDownHistory, color: DeckBarTheme.cyan, height: 36)
         }
     }
 

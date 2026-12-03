@@ -13,19 +13,25 @@ final class HIDTemperatureReader: @unchecked Sendable {
 
     private let ioKitHandle = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY)
 
-    func cpuTemperatureCelsius() -> Double? {
+    private lazy var client: UnsafeMutableRawPointer? = {
         guard let createClient: CreateClient = symbol("IOHIDEventSystemClientCreate"),
               let setMatching: SetMatching = symbol("IOHIDEventSystemClientSetMatching"),
-              let copyServices: CopyServices = symbol("IOHIDEventSystemClientCopyServices"),
-              let copyProperty: CopyProperty = symbol("IOHIDServiceClientCopyProperty"),
-              let copyEvent: CopyEvent = symbol("IOHIDServiceClientCopyEvent"),
-              let eventFloatValue: EventFloatValue = symbol("IOHIDEventGetFloatValue"),
-              let client = createClient(kCFAllocatorDefault) else {
-            return nil
-        }
-        defer { releaseOpaqueObject(client) }
-
+              let client = createClient(kCFAllocatorDefault) else { return nil }
         _ = setMatching(client, ["PrimaryUsagePage": 0xFF00, "PrimaryUsage": 5] as CFDictionary)
+        return client
+    }()
+    private lazy var copyServices: CopyServices? = symbol("IOHIDEventSystemClientCopyServices")
+    private lazy var copyProperty: CopyProperty? = symbol("IOHIDServiceClientCopyProperty")
+    private lazy var copyEvent: CopyEvent? = symbol("IOHIDServiceClientCopyEvent")
+    private lazy var eventFloatValue: EventFloatValue? = symbol("IOHIDEventGetFloatValue")
+
+    deinit {
+        if let client { releaseOpaqueObject(client) }
+        if let ioKitHandle { dlclose(ioKitHandle) }
+    }
+
+    func cpuTemperatureCelsius() -> Double? {
+        guard let client, let copyServices, let copyProperty, let copyEvent, let eventFloatValue else { return nil }
         guard let services = copyServices(client)?.takeRetainedValue() else { return nil }
 
         var cpuLikeTemperatures: [Double] = []

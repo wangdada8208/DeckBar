@@ -4,7 +4,7 @@ import DeckBarCore
 import SwiftUI
 
 struct SettingsView: View {
-    @ObservedObject var model: DeckBarAppModel
+    let model: DeckBarAppModel
     let onBack: () -> Void
     let onShowOnboarding: () -> Void
     @State private var gitHubTokenInput = ""
