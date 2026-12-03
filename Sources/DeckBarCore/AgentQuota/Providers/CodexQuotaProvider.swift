@@ -13,7 +13,7 @@ private struct CodexCredentials: Sendable {
 }
 
 private struct CodexLocalRateSnapshot: Sendable {
-    let windows: [QuotaWindow]
+    let windows: [AgentQuotaWindow]
     let observedAt: Date
 }
 
@@ -82,7 +82,7 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
                     onlineProblem = "当前 Codex 账号无权访问用量接口"
                 } else if (200..<300).contains(response.statusCode) {
                     let windows = Self.parseUsageWindows(from: response.data, now: now())
-                    if let window = QuotaWindow.mostConstrained(windows) {
+                    if let window = AgentQuotaWindow.mostConstrained(windows) {
                         let status = QuotaStatusPolicy.status(forRemainingPercent: window.remainingPercent)
                         let summary = QuotaSecretRedactor.redact(
                             QuotaFormatting.summary(for: window, now: now()),
@@ -93,7 +93,8 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
                             remainingPercent: window.remainingPercent,
                             summary: summary,
                             resetsAt: window.resetsAt,
-                            updatedAt: now()
+                            updatedAt: now(),
+                            windows: AgentQuotaWindow.redacting(windows, secrets: credentials.secrets)
                         )
                     }
                     onlineProblem = "Codex 用量接口返回格式无法识别"
@@ -110,7 +111,7 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
         }
 
         if let localSnapshot = loadLatestLocalRateSnapshot(),
-           let window = QuotaWindow.mostConstrained(localSnapshot.windows) {
+           let window = AgentQuotaWindow.mostConstrained(localSnapshot.windows) {
             let status = QuotaStatusPolicy.status(forRemainingPercent: window.remainingPercent)
             let summary = QuotaSecretRedactor.redact(
                 QuotaFormatting.summary(for: window, now: now(), prefix: "本地最近会话快照"),
@@ -121,7 +122,8 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
                 remainingPercent: window.remainingPercent,
                 summary: summary,
                 resetsAt: window.resetsAt,
-                updatedAt: localSnapshot.observedAt
+                updatedAt: localSnapshot.observedAt,
+                windows: AgentQuotaWindow.redacting(localSnapshot.windows, secrets: credentials.secrets)
             )
         }
 
@@ -129,53 +131,28 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
         return snapshot(status: .unavailable, summary: summary, updatedAt: now())
     }
 
-    static func parseUsageWindows(from data: Data, now: Date) -> [QuotaWindow] {
+    static func parseUsageWindows(from data: Data, now: Date) -> [AgentQuotaWindow] {
         guard let root = QuotaJSON.object(from: data) else { return [] }
-        var windows: [QuotaWindow] = []
+        var windows: [AgentQuotaWindow] = []
 
-        if let rateLimit = QuotaJSON.dictionary(root["rate_limit"] ?? root["rateLimit"]) {
-            appendWindow(
-                from: QuotaJSON.dictionary(rateLimit["primary_window"] ?? rateLimit["primaryWindow"]),
-                fallbackLabel: "主窗口",
-                now: now,
-                into: &windows
-            )
-            appendWindow(
-                from: QuotaJSON.dictionary(rateLimit["secondary_window"] ?? rateLimit["secondaryWindow"]),
-                fallbackLabel: "周窗口",
-                now: now,
-                into: &windows
-            )
-
-            if windows.isEmpty, QuotaJSON.bool(rateLimit["limit_reached"] ?? rateLimit["limitReached"]) == true {
-                windows.append(QuotaWindow(label: "当前窗口", remainingPercent: 0, resetsAt: nil))
-            }
+        let rateLimit = QuotaJSON.dictionary(root["rate_limit"] ?? root["rateLimit"] ?? root["rate_limits"]) ?? root
+        appendWindows(from: rateLimit, now: now, into: &windows)
+        if windows.isEmpty, QuotaJSON.bool(rateLimit["limit_reached"] ?? rateLimit["limitReached"]) == true {
+            windows.append(AgentQuotaWindow(label: "当前窗口", remainingPercent: 0, resetsAt: nil))
         }
 
         if let additionalLimits = QuotaJSON.array(root["additional_rate_limits"] ?? root["additionalRateLimits"]) {
             for item in additionalLimits {
-                guard let limitObject = QuotaJSON.dictionary(item) else { continue }
-                let title = QuotaJSON.firstString(in: limitObject, keys: ["title", "limit_name", "limitName", "id"]) ?? "附加模型窗口"
-                let nested = QuotaJSON.dictionary(limitObject["rate_limit"] ?? limitObject["rateLimit"]) ?? limitObject
-                appendWindow(
-                    from: QuotaJSON.dictionary(nested["primary_window"] ?? nested["primaryWindow"]),
-                    fallbackLabel: "\(title) 主窗口",
-                    now: now,
-                    into: &windows
-                )
-                appendWindow(
-                    from: QuotaJSON.dictionary(nested["secondary_window"] ?? nested["secondaryWindow"]),
-                    fallbackLabel: "\(title) 周窗口",
-                    now: now,
-                    into: &windows
-                )
+                guard let limit = QuotaJSON.dictionary(item) else { continue }
+                let title = QuotaJSON.firstString(in: limit, keys: ["title", "limit_name", "limitName", "id"]) ?? "附加模型"
+                let nested = QuotaJSON.dictionary(limit["rate_limit"] ?? limit["rateLimit"]) ?? limit
+                appendWindows(from: nested, prefix: title, now: now, into: &windows)
             }
         }
-
         return deduplicated(windows)
     }
 
-    static func parseSessionEvent(_ line: String, now: Date) -> (windows: [QuotaWindow], observedAt: Date?)? {
+    static func parseSessionEvent(_ line: String, now: Date) -> (windows: [AgentQuotaWindow], observedAt: Date?)? {
         guard let root = QuotaJSON.object(from: line) else { return nil }
         guard let payload = QuotaJSON.dictionary(root["payload"]) else { return nil }
         guard let rateLimits = QuotaJSON.dictionary(payload["rate_limits"] ?? payload["rateLimits"])
@@ -184,28 +161,38 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
             return nil
         }
 
-        var windows: [QuotaWindow] = []
-        appendWindow(
-            from: QuotaJSON.dictionary(rateLimits["primary"] ?? rateLimits["primary_window"]),
-            fallbackLabel: "5 小时窗口",
-            now: now,
-            into: &windows
-        )
-        appendWindow(
-            from: QuotaJSON.dictionary(rateLimits["secondary"] ?? rateLimits["secondary_window"]),
-            fallbackLabel: "周窗口",
-            now: now,
-            into: &windows
-        )
+        let observedAt = QuotaDateParser.parse(root["timestamp"])
+        var windows: [AgentQuotaWindow] = []
+        appendWindows(from: rateLimits, now: observedAt ?? now, into: &windows)
         guard !windows.isEmpty else { return nil }
-        return (deduplicated(windows), QuotaDateParser.parse(root["timestamp"]))
+        return (deduplicated(windows), observedAt)
+    }
+
+    private static func appendWindows(
+        from limits: [String: Any], prefix: String? = nil, now: Date, into windows: inout [AgentQuotaWindow]
+    ) {
+        let keys = [
+            ["primary_window", "primaryWindow", "primary", "five_hour", "fiveHour"],
+            ["secondary_window", "secondaryWindow", "secondary", "seven_day", "sevenDay"]
+        ]
+        var group: [AgentQuotaWindow] = []
+        for (index, aliases) in keys.enumerated() {
+            let object = aliases.lazy.compactMap { QuotaJSON.dictionary(limits[$0]) }.first
+            appendWindow(from: object, fallbackLabel: index == 0 ? "5 小时额度" : "周额度", now: now, into: &group)
+        }
+        for label in ["5 小时额度", "周额度"] {
+            for window in group where window.label == label {
+                let qualified = prefix.map { "\($0) \(label)" } ?? label
+                windows.append(AgentQuotaWindow(label: qualified, remainingPercent: window.remainingPercent, resetsAt: window.resetsAt))
+            }
+        }
     }
 
     private static func appendWindow(
         from object: [String: Any]?,
         fallbackLabel: String,
         now: Date,
-        into windows: inout [QuotaWindow]
+        into windows: inout [AgentQuotaWindow]
     ) {
         guard let object else { return }
         let usedPercent = QuotaJSON.firstNumber(in: object, keys: ["used_percent", "usedPercent", "utilization"])
@@ -228,29 +215,19 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
             resetsAt = now.addingTimeInterval(resetAfterSeconds)
         }
 
-        windows.append(QuotaWindow(label: label(for: object, fallback: fallbackLabel), remainingPercent: remainingPercent, resetsAt: resetsAt))
+        windows.append(AgentQuotaWindow(label: label(for: object, fallback: fallbackLabel), remainingPercent: remainingPercent, resetsAt: resetsAt))
     }
 
     private static func label(for object: [String: Any], fallback: String) -> String {
-        if let explicit = QuotaJSON.firstString(in: object, keys: ["label", "title", "name"]) {
-            return explicit
-        }
-        if fallback != "主窗口" && fallback != "周窗口" {
-            return fallback
-        }
-        if let seconds = QuotaJSON.firstNumber(in: object, keys: ["limit_window_seconds", "limitWindowSeconds"]) {
-            if seconds >= 7 * 24 * 60 * 60 - 60 { return "周窗口" }
-            if seconds >= 5 * 60 * 60 - 60 { return "5 小时窗口" }
-        }
-        if let minutes = QuotaJSON.firstNumber(in: object, keys: ["window_minutes", "windowMinutes"]) {
-            if minutes >= 7 * 24 * 60 - 1 { return "周窗口" }
-            if minutes >= 5 * 60 - 1 { return "5 小时窗口" }
-        }
+        let seconds = QuotaJSON.firstNumber(in: object, keys: ["limit_window_seconds", "limitWindowSeconds"])
+        let minutes = QuotaJSON.firstNumber(in: object, keys: ["window_minutes", "windowMinutes"]) ?? seconds.map { $0 / 60 }
+        if minutes == 300 { return "5 小时额度" }
+        if minutes == 10080 { return "周额度" }
         return fallback
     }
 
-    private static func deduplicated(_ windows: [QuotaWindow]) -> [QuotaWindow] {
-        var result: [QuotaWindow] = []
+    private static func deduplicated(_ windows: [AgentQuotaWindow]) -> [AgentQuotaWindow] {
+        var result: [AgentQuotaWindow] = []
         for window in windows where !result.contains(window) {
             result.append(window)
         }
@@ -346,7 +323,8 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
         remainingPercent: Double? = nil,
         summary: String,
         resetsAt: Date? = nil,
-        updatedAt: Date
+        updatedAt: Date,
+        windows: [AgentQuotaWindow] = []
     ) -> AgentQuotaSnapshot {
         AgentQuotaSnapshot(
             id: providerID,
@@ -355,7 +333,8 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
             remainingPercent: remainingPercent,
             usageSummary: summary,
             resetsAt: resetsAt,
-            updatedAt: updatedAt
+            updatedAt: updatedAt,
+            windows: windows
         )
     }
 }

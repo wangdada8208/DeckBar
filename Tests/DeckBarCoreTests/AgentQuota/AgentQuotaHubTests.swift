@@ -65,6 +65,27 @@ struct CountingQuotaProvider: AgentQuotaProvider {
 }
 
 final class AgentQuotaHubTests: XCTestCase {
+    func testRefreshCachesBothWindowsAndKeepsTightestMenuSummary() async throws {
+        let windows = [
+            AgentQuotaWindow(label: "5 小时额度", remainingPercent: 84, resetsAt: TestClock.date(secondsFromNow: 7200)),
+            AgentQuotaWindow(label: "周额度", remainingPercent: 40, resetsAt: TestClock.date(secondsFromNow: 345600))
+        ]
+        let hub = AgentQuotaHub(providers: [StubQuotaProvider(providerID: "codex", remainingPercent: 40, windows: windows)])
+        let fetched = await hub.refresh()
+        let cached = await hub.cachedSnapshotList()
+        let summary = await hub.menuBarSummary()
+        XCTAssertEqual(fetched.first?.windows, windows)
+        XCTAssertEqual(cached.first?.windows, windows)
+        XCTAssertEqual(summary?.lowestRemainingPercent, 40)
+        let data = try JSONEncoder().encode(XCTUnwrap(cached.first))
+        XCTAssertEqual(try JSONDecoder().decode(AgentQuotaSnapshot.self, from: data).windows, windows)
+
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        legacy.removeValue(forKey: "windows")
+        let legacyData = try JSONSerialization.data(withJSONObject: legacy)
+        XCTAssertEqual(try JSONDecoder().decode(AgentQuotaSnapshot.self, from: legacyData).windows, [])
+    }
+
     func testSortOrderIsExhaustedWarningOKSignedOutUnavailable() {
         let snapshots = [
             makeSnapshot(id: "unavailable", status: .unavailable),

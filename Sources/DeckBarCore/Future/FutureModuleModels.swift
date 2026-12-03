@@ -55,6 +55,7 @@ public struct AgentQuotaSnapshot: Identifiable, Equatable, Sendable, Codable {
     public let usageSummary: String
     public let resetsAt: Date?
     public let updatedAt: Date
+    public let windows: [AgentQuotaWindow]
 
     public init(
         id: String,
@@ -63,7 +64,8 @@ public struct AgentQuotaSnapshot: Identifiable, Equatable, Sendable, Codable {
         remainingPercent: Double?,
         usageSummary: String,
         resetsAt: Date?,
-        updatedAt: Date
+        updatedAt: Date,
+        windows: [AgentQuotaWindow] = []
     ) {
         self.id = id
         self.displayName = displayName
@@ -72,7 +74,23 @@ public struct AgentQuotaSnapshot: Identifiable, Equatable, Sendable, Codable {
         self.usageSummary = usageSummary
         self.resetsAt = resetsAt
         self.updatedAt = updatedAt
+        self.windows = windows
     }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try container.decode(String.self, forKey: .id),
+            displayName: try container.decode(String.self, forKey: .displayName),
+            status: try container.decode(QuotaStatus.self, forKey: .status),
+            remainingPercent: try container.decodeIfPresent(Double.self, forKey: .remainingPercent),
+            usageSummary: try container.decode(String.self, forKey: .usageSummary),
+            resetsAt: try container.decodeIfPresent(Date.self, forKey: .resetsAt),
+            updatedAt: try container.decode(Date.self, forKey: .updatedAt),
+            windows: try container.decodeIfPresent([AgentQuotaWindow].self, forKey: .windows) ?? []
+        )
+    }
+
 }
 
 public protocol AgentQuotaProvider: Sendable {

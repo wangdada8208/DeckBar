@@ -58,7 +58,7 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
                 continue
             }
             let windows = Self.parseUsageWindows(from: data)
-            if let window = QuotaWindow.mostConstrained(windows) {
+            if let window = AgentQuotaWindow.mostConstrained(windows) {
                 let observedAt = fileSystem.modificationDate(atPath: path) ?? now()
                 let status = QuotaStatusPolicy.status(forRemainingPercent: window.remainingPercent)
                 let summary = QuotaFormatting.summary(for: window, now: now(), prefix: "本地缓存")
@@ -67,7 +67,8 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
                     remainingPercent: window.remainingPercent,
                     summary: summary,
                     resetsAt: window.resetsAt,
-                    updatedAt: observedAt
+                    updatedAt: observedAt,
+                    windows: windows
                 )
             }
             sawUnreadableCache = true
@@ -122,7 +123,7 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
                 return snapshot(status: .unavailable, summary: "Antigravity / Gemini 用量接口暂时不可用（HTTP \(response.statusCode)）", updatedAt: now())
             }
             let windows = Self.parseUsageWindows(from: response.data)
-            guard let window = QuotaWindow.mostConstrained(windows) else {
+            guard let window = AgentQuotaWindow.mostConstrained(windows) else {
                 return snapshot(status: .unavailable, summary: "Antigravity / Gemini 用量接口返回格式无法识别", updatedAt: now())
             }
             let status = QuotaStatusPolicy.status(forRemainingPercent: window.remainingPercent)
@@ -135,25 +136,26 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
                 remainingPercent: window.remainingPercent,
                 summary: summary,
                 resetsAt: window.resetsAt,
-                updatedAt: now()
+                updatedAt: now(),
+                windows: AgentQuotaWindow.redacting(windows, secrets: credentials.secrets)
             )
         case let .failure(error):
             return snapshot(status: .unavailable, summary: failureSummary(error), updatedAt: now())
         }
     }
 
-    static func parseUsageWindows(from data: Data) -> [QuotaWindow] {
+    static func parseUsageWindows(from data: Data) -> [AgentQuotaWindow] {
         guard let root = QuotaJSON.object(from: data) else { return [] }
-        var windows: [QuotaWindow] = []
+        var windows: [AgentQuotaWindow] = []
         collectWindows(from: root, depth: 0, quotaContext: false, into: &windows)
-        var result: [QuotaWindow] = []
+        var result: [AgentQuotaWindow] = []
         for window in windows where !result.contains(window) {
             result.append(window)
         }
         return result
     }
 
-    private static func collectWindows(from value: Any, depth: Int, quotaContext: Bool, into windows: inout [QuotaWindow]) {
+    private static func collectWindows(from value: Any, depth: Int, quotaContext: Bool, into windows: inout [AgentQuotaWindow]) {
         guard depth <= 8 else { return }
         if let object = QuotaJSON.dictionary(value) {
             if let window = window(from: object, quotaContext: quotaContext) {
@@ -181,7 +183,7 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
             || normalized == "modelquotas"
     }
 
-    private static func window(from object: [String: Any], quotaContext: Bool) -> QuotaWindow? {
+    private static func window(from object: [String: Any], quotaContext: Bool) -> AgentQuotaWindow? {
         let remainingPercent: Double?
         if let fraction = QuotaJSON.firstNumber(in: object, keys: ["remainingFraction", "remaining_fraction"]) {
             remainingPercent = fraction <= 1 ? clampPercent(fraction * 100) : clampPercent(fraction)
@@ -205,7 +207,7 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
         let resetsAt = QuotaDateParser.parse(
             object["resetsAt"] ?? object["resets_at"] ?? object["resetAt"] ?? object["reset_at"] ?? object["resetTime"] ?? object["reset_time"]
         )
-        return QuotaWindow(label: label(for: object), remainingPercent: remainingPercent, resetsAt: resetsAt)
+        return AgentQuotaWindow(label: label(for: object), remainingPercent: remainingPercent, resetsAt: resetsAt)
     }
 
     private static func label(for object: [String: Any]) -> String {
@@ -360,7 +362,8 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
         remainingPercent: Double? = nil,
         summary: String,
         resetsAt: Date? = nil,
-        updatedAt: Date
+        updatedAt: Date,
+        windows: [AgentQuotaWindow] = []
     ) -> AgentQuotaSnapshot {
         AgentQuotaSnapshot(
             id: providerID,
@@ -369,7 +372,8 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
             remainingPercent: remainingPercent,
             usageSummary: summary,
             resetsAt: resetsAt,
-            updatedAt: updatedAt
+            updatedAt: updatedAt,
+            windows: windows
         )
     }
 }

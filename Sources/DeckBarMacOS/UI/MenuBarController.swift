@@ -22,10 +22,8 @@ final class MenuBarController: NSObject {
     private let model: DeckBarAppModel
     let statusItem: NSStatusItem
     private let popover: NSPopover
-    private let lastRenderedMenuBarTitle = MenuBarTitle()
-    private var lastMeasuredMetrics: Set<MenuBarMetric>?
-    private var lastLength: CGFloat?
-    private var pinnedMetrics: Set<MenuBarMetric>?
+    private let statusView = MenuBarStatusView(frame: .zero)
+    private var pinnedModules: (metrics: Set<MenuBarMetric>, showsIcon: Bool)?
 
     init(model: DeckBarAppModel) {
         self.model = model
@@ -59,8 +57,8 @@ final class MenuBarController: NSObject {
             }
         }
 
-        model.onMenuBarChange = { [weak self] in self?.updateStatusItemTitle() }
-        updateStatusItemTitle()
+        model.onMenuBarChange = { [weak self] in self?.updateStatusItem() }
+        updateStatusItem()
 
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
         CGDisplayRegisterReconfigurationCallback(deckBarDisplayReconfigurationCallback, userInfo)
@@ -76,50 +74,25 @@ final class MenuBarController: NSObject {
     }
 
     private func configureStatusButton(_ button: NSStatusBarButton) {
-        let baseImage = NSImage(systemSymbolName: DeckBarSymbols.appMenuBar, accessibilityDescription: "DeckBar")
-        let configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
-        button.image = baseImage?.withSymbolConfiguration(configuration) ?? baseImage
-        button.image?.isTemplate = true
-        button.imagePosition = .imageLeft
-        button.font = MenuBarWidthMeasurement.font
         button.action = #selector(togglePopover(_:))
         button.target = self
-        button.cell?.wraps = false
-        button.cell?.lineBreakMode = .byClipping
-        button.cell?.usesSingleLineMode = true
+        statusView.frame = button.bounds
+        statusView.autoresizingMask = [.width, .height]
+        button.addSubview(statusView)
     }
 
-    private func updateStatusItemTitle() {
-        guard let button = statusItem.button else { return }
-        let metrics = pinnedMetrics ?? configuredMetrics
-        let title = model.menuBarSummaryText(for: metrics)
-        if lastRenderedMenuBarTitle.apply(title) {
-            button.attributedTitle = NSAttributedString(string: title, attributes: MenuBarWidthMeasurement.titleAttributes())
+    private func updateStatusItem() {
+        let modules = pinnedModules ?? (configuredMetrics, model.menuBarShowsIcon)
+        let snapshot = model.menuBarVisualSnapshot(for: modules.metrics, showsIcon: modules.showsIcon)
+        guard statusView.apply(snapshot) else { return }
+        if statusItem.length != statusView.preferredWidth {
+            statusItem.length = statusView.preferredWidth
         }
-        guard pinnedMetrics == nil, lastMeasuredMetrics != metrics else { return }
-
-        lastMeasuredMetrics = metrics
-        let targetLength = targetStatusItemLength(for: metrics)
-        if lastLength != targetLength {
-            statusItem.length = targetLength
-            lastLength = targetLength
-        }
+        statusItem.button?.setAccessibilityLabel(statusView.accessibilityLabel())
     }
 
     private var configuredMetrics: Set<MenuBarMetric> {
         model.showsMenuBarSummary ? model.enabledMenuBarMetrics : []
-    }
-
-    private func targetStatusItemLength(for metrics: Set<MenuBarMetric>) -> CGFloat {
-        guard !metrics.isEmpty else { return 34 }
-
-        let reference = MenuBarSummaryFormatter.referenceText(enabledMetrics: metrics)
-        let imageWidth = statusItem.button?.image?.size.width ?? MenuBarWidthMeasurement.fallbackImageWidth
-        return MenuBarWidthMeasurement.statusItemLength(
-            referenceText: reference,
-            font: MenuBarWidthMeasurement.font,
-            imageWidth: imageWidth
-        )
     }
 
     private func updatePopoverHeight(_ preferredHeight: CGFloat) {
@@ -156,14 +129,14 @@ final class MenuBarController: NSObject {
 
 extension MenuBarController: NSPopoverDelegate {
     func popoverWillShow(_ notification: Notification) {
-        pinnedMetrics = configuredMetrics
+        pinnedModules = (configuredMetrics, model.menuBarShowsIcon)
         model.setPopoverVisible(true)
     }
 
     func popoverDidClose(_ notification: Notification) {
-        pinnedMetrics = nil
+        pinnedModules = nil
         model.setPopoverVisible(false)
-        updateStatusItemTitle()
+        updateStatusItem()
     }
 }
 #endif

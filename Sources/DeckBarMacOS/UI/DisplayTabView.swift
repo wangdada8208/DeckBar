@@ -33,7 +33,6 @@ struct DisplayTabView: View {
             }
             .padding(.horizontal, 1)
             .padding(.vertical, 2)
-            .reportPopoverHeight(.content)
         }
         .scrollIndicators(.hidden)
     }
