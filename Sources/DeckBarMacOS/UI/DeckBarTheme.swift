@@ -4,7 +4,7 @@ import SwiftUI
 
 enum DeckBarTheme {
     static let windowWidth: CGFloat = 396
-    static let defaultWindowHeight: CGFloat = 432
+    static let defaultWindowHeight: CGFloat = 452
     static let maximumWindowHeight: CGFloat = 520
     static let outerPadding: CGFloat = 14
     static let cardSpacing: CGFloat = 10

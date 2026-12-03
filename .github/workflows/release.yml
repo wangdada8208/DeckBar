@@ -92,8 +92,8 @@ jobs:
             PACKAGE_BUILD="$(plutil -extract CFBundleVersion raw "$PLIST")"
             printf '%s: version %s, build %s\n' "${package##*/}" "$PACKAGE_VERSION" "$PACKAGE_BUILD"
             test "$PACKAGE_VERSION" = "${VERSION#v}"
-            if [[ "$VERSION" == "v0.5.0" ]]; then
-              test "$PACKAGE_BUILD" = "5"
+            if [[ "$VERSION" == "v0.6.0" ]]; then
+              test "$PACKAGE_BUILD" = "6"
             fi
           done
           (cd dist && shasum -a 256 -c SHA256SUMS.txt)
@@ -107,15 +107,15 @@ jobs:
 
           ## 新功能
 
-          - 遥测更新与显示、接口和额度页隔离。拖动亮度或音量时即时更新对应卡片，并合并待写入硬件的滑块值。
-          - 弹窗内容预热，启动时并行加载各模块，按当前分页和菜单栏设置调整采样频率。
-          - 保留顶栏、快捷磁贴和活动分页的 Liquid Glass 效果，减少实时模糊，并复用菜单栏文字和宽度。
+          - 额度中心同时显示 Codex 和 Claude Code 的 5 小时额度、周额度及各自的重置时间，并显示其他 Agent 返回的各个额度窗口。
+          - 四个主分页共用 452 pt 高度，保留滚动位置，并沿切换方向滑动淡入淡出。
+          - 菜单栏使用原生 AppKit 绘制固定宽度的 CPU、双向网速、内存、温度和 AI 额度模块。
 
           ## New in this version
 
-          - Telemetry updates are isolated from display, USB-C and quota views. Display sliders update immediately and coalesce pending hardware writes.
-          - The popover is prewarmed, startup modules load concurrently, and sampling adapts to the active tab and menu-bar settings.
-          - Header controls, quick actions and the active tab retain Liquid Glass with fewer blur groups. Menu-bar text and width are cached.
+          - Quota cards show the five-hour and weekly limits for Codex and Claude Code with separate reset times, plus individual windows for other agents.
+          - The four main tabs share a 452 pt height and preserve scroll position through directional transitions.
+          - Native AppKit modules show CPU, bidirectional network traffic, memory, temperature, and AI quota at fixed widths.
 
           ## 安装（macOS 14 或更新，Apple Silicon）
 

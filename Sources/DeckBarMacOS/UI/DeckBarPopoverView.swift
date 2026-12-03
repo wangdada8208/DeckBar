@@ -7,7 +7,7 @@ enum DeckBarPopoverSurfaceKind {
     case main, settings, onboarding
 }
 
-private enum DeckBarQuickPanelKind {
+enum DeckBarQuickPanelKind {
     case none, keepAwake, clamshell
 }
 
@@ -34,7 +34,7 @@ enum DeckBarPopoverTabKind: CaseIterable {
 }
 
 enum PopoverHeightRegion: Hashable {
-    case chrome, content
+    case quickPanel
 }
 
 struct PopoverRegionHeightKey: PreferenceKey {
@@ -70,12 +70,14 @@ struct DeckBarPopoverView: View {
         model: DeckBarAppModel,
         initialSurface: DeckBarPopoverSurfaceKind? = nil,
         initialTab: DeckBarPopoverTabKind = .display,
+        initialQuickPanel: DeckBarQuickPanelKind = .none,
         onPreferredHeightChange: ((CGFloat) -> Void)? = nil
     ) {
         self.model = model
         self.onPreferredHeightChange = onPreferredHeightChange
         _surface = State(initialValue: initialSurface ?? (model.hasCompletedOnboarding ? .main : .onboarding))
         _selectedTab = State(initialValue: initialTab)
+        _activeQuickPanel = State(initialValue: initialQuickPanel)
     }
 
     var body: some View {
@@ -130,7 +132,9 @@ struct DeckBarPopoverView: View {
         .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: model.errorMessage)
         .onPreferenceChange(PopoverRegionHeightKey.self) { heights in
             let rounded = heights.mapValues { $0.rounded(.up) }
-            if measuredHeights != rounded { measuredHeights = rounded }
+            if measuredHeights != rounded {
+                withAnimation(reduceMotion ? nil : DeckBarTheme.spring) { measuredHeights = rounded }
+            }
         }
         .onAppear {
             model.setDisplayedTab(surface == .main ? selectedTab : nil)
@@ -148,12 +152,13 @@ struct DeckBarPopoverView: View {
     }
 
     private var preferredHeight: CGFloat {
-        if surface == .onboarding { return 500 }
-        guard let chrome = measuredHeights[.chrome], let content = measuredHeights[.content] else {
-            return DeckBarTheme.defaultWindowHeight
+        switch surface {
+        case .onboarding: return 500
+        case .settings: return DeckBarTheme.maximumWindowHeight
+        case .main:
+            let expansion = activeQuickPanel == .none ? 0 : measuredHeights[.quickPanel, default: 0]
+            return min(DeckBarTheme.maximumWindowHeight, DeckBarTheme.defaultWindowHeight + expansion)
         }
-        let height = chrome + content + DeckBarTheme.cardSpacing + 2 * DeckBarTheme.outerPadding
-        return min(DeckBarTheme.maximumWindowHeight, height.rounded(.up))
     }
 
     private var mainSurface: some View {
@@ -183,22 +188,31 @@ struct DeckBarPopoverView: View {
                 SegmentedTabBar(selection: $selectedTab, namespaceID: tabSelectionAnimation)
             }
             .fixedSize(horizontal: false, vertical: true)
-            .reportPopoverHeight(.chrome)
 
-            Group {
-                switch selectedTab {
-                case .display:
-                    DisplayTabView(model: model)
-                case .system:
-                    SystemTabView(model: model)
-                case .ports:
-                    UsbCPortsTabView(model: model)
-                case .quota:
-                    AgentQuotaTabView(model: model)
+            ZStack {
+                ForEach(DeckBarPopoverTabKind.allCases, id: \.self) { tab in
+                    let index = DeckBarPopoverTabKind.allCases.firstIndex(of: tab) ?? 0
+                    let selected = selectedTab == tab
+                    let selectedIndex = DeckBarPopoverTabKind.allCases.firstIndex(of: selectedTab) ?? 0
+                    tabContent(tab)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .offset(x: reduceMotion || selected ? 0 : (index < selectedIndex ? -18 : 18))
+                        .opacity(selected ? 1 : 0)
+                        .allowsHitTesting(selected)
+                        .accessibilityHidden(!selected)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
+        }
+    }
+
+    @ViewBuilder
+    private func tabContent(_ tab: DeckBarPopoverTabKind) -> some View {
+        switch tab {
+        case .display: DisplayTabView(model: model)
+        case .system: SystemTabView(model: model)
+        case .ports: UsbCPortsTabView(model: model)
+        case .quota: AgentQuotaTabView(model: model)
         }
     }
 
@@ -371,7 +385,7 @@ private struct QuickActionsRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 0) {
             DeckBarGlassEffectContainer(spacing: 9) {
                 HStack(spacing: 8) {
                     quickActionButton(
@@ -415,9 +429,13 @@ private struct QuickActionsRow: View {
                     togglePanel(.none)
                 }
                 .padding(.vertical, 2)
+                .padding(.top, DeckBarTheme.cardSpacing)
+                .reportPopoverHeight(.quickPanel)
                 .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
             } else if activePanel == .clamshell {
                 ClamshellHelpPanel(model: model)
+                    .padding(.top, DeckBarTheme.cardSpacing)
+                    .reportPopoverHeight(.quickPanel)
                     .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
             }
         }
@@ -668,7 +686,7 @@ private struct SegmentedTabBar: View {
         HStack(spacing: 3) {
             ForEach(DeckBarPopoverTabKind.allCases, id: \.self) { tab in
                 Button {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.72)) {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.88)) {
                         selection = tab
                     }
                 } label: {
