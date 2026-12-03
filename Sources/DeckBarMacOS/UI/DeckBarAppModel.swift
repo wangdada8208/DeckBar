@@ -66,6 +66,7 @@ final class DeckBarAppModel {
     @ObservationIgnored private var displayedTab: DeckBarPopoverTabKind? = .display
     @ObservationIgnored private var quotaLastUpdatedAt: Date?
     @ObservationIgnored private var quotaRefreshInProgress = false
+    @ObservationIgnored private var needsForcedQuotaRefresh = false
     @ObservationIgnored private var initialLoadTask: Task<Void, Never>?
     @ObservationIgnored private var currentTelemetryProfile: TelemetryRateProfile?
     @ObservationIgnored private var optimisticLevels: [LiveControl: NormalizedLevel] = [:]
@@ -151,6 +152,9 @@ final class DeckBarAppModel {
                 guard let self else { return }
                 _ = await self.coordinator.evaluatePowerSafety()
                 await self.publishState()
+                if self.showsMenuBarSummary, self.menuBarShowsQuota, self.isQuotaStale {
+                    Task(priority: .utility) { await self.performQuotaRefresh(force: false) }
+                }
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
             }
         }
@@ -191,7 +195,7 @@ final class DeckBarAppModel {
         switch displayedTab {
         case .ports where usbCLastUpdatedAt.map({ Date().timeIntervalSince($0) >= 60 }) ?? true:
             refreshUsbCPorts()
-        case .quota where quotaLastUpdatedAt.map({ Date().timeIntervalSince($0) >= 60 }) ?? true:
+        case .quota where isQuotaStale:
             Task { await performQuotaRefresh(force: false) }
         default:
             break
@@ -313,17 +317,30 @@ final class DeckBarAppModel {
         Task { await performQuotaRefresh(force: true) }
     }
 
+    private var isQuotaStale: Bool {
+        guard let quotaLastUpdatedAt else { return true }
+        return Date().timeIntervalSince(quotaLastUpdatedAt) >= AgentQuotaHub.defaultRefreshInterval
+    }
+
     private func performQuotaRefresh(force: Bool) async {
-        guard !quotaRefreshInProgress else { return }
+        guard !quotaRefreshInProgress else {
+            if force { needsForcedQuotaRefresh = true }
+            return
+        }
         quotaRefreshInProgress = true
         defer { quotaRefreshInProgress = false }
-        let beforeCount = latestState.quotaAlerts.count
-        _ = await coordinator.refreshAgentQuota(force: force)
-        quotaLastUpdatedAt = Date()
-        await publishState()
-        for alert in latestState.quotaAlerts.dropFirst(beforeCount) {
-            _ = await quotaNotifier.send(alert)
-        }
+        var force = force
+        repeat {
+            needsForcedQuotaRefresh = false
+            let beforeCount = latestState.quotaAlerts.count
+            _ = await coordinator.refreshAgentQuota(force: force)
+            quotaLastUpdatedAt = Date()
+            await publishState()
+            for alert in latestState.quotaAlerts.dropFirst(beforeCount) {
+                _ = await quotaNotifier.send(alert)
+            }
+            force = needsForcedQuotaRefresh
+        } while force && !Task.isCancelled
     }
 
     func toggleLaunchAtLogin(_ enabled: Bool) {
