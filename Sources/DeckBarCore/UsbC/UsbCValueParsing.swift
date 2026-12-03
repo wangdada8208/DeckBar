@@ -188,7 +188,17 @@ public enum UsbCPhysicalPortKey {
 
 enum UsbCValueExtractor {
     static func normalizedKey(_ key: String) -> String {
-        key.lowercased().filter { $0.isLetter || $0.isNumber }
+        let bytes = key.utf8
+        guard bytes.allSatisfy({ $0 < 128 }) else {
+            return key.lowercased().filter { $0.isLetter || $0.isNumber }
+        }
+        return String(decoding: bytes.compactMap { byte -> UInt8? in
+            switch byte {
+            case 65...90: byte + 32
+            case 48...57, 97...122: byte
+            default: nil
+            }
+        }, as: UTF8.self)
     }
 
     static func string(_ dictionary: [String: Any], keys: [String]) -> String? {

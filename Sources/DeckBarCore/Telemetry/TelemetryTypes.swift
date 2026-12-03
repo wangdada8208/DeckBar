@@ -68,18 +68,24 @@ public struct SystemSnapshot: Equatable, Sendable, Codable {
 public enum TelemetryRateProfile: String, Equatable, Sendable, Codable, CaseIterable {
     case popoverOpen
     case menuBarVisible
+    case menuBarTemperature
     case backgroundIdle
+    case backgroundTemperature
 
     public var interval: TimeInterval {
         switch self {
-        case .popoverOpen: 1.0
-        case .menuBarVisible: 5.0
-        case .backgroundIdle: 30.0
+        case .popoverOpen: 1.5
+        case .menuBarVisible, .menuBarTemperature: 2.5
+        case .backgroundIdle, .backgroundTemperature: 15.0
         }
     }
 
     public var includesExpensiveSensors: Bool {
-        self != .backgroundIdle
+        self == .popoverOpen
+    }
+
+    public var includesTemperature: Bool {
+        self == .popoverOpen || self == .menuBarTemperature || self == .backgroundTemperature
     }
 }
 
@@ -87,7 +93,10 @@ public struct TelemetryPresentationContext: Equatable, Sendable, Codable {
     public let isPopoverOpen: Bool
     public let showsMenuBarSummary: Bool
 
-    public init(isPopoverOpen: Bool, showsMenuBarSummary: Bool) {
+    public let needsTemperature: Bool
+
+    public init(isPopoverOpen: Bool, showsMenuBarSummary: Bool, needsTemperature: Bool = false) {
+        self.needsTemperature = needsTemperature
         self.isPopoverOpen = isPopoverOpen
         self.showsMenuBarSummary = showsMenuBarSummary
     }
@@ -96,7 +105,7 @@ public struct TelemetryPresentationContext: Equatable, Sendable, Codable {
 public enum TelemetryRatePolicy {
     public static func profile(for context: TelemetryPresentationContext) -> TelemetryRateProfile {
         if context.isPopoverOpen { return .popoverOpen }
-        if context.showsMenuBarSummary { return .menuBarVisible }
-        return .backgroundIdle
+        if context.showsMenuBarSummary { return context.needsTemperature ? .menuBarTemperature : .menuBarVisible }
+        return context.needsTemperature ? .backgroundTemperature : .backgroundIdle
     }
 }

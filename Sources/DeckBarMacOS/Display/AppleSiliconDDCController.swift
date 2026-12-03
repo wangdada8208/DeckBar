@@ -24,7 +24,7 @@ struct DDCDisplayIdentity: Equatable, Sendable {
 }
 
 final class AppleSiliconDDCController: @unchecked Sendable {
-    private let lock = NSLock()
+    private let ioQueue = DispatchQueue(label: "DeckBar.display.ddc", qos: .userInitiated)
     private var cachedServices: [CGDirectDisplayID: IOAVServiceRef] = [:]
     private var didEnumerateServices = false
 
@@ -32,35 +32,54 @@ final class AppleSiliconDDCController: @unchecked Sendable {
     private let writeI2C: IOAVServiceWriteI2CFn? = ioKitSymbol("IOAVServiceWriteI2C")
     private let readI2C: IOAVServiceReadI2CFn? = ioKitSymbol("IOAVServiceReadI2C")
 
-    func service(for displayID: CGDirectDisplayID) -> IOAVServiceRef? {
-        lock.lock()
-        if let cached = cachedServices[displayID] {
-            lock.unlock()
-            return cached
+    func hasService(for displayID: CGDirectDisplayID) async -> Bool {
+        await withCheckedContinuation { continuation in
+            ioQueue.async { continuation.resume(returning: self.service(for: displayID) != nil) }
         }
-        if didEnumerateServices {
-            lock.unlock()
-            return nil
-        }
-        lock.unlock()
-
-        let services = enumerateServicesByDisplay()
-        lock.lock()
-        cachedServices = services
-        didEnumerateServices = true
-        let service = cachedServices[displayID]
-        lock.unlock()
-        return service
     }
 
-    func invalidate() {
-        lock.lock()
-        didEnumerateServices = false
-        cachedServices.removeAll()
-        lock.unlock()
+    private func service(for displayID: CGDirectDisplayID) -> IOAVServiceRef? {
+        if !didEnumerateServices {
+            cachedServices = enumerateServicesByDisplay()
+            didEnumerateServices = true
+        }
+        return cachedServices[displayID]
     }
 
-    func writeVCP(displayID: CGDirectDisplayID, code: UInt8, value: UInt16) throws {
+    func invalidate() async {
+        await withCheckedContinuation { continuation in
+            ioQueue.async {
+                self.didEnumerateServices = false
+                for service in self.cachedServices.values { Self.release(service) }
+                self.cachedServices.removeAll()
+                continuation.resume()
+            }
+        }
+    }
+
+    deinit {
+        for service in cachedServices.values { Self.release(service) }
+    }
+
+    private static func release(_ service: IOAVServiceRef) {
+        Unmanaged<AnyObject>.fromOpaque(service).release()
+    }
+
+    func writeVCP(displayID: CGDirectDisplayID, code: UInt8, value: UInt16) async throws {
+        try await perform { try self.writeVCPOnQueue(displayID: displayID, code: code, value: value) }
+    }
+
+    func readVCP(displayID: CGDirectDisplayID, code: UInt8) async throws -> DDCVCPFeatureReply {
+        try await perform { try self.readVCPOnQueue(displayID: displayID, code: code) }
+    }
+
+    private func perform<Value: Sendable>(_ operation: @escaping @Sendable () throws -> Value) async throws -> Value {
+        try await withCheckedThrowingContinuation { continuation in
+            ioQueue.async { continuation.resume(with: Result(catching: operation)) }
+        }
+    }
+
+    private func writeVCPOnQueue(displayID: CGDirectDisplayID, code: UInt8, value: UInt16) throws {
         guard createService != nil, writeI2C != nil, readI2C != nil else {
             throw DeckBarError.unsupported("IOAVService is not available on this Mac")
         }
@@ -72,7 +91,7 @@ final class AppleSiliconDDCController: @unchecked Sendable {
         try writePayload(payload, service: service)
     }
 
-    func readVCP(displayID: CGDirectDisplayID, code: UInt8) throws -> DDCVCPFeatureReply {
+    private func readVCPOnQueue(displayID: CGDirectDisplayID, code: UInt8) throws -> DDCVCPFeatureReply {
         guard createService != nil, writeI2C != nil, readI2C != nil else {
             throw DeckBarError.unsupported("IOAVService is not available on this Mac")
         }
@@ -92,8 +111,6 @@ final class AppleSiliconDDCController: @unchecked Sendable {
         var payloadCopy = payload
         let result: IOReturn = payloadCopy.withUnsafeMutableBytes { buffer in
             guard let baseAddress = buffer.baseAddress else { return kIOReturnBadArgument }
-            lock.lock()
-            defer { lock.unlock() }
             return writeI2C(service, 0x37, 0x51, baseAddress, UInt32(buffer.count))
         }
         guard result == kIOReturnSuccess else {
@@ -107,8 +124,6 @@ final class AppleSiliconDDCController: @unchecked Sendable {
             var reply = [UInt8](repeating: 0, count: 11)
             let result: IOReturn = reply.withUnsafeMutableBytes { buffer in
                 guard let baseAddress = buffer.baseAddress else { return kIOReturnBadArgument }
-                lock.lock()
-                defer { lock.unlock() }
                 return readI2C(service, 0x37, dataAddress, baseAddress, UInt32(buffer.count))
             }
             if result == kIOReturnSuccess, reply.contains(where: { $0 != 0 }) {
@@ -163,6 +178,8 @@ final class AppleSiliconDDCController: @unchecked Sendable {
                     if probeResult == kIOReturnSuccess {
                         orderedServices.append(service)
                         identities.append(lastIdentity)
+                    } else {
+                        Self.release(service)
                     }
                 }
             }
@@ -177,6 +194,10 @@ final class AppleSiliconDDCController: @unchecked Sendable {
         var result: [CGDirectDisplayID: IOAVServiceRef] = [:]
         for (displayID, serviceIndex) in matches where orderedServices.indices.contains(serviceIndex) {
             result[displayID] = orderedServices[serviceIndex]
+        }
+        let matchedIndices = Set(matches.values)
+        for (index, service) in orderedServices.enumerated() where !matchedIndices.contains(index) {
+            Self.release(service)
         }
         return result
         #else

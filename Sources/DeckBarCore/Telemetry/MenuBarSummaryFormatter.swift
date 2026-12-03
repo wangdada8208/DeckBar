@@ -32,6 +32,7 @@ public struct MenuBarSummaryInput: Equatable, Sendable {
 
 public enum MenuBarSummaryFormatter {
     public static let separator = " "
+    private static let compactNetworkUnits = ["B", "K", "M", "G", "T"]
 
     public static func text(input: MenuBarSummaryInput, enabledMetrics: Set<MenuBarMetric>) -> String {
         orderedMetrics(enabledMetrics).compactMap { metric in
@@ -58,7 +59,7 @@ public enum MenuBarSummaryFormatter {
     }
 
     public static func compactNetworkRate(_ bytesPerSecond: UInt64) -> String {
-        let units = ["B", "K", "M", "G", "T"]
+        let units = compactNetworkUnits
         var value = Double(bytesPerSecond)
         var unitIndex = 0
         while value >= 1000, unitIndex < units.count - 1 {
@@ -70,9 +71,11 @@ public enum MenuBarSummaryFormatter {
             return "\(bytesPerSecond)B"
         }
 
-        let oneDecimal = (value * 10).rounded() / 10
-        if oneDecimal < 10 {
-            return String(format: "%.1f%@", oneDecimal, units[unitIndex])
+        if value < 10 {
+            let tenths = Int((value * 10).rounded())
+            if tenths < 100 {
+                return "\(tenths / 10).\(tenths % 10)\(units[unitIndex])"
+            }
         }
 
         let integerValue = Int(value.rounded())

@@ -9,6 +9,7 @@ actor MacDisplayBackend: DisplayBackend {
     private let ddcController = AppleSiliconDDCController()
     private let audioOutputDetector = DisplayAudioOutputDetector()
     private var overlayControllerStorage: SoftwareDimmingOverlayController?
+    private var displayRefresh: Task<[DisplayItem], Never>?
     private var cachedDisplays: [DisplayID: DisplayItem] = [:]
     private var vcpMaximums: [DisplayID: [UInt8: UInt16]] = [:]
     private var overlayActiveDisplayIDs: Set<CGDirectDisplayID> = []
@@ -17,10 +18,29 @@ actor MacDisplayBackend: DisplayBackend {
     private var isBuiltInPanelSuppressed = false
 
     func listDisplays() async throws -> [DisplayItem] {
+        if let displayRefresh { return await displayRefresh.value }
+        let refresh = Task { await self.collectDisplays() }
+        displayRefresh = refresh
+        let displays = await refresh.value
+        displayRefresh = nil
+        return displays
+    }
+
+    func loadBuiltInDisplays() async -> [DisplayItem] {
+        let names = await screenNamesByDisplayID()
+        return onlineDisplayIDs().filter { CGDisplayIsBuiltin($0) != 0 }.map { rawID in
+            let item = builtInDisplay(rawID, name: names[rawID] ?? "Built-in Display")
+            cachedDisplays[item.id] = item
+            return item
+        }
+    }
+
+    private func collectDisplays() async -> [DisplayItem] {
         let displayIDs = onlineDisplayIDs()
-        let previousRawIDs = Set(cachedDisplays.keys.map(\.rawValue))
+        let previousDisplays = cachedDisplays
+        let previousRawIDs = Set(previousDisplays.keys.map(\.rawValue))
         if previousRawIDs != Set(displayIDs) {
-            ddcController.invalidate()
+            await ddcController.invalidate()
         }
         let names = await screenNamesByDisplayID()
         let audioOutputDevices = audioOutputDetector.outputDevices()
@@ -35,26 +55,21 @@ actor MacDisplayBackend: DisplayBackend {
             let previous = cachedDisplays[displayID]
 
             if isBuiltIn {
-                let brightness = nativeBrightness.brightness(displayID: rawID).map(NormalizedLevel.init) ?? previous?.brightness ?? NormalizedLevel(0.5)
-                let mode: DisplayControlMode = nativeBrightness.canChangeBrightness(displayID: rawID) ? .appleNative : .softwareDimming
-                if mode == .softwareDimming { activeSoftwareIDs.insert(rawID) }
-                result.append(DisplayItem(
-                    id: displayID,
-                    name: name,
-                    isBuiltIn: true,
-                    isOnline: true,
-                    controlMode: mode,
-                    brightness: brightness,
-                    volume: nil,
-                    isMuted: false
-                ))
+                let item = builtInDisplay(rawID, name: name)
+                if item.controlMode == .softwareDimming { activeSoftwareIDs.insert(rawID) }
+                result.append(item)
                 continue
             }
 
-            if ddcController.service(for: rawID) != nil {
+            if await ddcController.hasService(for: rawID) {
                 var maximums = vcpMaximums[displayID] ?? [:]
                 let fallbackBrightness = previous?.brightness ?? NormalizedLevel(0.5)
-                let hardwareBrightness = readValidLevel(rawID: rawID, code: .brightness, maximums: &maximums)
+                var hardwareBrightness: NormalizedLevel?
+                if let reply = try? await ddcController.readVCP(displayID: rawID, code: VCPCode.brightness.rawValue),
+                   reply.result == .noError, reply.maximumValue > 0 {
+                    maximums[VCPCode.brightness.rawValue] = reply.maximumValue
+                    hardwareBrightness = VCPValueConverter.normalizedLevel(for: reply.currentValue, maximum: reply.maximumValue)
+                }
                 let detectedLogicalBrightness = hardwareBrightness.map {
                     DisplayDimmingCurve.logicalLevel(forHardwareLevel: $0, mode: .ddcHardware)
                 }
@@ -66,7 +81,7 @@ actor MacDisplayBackend: DisplayBackend {
                 } else {
                     brightness = detectedLogicalBrightness ?? fallbackBrightness
                 }
-                let volumeMaximumReply = try? ddcController.readVCP(displayID: rawID, code: VCPCode.speakerVolume.rawValue)
+                let volumeMaximumReply = try? await ddcController.readVCP(displayID: rawID, code: VCPCode.speakerVolume.rawValue)
                 let hasReadableVolumeMaximum = volumeMaximumReply?.result == .noError && (volumeMaximumReply?.maximumValue ?? 0) > 0
                 var detectedVolume: NormalizedLevel?
                 var detectedVolumeMaximum: UInt16?
@@ -87,7 +102,7 @@ actor MacDisplayBackend: DisplayBackend {
                 )
                 let muteReply: DDCVCPFeatureReply?
                 if supportsVolume {
-                    muteReply = try? ddcController.readVCP(displayID: rawID, code: VCPCode.audioMute.rawValue)
+                    muteReply = try? await ddcController.readVCP(displayID: rawID, code: VCPCode.audioMute.rawValue)
                 } else {
                     muteReply = nil
                 }
@@ -118,12 +133,20 @@ actor MacDisplayBackend: DisplayBackend {
             }
         }
 
+        for index in result.indices {
+            let id = result[index].id
+            if let previous = previousDisplays[id], let current = cachedDisplays[id] {
+                if current.brightness != previous.brightness { result[index].brightness = current.brightness }
+                if current.volume != previous.volume, result[index].supportsVolume { result[index].volume = current.volume }
+                if current.isMuted != previous.isMuted, result[index].supportsVolume { result[index].isMuted = current.isMuted }
+            }
+        }
         cachedDisplays = Dictionary(uniqueKeysWithValues: result.map { ($0.id, $0) })
         overlayActiveDisplayIDs.formIntersection(Set(displayIDs))
         let retainedOverlayIDs = activeSoftwareIDs.union(overlayActiveDisplayIDs)
         let overlayController = await overlayController()
         await overlayController.reconcileDimmingWindows(activeDisplayIDs: retainedOverlayIDs)
-        return result
+        return result.compactMap { cachedDisplays[$0.id] }
     }
 
     func setBrightness(_ level: NormalizedLevel, for displayID: DisplayID) async throws {
@@ -141,7 +164,7 @@ actor MacDisplayBackend: DisplayBackend {
         case .ddcHardware:
             if let hardwareLevel = plan.hardwareLevel {
                 let maximum = vcpMaximums[displayID]?[VCPCode.brightness.rawValue] ?? 100
-                try ddcController.writeVCP(
+                try await ddcController.writeVCP(
                     displayID: rawID,
                     code: VCPCode.brightness.rawValue,
                     value: VCPValueConverter.vcpValue(for: hardwareLevel, maximum: maximum)
@@ -160,7 +183,7 @@ actor MacDisplayBackend: DisplayBackend {
             throw DeckBarError.unsupported("Volume requires DDC hardware control and a matching audio output device")
         }
         let maximum = vcpMaximums[displayID]?[VCPCode.speakerVolume.rawValue] ?? 100
-        try ddcController.writeVCP(displayID: display.id.rawValue, code: VCPCode.speakerVolume.rawValue, value: VCPValueConverter.vcpValue(for: level, maximum: maximum))
+        try await ddcController.writeVCP(displayID: display.id.rawValue, code: VCPCode.speakerVolume.rawValue, value: VCPValueConverter.vcpValue(for: level, maximum: maximum))
         cachedDisplays[displayID]?.volume = level
     }
 
@@ -169,7 +192,7 @@ actor MacDisplayBackend: DisplayBackend {
         guard display.controlMode == .ddcHardware, display.supportsVolume else {
             throw DeckBarError.unsupported("Mute requires DDC hardware control and a matching audio output device")
         }
-        try ddcController.writeVCP(displayID: display.id.rawValue, code: VCPCode.audioMute.rawValue, value: VCPValueConverter.muteValue(isMuted: muted))
+        try await ddcController.writeVCP(displayID: display.id.rawValue, code: VCPCode.audioMute.rawValue, value: VCPValueConverter.muteValue(isMuted: muted))
         cachedDisplays[displayID]?.isMuted = muted
     }
 
@@ -254,16 +277,13 @@ actor MacDisplayBackend: DisplayBackend {
         return display
     }
 
-    private func readValidLevel(
-        rawID: CGDirectDisplayID,
-        code: VCPCode,
-        maximums: inout [UInt8: UInt16]
-    ) -> NormalizedLevel? {
-        guard let reply = try? ddcController.readVCP(displayID: rawID, code: code.rawValue),
-              reply.result == .noError,
-              reply.maximumValue > 0 else { return nil }
-        maximums[code.rawValue] = reply.maximumValue
-        return VCPValueConverter.normalizedLevel(for: reply.currentValue, maximum: reply.maximumValue)
+    private func builtInDisplay(_ rawID: CGDirectDisplayID, name: String) -> DisplayItem {
+        let id = DisplayID(rawID)
+        let brightness = nativeBrightness.brightness(displayID: rawID).map(NormalizedLevel.init)
+            ?? cachedDisplays[id]?.brightness ?? NormalizedLevel(0.5)
+        let mode: DisplayControlMode = nativeBrightness.canChangeBrightness(displayID: rawID) ? .appleNative : .softwareDimming
+        return DisplayItem(id: id, name: name, isBuiltIn: true, isOnline: true, controlMode: mode,
+                           brightness: brightness, volume: nil, isMuted: false)
     }
 
     private func firstBuiltInDisplayID() -> CGDirectDisplayID? {

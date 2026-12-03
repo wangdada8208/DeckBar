@@ -4,7 +4,7 @@ import DeckBarCore
 import SwiftUI
 
 struct OnboardingView: View {
-    @ObservedObject var model: DeckBarAppModel
+    let model: DeckBarAppModel
     let onFinished: () -> Void
 
     @State private var step = 0
@@ -265,7 +265,7 @@ struct OnboardingView: View {
     }
 
     private var previewText: String {
-        let liveText = model.menuBarSummaryText(for: model.showsMenuBarSummary ? model.enabledMenuBarMetrics : [])
+        let liveText = model.menuBarSummaryText(for: model.showsMenuBarSummary ? model.enabledMenuBarMetrics : [], tracksTelemetry: true)
         if !liveText.isEmpty {
             return liveText
         }

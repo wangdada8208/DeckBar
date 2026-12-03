@@ -10,6 +10,7 @@ public actor DeckBarCoordinator {
     private let usbCInspector: UsbCInspectorService?
     private let clamshellBackend: (any ClamshellBackend)?
     private let agentQuotaHub: AgentQuotaHub?
+    private var telemetryCaptureGeneration = 0
     private var quotaAlertEvaluator = QuotaAlertEvaluator()
 
     public init(
@@ -30,6 +31,11 @@ public actor DeckBarCoordinator {
         self.clamshellBackend = clamshellBackend
         self.agentQuotaHub = agentQuotaHub
         self.state = initialState
+    }
+
+    public func seedDisplays(_ displays: [DisplayItem]) {
+        guard state.displays.isEmpty else { return }
+        state.displays = displays
     }
 
     @discardableResult
@@ -104,19 +110,24 @@ public actor DeckBarCoordinator {
     }
 
     public func refreshTelemetry() async {
+        guard !Task.isCancelled else { return }
+        telemetryCaptureGeneration += 1
+        let generation = telemetryCaptureGeneration
         do {
             let snapshot = try await telemetryBackend.captureSnapshot(using: state.telemetryProfile)
+            guard !Task.isCancelled, generation == telemetryCaptureGeneration else { return }
             state.telemetry = snapshot
             state.telemetryError = nil
         } catch {
+            guard !Task.isCancelled, generation == telemetryCaptureGeneration else { return }
             state.telemetryError = String(describing: error)
         }
     }
 
     public func updateTelemetryPresentation(_ context: TelemetryPresentationContext) {
+        guard !Task.isCancelled else { return }
         state.telemetryProfile = TelemetryRatePolicy.profile(for: context)
     }
-
 
     @discardableResult
     public func refreshUsbCPorts() async -> [UsbCPortStatus] {
@@ -145,7 +156,7 @@ public actor DeckBarCoordinator {
             state.clamshellError = "Clamshell backend is not configured"
             return nil
         }
-        let installationStatus = clamshellBackend.installHelper()
+        let installationStatus = await Task.detached { clamshellBackend.installHelper() }.value
         _ = await evaluateClamshellSafety()
         return installationStatus
     }
@@ -156,7 +167,7 @@ public actor DeckBarCoordinator {
             state.clamshellError = "Clamshell backend is not configured"
             return nil
         }
-        state.clamshellHelperStatus = clamshellBackend.helperStatus()
+        state.clamshellHelperStatus = await Task.detached { clamshellBackend.helperStatus() }.value
         let input = ClamshellSafetyInput(
             requestedEnabled: state.clamshellRequested,
             currentlyArmed: state.clamshellArmed,
