@@ -56,7 +56,7 @@ extension View {
 }
 
 struct DeckBarPopoverView: View {
-    @ObservedObject var model: DeckBarAppModel
+    let model: DeckBarAppModel
     var onPreferredHeightChange: ((CGFloat) -> Void)?
 
     @State private var selectedTab: DeckBarPopoverTabKind
@@ -127,13 +127,20 @@ struct DeckBarPopoverView: View {
         }
         .frame(width: DeckBarTheme.windowWidth, height: preferredHeight)
         .animation(reduceMotion ? nil : DeckBarTheme.spring, value: surface)
-        .animation(reduceMotion ? nil : DeckBarTheme.spring, value: preferredHeight)
         .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: model.errorMessage)
         .onPreferenceChange(PopoverRegionHeightKey.self) { heights in
-            measuredHeights = heights
+            let rounded = heights.mapValues { $0.rounded(.up) }
+            if measuredHeights != rounded { measuredHeights = rounded }
         }
         .onAppear {
+            model.setDisplayedTab(surface == .main ? selectedTab : nil)
             onPreferredHeightChange?(preferredHeight)
+        }
+        .onChange(of: selectedTab) { _, tab in
+            model.setDisplayedTab(surface == .main ? tab : nil)
+        }
+        .onChange(of: surface) { _, surface in
+            model.setDisplayedTab(surface == .main ? selectedTab : nil)
         }
         .onChange(of: preferredHeight) { _, newHeight in
             onPreferredHeightChange?(newHeight)
@@ -201,7 +208,7 @@ struct DeckBarPopoverView: View {
 }
 
 private struct HeaderView: View {
-    @ObservedObject var model: DeckBarAppModel
+    let model: DeckBarAppModel
     let onShowOnboarding: () -> Void
     let onShowSettings: () -> Void
 
@@ -210,15 +217,15 @@ private struct HeaderView: View {
             DeckBarMiniBadge()
             Text("DeckBar")
                 .font(.system(size: 15, weight: .bold, design: .rounded))
-            if let battery = model.state.batteryStatus {
+            if let battery = model.batteryStatus {
                 BatteryCapsule(battery: battery)
             }
             Spacer()
             DeckBarGlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
-                    DeckBarIconButton(systemImage: DeckBarSymbols.help, helpText: "使用引导", action: onShowOnboarding)
-                    DeckBarIconButton(systemImage: DeckBarSymbols.settings, helpText: "设置", action: onShowSettings)
-                    DeckBarIconButton(systemImage: DeckBarSymbols.power, helpText: "退出 DeckBar") {
+                    DeckBarIconButton(systemImage: DeckBarSymbols.help, nativeGlass: true, helpText: "使用引导", action: onShowOnboarding)
+                    DeckBarIconButton(systemImage: DeckBarSymbols.settings, nativeGlass: true, helpText: "设置", action: onShowSettings)
+                    DeckBarIconButton(systemImage: DeckBarSymbols.power, nativeGlass: true, helpText: "退出 DeckBar") {
                         NSApp.terminate(nil)
                     }
                 }
@@ -257,7 +264,7 @@ private struct BatteryCapsule: View {
 }
 
 private struct UpdateBannerView: View {
-    @ObservedObject var model: DeckBarAppModel
+    let model: DeckBarAppModel
 
     var body: some View {
         Group {
@@ -359,7 +366,7 @@ private struct UpdateBannerView: View {
 }
 
 private struct QuickActionsRow: View {
-    @ObservedObject var model: DeckBarAppModel
+    let model: DeckBarAppModel
     @Binding var activePanel: DeckBarQuickPanelKind
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -392,10 +399,10 @@ private struct QuickActionsRow: View {
                     quickActionButton(
                         title: "合盖运行",
                         subtitle: clamshellSubtitle,
-                        systemImage: model.state.clamshellArmed ? DeckBarSymbols.laptopClosed : DeckBarSymbols.laptop,
+                        systemImage: model.clamshellArmed ? DeckBarSymbols.laptopClosed : DeckBarSymbols.laptop,
                         tint: DeckBarTheme.violet,
-                        isActive: model.state.clamshellArmed || model.state.clamshellRequested || activePanel == .clamshell,
-                        help: model.state.clamshellSafetyExplanation ?? "合盖运行需要安装并授权系统助手；低电量或过热时会自动保护。"
+                        isActive: model.clamshellArmed || model.clamshellRequested || activePanel == .clamshell,
+                        help: model.clamshellSafetyExplanation ?? "合盖运行需要安装并授权系统助手；低电量或过热时会自动保护。"
                     ) {
                         handleClamshellTap()
                     }
@@ -446,22 +453,22 @@ private struct QuickActionsRow: View {
     }
 
     private func handleClamshellTap() {
-        if model.state.clamshellArmed || model.state.clamshellRequested || model.state.clamshellHelperStatus == .ready {
-            model.toggleClamshell(enabled: !model.state.clamshellRequested)
+        if model.clamshellArmed || model.clamshellRequested || model.clamshellHelperStatus == .ready {
+            model.toggleClamshell(enabled: !model.clamshellRequested)
         } else {
             togglePanel(.clamshell)
         }
     }
 
     private var keepAwakeIsOff: Bool {
-        if case .off = model.state.powerKeep.preventIdleSleep {
+        if case .off = model.powerKeep.preventIdleSleep {
             return true
         }
         return false
     }
 
     private var keepAwakeSubtitle: String {
-        switch model.state.powerKeep.preventIdleSleep {
+        switch model.powerKeep.preventIdleSleep {
         case .off:
             return "已关闭"
         case .indefinite:
@@ -483,13 +490,13 @@ private struct QuickActionsRow: View {
     }
 
     private var clamshellSubtitle: String {
-        if model.state.clamshellArmed {
+        if model.clamshellArmed {
             return "运行中"
         }
-        if model.state.clamshellRequested {
+        if model.clamshellRequested {
             return "正在启用"
         }
-        switch model.state.clamshellHelperStatus {
+        switch model.clamshellHelperStatus {
         case .notInstalled, .needsApproval:
             return "需授权"
         case .unavailable:
@@ -537,7 +544,7 @@ private struct QuickActionTileContent: View {
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(RoundedRectangle(cornerRadius: DeckBarTheme.tileCornerRadius, style: .continuous))
-        .deckBarGlass(
+        .deckBarNativeGlass(
             in: RoundedRectangle(cornerRadius: DeckBarTheme.tileCornerRadius, style: .continuous),
             tint: isActive ? tint : nil,
             interactive: true
@@ -546,7 +553,7 @@ private struct QuickActionTileContent: View {
 }
 
 private struct KeepAwakePresetBar: View {
-    @ObservedObject var model: DeckBarAppModel
+    let model: DeckBarAppModel
     let close: () -> Void
 
     private let presets: [(title: String, action: (DeckBarAppModel) -> Void)] = [
@@ -585,7 +592,7 @@ private struct KeepAwakePresetBar: View {
 }
 
 private struct ClamshellHelpPanel: View {
-    @ObservedObject var model: DeckBarAppModel
+    let model: DeckBarAppModel
 
     var body: some View {
         HStack(alignment: .center, spacing: 9) {
@@ -623,7 +630,7 @@ private struct ClamshellHelpPanel: View {
     }
 
     private var statusTitle: String {
-        switch model.state.clamshellHelperStatus {
+        switch model.clamshellHelperStatus {
         case .needsApproval:
             return "助手已安装，等待系统批准"
         case .notInstalled:
@@ -680,6 +687,7 @@ private struct SegmentedTabBar: View {
                                             lineWidth: 0.8
                                         )
                                 )
+                                .deckBarNativeGlass(in: Capsule())
                                 .matchedGeometryEffect(id: "selected-tab", in: namespaceID)
                         }
                         HStack(spacing: 5) {

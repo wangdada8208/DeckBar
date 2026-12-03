@@ -92,8 +92,8 @@ jobs:
             PACKAGE_BUILD="$(plutil -extract CFBundleVersion raw "$PLIST")"
             printf '%s: version %s, build %s\n' "${package##*/}" "$PACKAGE_VERSION" "$PACKAGE_BUILD"
             test "$PACKAGE_VERSION" = "${VERSION#v}"
-            if [[ "$VERSION" == "v0.4.0" ]]; then
-              test "$PACKAGE_BUILD" = "4"
+            if [[ "$VERSION" == "v0.5.0" ]]; then
+              test "$PACKAGE_BUILD" = "5"
             fi
           done
           (cd dist && shasum -a 256 -c SHA256SUMS.txt)
@@ -107,17 +107,15 @@ jobs:
 
           ## 新功能
 
-          - 全新 Liquid Glass 流体玻璃界面：原生 macOS 26 玻璃效果，并为 macOS 14/15 提供高级材质回退。
-          - 菜单栏 5 项指标紧凑单行显示，按真实字体测量最宽占位，不再折行、裁切或左右晃动。
-          - 弹窗按内容自适应高度；「永不休眠」和「合盖运行」使用弹簧折叠面板。
-          - 应用内一键更新：自动检查新版本、显示下载进度、校验 SHA-256、原子替换并重启。
+          - 遥测更新与显示、接口和额度页隔离。拖动亮度或音量时即时更新对应卡片，并合并待写入硬件的滑块值。
+          - 弹窗内容预热，启动时并行加载各模块，按当前分页和菜单栏设置调整采样频率。
+          - 保留顶栏、快捷磁贴和活动分页的 Liquid Glass 效果，减少实时模糊，并复用菜单栏文字和宽度。
 
           ## New in this version
 
-          - A new Liquid Glass interface using native macOS 26 glass effects, with an advanced material fallback for macOS 14/15.
-          - Five compact single-line menu-bar metrics measured with the real font and widest template.
-          - A content-adaptive popover with spring accordion panels for keep-awake and clamshell controls.
-          - One-click in-app updates with download progress, SHA-256 verification, atomic replacement, and automatic relaunch.
+          - Telemetry updates are isolated from display, USB-C and quota views. Display sliders update immediately and coalesce pending hardware writes.
+          - The popover is prewarmed, startup modules load concurrently, and sampling adapts to the active tab and menu-bar settings.
+          - Header controls, quick actions and the active tab retain Liquid Glass with fewer blur groups. Menu-bar text and width are cached.
 
           ## 安装（macOS 14 或更新，Apple Silicon）
 
