@@ -181,7 +181,7 @@ public enum UsbCIORegistryParser {
         )
     }
 
-    static func parseUSBDeviceSpeed(_ value: Any?) -> Int? {
+    public static func parseUSBDeviceSpeed(_ value: Any?) -> Int? {
         if let string = value as? String {
             return UsbCSpeedParser.parseSpeedMbps(string)
         }

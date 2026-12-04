@@ -14,6 +14,11 @@ final class DeckBarAppModel {
         var networkDownHistory: [Double] = []
     }
 
+    struct VolumeFeedbackBanner: Equatable {
+        let message: String
+        let isError: Bool
+    }
+
     let displays = DisplayPresentationList()
     private(set) var telemetry = TelemetryPresentation()
     private(set) var displayError: String?
@@ -25,6 +30,21 @@ final class DeckBarAppModel {
     private(set) var clamshellHelperStatus: ClamshellHelperStatus?
     private(set) var clamshellSafetyExplanation: String?
     private(set) var usbCPorts: [UsbCPortStatus] = []
+    private(set) var externalVolumes: [ExternalVolumeInfo] = []
+    private(set) var isRefreshingVolumes = false
+    private(set) var volumeFeedback: VolumeFeedbackBanner?
+    private(set) var bluetoothPeripherals: [BluetoothPeripheralBattery] = []
+    private(set) var isRefreshingBluetooth = false
+    private(set) var bluetoothLastUpdatedAt: Date?
+    private(set) var mouseScrollSettings: MouseScrollSettings
+    private(set) var mouseScrollTapStatus: MouseScrollTapStatus = .disabled
+    private(set) var isAccessibilityTrusted = false
+    private(set) var clipboardEntries: [ClipboardEntry] = []
+    private(set) var clipboardSettings: ClipboardSettings
+    private(set) var clipboardCopiedFeedback: String?
+    private(set) var requestedTab: DeckBarPopoverTabKind = .display
+    private(set) var navigationRequestID = 0
+    private(set) var clipboardSearchFocusRequestID = 0
     private(set) var agentQuotaSnapshots: [AgentQuotaSnapshot] = []
     private(set) var agentQuotaError: String?
     @ObservationIgnored private var latestState = DeckBarState()
@@ -53,18 +73,28 @@ final class DeckBarAppModel {
     }
 
     var onRequestClosePopover: (() -> Void)?
+    var onRequestOpenPopover: (() -> Void)?
 
     let agentQuotaHub: AgentQuotaHub
     let quotaNotifier: any QuotaAlertSending
     private let coordinator: DeckBarCoordinator
     private let startupDisplayBackend: MacDisplayBackend?
     private let updateService: AppUpdaterService
+    private let enablesLiveHardwareMonitors: Bool
     private var telemetryTask: Task<Void, Never>?
     private var powerTask: Task<Void, Never>?
+    private var bluetoothRefreshTask: Task<Void, Never>?
+    private var volumeFeedbackClearTask: Task<Void, Never>?
+    private var clipboardFeedbackClearTask: Task<Void, Never>?
     private var updateAutoCheckTask: Task<Void, Never>?
     private var updateConfigurationTask: Task<Void, Never>?
+    private var volumeMonitor: MacVolumeMountMonitor?
+    private var mouseScrollController: MacMouseScrollController?
+    private var clipboardMonitor: MacClipboardMonitor?
+    private var hotKeyManager: MacGlobalHotKeyManager?
     @ObservationIgnored private var isPopoverOpen = false
     @ObservationIgnored private var displayedTab: DeckBarPopoverTabKind? = .display
+    @ObservationIgnored private var volumesHaveLoaded = false
     @ObservationIgnored private var quotaLastUpdatedAt: Date?
     @ObservationIgnored private var quotaRefreshInProgress = false
     @ObservationIgnored private var needsForcedQuotaRefresh = false
@@ -95,12 +125,15 @@ final class DeckBarAppModel {
                 powerBackend: MacPowerBackend(),
                 usbCInspector: UsbCInspectorService(backend: MacUsbCBackend()),
                 clamshellBackend: MacClamshellBackend(),
-                agentQuotaHub: quotaHub
+                agentQuotaHub: quotaHub,
+                externalVolumeBackend: MacExternalVolumeBackend(),
+                bluetoothBatteryBackend: MacBluetoothBatteryBackend()
             ),
             agentQuotaHub: quotaHub,
             quotaNotifier: notifier,
             updateService: Self.makeDefaultUpdateService(),
-            startupDisplayBackend: displayBackend
+            startupDisplayBackend: displayBackend,
+            enablesLiveHardwareMonitors: true
         )
     }
 
@@ -109,13 +142,15 @@ final class DeckBarAppModel {
         agentQuotaHub: AgentQuotaHub,
         quotaNotifier: any QuotaAlertSending,
         updateService: AppUpdaterService? = nil,
-        startupDisplayBackend: MacDisplayBackend? = nil
+        startupDisplayBackend: MacDisplayBackend? = nil,
+        enablesLiveHardwareMonitors: Bool = false
     ) {
         self.coordinator = coordinator
         self.startupDisplayBackend = startupDisplayBackend
         self.agentQuotaHub = agentQuotaHub
         self.quotaNotifier = quotaNotifier
         self.updateService = updateService ?? Self.makeDefaultUpdateService()
+        self.enablesLiveHardwareMonitors = enablesLiveHardwareMonitors
         let defaults = UserDefaults.standard
         launchAtLogin = SMAppService.mainApp.status == .enabled
         showsMenuBarSummary = defaults.object(forKey: "menuBar.showsSummary") as? Bool ?? true
@@ -128,10 +163,31 @@ final class DeckBarAppModel {
         hasCompletedOnboarding = defaults.object(forKey: "app.hasCompletedOnboarding") as? Bool ?? false
         autoCheckUpdates = defaults.object(forKey: "updates.autoCheckEnabled") as? Bool ?? true
         dismissedUpdateTagName = defaults.string(forKey: "updates.dismissedTagName")
+
+        let reverseScroll = defaults.object(forKey: "mouseScroll.reverseExternal") as? Bool ?? false
+        let smoothScroll = defaults.object(forKey: "mouseScroll.smoothEnabled") as? Bool ?? false
+        let smoothStrength = defaults.object(forKey: "mouseScroll.smoothStrength") as? Double ?? MouseScrollSettings.defaultStrength
+        mouseScrollSettings = MouseScrollSettings(
+            reverseExternalMouseScroll: reverseScroll,
+            smoothMouseScrollEnabled: smoothScroll,
+            smoothScrollStrength: smoothStrength
+        )
+
+        let clipboardRecording = defaults.object(forKey: "clipboard.recordingEnabled") as? Bool ?? true
+        let clipboardHotKey = defaults.object(forKey: "clipboard.hotKeyEnabled") as? Bool ?? true
+        let pasteOnSelect = defaults.object(forKey: "clipboard.pasteOnSelectEnabled") as? Bool ?? false
+        clipboardSettings = ClipboardSettings(
+            isRecordingEnabled: clipboardRecording,
+            hotKeyEnabled: clipboardHotKey,
+            pasteOnSelectEnabled: pasteOnSelect
+        )
     }
 
     func start() {
         guard telemetryTask == nil else { return }
+        if enablesLiveHardwareMonitors {
+            startLiveMonitors()
+        }
         updateConfigurationTask = Task { [weak self] in
             await self?.configureUpdateService()
         }
@@ -166,11 +222,21 @@ final class DeckBarAppModel {
         initialLoadTask?.cancel()
         telemetryTask?.cancel()
         powerTask?.cancel()
+        bluetoothRefreshTask?.cancel()
+        volumeFeedbackClearTask?.cancel()
+        clipboardFeedbackClearTask?.cancel()
         updateAutoCheckTask?.cancel()
         telemetryTask = nil
         currentTelemetryProfile = nil
         powerTask = nil
+        bluetoothRefreshTask = nil
+        volumeFeedbackClearTask = nil
+        clipboardFeedbackClearTask = nil
         updateAutoCheckTask = nil
+        volumeMonitor?.stop()
+        mouseScrollController?.stop()
+        clipboardMonitor?.stop()
+        hotKeyManager?.stop()
     }
 
     func prepareForTermination() async {
@@ -182,6 +248,7 @@ final class DeckBarAppModel {
     func setPopoverVisible(_ visible: Bool) {
         isPopoverOpen = visible
         updateTelemetrySchedule()
+        updateBluetoothSchedule()
         refreshVisibleTab()
     }
 
@@ -189,14 +256,28 @@ final class DeckBarAppModel {
         guard displayedTab != tab else { return }
         displayedTab = tab
         updateTelemetrySchedule()
+        updateBluetoothSchedule()
         refreshVisibleTab()
     }
 
     private func refreshVisibleTab() {
         guard isPopoverOpen else { return }
         switch displayedTab {
-        case .ports where usbCLastUpdatedAt.map({ Date().timeIntervalSince($0) >= 60 }) ?? true:
-            refreshUsbCPorts()
+        case .peripherals:
+            if !volumesHaveLoaded {
+                refreshExternalVolumes()
+            }
+            if usbCLastUpdatedAt.map({ Date().timeIntervalSince($0) >= 60 }) ?? true {
+                refreshUsbCPorts()
+            }
+            if bluetoothLastUpdatedAt.map({ Date().timeIntervalSince($0) >= 30 }) ?? true {
+                refreshBluetoothPeripherals(allowAudioFallback: true)
+            }
+            refreshAccessibilityStatus()
+        case .clipboard:
+            if clipboardSettings.pasteOnSelectEnabled {
+                refreshAccessibilityStatus()
+            }
         case .quota where isQuotaStale:
             Task { await performQuotaRefresh(force: false) }
         default:
@@ -313,6 +394,137 @@ final class DeckBarAppModel {
         Task {
             await performUsbCRefresh()
         }
+    }
+
+    func refreshPeripheralsTab() {
+        refreshExternalVolumes()
+        refreshBluetoothPeripherals(allowAudioFallback: true)
+        refreshUsbCPorts()
+        refreshAccessibilityStatus()
+    }
+
+    func refreshExternalVolumes() {
+        Task {
+            await performExternalVolumesRefresh()
+        }
+    }
+
+    func ejectExternalVolume(id: String) {
+        Task {
+            let result = await coordinator.ejectExternalVolume(id: id)
+            await publishState()
+            if let result {
+                showVolumeFeedback(message: result.message, isError: !result.succeeded)
+            }
+        }
+    }
+
+    func ejectAllExternalVolumes() {
+        Task {
+            let results = await coordinator.ejectAllExternalVolumes()
+            await publishState()
+            guard !results.isEmpty else { return }
+            let failures = results.filter { !$0.succeeded }
+            if failures.isEmpty {
+                showVolumeFeedback(message: "已安全推出全部 \(results.count) 个外接存储", isError: false)
+            } else if let firstFailure = failures.first {
+                showVolumeFeedback(message: firstFailure.message, isError: true)
+            }
+        }
+    }
+
+    func clearVolumeFeedback() {
+        volumeFeedbackClearTask?.cancel()
+        volumeFeedbackClearTask = nil
+        volumeFeedback = nil
+    }
+
+    func refreshBluetoothPeripherals(allowAudioFallback: Bool = true) {
+        Task {
+            await performBluetoothRefresh(allowAudioFallback: allowAudioFallback)
+        }
+    }
+
+    func setReverseExternalMouseScroll(_ enabled: Bool) {
+        guard mouseScrollSettings.reverseExternalMouseScroll != enabled else { return }
+        mouseScrollSettings.reverseExternalMouseScroll = enabled
+        UserDefaults.standard.set(enabled, forKey: "mouseScroll.reverseExternal")
+        applyMouseScrollConfiguration()
+    }
+
+    func setSmoothMouseScrollEnabled(_ enabled: Bool) {
+        guard mouseScrollSettings.smoothMouseScrollEnabled != enabled else { return }
+        mouseScrollSettings.smoothMouseScrollEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "mouseScroll.smoothEnabled")
+        applyMouseScrollConfiguration()
+    }
+
+    func setSmoothScrollStrength(_ strength: Double) {
+        let clamped = MouseScrollSettings.clampStrength(strength)
+        guard abs(mouseScrollSettings.smoothScrollStrength - clamped) > 0.001 else { return }
+        mouseScrollSettings.smoothScrollStrength = clamped
+        UserDefaults.standard.set(clamped, forKey: "mouseScroll.smoothStrength")
+        applyMouseScrollConfiguration()
+    }
+
+    func refreshAccessibilityStatus() {
+        guard enablesLiveHardwareMonitors else { return }
+        let trusted = MacAccessibilityPermission.isTrusted()
+        if isAccessibilityTrusted != trusted {
+            isAccessibilityTrusted = trusted
+        }
+        applyMouseScrollConfiguration()
+    }
+
+    func openAccessibilitySettings() {
+        MacAccessibilityPermission.openSystemSettings()
+    }
+
+    func setClipboardRecordingEnabled(_ enabled: Bool) {
+        guard clipboardSettings.isRecordingEnabled != enabled else { return }
+        clipboardSettings.isRecordingEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "clipboard.recordingEnabled")
+        clipboardMonitor?.setRecordingEnabled(enabled)
+    }
+
+    func setClipboardHotKeyEnabled(_ enabled: Bool) {
+        guard clipboardSettings.hotKeyEnabled != enabled else { return }
+        clipboardSettings.hotKeyEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "clipboard.hotKeyEnabled")
+        hotKeyManager?.setEnabled(enabled)
+    }
+
+    func setClipboardPasteOnSelectEnabled(_ enabled: Bool) {
+        guard clipboardSettings.pasteOnSelectEnabled != enabled else { return }
+        clipboardSettings.pasteOnSelectEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "clipboard.pasteOnSelectEnabled")
+        if enabled {
+            refreshAccessibilityStatus()
+        }
+    }
+
+    func selectClipboardEntry(_ entry: ClipboardEntry) {
+        clipboardMonitor?.copyEntryToPasteboard(entry)
+        showClipboardCopiedFeedback("已复制")
+        if clipboardSettings.pasteOnSelectEnabled, enablesLiveHardwareMonitors, MacAccessibilityPermission.isTrusted() {
+            onRequestClosePopover?()
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(100))
+                _ = self?.clipboardMonitor?.performDirectPasteIfTrusted()
+            }
+        }
+    }
+
+    func toggleClipboardPin(id: UUID) {
+        clipboardMonitor?.togglePin(id: id)
+    }
+
+    func deleteClipboardEntry(id: UUID) {
+        clipboardMonitor?.delete(id: id)
+    }
+
+    func clearUnpinnedClipboardEntries() {
+        clipboardMonitor?.clearUnpinned()
     }
 
     func refreshAgentQuota() {
@@ -608,11 +820,128 @@ final class DeckBarAppModel {
         await publishState()
     }
 
+    private func performExternalVolumesRefresh() async {
+        guard !isRefreshingVolumes else { return }
+        isRefreshingVolumes = true
+        defer { isRefreshingVolumes = false }
+        _ = await coordinator.refreshExternalVolumes()
+        volumesHaveLoaded = true
+        await publishState()
+    }
+
+    private func performBluetoothRefresh(allowAudioFallback: Bool) async {
+        guard !isRefreshingBluetooth else { return }
+        isRefreshingBluetooth = true
+        defer { isRefreshingBluetooth = false }
+        _ = await coordinator.refreshBluetoothPeripherals(allowAudioFallback: allowAudioFallback)
+        bluetoothLastUpdatedAt = Date()
+        await publishState()
+    }
+
     private func initialLoad() async {
         async let display: Void = loadDisplays()
         async let usb: Void = performUsbCRefresh()
+        async let volumes: Void = performExternalVolumesRefresh()
         async let quota: Void = performQuotaRefresh(force: false)
-        _ = await (display, usb, quota)
+        _ = await (display, usb, volumes, quota)
+    }
+
+    private func startLiveMonitors() {
+        if volumeMonitor == nil {
+            volumeMonitor = MacVolumeMountMonitor { [weak self] in
+                self?.refreshExternalVolumes()
+            }
+        }
+        volumeMonitor?.start()
+
+        if mouseScrollController == nil {
+            mouseScrollController = MacMouseScrollController()
+        }
+        isAccessibilityTrusted = MacAccessibilityPermission.isTrusted()
+        applyMouseScrollConfiguration()
+
+        if clipboardMonitor == nil {
+            clipboardMonitor = MacClipboardMonitor { [weak self] entries in
+                self?.updateClipboardEntries(entries)
+            }
+        }
+        clipboardMonitor?.setRecordingEnabled(clipboardSettings.isRecordingEnabled)
+
+        if hotKeyManager == nil {
+            hotKeyManager = MacGlobalHotKeyManager { [weak self] in
+                self?.handleClipboardHotKeyTriggered()
+            }
+        }
+        hotKeyManager?.setEnabled(clipboardSettings.hotKeyEnabled)
+    }
+
+    private func applyMouseScrollConfiguration() {
+        guard enablesLiveHardwareMonitors, let mouseScrollController else {
+            let expected: MouseScrollTapStatus = mouseScrollSettings.requiresEventTap
+                ? (isAccessibilityTrusted ? .active : .needsAccessibilityPermission)
+                : .disabled
+            if mouseScrollTapStatus != expected {
+                mouseScrollTapStatus = expected
+            }
+            return
+        }
+        let status = mouseScrollController.configure(settings: mouseScrollSettings)
+        if mouseScrollTapStatus != status {
+            mouseScrollTapStatus = status
+        }
+        let trusted = MacAccessibilityPermission.isTrusted()
+        if isAccessibilityTrusted != trusted {
+            isAccessibilityTrusted = trusted
+        }
+    }
+
+    private func updateClipboardEntries(_ entries: [ClipboardEntry]) {
+        if clipboardEntries != entries {
+            clipboardEntries = entries
+        }
+    }
+
+    private func handleClipboardHotKeyTriggered() {
+        requestedTab = .clipboard
+        navigationRequestID &+= 1
+        clipboardSearchFocusRequestID &+= 1
+        onRequestOpenPopover?()
+    }
+
+    private func showVolumeFeedback(message: String, isError: Bool) {
+        volumeFeedbackClearTask?.cancel()
+        volumeFeedback = VolumeFeedbackBanner(message: message, isError: isError)
+        volumeFeedbackClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self?.volumeFeedback = nil
+        }
+    }
+
+    private func showClipboardCopiedFeedback(_ message: String) {
+        clipboardFeedbackClearTask?.cancel()
+        clipboardCopiedFeedback = message
+        clipboardFeedbackClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.clipboardCopiedFeedback = nil
+        }
+    }
+
+    private func updateBluetoothSchedule() {
+        guard enablesLiveHardwareMonitors, isPopoverOpen, displayedTab == .peripherals else {
+            bluetoothRefreshTask?.cancel()
+            bluetoothRefreshTask = nil
+            return
+        }
+        guard bluetoothRefreshTask == nil else { return }
+        bluetoothRefreshTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(45))
+                guard !Task.isCancelled, let self else { return }
+                await self.performBluetoothRefresh(allowAudioFallback: true)
+            }
+        }
     }
 
     private func loadDisplays() async {
@@ -664,6 +993,8 @@ final class DeckBarAppModel {
         if clamshellSafetyExplanation != newState.clamshellSafetyExplanation { clamshellSafetyExplanation = newState.clamshellSafetyExplanation }
         if usbCPorts != newState.usbCPorts { usbCPorts = newState.usbCPorts }
         if usbCError != newState.usbCError { usbCError = newState.usbCError }
+        if externalVolumes != newState.externalVolumes { externalVolumes = newState.externalVolumes }
+        if bluetoothPeripherals != newState.bluetoothPeripherals { bluetoothPeripherals = newState.bluetoothPeripherals }
         if agentQuotaSnapshots != newState.agentQuotaSnapshots { agentQuotaSnapshots = newState.agentQuotaSnapshots }
         if agentQuotaError != newState.agentQuotaError { agentQuotaError = newState.agentQuotaError }
 
