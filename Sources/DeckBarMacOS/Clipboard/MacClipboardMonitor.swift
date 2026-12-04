@@ -8,9 +8,9 @@ import ImageIO
 
 @MainActor
 final class MacClipboardMonitor {
-    private static let maxImageInputBytes = 25 * 1024 * 1024
-    private static let maxThumbnailCacheBytes = 20 * 1024 * 1024
-    private static let maxThumbnailDimension = 480
+    private nonisolated static let maxImageInputBytes = 25 * 1024 * 1024
+    private nonisolated static let maxThumbnailCacheBytes = 20 * 1024 * 1024
+    private nonisolated static let maxThumbnailDimension = 480
 
     private var store = ClipboardHistoryStore()
     private var pollTask: Task<Void, Never>?
