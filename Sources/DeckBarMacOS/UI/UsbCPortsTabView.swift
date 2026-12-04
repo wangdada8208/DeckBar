@@ -2,83 +2,34 @@
 import DeckBarCore
 import SwiftUI
 
-struct UsbCPortsTabView: View {
+struct UsbCPortsSectionView: View {
     let model: DeckBarAppModel
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
-                header
-                InfoBanner(text: "这里只展示设备当前已经协商成功的真实规格，不推测线材或接口没有启用时的理论上限。")
+        VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
+            InfoBanner(text: "这里只展示设备当前已经协商成功的真实规格，不推测线材或接口没有启用时的理论上限。")
 
-                if let error = model.usbCError {
-                    InfoBanner(text: "接口信息暂时不可用：\(error)", systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
+            if let error = model.usbCError {
+                InfoBanner(text: "接口信息暂时不可用：\(error)", systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
+            }
+
+            if model.isRefreshingUsbC && model.usbCPorts.isEmpty {
+                scanningState
+            } else if !model.isRefreshingUsbC && model.usbCPorts.isEmpty {
+                EmptyStateCard(
+                    title: "已完成扫描",
+                    message: "当前未检测到外接 Type-C 设备。接入扩展坞、硬盘、显示器或充电器后，可重新扫描。",
+                    systemImage: DeckBarSymbols.ports,
+                    buttonTitle: "重新扫描"
+                ) {
+                    model.refreshUsbCPorts()
                 }
-
-                if model.isRefreshingUsbC && model.usbCPorts.isEmpty {
-                    scanningState
-                } else if !model.isRefreshingUsbC && model.usbCPorts.isEmpty {
-                    EmptyStateCard(
-                        title: "已完成扫描",
-                        message: "当前未检测到外接 Type-C 设备。接入扩展坞、硬盘、显示器或充电器后，可重新扫描。",
-                        systemImage: DeckBarSymbols.ports,
-                        buttonTitle: "重新扫描"
-                    ) {
-                        model.refreshUsbCPorts()
-                    }
-                } else {
-                    ForEach(model.usbCPorts) { port in
-                        UsbCPortCardView(port: port)
-                    }
+            } else {
+                ForEach(model.usbCPorts) { port in
+                    UsbCPortCardView(port: port)
                 }
             }
-            .padding(.horizontal, 1)
-            .padding(.vertical, 2)
         }
-        .scrollIndicators(.hidden)
-    }
-
-    private var header: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("接口状态")
-                    .font(.subheadline.weight(.bold))
-                Text(lastUpdatedText)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button {
-                model.refreshUsbCPorts()
-            } label: {
-                ZStack {
-                    if model.isRefreshingUsbC {
-                        ProgressView()
-                            .controlSize(.small)
-                            .scaleEffect(0.72)
-                    } else {
-                        Image(systemName: DeckBarSymbols.refresh)
-                            .font(.system(size: 12, weight: .bold))
-                    }
-                }
-                .frame(width: 28, height: 28)
-                .contentShape(Circle())
-                .deckBarGlass(in: Circle(), interactive: true)
-            }
-            .buttonStyle(DeckBarPressButtonStyle())
-            .disabled(model.isRefreshingUsbC)
-            .help("重新检测 USB-C / 雷雳接口")
-        }
-    }
-
-    private var lastUpdatedText: String {
-        if model.isRefreshingUsbC {
-            return "正在检测接口…"
-        }
-        guard let lastUpdatedAt = model.usbCLastUpdatedAt else {
-            return "尚未完成首次检测"
-        }
-        return "更新于 \(lastUpdatedAt.formatted(date: .omitted, time: .shortened))"
     }
 
     private var scanningState: some View {
@@ -100,7 +51,7 @@ struct UsbCPortsTabView: View {
     }
 }
 
-private struct UsbCPortCardView: View {
+struct UsbCPortCardView: View {
     let port: UsbCPortStatus
 
     var body: some View {

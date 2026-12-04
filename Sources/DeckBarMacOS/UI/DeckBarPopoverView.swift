@@ -12,13 +12,14 @@ enum DeckBarQuickPanelKind {
 }
 
 enum DeckBarPopoverTabKind: CaseIterable {
-    case display, system, ports, quota
+    case display, peripherals, clipboard, system, quota
 
     var title: String {
         switch self {
         case .display: "显示"
+        case .peripherals: "外设"
+        case .clipboard: "剪贴板"
         case .system: "系统"
-        case .ports: "接口"
         case .quota: "额度"
         }
     }
@@ -26,8 +27,9 @@ enum DeckBarPopoverTabKind: CaseIterable {
     var systemImage: String {
         switch self {
         case .display: DeckBarSymbols.display
+        case .peripherals: DeckBarSymbols.ports
+        case .clipboard: DeckBarSymbols.clipboard
         case .system: DeckBarSymbols.cpu
-        case .ports: DeckBarSymbols.ports
         case .quota: DeckBarSymbols.quota
         }
     }
@@ -149,6 +151,12 @@ struct DeckBarPopoverView: View {
         .onChange(of: preferredHeight) { _, newHeight in
             onPreferredHeightChange?(newHeight)
         }
+        .onChange(of: model.navigationRequestID) { _, _ in
+            animate {
+                surface = .main
+                selectedTab = model.requestedTab
+            }
+        }
     }
 
     private var preferredHeight: CGFloat {
@@ -210,8 +218,9 @@ struct DeckBarPopoverView: View {
     private func tabContent(_ tab: DeckBarPopoverTabKind) -> some View {
         switch tab {
         case .display: DisplayTabView(model: model)
+        case .peripherals: PeripheralsTabView(model: model)
+        case .clipboard: ClipboardTabView(model: model)
         case .system: SystemTabView(model: model)
-        case .ports: UsbCPortsTabView(model: model)
         case .quota: AgentQuotaTabView(model: model)
         }
     }
@@ -683,7 +692,7 @@ private struct SegmentedTabBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 2) {
             ForEach(DeckBarPopoverTabKind.allCases, id: \.self) { tab in
                 Button {
                     withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.88)) {
@@ -708,14 +717,16 @@ private struct SegmentedTabBar: View {
                                 .deckBarNativeGlass(in: Capsule())
                                 .matchedGeometryEffect(id: "selected-tab", in: namespaceID)
                         }
-                        HStack(spacing: 5) {
+                        HStack(spacing: 3) {
                             Image(systemName: tab.systemImage)
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 10.5, weight: .semibold))
                             Text(tab.title)
-                                .font(.caption.weight(.semibold))
+                                .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                         }
                         .foregroundStyle(selection == tab ? Color.primary : Color.primary.opacity(0.62))
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 4)
                         .padding(.vertical, 6)
                     }
                     .frame(maxWidth: .infinity)

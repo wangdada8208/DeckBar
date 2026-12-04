@@ -62,7 +62,7 @@ struct OnboardingView: View {
             VStack(spacing: 6) {
                 Text("欢迎使用 DeckBar")
                     .font(.system(size: 24, weight: .bold, design: .rounded))
-                Text("显示器、系统状态、接口和 Agent 额度，都收进一个清爽的菜单栏控制中心。")
+                Text("显示器、外设、剪贴板、系统状态和 Agent 额度，都收进一个清爽的菜单栏控制中心。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -71,9 +71,9 @@ struct OnboardingView: View {
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                 CapabilityTile(title: "显示控制", detail: "亮度、音量、息屏", systemImage: DeckBarSymbols.display, color: DeckBarTheme.accent)
-                CapabilityTile(title: "系统仪表盘", detail: "CPU、内存、网速", systemImage: DeckBarSymbols.cpu, color: DeckBarTheme.green)
-                CapabilityTile(title: "接口体检", detail: "速率、供电、视频", systemImage: DeckBarSymbols.ports, color: DeckBarTheme.violet)
-                CapabilityTile(title: "额度中心", detail: "本地 Agent 余量", systemImage: DeckBarSymbols.quota, color: DeckBarTheme.amber)
+                CapabilityTile(title: "外设与接口", detail: "硬盘推出、蓝牙、滚轮", systemImage: DeckBarSymbols.ports, color: DeckBarTheme.violet)
+                CapabilityTile(title: "轻量剪贴板", detail: "⌘⇧V 呼出、隐私过滤", systemImage: DeckBarSymbols.clipboard, color: DeckBarTheme.cyan)
+                CapabilityTile(title: "系统与额度", detail: "性能遥测、Agent 余量", systemImage: DeckBarSymbols.quota, color: DeckBarTheme.amber)
             }
             Spacer(minLength: 2)
         }
