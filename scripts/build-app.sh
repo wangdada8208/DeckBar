@@ -22,7 +22,7 @@ if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   exit 1
 fi
 
-APP_BUILD_INPUT="${3:-${DECKBAR_BUILD:-8}}"
+APP_BUILD_INPUT="${3:-${DECKBAR_BUILD:-7}}"
 if [[ ! "$APP_BUILD_INPUT" =~ ^[0-9]+$ ]]; then
   echo "error: build number must be numeric, got $APP_BUILD_INPUT" >&2
   exit 1

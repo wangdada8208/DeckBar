@@ -14,7 +14,7 @@ public enum MacAppVersionInfo {
     public static var buildNumber: String {
         guard let value = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
               !value.isEmpty else {
-            return "8"
+            return "7"
         }
         return value
     }
