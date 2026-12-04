@@ -22,6 +22,8 @@ public struct DeckBarState: Equatable, Sendable {
     public var agentQuotaMenuSummary: AgentQuotaMenuSummary?
     public var quotaAlerts: [QuotaAlert]
     public var agentQuotaError: String?
+    public var externalVolumes: [ExternalVolumeInfo]
+    public var bluetoothPeripherals: [BluetoothPeripheralBattery]
 
     public init(
         displays: [DisplayItem] = [],
@@ -46,7 +48,9 @@ public struct DeckBarState: Equatable, Sendable {
         agentQuotaSnapshots: [AgentQuotaSnapshot] = [],
         agentQuotaMenuSummary: AgentQuotaMenuSummary? = nil,
         quotaAlerts: [QuotaAlert] = [],
-        agentQuotaError: String? = nil
+        agentQuotaError: String? = nil,
+        externalVolumes: [ExternalVolumeInfo] = [],
+        bluetoothPeripherals: [BluetoothPeripheralBattery] = []
     ) {
         self.displays = displays
         self.displayError = displayError
@@ -71,5 +75,7 @@ public struct DeckBarState: Equatable, Sendable {
         self.agentQuotaMenuSummary = agentQuotaMenuSummary
         self.quotaAlerts = quotaAlerts
         self.agentQuotaError = agentQuotaError
+        self.externalVolumes = externalVolumes
+        self.bluetoothPeripherals = bluetoothPeripherals
     }
 }

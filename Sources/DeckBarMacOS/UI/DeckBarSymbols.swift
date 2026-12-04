@@ -51,6 +51,25 @@ enum DeckBarSymbols {
     static let video = "video"
     static let externalDrive = "externaldrive"
     static let dock = "rectangle.on.rectangle"
+    static let eject = "eject.fill"
+    static let mouse = "computermouse"
+    static let keyboard = "keyboard"
+    static let trackpad = "rectangle.and.hand.point.up.left"
+    static let headphones = "headphones"
+    static let gamepad = "gamecontroller"
+    static let bluetoothDevice = "dot.radiowaves.left.and.right"
+    static let battery0 = "battery.0"
+    static let scroll = "arrow.up.and.down"
+    static let accessibility = "hand.raised"
+
+    static let clipboard = "doc.on.clipboard"
+    static let pin = "pin"
+    static let pinFill = "pin.fill"
+    static let trash = "trash"
+    static let search = "magnifyingglass"
+    static let pauseCircle = "pause.circle"
+    static let playCircle = "play.circle"
+    static let photo = "photo"
 
     static let quota = "brain.head.profile"
     static let menuBarHintArrow = "arrowtriangle.up.fill"
@@ -107,6 +126,24 @@ enum DeckBarSymbols {
         video,
         externalDrive,
         dock,
+        eject,
+        mouse,
+        keyboard,
+        trackpad,
+        headphones,
+        gamepad,
+        bluetoothDevice,
+        battery0,
+        scroll,
+        accessibility,
+        clipboard,
+        pin,
+        pinFill,
+        trash,
+        search,
+        pauseCircle,
+        playCircle,
+        photo,
         quota,
         menuBarHintArrow,
         battery100,

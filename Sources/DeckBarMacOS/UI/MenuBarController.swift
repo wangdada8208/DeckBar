@@ -56,6 +56,11 @@ final class MenuBarController: NSObject {
                 self?.closePopover()
             }
         }
+        model.onRequestOpenPopover = { [weak self] in
+            MainActor.assumeIsolated {
+                self?.openPopover()
+            }
+        }
 
         model.onMenuBarChange = { [weak self] in self?.updateStatusItem() }
         updateStatusItem()
@@ -114,6 +119,14 @@ final class MenuBarController: NSObject {
     private func closePopover() {
         guard popover.isShown else { return }
         popover.performClose(nil)
+    }
+
+    private func openPopover() {
+        guard let button = statusItem.button else { return }
+        if !popover.isShown {
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        }
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     @objc private func togglePopover(_ sender: Any?) {

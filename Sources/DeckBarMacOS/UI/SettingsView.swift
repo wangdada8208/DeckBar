@@ -19,6 +19,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
                     startupSection
                     menuBarSection
+                    clipboardSection
                     updateSection
                     helpSection
                     aboutSection
@@ -120,6 +121,86 @@ struct SettingsView: View {
                         .controlSize(.small)
                         .font(.subheadline)
                         .disabled(!model.showsMenuBarSummary)
+                }
+            }
+        }
+    }
+
+    private var clipboardSection: some View {
+        SettingsSection(title: "剪贴板与快捷键", systemImage: DeckBarSymbols.clipboard, color: DeckBarTheme.cyan) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("启用剪贴板历史记录")
+                            .font(.subheadline.weight(.semibold))
+                        Text("自动跳过密码应用与隐私标记内容。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { model.clipboardSettings.isRecordingEnabled },
+                        set: { model.setClipboardRecordingEnabled($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                }
+
+                Divider().opacity(0.35)
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("全局快捷键呼出剪贴板（⌘⇧V）")
+                            .font(.subheadline.weight(.semibold))
+                        Text("无需辅助功能权限即可打开剪贴板页。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { model.clipboardSettings.hotKeyEnabled },
+                        set: { model.setClipboardHotKeyEnabled($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                }
+
+                Divider().opacity(0.35)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("点击条目后直接粘贴")
+                                .font(.subheadline.weight(.semibold))
+                            Text("已授权辅助功能时自动粘贴；未授权则仅复制。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Toggle("", isOn: Binding(
+                            get: { model.clipboardSettings.pasteOnSelectEnabled },
+                            set: { model.setClipboardPasteOnSelectEnabled($0) }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                    }
+
+                    if model.clipboardSettings.pasteOnSelectEnabled && !model.isAccessibilityTrusted {
+                        HStack(spacing: 8) {
+                            Text("尚未获得辅助功能权限，当前仅复制到剪贴板")
+                                .font(.caption2)
+                                .foregroundStyle(DeckBarTheme.amber)
+                            Spacer()
+                            Button("前往授权") {
+                                model.openAccessibilitySettings()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
                 }
             }
         }

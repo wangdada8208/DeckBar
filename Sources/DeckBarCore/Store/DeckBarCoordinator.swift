@@ -10,6 +10,8 @@ public actor DeckBarCoordinator {
     private let usbCInspector: UsbCInspectorService?
     private let clamshellBackend: (any ClamshellBackend)?
     private let agentQuotaHub: AgentQuotaHub?
+    private let externalVolumeBackend: (any ExternalVolumeBackend)?
+    private let bluetoothBatteryBackend: (any BluetoothBatteryBackend)?
     private var telemetryCaptureGeneration = 0
     private var clamshellRequestGeneration = 0
     private var quotaAlertEvaluator = QuotaAlertEvaluator()
@@ -22,6 +24,8 @@ public actor DeckBarCoordinator {
         usbCInspector: UsbCInspectorService? = nil,
         clamshellBackend: (any ClamshellBackend)? = nil,
         agentQuotaHub: AgentQuotaHub? = nil,
+        externalVolumeBackend: (any ExternalVolumeBackend)? = nil,
+        bluetoothBatteryBackend: (any BluetoothBatteryBackend)? = nil,
         initialState: DeckBarState = DeckBarState()
     ) {
         self.displayBackend = displayBackend
@@ -31,6 +35,8 @@ public actor DeckBarCoordinator {
         self.usbCInspector = usbCInspector
         self.clamshellBackend = clamshellBackend
         self.agentQuotaHub = agentQuotaHub
+        self.externalVolumeBackend = externalVolumeBackend
+        self.bluetoothBatteryBackend = bluetoothBatteryBackend
         self.state = initialState
     }
 
@@ -152,6 +158,61 @@ public actor DeckBarCoordinator {
             state.usbCError = String(describing: error)
         }
         return state.usbCPorts
+    }
+
+    @discardableResult
+    public func refreshExternalVolumes() async -> [ExternalVolumeInfo] {
+        guard let externalVolumeBackend else { return state.externalVolumes }
+        let volumes = await externalVolumeBackend.listExternalVolumes()
+        state.externalVolumes = volumes
+        return volumes
+    }
+
+    @discardableResult
+    public func ejectExternalVolume(id: String) async -> VolumeEjectResult? {
+        guard let externalVolumeBackend,
+              let index = state.externalVolumes.firstIndex(where: { $0.id == id }) else {
+            return nil
+        }
+        let target = state.externalVolumes[index]
+        state.externalVolumes[index].isEjecting = true
+        let result = await externalVolumeBackend.ejectVolume(
+            at: target.mountPath,
+            volumeID: target.id,
+            volumeName: target.name
+        )
+        state.externalVolumes = await externalVolumeBackend.listExternalVolumes()
+        return result
+    }
+
+    @discardableResult
+    public func ejectAllExternalVolumes() async -> [VolumeEjectResult] {
+        guard let externalVolumeBackend else { return [] }
+        let targets = state.externalVolumes
+        guard !targets.isEmpty else { return [] }
+        for index in state.externalVolumes.indices {
+            state.externalVolumes[index].isEjecting = true
+        }
+        var results: [VolumeEjectResult] = []
+        results.reserveCapacity(targets.count)
+        for target in targets {
+            let result = await externalVolumeBackend.ejectVolume(
+                at: target.mountPath,
+                volumeID: target.id,
+                volumeName: target.name
+            )
+            results.append(result)
+        }
+        state.externalVolumes = await externalVolumeBackend.listExternalVolumes()
+        return results
+    }
+
+    @discardableResult
+    public func refreshBluetoothPeripherals(allowAudioFallback: Bool = true) async -> [BluetoothPeripheralBattery] {
+        guard let bluetoothBatteryBackend else { return state.bluetoothPeripherals }
+        let peripherals = await bluetoothBatteryBackend.collectConnectedBatteries(allowAudioFallback: allowAudioFallback)
+        state.bluetoothPeripherals = peripherals
+        return peripherals
     }
 
     public func setClamshellEnabled(_ enabled: Bool) async {

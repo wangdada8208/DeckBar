@@ -200,40 +200,83 @@ struct DeckBarPill: View {
     }
 }
 
+@MainActor
+enum DeckBarBrandIcon {
+    static let bundledImage: NSImage? = {
+        if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let image = NSImage(contentsOf: icnsURL) {
+            return image
+        }
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            return NSApp.applicationIconImage
+        }
+        return nil
+    }()
+}
+
 struct DeckBarMiniBadge: View {
     var size: CGFloat = 27
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color(red: 0.12, green: 0.24, blue: 0.48), Color(red: 0.04, green: 0.08, blue: 0.16)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                        .strokeBorder(.white.opacity(0.28), lineWidth: 0.8)
-                )
-                .overlay(alignment: .top) {
-                    RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                        .fill(.white.opacity(0.13))
-                        .frame(height: size * 0.42)
-                        .padding(1)
-                }
-            HStack(spacing: 2) {
-                Image(systemName: DeckBarSymbols.brightness)
-                    .font(.system(size: size * 0.28, weight: .bold))
-                    .foregroundStyle(Color(red: 1.0, green: 0.77, blue: 0.28))
-                Image(systemName: DeckBarSymbols.bolt)
-                    .font(.system(size: size * 0.27, weight: .bold))
-                    .foregroundStyle(Color(red: 0.25, green: 0.82, blue: 1.0))
+        Group {
+            if let image = DeckBarBrandIcon.bundledImage {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(1, contentMode: .fit)
+            } else {
+                prismDeckFallback
             }
         }
         .frame(width: size, height: size)
-        .shadow(color: DeckBarTheme.accent.opacity(0.3), radius: 5, x: 0, y: 2)
+        .shadow(color: DeckBarTheme.accent.opacity(0.28), radius: size >= 48 ? 9 : 5, x: 0, y: size >= 48 ? 4 : 2)
+    }
+
+    private var prismDeckFallback: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [Color(red: 0.11, green: 0.14, blue: 0.27), Color(red: 0.05, green: 0.07, blue: 0.14)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                        .strokeBorder(.white.opacity(0.26), lineWidth: max(0.7, size * 0.025))
+                )
+
+            VStack(spacing: size * 0.08) {
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(red: 0.85, green: 0.94, blue: 1.0), Color(red: 0.62, green: 0.78, blue: 0.90)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(.white.opacity(0.55), lineWidth: max(0.5, size * 0.015))
+                    )
+                    .frame(width: size * 0.54, height: size * 0.11)
+
+                RoundedRectangle(cornerRadius: size * 0.11, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(red: 0.90, green: 0.94, blue: 0.98), Color(red: 0.71, green: 0.78, blue: 0.86)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: size * 0.11, style: .continuous)
+                            .strokeBorder(.white.opacity(0.58), lineWidth: max(0.6, size * 0.018))
+                    )
+                    .frame(width: size * 0.56, height: size * 0.38)
+            }
+        }
     }
 }
 
