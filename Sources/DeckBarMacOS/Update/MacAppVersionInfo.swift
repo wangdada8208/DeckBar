@@ -6,7 +6,7 @@ public enum MacAppVersionInfo {
     public static var shortVersion: String {
         guard let value = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
               !value.isEmpty else {
-            return "0.6.0"
+            return "0.7.0"
         }
         return value
     }
@@ -14,13 +14,13 @@ public enum MacAppVersionInfo {
     public static var buildNumber: String {
         guard let value = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
               !value.isEmpty else {
-            return "6"
+            return "8"
         }
         return value
     }
 
     public static var semanticVersion: SemanticVersion {
-        SemanticVersion(parsing: shortVersion) ?? SemanticVersion(major: 0, minor: 6, patch: 0)
+        SemanticVersion(parsing: shortVersion) ?? SemanticVersion(major: 0, minor: 7, patch: 0)
     }
 
     public static var displayVersion: String {

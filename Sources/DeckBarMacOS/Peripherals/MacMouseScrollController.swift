@@ -1,0 +1,265 @@
+#if os(macOS)
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import DeckBarCore
+import Foundation
+
+enum MacAccessibilityPermission {
+    static func isTrusted() -> Bool {
+        AXIsProcessTrusted()
+    }
+
+    static func openSystemSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
+
+enum MouseScrollTapStatus: Equatable, Sendable {
+    case disabled
+    case active
+    case needsAccessibilityPermission
+}
+
+final class MacMouseScrollController: @unchecked Sendable {
+    private let stateLock = NSLock()
+    private var settings = MouseScrollSettings()
+    private var engine = SmoothScrollEngine()
+    private var fractionalX: Double = 0
+    private var fractionalY: Double = 0
+    private var lastTickUptime: TimeInterval = 0
+    private var smoothTimer: DispatchSourceTimer?
+    private let timerQueue = DispatchQueue(label: "DeckBar.MouseScroll.SmoothTimer", qos: .userInteractive)
+
+    @MainActor private var eventTapPort: CFMachPort?
+    @MainActor private var runLoopSource: CFRunLoopSource?
+
+    init() {}
+
+    @MainActor
+    @discardableResult
+    func configure(settings newSettings: MouseScrollSettings) -> MouseScrollTapStatus {
+        stateLock.lock()
+        settings = newSettings
+        if !newSettings.smoothMouseScrollEnabled {
+            engine.reset()
+            fractionalX = 0
+            fractionalY = 0
+            stopTimerLocked()
+        }
+        stateLock.unlock()
+
+        guard newSettings.requiresEventTap else {
+            teardownTapOnMain()
+            return .disabled
+        }
+
+        guard MacAccessibilityPermission.isTrusted() else {
+            teardownTapOnMain()
+            return .needsAccessibilityPermission
+        }
+
+        if eventTapPort == nil {
+            installTapOnMain()
+        } else if let eventTapPort {
+            CGEvent.tapEnable(tap: eventTapPort, enable: true)
+        }
+
+        return eventTapPort != nil ? .active : .needsAccessibilityPermission
+    }
+
+    @MainActor
+    func stop() {
+        stateLock.lock()
+        settings = MouseScrollSettings()
+        engine.reset()
+        fractionalX = 0
+        fractionalY = 0
+        stopTimerLocked()
+        stateLock.unlock()
+        teardownTapOnMain()
+    }
+
+    @MainActor
+    private func installTapOnMain() {
+        guard eventTapPort == nil else { return }
+        let mask = CGEventMask(1) << CGEventMask(CGEventType.scrollWheel.rawValue)
+        let userInfo = Unmanaged.passUnretained(self).toOpaque()
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: mask,
+            callback: deckBarScrollWheelTapCallback,
+            userInfo: userInfo
+        ) else {
+            return
+        }
+
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+
+        eventTapPort = tap
+        runLoopSource = source
+    }
+
+    @MainActor
+    private func teardownTapOnMain() {
+        if let tap = eventTapPort {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+        }
+        if let source = runLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+        }
+        eventTapPort = nil
+        runLoopSource = nil
+    }
+
+    fileprivate func reenableTapIfPossible() {
+        Task { @MainActor [weak self] in
+            guard let self, let tap = self.eventTapPort else { return }
+            CGEvent.tapEnable(tap: tap, enable: true)
+        }
+    }
+
+    fileprivate func handleScrollEvent(_ event: CGEvent) -> Unmanaged<CGEvent>? {
+        let userData = event.getIntegerValueField(.eventSourceUserData)
+        let isSynthetic = userData == ScrollWheelEventTag.syntheticMagic
+        let isContinuous = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
+        let scrollPhase = event.getIntegerValueField(.scrollWheelEventScrollPhase)
+        let momentumPhase = event.getIntegerValueField(.scrollWheelEventMomentumPhase)
+        let deltaY = Double(event.getIntegerValueField(.scrollWheelEventDeltaAxis1))
+        let deltaX = Double(event.getIntegerValueField(.scrollWheelEventDeltaAxis2))
+
+        let input = ScrollWheelEventInput(
+            deltaX: deltaX,
+            deltaY: deltaY,
+            isContinuous: isContinuous,
+            scrollPhase: scrollPhase,
+            momentumPhase: momentumPhase,
+            isSynthetic: isSynthetic
+        )
+
+        stateLock.lock()
+        let currentSettings = settings
+        let decision = ScrollWheelProcessor.decide(event: input, settings: currentSettings)
+
+        switch decision {
+        case .passThrough:
+            stateLock.unlock()
+            return Unmanaged.passUnretained(event)
+
+        case .emitImmediately(let adjustedX, let adjustedY):
+            stateLock.unlock()
+            if currentSettings.reverseExternalMouseScroll {
+                event.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: Int64(adjustedY.rounded()))
+                event.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: Int64(adjustedX.rounded()))
+                let pointY = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
+                let pointX = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)
+                event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: -pointY)
+                event.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: -pointX)
+                let fixedY = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
+                let fixedX = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2)
+                event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: -fixedY)
+                event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: -fixedX)
+            }
+            return Unmanaged.passUnretained(event)
+
+        case .enqueueSmooth(let adjustedX, let adjustedY):
+            engine.enqueue(deltaX: adjustedX, deltaY: adjustedY, strength: currentSettings.smoothScrollStrength)
+            startTimerLocked()
+            stateLock.unlock()
+            return nil
+        }
+    }
+
+    private func startTimerLocked() {
+        guard smoothTimer == nil else { return }
+        lastTickUptime = ProcessInfo.processInfo.systemUptime
+        let timer = DispatchSource.makeTimerSource(queue: timerQueue)
+        timer.schedule(deadline: .now() + .milliseconds(4), repeating: .milliseconds(8), leeway: .milliseconds(1))
+        timer.setEventHandler { [weak self] in
+            self?.processSmoothTimerTick()
+        }
+        smoothTimer = timer
+        timer.resume()
+    }
+
+    private func stopTimerLocked() {
+        smoothTimer?.setEventHandler {}
+        smoothTimer?.cancel()
+        smoothTimer = nil
+    }
+
+    private func processSmoothTimerTick() {
+        let now = ProcessInfo.processInfo.systemUptime
+        var emitX: Int32 = 0
+        var emitY: Int32 = 0
+
+        stateLock.lock()
+        guard smoothTimer != nil else {
+            stateLock.unlock()
+            return
+        }
+        let dt = lastTickUptime > 0 ? now - lastTickUptime : (1.0 / 120.0)
+        lastTickUptime = now
+
+        let step = engine.tick(dt: dt, strength: settings.smoothScrollStrength)
+        fractionalX += step.deltaX
+        fractionalY += step.deltaY
+
+        if !step.shouldContinue {
+            emitX = Int32(fractionalX.rounded())
+            emitY = Int32(fractionalY.rounded())
+            fractionalX = 0
+            fractionalY = 0
+            stopTimerLocked()
+        } else {
+            emitX = Int32(fractionalX)
+            emitY = Int32(fractionalY)
+            fractionalX -= Double(emitX)
+            fractionalY -= Double(emitY)
+        }
+        stateLock.unlock()
+
+        guard emitX != 0 || emitY != 0 else { return }
+        guard let syntheticEvent = CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: .pixel,
+            wheelCount: 2,
+            wheel1: emitY,
+            wheel2: emitX,
+            wheel3: 0
+        ) else {
+            return
+        }
+        syntheticEvent.setIntegerValueField(.eventSourceUserData, value: ScrollWheelEventTag.syntheticMagic)
+        syntheticEvent.post(tap: .cgSessionEventTap)
+    }
+}
+
+private func deckBarScrollWheelTapCallback(
+    proxy: CGEventTapProxy,
+    type: CGEventType,
+    event: CGEvent,
+    userInfo: UnsafeMutableRawPointer?
+) -> Unmanaged<CGEvent>? {
+    guard let userInfo else { return Unmanaged.passUnretained(event) }
+    let controller = Unmanaged<MacMouseScrollController>.fromOpaque(userInfo).takeUnretainedValue()
+
+    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+        controller.reenableTapIfPossible()
+        return Unmanaged.passUnretained(event)
+    }
+
+    guard type == .scrollWheel else {
+        return Unmanaged.passUnretained(event)
+    }
+
+    return controller.handleScrollEvent(event)
+}
+#endif
