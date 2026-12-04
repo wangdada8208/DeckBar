@@ -306,11 +306,7 @@ struct OnboardingView: View {
 
 private struct OnboardingAppIcon: View {
     var body: some View {
-        Image(nsImage: NSApp.applicationIconImage)
-            .resizable()
-            .aspectRatio(1, contentMode: .fit)
-            .frame(width: 66, height: 66)
-            .shadow(color: DeckBarTheme.accent.opacity(0.28), radius: 10, x: 0, y: 4)
+        DeckBarMiniBadge(size: 66)
     }
 }
 

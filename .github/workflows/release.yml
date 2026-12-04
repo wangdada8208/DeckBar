@@ -92,8 +92,8 @@ jobs:
             PACKAGE_BUILD="$(plutil -extract CFBundleVersion raw "$PLIST")"
             printf '%s: version %s, build %s\n' "${package##*/}" "$PACKAGE_VERSION" "$PACKAGE_BUILD"
             test "$PACKAGE_VERSION" = "${VERSION#v}"
-            if [[ "$VERSION" == "v0.6.0" ]]; then
-              test "$PACKAGE_BUILD" = "6"
+            if [[ "$VERSION" == "v0.7.0" ]]; then
+              test "$PACKAGE_BUILD" = "7"
             fi
           done
           (cd dist && shasum -a 256 -c SHA256SUMS.txt)
@@ -107,15 +107,23 @@ jobs:
 
           ## 新功能
 
-          - 额度中心同时显示 Codex 和 Claude Code 的 5 小时额度、周额度及各自的重置时间，并显示其他 Agent 返回的各个额度窗口。
-          - 四个主分页共用 452 pt 高度，保留滚动位置，并沿切换方向滑动淡入淡出。
-          - 菜单栏使用原生 AppKit 绘制固定宽度的 CPU、双向网速、内存、温度和 AI 额度模块。
+          - 全新 **极简光棱（Prism Deck）** 应用图标、统一应用内品牌徽章与新版 DMG 安装背景。
+          - **外接存储管理**：一键安全推出单个或全部外接硬盘/U 盘，展示剩余容量并在确认协商到 USB 2.0（≤ 480 Mb/s）时提醒换线或换口。
+          - **蓝牙外设电量汇总**：通过原生 IOKit/IOBluetooth 读取鼠标、键盘、触控板、耳机与手柄实时电量（支持耳机左/右耳/充电盒）并标记 ≤ 20% 低电量提醒。
+          - **外接鼠标独立滚轮**：支持外接鼠标反向滚动与平滑滚动插值，严格隔离并原样放行触控板手势；未授权辅助功能时提供一键引导。
+          - **轻量剪贴板历史**：自动跳过密码管理应用与隐私标记类型，支持文本与图片缩略图去重、置顶、搜索与 `⌘⇧V` 全局快捷键呼出。
+          - 顶部整合为 5 个 `396×452 pt` 零跳动中文页签（显示 / 外设 / 剪贴板 / 系统 / 额度）。
+
+          > 注：本版本已完成双平台自动化构建与单元测试验收，外接存储 IOKit 链路、蓝牙耳机子电量、鼠标平滑滚轮及自动粘贴的实际操作体感待物理 Mac 真机进一步确认。
 
           ## New in this version
 
-          - Quota cards show the five-hour and weekly limits for Codex and Claude Code with separate reset times, plus individual windows for other agents.
-          - The four main tabs share a 452 pt height and preserve scroll position through directional transitions.
-          - Native AppKit modules show CPU, bidirectional network traffic, memory, temperature, and AI quota at fixed widths.
+          - Redesigned **Prism Deck (C1)** app icon, unified in-app brand badge, and updated DMG installer background.
+          - **External Storage**: One-click single or batch eject, capacity breakdown, and USB 2.0 (≤ 480 Mb/s) bottleneck warning.
+          - **Bluetooth Peripheral Batteries**: Native IOKit/IOBluetooth battery monitoring for mice, keyboards, trackpads, headphones (including L/R/Case), and gamepads with ≤ 20% low-battery alerts.
+          - **External Mouse Scroll Control**: Per-device reverse scroll and smooth scrolling strictly isolated from continuous/phase trackpad gestures, with guided Accessibility permission prompt.
+          - **Lightweight Clipboard History**: Privacy-filtered history ignoring concealed/transient types and password managers, with deduplication, pinning, search, and `⌘⇧V` global hotkey.
+          - Integrated into 5 zero-jitter `396×452 pt` tabs (`显示 / 外设 / 剪贴板 / 系统 / 额度`).
 
           ## 安装（macOS 14 或更新，Apple Silicon）
 
