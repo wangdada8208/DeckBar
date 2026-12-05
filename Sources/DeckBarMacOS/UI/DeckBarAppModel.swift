@@ -103,6 +103,8 @@ final class DeckBarAppModel {
     @ObservationIgnored private var optimisticLevels: [LiveControl: NormalizedLevel] = [:]
     private let displayWriter = LatestValueWriter<LiveControl, NormalizedLevel>()
 
+    let airPodsHighStereo: MacAirPodsHighStereoController
+
     private enum LiveControl: Hashable, Sendable {
         case brightness(DisplayID)
         case volume(DisplayID)
@@ -151,6 +153,7 @@ final class DeckBarAppModel {
         self.quotaNotifier = quotaNotifier
         self.updateService = updateService ?? Self.makeDefaultUpdateService()
         self.enablesLiveHardwareMonitors = enablesLiveHardwareMonitors
+        airPodsHighStereo = MacAirPodsHighStereoController(defaults: enablesLiveHardwareMonitors ? .standard : nil)
         let defaults = UserDefaults.standard
         launchAtLogin = SMAppService.mainApp.status == .enabled
         showsMenuBarSummary = defaults.object(forKey: "menuBar.showsSummary") as? Bool ?? true
@@ -187,6 +190,7 @@ final class DeckBarAppModel {
         guard telemetryTask == nil else { return }
         if enablesLiveHardwareMonitors {
             startLiveMonitors()
+            airPodsHighStereo.start()
         }
         updateConfigurationTask = Task { [weak self] in
             await self?.configureUpdateService()
@@ -219,6 +223,7 @@ final class DeckBarAppModel {
     }
 
     func stop() {
+        airPodsHighStereo.stop()
         initialLoadTask?.cancel()
         telemetryTask?.cancel()
         powerTask?.cancel()
@@ -264,6 +269,7 @@ final class DeckBarAppModel {
         guard isPopoverOpen else { return }
         switch displayedTab {
         case .peripherals:
+            airPodsHighStereo.refreshMicrophonePermission()
             if !volumesHaveLoaded {
                 refreshExternalVolumes()
             }

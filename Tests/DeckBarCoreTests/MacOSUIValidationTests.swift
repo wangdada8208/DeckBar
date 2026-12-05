@@ -43,6 +43,10 @@ private func makeUIModel() -> DeckBarAppModel {
 }
 
 final class SFSymbolValidationTests: XCTestCase {
+    func testAirPodsSymbolIsIncludedInValidation() {
+        XCTAssertTrue(DeckBarSymbols.all.contains(DeckBarSymbols.airpodsPro))
+    }
+
     func testEveryDeckBarSymbolExistsOnMacOS() {
         XCTAssertFalse(DeckBarSymbols.all.isEmpty)
         for symbol in DeckBarSymbols.all {
@@ -70,6 +74,14 @@ final class SFSymbolValidationTests: XCTestCase {
             }
         }
         XCTAssertTrue(hasVisiblePixel)
+    }
+}
+
+final class MacAppVersionInfoTests: XCTestCase {
+    func testSwiftPackageVersionFallbackMatchesRelease() {
+        XCTAssertEqual(MacAppVersionInfo.shortVersion, "0.8.0")
+        XCTAssertEqual(MacAppVersionInfo.buildNumber, "9")
+        XCTAssertEqual(MacAppVersionInfo.semanticVersion, SemanticVersion(major: 0, minor: 8, patch: 0))
     }
 }
 
