@@ -1,0 +1,390 @@
+#if os(macOS)
+import AudioToolbox
+import CoreAudio
+import CoreGraphics
+import DeckBarCore
+import Foundation
+
+struct AirPodsHighStereoSnapshot: Equatable, Sendable {
+    struct Device: Equatable, Identifiable, Sendable {
+        let id: String
+        let name: String
+        let sampleRate: String?
+    }
+
+    var state: AirPodsHighStereoState = .off
+    var devices: [Device] = []
+    var selectedUID: String?
+    var micWarmupFailed = false
+}
+
+// The HAL, listeners, IOProc and all mutable state below belong to the same serial queue.
+final class AirPodsHighStereoEngine: @unchecked Sendable {
+    private typealias HAL = AirPodsAudioHardware
+
+    private struct Session {
+        let output: AudioDeviceID
+        let input: AudioDeviceID?
+        let savedVolume: AirPodsStereoVolume?
+        let requestedAt: TimeInterval
+        var enteredAt: TimeInterval?
+        var keeperAttempted = false
+    }
+
+    private let queue = DispatchQueue(label: "com.wangdada8208.deckbar.airpods", qos: .userInitiated)
+    private let onChange: @Sendable (AirPodsHighStereoSnapshot) -> Void
+    private var preferences = AirPodsHighStereoPreferences()
+    private var micAuthorized = false
+    private var sleeping = false
+    private var screenLocked = false
+    private var wakeUntil: TimeInterval?
+    private var manualStartNeeded = false
+    private var lastConnectedUID: String?
+    private var idleSince: TimeInterval?
+    private var session: Session?
+    private var transitionFailed = false
+    private var triedRecovery = false
+    private var keeper = AirPodsInputKeeper()
+    private var snapshot = AirPodsHighStereoSnapshot()
+    private var systemListeners: [AirPodsAudioListener] = []
+    private var deviceListeners: [AirPodsAudioListener] = []
+    private var volumeListeners: [AirPodsAudioListener] = []
+    private var observedOutput: AudioDeviceID?
+    private var observedInput: AudioDeviceID?
+    private var scheduledRefresh: DispatchWorkItem?
+    private var eventPending = false
+
+    init(onChange: @escaping @Sendable (AirPodsHighStereoSnapshot) -> Void) {
+        self.onChange = onChange
+    }
+
+    func configure(_ value: AirPodsHighStereoPreferences, micAuthorized: Bool) {
+        if !value.isEnabled {
+            queue.sync { apply(value, micAuthorized: micAuthorized) }
+            return
+        }
+        queue.async { self.apply(value, micAuthorized: micAuthorized) }
+    }
+
+    func setSleeping(_ value: Bool) {
+        if value {
+            // Finish releasing before the sleep notification returns.
+            queue.sync {
+                sleeping = true
+                refresh()
+            }
+        } else {
+            queue.async {
+                self.sleeping = false
+                self.wakeUntil = self.preferences.pauseOnSleep ? ProcessInfo.processInfo.systemUptime + 1.5 : nil
+                self.refresh()
+            }
+        }
+    }
+
+    func setScreenLocked(_ value: Bool) {
+        queue.async {
+            self.screenLocked = value
+            self.refresh()
+        }
+    }
+
+    func shutdown() {
+        queue.sync {
+            preferences.isEnabled = false
+            tearDown()
+        }
+    }
+
+    private func apply(_ value: AirPodsHighStereoPreferences, micAuthorized: Bool) {
+        if preferences.isEnabled != value.isEnabled || preferences.selectedHeadsetUID != value.selectedHeadsetUID {
+            manualStartNeeded = false
+            lastConnectedUID = nil
+            idleSince = nil
+            transitionFailed = false
+            triedRecovery = false
+        }
+        if preferences.instantMicEnabled != value.instantMicEnabled || self.micAuthorized != micAuthorized {
+            session?.keeperAttempted = false
+        }
+        preferences = value
+        self.micAuthorized = micAuthorized
+        guard value.isEnabled else {
+            tearDown()
+            publish(.init())
+            return
+        }
+        if systemListeners.isEmpty {
+            systemListeners = [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice]
+                .compactMap { listen(HAL.system, $0) }
+        }
+        refresh()
+    }
+
+    private func refresh() {
+        scheduledRefresh?.cancel()
+        scheduledRefresh = nil
+        guard preferences.isEnabled else { return }
+
+        if sleeping {
+            release()
+            observe(nil)
+            publish(.init(state: preferences.pauseOnSleep ? .pausedForSleep : .preparing))
+            return
+        }
+
+        let now = ProcessInfo.processInfo.systemUptime
+        let devices = HAL.discover()
+        let selected = devices.first { $0.uid == preferences.selectedHeadsetUID } ?? devices.first
+        observe(selected)
+
+        if selected == nil || (lastConnectedUID.map { previous in !devices.contains { $0.uid == previous } } ?? false) {
+            manualStartNeeded = true
+        }
+        if lastConnectedUID != selected?.uid {
+            idleSince = nil
+            transitionFailed = false
+            triedRecovery = false
+        }
+        lastConnectedUID = selected?.uid
+        if session?.output != selected?.output || session?.input != selected?.input {
+            release()
+        }
+
+        var next = AirPodsHighStereoSnapshot(
+            devices: devices.map { .init(id: $0.uid, name: $0.name, sampleRate: AirPodsHighStereoState.sampleRateLabel($0.rate)) },
+            selectedUID: selected?.uid
+        )
+        let wantsKeeper = preferences.instantMicEnabled && micAuthorized
+        if !wantsKeeper || selected?.profile != HAL.handsFree || (selected?.rate ?? 0) < 47_950 {
+            keeper.stop()
+        }
+
+        let idleSeconds = selected != nil && preferences.idlePauseMinutes > 0 ? Self.userIdleSeconds() : 0
+        let decision = AirPodsHighStereoPolicy.evaluate(
+            preferences: preferences, headset: selected?.policyInput,
+            bluetoothHIDNames: selected?.formatAllowed == false ? HAL.hidNames() : [],
+            reconnectRequiresManualStart: manualStartNeeded, isScreenLocked: screenLocked,
+            idleSeconds: idleSeconds, requestedHighStereo: session != nil, micReady: keeper.isHolding
+        )
+        next.state = decision.state
+        var delay: TimeInterval?
+        if selected != nil, preferences.idlePauseMinutes > 0, !screenLocked || !preferences.pauseOnScreenLock {
+            let remaining = Double(preferences.idlePauseMinutes * 60) - idleSeconds
+            delay = remaining > 0 ? min(remaining, 15) : 15
+        }
+
+        switch decision.action {
+        case .release:
+            idleSince = nil
+            release()
+            if case .blockedByBluetoothHID = decision.state {
+                transitionFailed = false
+                triedRecovery = false
+                delay = 2
+            } else if decision.state == .pausedForIdle {
+                delay = 2
+            }
+        case .engage:
+            if transitionFailed {
+                next.state = .transitionFailed
+            } else if let selected {
+                let start = max(idleSince ?? now, wakeUntil ?? 0)
+                idleSince = idleSince ?? now
+                if now - start < 0.12 {
+                    delay = min(delay ?? .infinity, start + 0.12 - now)
+                } else if engage(selected, at: now) {
+                    delay = 0.05
+                } else if HAL.running(selected.output) {
+                    idleSince = nil
+                    next.state = .waitingForPlayback
+                    delay = 0.3
+                } else {
+                    next.state = .transitionFailed
+                    transitionFailed = true
+                }
+            }
+        case .wait:
+            idleSince = nil
+            if let selected, let pending = session {
+                if selected.profile == HAL.handsFree {
+                    updateVolume(selected, at: now)
+                    if selected.rate >= 47_950 {
+                        let elapsed = now - (session?.enteredAt ?? now)
+                        if wantsKeeper, let input = selected.input, !keeper.isHolding,
+                           session?.keeperAttempted == false {
+                            if elapsed >= 0.06 {
+                                session?.keeperAttempted = true
+                                _ = keeper.start(on: input)
+                            } else {
+                                delay = 0.06 - elapsed
+                            }
+                        }
+                        next.state = .highStereo(micReady: keeper.isHolding)
+                        next.micWarmupFailed = wantsKeeper
+                            && (selected.input == nil || (session?.keeperAttempted == true && !keeper.isHolding))
+                        if elapsed < 0.95 { delay = min(delay ?? .infinity, 0.15) }
+                    } else {
+                        let settled = now - (session?.enteredAt ?? now) >= 0.4
+                        let inputBusy = selected.input.map(HAL.running) ?? false
+                        if settled, !selected.isPlaying, !inputBusy, !triedRecovery,
+                           next.state == .lowStereo || next.state == .mono {
+                            triedRecovery = true
+                            release()
+                            delay = 0.12
+                        } else if !settled {
+                            delay = 0.15
+                        }
+                    }
+                } else if now - pending.requestedAt < 1.5 {
+                    delay = 0.05
+                } else {
+                    release()
+                    transitionFailed = true
+                    next.state = .transitionFailed
+                }
+            } else if decision.state == .waitingForPlayback {
+                transitionFailed = false
+                delay = min(delay ?? .infinity, 0.3)
+            }
+        }
+        publish(next)
+        // No scheduling while the feature is disabled or no compatible headset is connected.
+        if selected != nil, let delay {
+            let item = DispatchWorkItem { [weak self] in self?.refresh() }
+            scheduledRefresh = item
+            queue.asyncAfter(deadline: .now() + max(0.02, delay), execute: item)
+        }
+    }
+
+    private func engage(_ headset: HAL.Headset, at now: TimeInterval) -> Bool {
+        guard HAL.alive(headset.output), HAL.uint(headset.output, HAL.allowed) != 0,
+              HAL.uint(headset.output, HAL.profile) == HAL.a2dp else { return false }
+        let savedVolume = HAL.volume(headset.output)
+        // Recheck playback on the audio queue immediately before writing btfo.
+        guard !HAL.running(headset.output), HAL.setHighStereo(headset.output, enabled: true) else { return false }
+        session = Session(output: headset.output, input: headset.input, savedVolume: savedVolume, requestedAt: now)
+        volumeListeners = [kAudioDevicePropertyVolumeScalar, kAudioHardwareServiceDeviceProperty_VirtualMainVolume]
+            .flatMap { selector in
+                (0...2).compactMap { channel in
+                    listen(headset.output, selector, scope: kAudioDevicePropertyScopeOutput, element: UInt32(channel))
+                }
+            }
+        return true
+    }
+
+    private func updateVolume(_ headset: HAL.Headset, at now: TimeInterval) {
+        guard let current = session else { return }
+        let entered = current.enteredAt ?? now
+        session?.enteredAt = entered
+        if now - entered <= 0.4, let saved = current.savedVolume,
+           let observed = HAL.volume(headset.output),
+           abs(observed.left - saved.left) > 0.01 || abs(observed.right - saved.right) > 0.01 {
+            HAL.setVolume(saved, on: headset.output, expecting: HAL.handsFree)
+        }
+        if now - entered >= 0.95 { volumeListeners.removeAll() }
+    }
+
+    private func release() {
+        let current = session
+        session = nil
+        volumeListeners.removeAll()
+        let wasHolding = keeper.isHolding
+        keeper.stop()
+        guard let current, HAL.alive(current.output) else { return }
+
+        if wasHolding, let input = current.input {
+            wait(upTo: 0.3) { !HAL.running(input) }
+            Thread.sleep(forTimeInterval: 0.06)
+        }
+        let recorded = current.savedVolume
+        let target: AirPodsStereoVolume?
+        if let enteredAt = current.enteredAt,
+           ProcessInfo.processInfo.systemUptime - enteredAt >= 0.95,
+           HAL.uint(current.output, HAL.profile) == HAL.handsFree {
+            target = HAL.volume(current.output) ?? recorded
+        } else {
+            target = recorded
+        }
+
+        if target != nil, HAL.running(current.output),
+           HAL.uint(current.output, HAL.profile) == HAL.handsFree,
+           let level = HAL.volume(current.output) {
+            for step in [Float(0.75), 0.5, 0.25, 0] {
+                HAL.setVolume(.init(left: level.left * step, right: level.right * step),
+                              on: current.output, expecting: HAL.handsFree)
+                if step > 0 { Thread.sleep(forTimeInterval: 0.015) }
+            }
+        }
+        _ = HAL.setHighStereo(current.output, enabled: false)
+        wait(upTo: 0.6) {
+            !HAL.alive(current.output) || HAL.uint(current.output, HAL.profile) == HAL.a2dp
+        }
+        if let target, let profile = HAL.uint(current.output, HAL.profile) {
+            HAL.setVolume(target, on: current.output, expecting: profile)
+        }
+    }
+
+    private func wait(upTo interval: TimeInterval, until condition: () -> Bool) {
+        let end = ProcessInfo.processInfo.systemUptime + interval
+        while !condition(), ProcessInfo.processInfo.systemUptime < end {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+    }
+
+    private func observe(_ headset: HAL.Headset?) {
+        guard observedOutput != headset?.output || observedInput != headset?.input else { return }
+        deviceListeners.removeAll()
+        observedOutput = headset?.output
+        observedInput = headset?.input
+        guard let headset else { return }
+        let selectors = [HAL.profile, HAL.allowed, kAudioDevicePropertyNominalSampleRate,
+                         kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyDeviceIsRunningSomewhere]
+        deviceListeners = selectors.compactMap { listen(headset.output, $0) }
+        if let input = headset.input, input != headset.output {
+            deviceListeners += [kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyDeviceIsRunningSomewhere]
+                .compactMap { listen(input, $0) }
+        }
+    }
+
+    private func listen(_ device: AudioDeviceID, _ selector: AudioObjectPropertySelector,
+                        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
+                        element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain) -> AirPodsAudioListener? {
+        AirPodsAudioListener(device: device, property: HAL.address(selector, scope: scope, element: element),
+                             queue: queue) { [weak self] in
+            // Some realtime HAL properties can invoke their block synchronously on an IO thread.
+            self?.queue.async { [weak self] in self?.deviceChanged() }
+        }
+    }
+
+    private func deviceChanged() {
+        guard preferences.isEnabled, !eventPending else { return }
+        eventPending = true
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.eventPending = false
+            self.refresh()
+        }
+    }
+
+    private func tearDown() {
+        scheduledRefresh?.cancel()
+        scheduledRefresh = nil
+        systemListeners.removeAll()
+        observe(nil)
+        release()
+        wakeUntil = nil
+    }
+
+    private func publish(_ next: AirPodsHighStereoSnapshot) {
+        guard snapshot != next else { return }
+        snapshot = next
+        onChange(next)
+    }
+
+    private static func userIdleSeconds() -> TimeInterval {
+        let events: [CGEventType] = [.keyDown, .mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel, .flagsChanged]
+        return events.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
+    }
+}
+#endif

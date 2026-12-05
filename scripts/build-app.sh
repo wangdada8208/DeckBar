@@ -15,14 +15,14 @@ if [[ "$APP_PATH" != *"DeckBar.app" ]]; then
   exit 1
 fi
 
-APP_VERSION_INPUT="${2:-${DECKBAR_VERSION:-0.7.1}}"
+APP_VERSION_INPUT="${2:-${DECKBAR_VERSION:-0.8.0}}"
 APP_VERSION="${APP_VERSION_INPUT%%[-+]*}"
 if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "error: app version must use numeric major.minor.patch form, got $APP_VERSION_INPUT" >&2
   exit 1
 fi
 
-APP_BUILD_INPUT="${3:-${DECKBAR_BUILD:-8}}"
+APP_BUILD_INPUT="${3:-${DECKBAR_BUILD:-9}}"
 if [[ ! "$APP_BUILD_INPUT" =~ ^[0-9]+$ ]]; then
   echo "error: build number must be numeric, got $APP_BUILD_INPUT" >&2
   exit 1
@@ -66,7 +66,9 @@ if [[ -x "$HELPER_EXECUTABLE" ]]; then
 </dict>
 </plist>
 HELPERPLIST
-  plutil -lint "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper.plist" >/dev/null
+  cp THIRD_PARTY_NOTICES.md "$APP_PATH/Contents/Resources/"
+
+plutil -lint "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper.plist" >/dev/null
 else
   echo "error: DeckBarPowerHelper release executable not found at $HELPER_EXECUTABLE" >&2
   exit 1
@@ -128,6 +130,8 @@ cat > "$APP_PATH/Contents/Info.plist" <<PLIST
   <true/>
   <key>NSBluetoothAlwaysUsageDescription</key>
   <string>DeckBar 需要读取已连接蓝牙外设的电量状态以展示低电量提醒。</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>仅在你手动开启 AirPods 极速开麦时，DeckBar 才会访问麦克风以空载预热连接。DeckBar 不会录音或存储任何音频。</string>
   <key>NSUserNotificationAlertStyle</key>
   <string>alert</string>
   <key>NSHumanReadableCopyright</key>
