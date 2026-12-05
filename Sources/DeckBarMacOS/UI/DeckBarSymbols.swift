@@ -56,6 +56,7 @@ enum DeckBarSymbols {
     static let mouse = "computermouse"
     static let keyboard = "keyboard"
     static let trackpad = "rectangle.and.hand.point.up.left"
+    static let airpodsPro = "airpodspro"
     static let headphones = "headphones"
     static let gamepad = "gamecontroller"
     static let bluetoothDevice = "dot.radiowaves.left.and.right"
@@ -133,6 +134,7 @@ enum DeckBarSymbols {
         keyboard,
         trackpad,
         headphones,
+        airpodsPro,
         gamepad,
         bluetoothDevice,
         battery0,
