@@ -7,6 +7,11 @@ public enum ExternalVolumeBusKind: String, Equatable, Sendable, Codable {
     case unknown
 }
 
+public enum ExternalVolumeKind: String, Equatable, Sendable, Codable {
+    case externalDrive
+    case diskImage
+}
+
 public struct ExternalVolumeInfo: Identifiable, Equatable, Sendable, Codable {
     public let id: String
     public let name: String
@@ -17,6 +22,8 @@ public struct ExternalVolumeInfo: Identifiable, Equatable, Sendable, Codable {
     public let usbSpeedMbps: Int?
     public let linkProtocol: String?
     public let busKind: ExternalVolumeBusKind
+    public let kind: ExternalVolumeKind
+    public let isReadOnly: Bool
     public let isSlowUSB2: Bool
     public var isEjecting: Bool
 
@@ -31,7 +38,9 @@ public struct ExternalVolumeInfo: Identifiable, Equatable, Sendable, Codable {
         linkProtocol: String? = nil,
         busKind: ExternalVolumeBusKind = .unknown,
         isSlowUSB2: Bool = false,
-        isEjecting: Bool = false
+        isEjecting: Bool = false,
+        kind: ExternalVolumeKind = .externalDrive,
+        isReadOnly: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -42,8 +51,43 @@ public struct ExternalVolumeInfo: Identifiable, Equatable, Sendable, Codable {
         self.usbSpeedMbps = usbSpeedMbps
         self.linkProtocol = linkProtocol
         self.busKind = busKind
-        self.isSlowUSB2 = isSlowUSB2
+        self.kind = kind
+        self.isReadOnly = isReadOnly
+        self.isSlowUSB2 = kind == .externalDrive && isSlowUSB2
         self.isEjecting = isEjecting
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try values.decode(String.self, forKey: .id),
+            name: try values.decode(String.self, forKey: .name),
+            mountPath: try values.decode(String.self, forKey: .mountPath),
+            bsdName: try values.decodeIfPresent(String.self, forKey: .bsdName),
+            totalBytes: try values.decode(UInt64.self, forKey: .totalBytes),
+            availableBytes: try values.decode(UInt64.self, forKey: .availableBytes),
+            usbSpeedMbps: try values.decodeIfPresent(Int.self, forKey: .usbSpeedMbps),
+            linkProtocol: try values.decodeIfPresent(String.self, forKey: .linkProtocol),
+            busKind: try values.decode(ExternalVolumeBusKind.self, forKey: .busKind),
+            isSlowUSB2: try values.decode(Bool.self, forKey: .isSlowUSB2),
+            isEjecting: try values.decode(Bool.self, forKey: .isEjecting),
+            kind: try values.decodeIfPresent(ExternalVolumeKind.self, forKey: .kind) ?? .externalDrive,
+            isReadOnly: try values.decodeIfPresent(Bool.self, forKey: .isReadOnly) ?? false
+        )
+    }
+
+    public var subtitle: String {
+        if kind == .diskImage {
+            return isReadOnly ? "安装包镜像 · 只读" : "安装包镜像"
+        }
+        guard let linkProtocol else { return "外接存储 · 速率未知" }
+        guard let speed = UsbCSpeedParser.displaySpeed(usbSpeedMbps) else { return linkProtocol }
+        return "\(linkProtocol) · \(speed)"
+    }
+
+    public var readOnlyImageCapacity: String? {
+        guard kind == .diskImage, isReadOnly else { return nil }
+        return "镜像大小 \(ExternalVolumePolicy.formatCapacity(totalBytes)) · 只读"
     }
 
     public var usedBytes: UInt64 {
@@ -57,6 +101,28 @@ public struct ExternalVolumeInfo: Identifiable, Equatable, Sendable, Codable {
     public var usedFraction: Double {
         guard totalBytes > 0 else { return 0 }
         return min(1, max(0, Double(usedBytes) / Double(totalBytes)))
+    }
+}
+
+public struct ExternalVolumeSummary: Sendable {
+    public let diskImageCount: Int
+    public let externalDriveCount: Int
+
+    public init(volumes: [ExternalVolumeInfo]) {
+        diskImageCount = volumes.count { $0.kind == .diskImage }
+        externalDriveCount = volumes.count - diskImageCount
+    }
+
+    public var subtitle: String {
+        let drives = "\(externalDriveCount) 个外接存储"
+        guard diskImageCount > 0 else { return drives }
+        let images = "\(diskImageCount) 个安装包镜像"
+        return externalDriveCount == 0 ? images : "\(drives) · \(images)"
+    }
+
+    public var sectionTitle: String {
+        guard diskImageCount > 0 else { return "外接存储" }
+        return externalDriveCount == 0 ? "安装包镜像" : "外接存储与镜像"
     }
 }
 
@@ -87,6 +153,8 @@ public struct ExternalVolumeRawInput: Equatable, Sendable {
     public let isInternal: Bool?
     public let isRemovable: Bool?
     public let isEjectable: Bool?
+    public let kind: ExternalVolumeKind
+    public let isReadOnly: Bool
 
     public init(
         id: String,
@@ -100,7 +168,9 @@ public struct ExternalVolumeRawInput: Equatable, Sendable {
         isLocal: Bool?,
         isInternal: Bool?,
         isRemovable: Bool?,
-        isEjectable: Bool?
+        isEjectable: Bool?,
+        kind: ExternalVolumeKind = .externalDrive,
+        isReadOnly: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -114,6 +184,8 @@ public struct ExternalVolumeRawInput: Equatable, Sendable {
         self.isInternal = isInternal
         self.isRemovable = isRemovable
         self.isEjectable = isEjectable
+        self.kind = kind
+        self.isReadOnly = isReadOnly
     }
 }
 
@@ -126,6 +198,20 @@ public enum ExternalVolumePolicy {
         "/Volumes/VM",
         "/Volumes/Update"
     ]
+
+    public static func isDiskImage(deviceProtocol: String?, deviceModel: String?, mediaName: String?) -> Bool {
+        if deviceProtocol?.caseInsensitiveCompare("Disk Image") == .orderedSame { return true }
+        return [deviceModel, mediaName].compactMap { $0 }.contains { name in
+            name.range(of: "Disk Image", options: .caseInsensitive) != nil
+                || name.range(of: "UDIF", options: .caseInsensitive) != nil
+        }
+    }
+
+    public static func isDiskImageDeviceClass(_ className: String) -> Bool {
+        className.contains("IOHDIXHDDrive")
+            || className.contains("AppleDiskImageDevice")
+            || className.contains("IOHDIXController")
+    }
 
     public static func isSlowUSB2(busKind: ExternalVolumeBusKind, speedMbps: Int?) -> Bool {
         guard busKind == .usb, let speedMbps, speedMbps > 0 else { return false }
@@ -256,7 +342,9 @@ public enum ExternalVolumePolicy {
                     linkProtocol: linkProtocol,
                     busKind: raw.busKind,
                     isSlowUSB2: slowUSB2,
-                    isEjecting: ejectingIDs.contains(raw.id)
+                    isEjecting: ejectingIDs.contains(raw.id),
+                    kind: raw.kind,
+                    isReadOnly: raw.isReadOnly
                 )
             )
         }

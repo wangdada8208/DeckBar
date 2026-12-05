@@ -92,9 +92,10 @@ jobs:
             PACKAGE_BUILD="$(plutil -extract CFBundleVersion raw "$PLIST")"
             printf '%s: version %s, build %s\n' "${package##*/}" "$PACKAGE_VERSION" "$PACKAGE_BUILD"
             test "$PACKAGE_VERSION" = "${VERSION#v}"
-            if [[ "$VERSION" == "v0.7.0" ]]; then
-              test "$PACKAGE_BUILD" = "7"
-            fi
+            case "$VERSION" in
+              v0.7.0) test "$PACKAGE_BUILD" = "7" ;;
+              v0.7.1) test "$PACKAGE_BUILD" = "8" ;;
+            esac
           done
           (cd dist && shasum -a 256 -c SHA256SUMS.txt)
           wc -c "$DMG_PATH" "$ZIP_PATH" "$SUMS_PATH"

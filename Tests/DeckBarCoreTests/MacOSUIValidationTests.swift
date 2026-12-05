@@ -54,6 +54,23 @@ final class SFSymbolValidationTests: XCTestCase {
     func testSymbolCatalogHasNoDuplicateNames() {
         XCTAssertEqual(Set(DeckBarSymbols.all).count, DeckBarSymbols.all.count)
     }
+
+    @MainActor
+    func testDiskImageSymbolRendersVisiblePixels() throws {
+        let symbol = try XCTUnwrap(NSImage(systemSymbolName: DeckBarSymbols.diskImage, accessibilityDescription: nil))
+        let rendered = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
+            symbol.draw(in: rect)
+            return true
+        }
+        let data = try XCTUnwrap(rendered.tiffRepresentation)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: data))
+        let hasVisiblePixel = (0..<bitmap.pixelsHigh).contains { y in
+            (0..<bitmap.pixelsWide).contains { x in
+                (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0
+            }
+        }
+        XCTAssertTrue(hasVisiblePixel)
+    }
 }
 
 final class MenuBarWidthMeasurementTests: XCTestCase {
