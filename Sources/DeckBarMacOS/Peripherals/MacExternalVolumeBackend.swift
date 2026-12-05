@@ -3,6 +3,7 @@ import AppKit
 import CoreFoundation
 import Darwin
 import DeckBarCore
+import DiskArbitration
 import Foundation
 import IOKit
 
@@ -61,6 +62,7 @@ public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked S
             .volumeIsInternalKey,
             .volumeIsRemovableKey,
             .volumeIsEjectableKey,
+            .volumeIsReadOnlyKey,
             .volumeUUIDStringKey
         ]
 
@@ -72,6 +74,7 @@ public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked S
         }
 
         let keySet = Set(keys)
+        let session = DASessionCreate(kCFAllocatorDefault)
         var rawInputs: [ExternalVolumeRawInput] = []
 
         for url in urls {
@@ -92,10 +95,25 @@ public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked S
             let availableStandard = values.volumeAvailableCapacity.map { UInt64(max(0, $0)) }
             let availableBytes = availableImportant ?? availableStandard ?? 0
             let name = values.volumeName ?? url.lastPathComponent
-            let volumeID = values.volumeUUIDString ?? mountPath
-
-            let bsdName = bsdName(forMountPath: mountPath)
-            let (busKind, speedMbps) = bsdName.map { inspectBusAndSpeed(forBSDName: $0) } ?? (.unknown, nil)
+            let disk = session.flatMap { DADiskCreateFromVolumePath(kCFAllocatorDefault, $0, url as CFURL) }
+            let description = disk.flatMap { DADiskCopyDescription($0) }.map { $0 as NSDictionary }
+            let bsdName = disk.flatMap { DADiskGetBSDName($0).map { String(cString: $0) } }
+                ?? bsdName(forMountPath: mountPath)
+            let describedAsImage = ExternalVolumePolicy.isDiskImage(
+                deviceProtocol: description?[kDADiskDescriptionDeviceProtocolKey] as? String,
+                deviceModel: description?[kDADiskDescriptionDeviceModelKey] as? String,
+                mediaName: description?[kDADiskDescriptionMediaNameKey] as? String
+            )
+            let (kind, busKind, speedMbps): (ExternalVolumeKind, ExternalVolumeBusKind, Int?)
+            if describedAsImage {
+                (kind, busKind, speedMbps) = (.diskImage, .unknown, nil)
+            } else {
+                (kind, busKind, speedMbps) = bsdName.map { inspectDevice(forBSDName: $0) }
+                    ?? (.externalDrive, .unknown, nil)
+            }
+            let mediaWritable = description?[kDADiskDescriptionMediaWritableKey] as? Bool
+            let isReadOnly = values.volumeIsReadOnly == true || mediaWritable == false
+            let volumeID = kind == .diskImage ? mountPath : (values.volumeUUIDString ?? mountPath)
 
             rawInputs.append(
                 ExternalVolumeRawInput(
@@ -110,7 +128,9 @@ public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked S
                     isLocal: values.volumeIsLocal,
                     isInternal: values.volumeIsInternal,
                     isRemovable: values.volumeIsRemovable,
-                    isEjectable: values.volumeIsEjectable
+                    isEjectable: values.volumeIsEjectable,
+                    kind: kind,
+                    isReadOnly: isReadOnly
                 )
             )
         }
@@ -131,16 +151,21 @@ public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked S
         return stripped.hasPrefix("disk") ? stripped : nil
     }
 
-    private static func inspectBusAndSpeed(forBSDName bsdName: String) -> (ExternalVolumeBusKind, Int?) {
+    private static func inspectDevice(forBSDName bsdName: String) -> (ExternalVolumeKind, ExternalVolumeBusKind, Int?) {
         guard let matching = IOBSDNameMatching(kIOMainPortDefault, 0, bsdName) else {
-            return (.unknown, nil)
+            return (.externalDrive, .unknown, nil)
         }
         let rootService = IOServiceGetMatchingService(kIOMainPortDefault, matching)
         guard rootService != 0 else {
-            return (.unknown, nil)
+            return (.externalDrive, .unknown, nil)
         }
 
         var queue: [(entry: io_registry_entry_t, depth: Int)] = [(rootService, 0)]
+        defer {
+            for remaining in queue {
+                IOObjectRelease(remaining.entry)
+            }
+        }
         var visitedIDs = Set<UInt64>()
         var fallbackBusKind: ExternalVolumeBusKind = .unknown
 
@@ -155,16 +180,17 @@ public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked S
                 }
             }
 
-            if IOObjectConformsTo(current, "IOUSBHostDevice") != 0
-                || IOObjectConformsTo(current, "IOUSBDevice") != 0 {
-                let speedMbps = readUSBSpeedMbps(from: current)
-                for remaining in queue {
-                    IOObjectRelease(remaining.entry)
-                }
-                return (.usb, speedMbps)
+            let className = ioClassName(current)
+            if let className, ExternalVolumePolicy.isDiskImageDeviceClass(className) {
+                return (.diskImage, .unknown, nil)
             }
 
-            if fallbackBusKind == .unknown, let className = ioClassName(current) {
+            if IOObjectConformsTo(current, "IOUSBHostDevice") != 0
+                || IOObjectConformsTo(current, "IOUSBDevice") != 0 {
+                return (.externalDrive, .usb, readUSBSpeedMbps(from: current))
+            }
+
+            if fallbackBusKind == .unknown, let className {
                 if className.contains("Thunderbolt") {
                     fallbackBusKind = .thunderbolt
                 } else if className.contains("SDXC") || className.contains("IOSDHost") {
@@ -187,7 +213,7 @@ public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked S
             }
         }
 
-        return (fallbackBusKind, nil)
+        return (.externalDrive, fallbackBusKind, nil)
     }
 
     private static func readUSBSpeedMbps(from entry: io_registry_entry_t) -> Int? {
