@@ -426,7 +426,7 @@ final class DeckBarAppModel {
             guard !results.isEmpty else { return }
             let failures = results.filter { !$0.succeeded }
             if failures.isEmpty {
-                showVolumeFeedback(message: "已安全推出全部 \(results.count) 个外接存储", isError: false)
+                showVolumeFeedback(message: "已安全推出全部 \(results.count) 个卷", isError: false)
             } else if let firstFailure = failures.first {
                 showVolumeFeedback(message: firstFailure.message, isError: true)
             }

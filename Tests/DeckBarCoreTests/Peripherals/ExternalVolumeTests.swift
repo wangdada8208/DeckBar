@@ -37,6 +37,91 @@ private actor StubExternalVolumeBackend: ExternalVolumeBackend {
 }
 
 final class ExternalVolumeTests: XCTestCase {
+    func testDiskImageDetectionUsesDeviceMetadata() {
+        XCTAssertTrue(ExternalVolumePolicy.isDiskImage(deviceProtocol: "dIsK iMaGe", deviceModel: nil, mediaName: nil))
+        XCTAssertTrue(ExternalVolumePolicy.isDiskImage(deviceProtocol: nil, deviceModel: "Apple Disk Image Media", mediaName: nil))
+        XCTAssertTrue(ExternalVolumePolicy.isDiskImage(deviceProtocol: nil, deviceModel: nil, mediaName: "Virtual udif media"))
+        XCTAssertTrue(ExternalVolumePolicy.isDiskImage(deviceProtocol: "Virtual", deviceModel: nil, mediaName: "disk image"))
+        XCTAssertFalse(ExternalVolumePolicy.isDiskImage(deviceProtocol: "USB", deviceModel: "Portable SSD", mediaName: "AppleAPFSMedia"))
+        XCTAssertFalse(ExternalVolumePolicy.isDiskImage(deviceProtocol: "Disk Image Adapter", deviceModel: nil, mediaName: nil))
+        XCTAssertFalse(ExternalVolumePolicy.isDiskImage(deviceProtocol: nil, deviceModel: nil, mediaName: nil))
+    }
+
+    func testDiskImageDetectionUsesRegistryDeviceClass() {
+        for className in ["IOHDIXHDDrive", "AppleDiskImageDevice", "IOHDIXController"] {
+            XCTAssertTrue(ExternalVolumePolicy.isDiskImageDeviceClass("Prefix\(className)Suffix"))
+        }
+        XCTAssertFalse(ExternalVolumePolicy.isDiskImageDeviceClass("IOUSBMassStorageDriver"))
+    }
+
+    func testReadOnlyImageShowsItsSizeAndSuppressesUSBWarning() throws {
+        let input = ExternalVolumeRawInput(
+            id: "/Volumes/DeckBar",
+            name: "DeckBar",
+            mountPath: "/Volumes/DeckBar",
+            totalBytes: 18_000_000,
+            availableBytes: 0,
+            usbSpeedMbps: 480,
+            busKind: .usb,
+            isLocal: true,
+            isInternal: false,
+            isRemovable: true,
+            isEjectable: true,
+            kind: .diskImage,
+            isReadOnly: true
+        )
+        let image = try XCTUnwrap(ExternalVolumePolicy.normalizeAndSort([input]).first)
+        XCTAssertEqual(image.kind, .diskImage)
+        XCTAssertTrue(image.isReadOnly)
+        XCTAssertEqual(image.subtitle, "安装包镜像 · 只读")
+        XCTAssertEqual(image.readOnlyImageCapacity, "镜像大小 18 MB · 只读")
+        XCTAssertFalse(image.isSlowUSB2)
+    }
+
+    func testWritableImageAndExternalDriveDisplay() {
+        let image = makeVolume(id: "image", kind: .diskImage)
+        XCTAssertEqual(image.subtitle, "安装包镜像")
+        XCTAssertNil(image.readOnlyImageCapacity)
+
+        let drive = makeVolume(id: "drive", kind: .externalDrive)
+        XCTAssertEqual(drive.subtitle, "外接存储 · 速率未知")
+        XCTAssertNil(drive.readOnlyImageCapacity)
+    }
+
+    func testSummaryForEmptyDriveOnlyImageOnlyAndMixedVolumes() {
+        let drives = [makeVolume(id: "drive1", kind: .externalDrive), makeVolume(id: "drive2", kind: .externalDrive)]
+        let images = [makeVolume(id: "image", kind: .diskImage)]
+        let cases: [([ExternalVolumeInfo], String, String)] = [
+            ([], "0 个外接存储", "外接存储"),
+            (drives, "2 个外接存储", "外接存储"),
+            (images, "1 个安装包镜像", "安装包镜像"),
+            (drives + images, "2 个外接存储 · 1 个安装包镜像", "外接存储与镜像")
+        ]
+
+        for (volumes, subtitle, sectionTitle) in cases {
+            let summary = ExternalVolumeSummary(volumes: volumes)
+            XCTAssertEqual(summary.subtitle, subtitle)
+            XCTAssertEqual(summary.sectionTitle, sectionTitle)
+        }
+    }
+
+    func testPreviouslyEncodedVolumeDefaultsToWritableExternalDrive() throws {
+        let legacyJSON = """
+        {
+            "id": "drive", "name": "Drive", "mountPath": "/Volumes/Drive",
+            "totalBytes": 1000, "availableBytes": 500, "busKind": "unknown",
+            "isSlowUSB2": false, "isEjecting": false
+        }
+        """
+        let volume = try JSONDecoder().decode(ExternalVolumeInfo.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(volume.kind, .externalDrive)
+        XCTAssertFalse(volume.isReadOnly)
+    }
+
+    private func makeVolume(id: String, kind: ExternalVolumeKind) -> ExternalVolumeInfo {
+        ExternalVolumeInfo(id: id, name: id, mountPath: "/Volumes/\(id)", totalBytes: 18_000_000, availableBytes: 0, kind: kind)
+    }
+
     func testFormatCapacityFormatsMegabytesGigabytesAndTerabytes() {
         XCTAssertEqual(ExternalVolumePolicy.formatCapacity(0), "0 MB")
         XCTAssertEqual(ExternalVolumePolicy.formatCapacity(500_000), "< 1 MB")
@@ -168,7 +253,8 @@ final class ExternalVolumeTests: XCTestCase {
     func testCoordinatorRefreshesAndEjectsVolumes() async {
         let vol1 = ExternalVolumeInfo(id: "v1", name: "Disk 1", mountPath: "/Volumes/Disk 1", totalBytes: 1000, availableBytes: 500)
         let vol2 = ExternalVolumeInfo(id: "v2", name: "Disk 2", mountPath: "/Volumes/Disk 2", totalBytes: 2000, availableBytes: 800)
-        let backend = StubExternalVolumeBackend(volumes: [vol1, vol2])
+        let image = makeVolume(id: "image", kind: .diskImage)
+        let backend = StubExternalVolumeBackend(volumes: [vol1, vol2, image])
         await backend.setEjectResult(
             VolumeEjectResult(volumeID: "v2", volumeName: "Disk 2", succeeded: false, message: "被占用"),
             for: "v2"
@@ -187,16 +273,18 @@ final class ExternalVolumeTests: XCTestCase {
         )
 
         let listed = await coordinator.refreshExternalVolumes()
-        XCTAssertEqual(listed.map(\.id), ["v1", "v2"])
+        XCTAssertEqual(listed.map(\.id), ["v1", "v2", "image"])
 
         let single = await coordinator.ejectExternalVolume(id: "v1")
         XCTAssertEqual(single?.succeeded, true)
         let afterSingle = await coordinator.state.externalVolumes
-        XCTAssertEqual(afterSingle.map(\.id), ["v2"])
+        XCTAssertEqual(afterSingle.map(\.id), ["v2", "image"])
 
         let all = await coordinator.ejectAllExternalVolumes()
-        XCTAssertEqual(all.count, 1)
+        XCTAssertEqual(all.count, 2)
         XCTAssertEqual(all.first?.succeeded, false)
+        XCTAssertEqual(all.last?.volumeID, "image")
+        XCTAssertEqual(all.last?.succeeded, true)
         let afterAll = await coordinator.state.externalVolumes
         XCTAssertEqual(afterAll.map(\.id), ["v2"])
     }

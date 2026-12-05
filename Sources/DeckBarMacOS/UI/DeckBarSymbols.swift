@@ -50,6 +50,7 @@ enum DeckBarSymbols {
     static let speed = "bolt.horizontal"
     static let video = "video"
     static let externalDrive = "externaldrive"
+    static let diskImage = "opticaldiscdrive"
     static let dock = "rectangle.on.rectangle"
     static let eject = "eject.fill"
     static let mouse = "computermouse"
@@ -125,6 +126,7 @@ enum DeckBarSymbols {
         speed,
         video,
         externalDrive,
+        diskImage,
         dock,
         eject,
         mouse,
