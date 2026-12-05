@@ -1,4 +1,5 @@
 #if os(macOS)
+import AudioToolbox
 import CoreAudio
 import CoreGraphics
 import DeckBarCore
@@ -137,7 +138,7 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
         let selected = devices.first { $0.uid == preferences.selectedHeadsetUID } ?? devices.first
         observe(selected)
 
-        if let lastConnectedUID, !devices.contains(where: { $0.uid == lastConnectedUID }) {
+        if selected == nil || (lastConnectedUID.map { previous in !devices.contains { $0.uid == previous } } ?? false) {
             manualStartNeeded = true
         }
         if lastConnectedUID != selected?.uid {
