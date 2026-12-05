@@ -26,6 +26,7 @@ final class DeckBarAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        model.airPodsHighStereo.stop()
         Task {
             await model.prepareForTermination()
         }
