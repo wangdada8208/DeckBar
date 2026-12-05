@@ -3,20 +3,22 @@ import DeckBarCore
 import Foundation
 
 public enum MacAppVersionInfo {
-    public static var shortVersion: String {
-        guard let value = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-              !value.isEmpty else {
-            return "0.8.0"
-        }
+    private static let bundleIdentifier = "com.wangdada8208.deckbar"
+
+    private static func bundleValue(_ key: String) -> String? {
+        let bundle = Bundle.main
+        guard bundle.bundleIdentifier == bundleIdentifier,
+              let value = bundle.object(forInfoDictionaryKey: key) as? String,
+              !value.isEmpty else { return nil }
         return value
     }
 
+    public static var shortVersion: String {
+        bundleValue("CFBundleShortVersionString") ?? "0.8.0"
+    }
+
     public static var buildNumber: String {
-        guard let value = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
-              !value.isEmpty else {
-            return "9"
-        }
-        return value
+        bundleValue("CFBundleVersion") ?? "9"
     }
 
     public static var semanticVersion: SemanticVersion {
