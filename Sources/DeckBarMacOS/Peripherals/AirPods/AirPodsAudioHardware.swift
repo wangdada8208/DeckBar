@@ -44,8 +44,10 @@ enum AirPodsAudioHardware {
         let defaultOutput = uint(system, kAudioHardwarePropertyDefaultOutputDevice)
         return bluetooth.compactMap { id -> Headset? in
             guard !idList(id, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeOutput).isEmpty,
-                  uint(id, supported) == 1, settable(id, address(format)),
+                  uint(id, supported) == 1,
                   let uid = string(id, kAudioDevicePropertyDeviceUID) else { return nil }
+            let formatAllowed = uint(id, allowed) != 0
+            guard !formatAllowed || settable(id, address(format)) else { return nil }
             var candidates = idList(id, kAudioDevicePropertyRelatedDevices).filter { $0 != id && bluetooth.contains($0) }
             if uid.hasSuffix(":output"), let input = uids[String(uid.dropLast(7)) + ":input"] {
                 candidates.append(input)
@@ -55,7 +57,7 @@ enum AirPodsAudioHardware {
             return Headset(output: id, input: input, uid: uid,
                            name: string(id, kAudioObjectPropertyName) ?? "蓝牙耳机",
                            rate: read(id, address(kAudioDevicePropertyNominalSampleRate), as: Double(0)) ?? 0,
-                           formatAllowed: uint(id, allowed) != 0,
+                           formatAllowed: formatAllowed,
                            profile: uint(id, profile), isPlaying: running(id))
         }.sorted { lhs, rhs in
             if (lhs.output == defaultOutput) != (rhs.output == defaultOutput) { return lhs.output == defaultOutput }
@@ -87,9 +89,14 @@ enum AirPodsAudioHardware {
            let right = level(device, kAudioDevicePropertyVolumeScalar, 2) {
             return .init(left: left, right: right)
         }
-        let main = level(device, kAudioDevicePropertyVolumeScalar, 0)
-            ?? level(device, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, 0)
-        return main.map(AirPodsStereoVolume.init(centered:))
+        if let main = level(device, kAudioDevicePropertyVolumeScalar, 0) {
+            return .init(centered: main)
+        }
+        var property = address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: kAudioDevicePropertyScopeOutput)
+        var value: Float = 0
+        var size = UInt32(MemoryLayout<Float>.size)
+        guard AudioHardwareServiceGetPropertyData(device, &property, 0, nil, &size, &value) == noErr else { return nil }
+        return .init(centered: value)
     }
 
     static func setVolume(_ volume: AirPodsStereoVolume, on device: AudioDeviceID, expecting expectedProfile: UInt32) {
@@ -105,8 +112,10 @@ enum AirPodsAudioHardware {
             return
         }
         let main = address(kAudioDevicePropertyVolumeScalar, scope: kAudioDevicePropertyScopeOutput)
-        let virtual = address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: kAudioDevicePropertyScopeOutput)
-        _ = write(device, settable(device, main) ? main : virtual, volume.peak)
+        if settable(device, main), write(device, main, volume.peak) { return }
+        var virtual = address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: kAudioDevicePropertyScopeOutput)
+        var level = volume.peak
+        AudioHardwareServiceSetPropertyData(device, &virtual, 0, nil, UInt32(MemoryLayout<Float>.size), &level)
     }
 
     static func hidNames() -> [String] {
