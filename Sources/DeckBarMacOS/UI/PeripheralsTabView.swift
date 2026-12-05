@@ -6,10 +6,11 @@ struct PeripheralsTabView: View {
     let model: DeckBarAppModel
 
     var body: some View {
+        let volumes = ExternalVolumeSummary(volumes: model.externalVolumes)
         ScrollView {
             VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
-                header
-                externalVolumesSection
+                header(volumeSummary: volumes.subtitle)
+                externalVolumesSection(summary: volumes)
                 bluetoothBatterySection
                 mouseScrollSection
                 usbcSection
@@ -20,15 +21,15 @@ struct PeripheralsTabView: View {
         .scrollIndicators(.hidden)
     }
 
-    private var header: some View {
+    private func header(volumeSummary: String) -> some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("外设与接口")
                     .font(.subheadline.weight(.bold))
-                Text(summarySubtitle)
+                Text("\(volumeSummary) · \(model.bluetoothPeripherals.count) 个蓝牙外设 · \(model.usbCPorts.count) 个接口")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(2)
             }
             Spacer()
             Button {
@@ -50,7 +51,7 @@ struct PeripheralsTabView: View {
             }
             .buttonStyle(DeckBarPressButtonStyle())
             .disabled(isAnyRefreshing)
-            .help("刷新外接硬盘、蓝牙电量与 USB-C 接口")
+            .help("刷新外接存储、安装包镜像、蓝牙电量与 USB-C 接口")
         }
     }
 
@@ -58,16 +59,17 @@ struct PeripheralsTabView: View {
         model.isRefreshingVolumes || model.isRefreshingBluetooth || model.isRefreshingUsbC
     }
 
-    private var summarySubtitle: String {
-        "\(model.externalVolumes.count) 个外接存储 · \(model.bluetoothPeripherals.count) 个蓝牙外设 · \(model.usbCPorts.count) 个接口"
-    }
-
     // MARK: - Feature 1: External Volumes
 
-    private var externalVolumesSection: some View {
+    private func externalVolumesSection(summary: ExternalVolumeSummary) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
-                sectionTitle(title: "外接存储", systemImage: DeckBarSymbols.externalDrive, tint: DeckBarTheme.cyan)
+                sectionTitle(
+                    title: summary.sectionTitle,
+                    systemImage: summary.diskImageCount > 0 && summary.externalDriveCount == 0
+                        ? DeckBarSymbols.diskImage : DeckBarSymbols.externalDrive,
+                    tint: DeckBarTheme.cyan
+                )
                 if !model.externalVolumes.isEmpty {
                     DeckBarPill(text: "\(model.externalVolumes.count)", color: DeckBarTheme.cyan)
                 }
@@ -89,7 +91,7 @@ struct PeripheralsTabView: View {
                     }
                     .buttonStyle(DeckBarPressButtonStyle())
                     .disabled(model.externalVolumes.allSatisfy(\.isEjecting))
-                    .help("安全推出全部外接存储设备")
+                    .help("安全推出所有已列出的存储和镜像")
                 }
             }
 
@@ -350,7 +352,7 @@ private struct ExternalVolumeCardView: View {
         DeckBarCard(padding: 11) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center, spacing: 8) {
-                    Image(systemName: DeckBarSymbols.externalDrive)
+                    Image(systemName: volume.kind == .diskImage ? DeckBarSymbols.diskImage : DeckBarSymbols.externalDrive)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(volume.isSlowUSB2 ? DeckBarTheme.amber : DeckBarTheme.cyan)
                         .frame(width: 29, height: 29)
@@ -368,7 +370,7 @@ private struct ExternalVolumeCardView: View {
                                 DeckBarPill(text: "USB 2.0 降速", color: DeckBarTheme.amber)
                             }
                         }
-                        Text(connectionDetail)
+                        Text(volume.subtitle)
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -398,20 +400,26 @@ private struct ExternalVolumeCardView: View {
                     .help("安全推出「\(volume.name)」")
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    DeckBarProgressBar(
-                        value: volume.usedFraction,
-                        color: volume.isSlowUSB2 ? DeckBarTheme.amber : DeckBarTheme.cyan,
-                        height: 5
-                    )
-                    HStack {
-                        Text("可用 \(ExternalVolumePolicy.formatCapacity(volume.availableBytes)) / 共 \(ExternalVolumePolicy.formatCapacity(volume.totalBytes))")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text("空闲 \(Int((volume.availableFraction * 100).rounded()))%")
-                            .font(.caption2.weight(.medium).monospacedDigit())
-                            .foregroundStyle(.secondary)
+                if let capacity = volume.readOnlyImageCapacity {
+                    Text(capacity)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        DeckBarProgressBar(
+                            value: volume.usedFraction,
+                            color: volume.isSlowUSB2 ? DeckBarTheme.amber : DeckBarTheme.cyan,
+                            height: 5
+                        )
+                        HStack {
+                            Text("可用 \(ExternalVolumePolicy.formatCapacity(volume.availableBytes)) / 共 \(ExternalVolumePolicy.formatCapacity(volume.totalBytes))")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("空闲 \(Int((volume.availableFraction * 100).rounded()))%")
+                                .font(.caption2.weight(.medium).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
 
@@ -431,16 +439,6 @@ private struct ExternalVolumeCardView: View {
                 }
             }
         }
-    }
-
-    private var connectionDetail: String {
-        if let protocolName = volume.linkProtocol, let speed = UsbCSpeedParser.displaySpeed(volume.usbSpeedMbps) {
-            return "\(protocolName) · \(speed)"
-        }
-        if let protocolName = volume.linkProtocol {
-            return protocolName
-        }
-        return "外接存储 · 速率未知"
     }
 }
 

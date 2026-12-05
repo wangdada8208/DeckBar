@@ -15,14 +15,14 @@ if [[ "$APP_PATH" != *"DeckBar.app" ]]; then
   exit 1
 fi
 
-APP_VERSION_INPUT="${2:-${DECKBAR_VERSION:-0.7.0}}"
+APP_VERSION_INPUT="${2:-${DECKBAR_VERSION:-0.7.1}}"
 APP_VERSION="${APP_VERSION_INPUT%%[-+]*}"
 if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "error: app version must use numeric major.minor.patch form, got $APP_VERSION_INPUT" >&2
   exit 1
 fi
 
-APP_BUILD_INPUT="${3:-${DECKBAR_BUILD:-7}}"
+APP_BUILD_INPUT="${3:-${DECKBAR_BUILD:-8}}"
 if [[ ! "$APP_BUILD_INPUT" =~ ^[0-9]+$ ]]; then
   echo "error: build number must be numeric, got $APP_BUILD_INPUT" >&2
   exit 1
