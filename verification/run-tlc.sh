@@ -2,13 +2,17 @@
 set -euo pipefail
 
 usage() {
-    printf '%s\n' 'Usage: verification/run-tlc.sh [--mutations] [Model [Invariant]]' >&2
+    printf '%s\n' 'Usage: verification/run-tlc.sh [--mutations|--diagnostics] [Model [Invariant]]' >&2
     exit 2
 }
 
 mutation=false
+config_extension=cfg
 if [[ ${1:-} == --mutations ]]; then
     mutation=true
+    shift
+elif [[ ${1:-} == --diagnostics ]]; then
+    config_extension=diagnostic
     shift
 fi
 [[ $# -le 2 ]] || usage
@@ -27,8 +31,8 @@ trap 'rm -rf -- "$scratch"' EXIT
 
 matched=false
 result=0
-for config in "$verification_dir"/tla/*.cfg; do
-    model=$(basename -- "$config" .cfg)
+for config in "$verification_dir"/tla/*."$config_extension"; do
+    model=$(basename -- "$config" ".$config_extension")
     [[ -z $model_filter || $model == "$model_filter" ]] || continue
     while read -r kind invariant rest; do
         [[ $kind == INVARIANT ]] || continue

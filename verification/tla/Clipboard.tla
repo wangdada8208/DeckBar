@@ -1,5 +1,5 @@
 ------------------------------ MODULE Clipboard -----------------------------
-(* c9273d5. M = Sources/DeckBarMacOS/Clipboard/MacClipboardMonitor.swift;
+(* M = Sources/DeckBarMacOS/Clipboard/MacClipboardMonitor.swift;
    S = Sources/DeckBarCore/Clipboard/ClipboardHistoryStore.swift;
    P = Sources/DeckBarCore/Clipboard/ClipboardPrivacyFilter.swift.
    Empty initial history, fresh image hashes, increasing copy times, one poll task
@@ -132,10 +132,10 @@ Remove(removed) ==
     /\ deletions' = deletions \cup removed
     /\ UNCHANGED <<board, frontExcluded, observed, ignored, paused, pending, work, disk, ingested>>
 
-(* M:256-264. One removeItem per path. Errors are swallowed. *)
+(* flushPendingUnlinks retains failed removals for the next retry. *)
 Unlink(id, success) ==
     /\ id \in deletions
-    /\ deletions' = deletions \ {id}
+    /\ deletions' = IF success THEN deletions \ {id} ELSE deletions
     /\ disk' = IF success THEN disk \ {id} ELSE disk
     /\ UNCHANGED <<board, frontExcluded, observed, ignored, paused, pending, work, entries, pins, ingested, pinBefore>>
 

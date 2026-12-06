@@ -1,5 +1,5 @@
 ---------------------------- MODULE AirPodsVolume ---------------------------
-(* c9273d5 AirPodsAudioHardware.setVolume, lines 102-112. The left and
+(* AirPodsAudioHardware.setVolume. The left and
    right scalars are both settable, and the first left write succeeds.
    Start after the first profile guard and prior-left read (103-107),
    with an asymmetric prior and desired pair. Allow A2DP to arrive once,
@@ -29,7 +29,7 @@ ProfileChange ==
 
 ReadProfile ==
     /\ pc = "recheck"
-    /\ pc' = IF profile = "hfp" THEN "right" ELSE "returned"
+    /\ pc' = IF profile = "hfp" THEN "right" ELSE "restore"
     /\ UNCHANGED <<profile, level, rightFailed>>
 
 WriteRight(success) ==
@@ -39,8 +39,8 @@ WriteRight(success) ==
     /\ rightFailed' = ~success
     /\ UNCHANGED profile
 
-(* Line 110. The undo can fail at the HAL boundary, but this slice bounds
-   it to success. The mismatch branch above does not reach this call. *)
+(* A failed profile recheck and a failed right write both restore the left
+   channel. The HAL must accept the rollback for this consistency check. *)
 RestoreLeft ==
     /\ pc = "restore"
     /\ level' = [level EXCEPT ![1] = Prior[1]] /\ pc' = "returned"
