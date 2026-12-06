@@ -7,7 +7,7 @@ final class CoordinatorPropertyTests: XCTestCase, @unchecked Sendable {
     @MainActor
     func testUSBCScanPublishesSameSnapshotThatCallerReceives() async {
         await assertAsyncProperty(generator: { $0.array(0...8) { $0.int(1...40) } },
-                                  shrink: PropertyShrink.array) { speeds in
+                                  shrink: PropertyShrink.array) { [self] speeds in
             let devices = speeds.enumerated().map { index, speed in
                 UsbCUSBDeviceRecord(name: "Drive \(index)", physicalPortKey: "port-\(index)", speedMbps: speed * 1000)
             }
@@ -25,7 +25,7 @@ final class CoordinatorPropertyTests: XCTestCase, @unchecked Sendable {
     // v0.4.0 2107301: refreshing helper readiness must preserve the install attempt's status.
     @MainActor
     func testInstallFeedbackSurvivesReadinessRefresh() async {
-        await assertAsyncProperty(generator: { $0.string() }, shrink: PropertyShrink.string) { detail in
+        await assertAsyncProperty(generator: { $0.string() }, shrink: PropertyShrink.string) { [self] detail in
             let telemetry = MockTelemetryBackend(snapshot: snapshot(temperature: 45))
             let failure = ClamshellHelperStatus.unavailable("Installer \(detail)")
             let coordinator = makeCoordinator(telemetry: telemetry, clamshell: TestClamshellInstaller(status: failure))
@@ -39,7 +39,7 @@ final class CoordinatorPropertyTests: XCTestCase, @unchecked Sendable {
     @MainActor
     func testIdleClamshellChecksTemperatureBeforeTryingToArm() async {
         let threshold = Int(ClamshellSafetyConfig().temperatureThresholdCelsius)
-        await assertAsyncProperty(generator: { $0.int(-15...15) }, shrink: PropertyShrink.int) { offset in
+        await assertAsyncProperty(generator: { $0.int(-15...15) }, shrink: PropertyShrink.int) { [self] offset in
             let temperature = Double(threshold + offset)
             let telemetry = MockTelemetryBackend(snapshot: snapshot(temperature: temperature))
             let helper = IntegrationClamshellBackend()

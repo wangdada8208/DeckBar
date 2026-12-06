@@ -125,7 +125,7 @@ final class ClaudeCodeQuotaProviderTests: XCTestCase, @unchecked Sendable {
         await assertAsyncProperty(generator: { ($0.int(-20...120), $0.int(-20...120)) }, shrink: { input in
             PropertyShrink.int(input.0).map { ($0, input.1) }
                 + PropertyShrink.int(input.1).map { (input.0, $0) }
-        }) { primary, secondary in
+        }) { [self] primary, secondary in
             let response = quotaResponse(fiveHourUtilization: Double(primary), weeklyUtilization: Double(secondary))
             let provider = makeProvider(http: MockQuotaHTTPClient(result: .success(response)))
             let snapshot = await provider.fetchQuota()

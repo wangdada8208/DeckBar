@@ -197,7 +197,7 @@ final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
         await assertAsyncProperty(generator: { ($0.int(0...4), $0.string()) }, shrink: { input in
             PropertyShrink.int(input.0).map { ($0, input.1) }
                 + PropertyShrink.string(input.1).map { (input.0, $0) }
-        }) { stage, detail in
+        }) { [self] stage, detail in
             let finish = FinishRecorder()
             let fixture = makeFixture(includeChecksumAsset: stage != 0,
                                       checksumText: stage == 1 ? "deadbeef  DeckBar-v0.3.0-arm64.zip" : nil,
