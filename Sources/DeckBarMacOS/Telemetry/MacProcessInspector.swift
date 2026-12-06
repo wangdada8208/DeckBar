@@ -301,7 +301,7 @@ actor MacProcessInspector: ProcessInspecting {
     }
 
     private static func resolveProcessName(pid: pid_t) -> String {
-        var pathBuffer = [UInt8](repeating: 0, count: Int(PROC_PIDPATHINFO_MAXSIZE))
+        var pathBuffer = [UInt8](repeating: 0, count: 4096)
         let pathLength = pathBuffer.withUnsafeMutableBytes { rawBuffer in
             proc_pidpath(pid, rawBuffer.baseAddress, UInt32(rawBuffer.count))
         }
