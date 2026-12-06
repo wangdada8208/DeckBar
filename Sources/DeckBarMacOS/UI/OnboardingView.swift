@@ -70,7 +70,7 @@ struct OnboardingView: View {
             }
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                ForEach(CapabilityTile.defaults) { tile in
+                ForEach(CapabilityTile.defaults, id: \.title) { tile in
                     tile
                 }
             }
@@ -135,7 +135,7 @@ struct OnboardingView: View {
             }
 
             VStack(spacing: 8) {
-                ForEach(PermissionRow.defaults) { row in
+                ForEach(PermissionRow.defaults, id: \.title) { row in
                     row
                 }
             }
@@ -259,13 +259,11 @@ private struct MenuBarHint: View {
     }
 }
 
-private struct CapabilityTile: View, Identifiable {
+private struct CapabilityTile: View {
     let title: String
     let detail: String
     let systemImage: String
     let color: Color
-
-    var id: String { title }
 
     static let defaults = [
         CapabilityTile(title: "显示控制", detail: "亮度、音量、息屏", systemImage: DeckBarSymbols.display, color: DeckBarTheme.accent),
@@ -290,13 +288,11 @@ private struct CapabilityTile: View, Identifiable {
     }
 }
 
-private struct PermissionRow: View, Identifiable {
+private struct PermissionRow: View {
     let title: String
     let detail: String
     let systemImage: String
     let color: Color
-
-    var id: String { title }
 
     static let defaults = [
         PermissionRow(title: "亮度、音量和息屏", detail: "开箱即用。外接屏优先走硬件控制，不支持时才会用软件调光。", systemImage: DeckBarSymbols.brightness, color: DeckBarTheme.amber),

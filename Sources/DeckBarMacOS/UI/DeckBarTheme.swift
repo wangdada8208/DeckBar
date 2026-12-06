@@ -212,11 +212,18 @@ struct DeckBarTextPair: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(prominent ? .subheadline.weight(.semibold) : .caption.weight(.semibold))
-            Text(detail)
-                .font(prominent ? .caption : .caption2)
-                .monospacedDigit(monospacedDetail)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Group {
+                if monospacedDetail {
+                    Text(detail)
+                        .font(prominent ? .caption : .caption2)
+                        .monospacedDigit()
+                } else {
+                    Text(detail)
+                        .font(prominent ? .caption : .caption2)
+                }
+            }
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
