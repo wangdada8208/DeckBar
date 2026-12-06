@@ -58,7 +58,7 @@ public struct UsbCUSBDeviceRecord: Equatable, Sendable, Codable {
     public var name: String
     public var deviceKind: UsbCDeviceKind
     public var locationID: String?
-    public var physicalPortKey: String?
+    public var physicalPortKey: String? = nil
     public var depth: Int
     public var speedMbps: Int?
     public var speedText: String?
@@ -106,7 +106,7 @@ public struct UsbCThunderboltPortRecord: Equatable, Sendable, Codable {
     public var isConnected: Bool
     public var currentSpeedMbps: Int?
     public var currentSpeedText: String?
-    public var thunderboltGeneration: Int?
+    public var thunderboltGeneration: Int? = nil
     public var dpAltModeActive: Bool
 
     public init(
@@ -153,51 +153,21 @@ public struct UsbCThunderboltPortRecord: Equatable, Sendable, Codable {
 public struct UsbCTypeCPhyRecord: Equatable, Sendable, Codable {
     public var name: String
     public var physicalPortKey: String
-    public var capabilityMbps: Int?
-    public var thunderboltGeneration: Int?
-    public var isChargingPort: Bool
+    public var capabilityMbps: Int? = nil
+    public var thunderboltGeneration: Int? = nil
+    public var isChargingPort: Bool = false
 
-    public init(
-        name: String,
-        physicalPortKey: String,
-        capabilityMbps: Int? = nil,
-        thunderboltGeneration: Int? = nil,
-        isChargingPort: Bool = false
-    ) {
-        self.name = name
-        self.physicalPortKey = physicalPortKey
-        self.capabilityMbps = capabilityMbps
-        self.thunderboltGeneration = thunderboltGeneration
-        self.isChargingPort = isChargingPort
-    }
 }
 
 public struct UsbCPowerAdapterInfo: Equatable, Sendable, Codable {
-    public var watts: Double?
-    public var voltageVolts: Double?
-    public var currentAmps: Double?
-    public var description: String?
-    public var isWireless: Bool
+    public var watts: Double? = nil
+    public var voltageVolts: Double? = nil
+    public var currentAmps: Double? = nil
+    public var description: String? = nil
+    public var isWireless: Bool = false
     public var physicalPortKey: String?
     public var source: String
 
-    public init(
-        watts: Double? = nil,
-        voltageVolts: Double? = nil,
-        currentAmps: Double? = nil,
-        description: String? = nil,
-        isWireless: Bool = false,
-        physicalPortKey: String? = nil,
-        source: String
-    ) {
-        self.watts = watts
-        self.voltageVolts = voltageVolts
-        self.currentAmps = currentAmps
-        self.description = description
-        self.isWireless = isWireless
-        self.physicalPortKey = physicalPortKey
-        self.source = source
-    }
 }
 
 public struct UsbCInspectionInput: Equatable, Sendable, Codable {
