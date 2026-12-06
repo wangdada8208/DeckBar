@@ -107,18 +107,8 @@ public struct ClipboardSnapshotInput: Equatable, Sendable {
 
 public struct ClipboardMutationResult: Equatable, Sendable {
     public let didMutate: Bool
-    public let affectedEntry: ClipboardEntry?
-    public let removedThumbnailPaths: [String]
-
-    public init(
-        didMutate: Bool,
-        affectedEntry: ClipboardEntry? = nil,
-        removedThumbnailPaths: [String] = []
-    ) {
-        self.didMutate = didMutate
-        self.affectedEntry = affectedEntry
-        self.removedThumbnailPaths = removedThumbnailPaths
-    }
+    public private(set) var affectedEntry: ClipboardEntry? = nil
+    public private(set) var removedThumbnailPaths: [String] = []
 
     public static let unchanged = ClipboardMutationResult(didMutate: false)
 }

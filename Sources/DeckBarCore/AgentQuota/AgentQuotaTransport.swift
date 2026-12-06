@@ -42,24 +42,11 @@ public enum QuotaHTTPMethod: String, Equatable, Sendable, Codable {
 
 public struct QuotaHTTPRequest: Equatable, Sendable {
     public let url: URL
-    public let method: QuotaHTTPMethod
-    public let headers: [String: String]
-    public let body: Data?
-    public let timeout: TimeInterval
+    public private(set) var method: QuotaHTTPMethod = .get
+    public private(set) var headers: [String: String] = [:]
+    public private(set) var body: Data? = nil
+    public private(set) var timeout: TimeInterval = 8
 
-    public init(
-        url: URL,
-        method: QuotaHTTPMethod = .get,
-        headers: [String: String] = [:],
-        body: Data? = nil,
-        timeout: TimeInterval = 8
-    ) {
-        self.url = url
-        self.method = method
-        self.headers = headers
-        self.body = body
-        self.timeout = timeout
-    }
 }
 
 public struct QuotaHTTPResponse: Equatable, Sendable {

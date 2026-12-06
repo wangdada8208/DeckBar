@@ -26,13 +26,6 @@ public struct UpdateInstallPlan: Equatable, Sendable {
     public let processID: Int32
     public let steps: [UpdateReplacementStep]
 
-    public init(targetAppPath: String, incomingAppPath: String, backupAppPath: String, processID: Int32, steps: [UpdateReplacementStep]) {
-        self.targetAppPath = targetAppPath
-        self.incomingAppPath = incomingAppPath
-        self.backupAppPath = backupAppPath
-        self.processID = processID
-        self.steps = steps
-    }
 }
 
 public enum UpdateInstallPlanner {

@@ -94,11 +94,6 @@ public struct SmoothScrollStep: Equatable, Sendable {
     public let deltaY: Double
     public let shouldContinue: Bool
 
-    public init(deltaX: Double, deltaY: Double, shouldContinue: Bool) {
-        self.deltaX = deltaX
-        self.deltaY = deltaY
-        self.shouldContinue = shouldContinue
-    }
 }
 
 public struct SmoothScrollEngine: Equatable, Sendable {
