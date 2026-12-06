@@ -96,7 +96,6 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
                 "999999",
                 rollbackTargetURL.path,
                 rollbackIncomingURL.path,
-                rollbackBackupURL.path,
                 "",
                 "",
                 replacementExecutable.path

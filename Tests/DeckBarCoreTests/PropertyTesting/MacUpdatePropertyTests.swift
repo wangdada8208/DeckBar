@@ -48,7 +48,7 @@ final class MacUpdatePropertyTests: XCTestCase, @unchecked Sendable {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             process.arguments = [(forceRollback ? rollback : install).path, String(Int32.max),
-                                 target.path, incoming.path, backup.path, archive.path, staging.path, replacementExecutable.path]
+                                 target.path, incoming.path, archive.path, staging.path, replacementExecutable.path]
             process.standardError = FileHandle.nullDevice
             let status = try await withCheckedThrowingContinuation { continuation in
                 process.terminationHandler = { child in

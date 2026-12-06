@@ -10,21 +10,12 @@ public enum QuotaSecretRedactor {
             output = output.replacingOccurrences(of: secret, with: redactionPlaceholder)
         }
 
-        output = replacing(
-            pattern: #"(?i)(\"(?:access_token|accessToken|refresh_token|refreshToken|api_key|apiKey|authorization|token|id_token|idToken)\"\s*:\s*\")[^\"]*(\")"#,
-            template: "$1\(redactionPlaceholder)$2",
-            in: output
-        )
-        output = replacing(
-            pattern: #"(?i)(bearer\s+)[A-Za-z0-9._~+/=\-]{4,}"#,
-            template: "$1\(redactionPlaceholder)",
-            in: output
-        )
-        output = replacing(
-            pattern: #"(?i)((?:access_token|refresh_token|api_key|token)=)[^&\s]+"#,
-            template: "$1\(redactionPlaceholder)",
-            in: output
-        )
+        for (expression, template) in rules {
+            let range = NSRange(output.startIndex..<output.endIndex, in: output)
+            if expression.firstMatch(in: output, range: range) != nil {
+                output = expression.stringByReplacingMatches(in: output, range: range, withTemplate: template)
+            }
+        }
 
         return output
     }
@@ -35,9 +26,11 @@ public enum QuotaSecretRedactor {
         }
     }
 
-    private static func replacing(pattern: String, template: String, in input: String) -> String {
-        guard let expression = try? NSRegularExpression(pattern: pattern) else { return input }
-        let range = NSRange(input.startIndex..<input.endIndex, in: input)
-        return expression.stringByReplacingMatches(in: input, range: range, withTemplate: template)
+    private static let rules: [(NSRegularExpression, String)] = [
+        (#"(?i)(\"(?:access_token|accessToken|refresh_token|refreshToken|api_key|apiKey|authorization|token|id_token|idToken)\"\s*:\s*\")[^\"]*(\")"#, "$1\(redactionPlaceholder)$2"),
+        (#"(?i)(bearer\s+)[A-Za-z0-9._~+/=\-]{4,}"#, "$1\(redactionPlaceholder)"),
+        (#"(?i)((?:access_token|refresh_token|api_key|token)=)[^&\s]+"#, "$1\(redactionPlaceholder)")
+    ].compactMap { pattern, template in
+        (try? NSRegularExpression(pattern: pattern)).map { ($0, template) }
     }
 }

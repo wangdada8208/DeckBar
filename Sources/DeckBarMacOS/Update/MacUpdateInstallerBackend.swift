@@ -142,9 +142,10 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         pid="$1"
         target_app="$2"
         incoming_app="$3"
-        archive_file="$5"
-        staging_root="$6"
-        replacement_executable="$7"
+        archive_file="$4"
+        staging_root="$5"
+        replacement_executable="$6"
+        [ "$incoming_app" != "$target_app" ] && [ "$incoming_app" != "/" ] && [ "$target_app" != "/" ] || exit 1
         wait_count=0
         while kill -0 "$pid" 2>/dev/null; do
           wait_count=$((wait_count + 1))
@@ -254,7 +255,6 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
             String(plan.processID),
             plan.targetAppPath,
             plan.incomingAppPath,
-            plan.backupAppPath,
             stagedInstallation.archiveURL.path,
             stagedInstallation.stagingDirectoryURL.path,
             executable.path

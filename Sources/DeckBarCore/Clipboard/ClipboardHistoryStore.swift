@@ -147,10 +147,10 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
         guard !trimmed.isEmpty else { return entries }
 
         return entries.filter { entry in
-            if let rawText = entry.content.textValue, rawText.localizedCaseInsensitiveContains(trimmed) {
-                return true
-            }
-            if entry.previewText.localizedCaseInsensitiveContains(trimmed) {
+            let text = entry.content.textValue
+            if text?.localizedCaseInsensitiveContains(trimmed) == true { return true }
+            if text?.utf8.elementsEqual(entry.previewText.utf8) != true,
+               entry.previewText.localizedCaseInsensitiveContains(trimmed) {
                 return true
             }
             if let appName = entry.sourceAppName, appName.localizedCaseInsensitiveContains(trimmed) {

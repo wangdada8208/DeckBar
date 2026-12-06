@@ -18,6 +18,7 @@ public actor DeckBarCoordinator {
     private var clamshellTerminating = false
     private var displayRefreshGeneration = 0
     private var panelPolicyTask: Task<Void, Error>?
+    private var panelSuppressionRequest: PanelSuppressionRequest?
     private var quotaAlertEvaluator = QuotaAlertEvaluator()
 
     public init(
@@ -57,6 +58,9 @@ public actor DeckBarCoordinator {
             let displays = try await displayBackend.listDisplays()
             guard generation == displayRefreshGeneration else { return state.displays }
             state.displays = displays
+            if !displays.contains(where: { !$0.isBuiltIn && $0.isOnline }) {
+                panelSuppressionRequest?.invalidate()
+            }
             state.displayError = nil
             try await applyBuiltInPanelPolicy()
         } catch {
@@ -120,6 +124,7 @@ public actor DeckBarCoordinator {
 
     public func setExternalOnlyMode(enabled: Bool) async throws {
         state.externalOnlyModeRequested = enabled
+        if !enabled { panelSuppressionRequest?.invalidate() }
         try await applyBuiltInPanelPolicy()
     }
 
@@ -422,6 +427,7 @@ public actor DeckBarCoordinator {
             state.clamshellArmed = false
         }
         state.externalOnlyModeRequested = false
+        panelSuppressionRequest?.invalidate()
         try? await applyBuiltInPanelPolicy(waitForPending: true)
         await displayBackend.restoreSafetyState()
     }
@@ -449,14 +455,36 @@ public actor DeckBarCoordinator {
                 currentSuppression: state.builtInPanelSuppression
             )
             guard decision != .none else { return }
-            let suppress = decision == .suppress
-            try await displayBackend.setBuiltInPanelSuppressed(suppress)
-            state.builtInPanelSuppression = suppress ? .softwareBlackout : .none
+            if decision == .restore {
+                try await displayBackend.setBuiltInPanelSuppressed(false)
+                state.builtInPanelSuppression = .none
+            } else {
+                let request = PanelSuppressionRequest()
+                panelSuppressionRequest = request
+                defer { panelSuppressionRequest = nil }
+                do {
+                    try await displayBackend.suppressBuiltInPanel { request.isValid }
+                    state.builtInPanelSuppression = .softwareBlackout
+                } catch is CancellationError where !request.isValid {
+                    continue
+                }
+            }
         }
     }
 
     private func updateDisplay(_ displayID: DisplayID, mutate: (inout DisplayItem) -> Void) {
         guard let index = state.displays.firstIndex(where: { $0.id == displayID }) else { return }
         mutate(&state.displays[index])
+    }
+}
+
+private final class PanelSuppressionRequest: @unchecked Sendable {
+    private let lock = NSLock()
+    private var valid = true
+
+    var isValid: Bool { lock.withLock { valid } }
+
+    func invalidate() {
+        lock.withLock { valid = false }
     }
 }
