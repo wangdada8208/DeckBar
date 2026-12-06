@@ -314,19 +314,19 @@ final class DeckBarAppModel {
 
     func setMuted(displayID: DisplayID, muted: Bool) {
         runCoordinatorAction {
-            try await coordinator.setMuted(muted, for: displayID)
+            try await self.coordinator.setMuted(muted, for: displayID)
         }
     }
 
     func synchronizeBrightness() {
         runCoordinatorAction {
-            _ = try await coordinator.synchronizeBrightness()
+            _ = try await self.coordinator.synchronizeBrightness()
         }
     }
 
     func setExternalOnlyMode(enabled: Bool) {
         runCoordinatorAction {
-            try await coordinator.setExternalOnlyMode(enabled: enabled)
+            try await self.coordinator.setExternalOnlyMode(enabled: enabled)
         }
     }
 
