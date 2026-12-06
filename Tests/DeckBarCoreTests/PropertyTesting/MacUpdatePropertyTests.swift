@@ -19,7 +19,7 @@ final class MacUpdatePropertyTests: XCTestCase, @unchecked Sendable {
         try MacUpdateInstallerBackend.replacementShellScript(openCommand: "/usr/bin/true", simulateIncomingRemovalForRollbackTest: true)
             .write(to: rollback, atomically: true, encoding: .utf8)
 
-        await assertAsyncProperty(iterations: 200, parallelism: 16, generator: { rng -> (String, String, Bool) in
+        await assertAsyncProperty(iterations: 200, parallelism: 32, generator: { rng -> (String, String, Bool) in
             (rng.string(), rng.string(), rng.bool())
         }, shrink: { input in
             PropertyShrink.string(input.0).map { ($0, input.1, input.2) }

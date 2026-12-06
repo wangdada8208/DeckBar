@@ -12,12 +12,18 @@ final class MacPresentationPropertyTests: XCTestCase, @unchecked Sendable {
         let names = DeckBarSymbols.all
         XCTAssertFalse(names.isEmpty)
         guard !names.isEmpty else { return }
+        var resolution: [String: Bool] = [:]
         assertProperty(generator: { $0.array(1...10) { $0.int(0...(names.count - 1)) } },
                        shrink: PropertyShrink.array) { indices in
             let unique = Set(indices)
             let selected = unique.sorted().map { names[$0] }
             return Set(selected).count == unique.count
-                && selected.allSatisfy { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil }
+                && selected.allSatisfy { name in
+                    if let exists = resolution[name] { return exists }
+                    let exists = NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil
+                    resolution[name] = exists
+                    return exists
+                }
         }
     }
 
