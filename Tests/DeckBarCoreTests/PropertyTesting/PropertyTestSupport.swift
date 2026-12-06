@@ -165,25 +165,45 @@ func assertProperty<Input>(
 }
 
 @MainActor
-func assertAsyncProperty<Input>(
+func assertAsyncProperty<Input: Sendable>(
     name: String = #function,
     iterations: Int = 250,
+    parallelism: Int = 1,
     seed: UInt64 = 0xDDCB_A008_2026_1206,
     generator: (inout PropertyRandom) -> Input,
     shrink: (Input) -> [Input],
-    check: @MainActor (Input) async throws -> Bool,
+    check: @escaping @MainActor @Sendable (Input) async throws -> Bool,
     file: StaticString = #filePath,
     line: UInt = #line
 ) async {
-    @MainActor func failure(_ input: Input) async -> String? {
+    @MainActor @Sendable func failure(_ input: Input) async -> String? {
         do { return try await check(input) ? nil : "predicate returned false" }
         catch { return String(reflecting: error) }
     }
 
     var random = PropertyRandom(seed: seed)
-    for iteration in 1...iterations {
-        let input = generator(&random)
-        guard let initialFailure = await failure(input) else { continue }
+    for first in stride(from: 1, through: iterations, by: parallelism) {
+        let count = min(parallelism, iterations - first + 1)
+        let batch = (0..<count).map { _ in generator(&random) }
+        let failed: (Int, String)?
+        if batch.count == 1 {
+            failed = await failure(batch[0]).map { (0, $0) }
+        } else {
+            failed = await withTaskGroup(of: (Int, String?).self) { group in
+                for (offset, input) in batch.enumerated() {
+                    group.addTask { (offset, await failure(input)) }
+                }
+                var earliest: (Int, String)?
+                for await (offset, reason) in group {
+                    if let reason, offset < (earliest?.0 ?? count) {
+                        earliest = (offset, reason)
+                    }
+                }
+                return earliest
+            }
+        }
+        guard let (offset, initialFailure) = failed else { continue }
+        let input = batch[offset]
         var reason = initialFailure
         var minimal = input
         var cases = PropertyCases()
@@ -197,7 +217,7 @@ func assertAsyncProperty<Input>(
                 }
             }
         }
-        XCTFail(cases.diagnostic(name, seed: seed, iteration: iteration, original: input, minimal: minimal, reason: reason),
+        XCTFail(cases.diagnostic(name, seed: seed, iteration: first + offset, original: input, minimal: minimal, reason: reason),
                 file: file, line: line)
         return
     }

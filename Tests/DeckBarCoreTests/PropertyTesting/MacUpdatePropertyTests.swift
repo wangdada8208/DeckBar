@@ -19,14 +19,15 @@ final class MacUpdatePropertyTests: XCTestCase, @unchecked Sendable {
         try MacUpdateInstallerBackend.replacementShellScript(openCommand: "/usr/bin/true", simulateIncomingRemovalForRollbackTest: true)
             .write(to: rollback, atomically: true, encoding: .utf8)
 
-        await assertAsyncProperty(iterations: 200, generator: { rng -> (String, String, Bool) in
+        await assertAsyncProperty(iterations: 200, parallelism: 16, generator: { rng -> (String, String, Bool) in
             (rng.string(), rng.string(), rng.bool())
         }, shrink: { input in
             PropertyShrink.string(input.0).map { ($0, input.1, input.2) }
                 + PropertyShrink.string(input.1).map { (input.0, $0, input.2) }
         }) { pathSuffix, marker, forceRollback in
             let label = String(String.UnicodeScalarView(pathSuffix.unicodeScalars.filter { $0.value != 0 }))
-            let directory = root.appendingPathComponent("Some Apps \(label)", isDirectory: true)
+            let caseRoot = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let directory = caseRoot.appendingPathComponent("Some Apps \(label)", isDirectory: true)
             let target = directory.appendingPathComponent("DeckBar.app", isDirectory: true)
             let incoming = directory.appendingPathComponent(".incoming", isDirectory: true)
             let backup = directory.appendingPathComponent(".backup", isDirectory: true)
@@ -34,7 +35,7 @@ final class MacUpdatePropertyTests: XCTestCase, @unchecked Sendable {
             let staging = directory.appendingPathComponent("staging", isDirectory: true)
             let oldContent = "old:\(marker)"
             let newContent = "new:\(marker)"
-            defer { try? fm.removeItem(at: directory) }
+            defer { try? fm.removeItem(at: caseRoot) }
             for folder in [target, incoming, staging] {
                 try fm.createDirectory(at: folder, withIntermediateDirectories: true)
             }
