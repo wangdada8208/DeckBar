@@ -15,8 +15,20 @@ MUTATIONS = {
             r'stage \in {"verified", "mismatch"}',
         ),
         "SuccessfulInstallIsComplete": (
-            "target' = incoming",
-            "target' = Empty",
+            "IF success THEN incoming ELSE target",
+            "IF success THEN target ELSE target",
+        ),
+        "TargetIsAlwaysPresent": (
+            "IF success THEN incoming ELSE target",
+            "IF success THEN incoming ELSE Empty",
+        ),
+        "InterruptedHelperLeavesTarget": (
+            '    /\\ pc\' = "killed"\n    /\\ UNCHANGED <<request, stage, target, incoming, backup>>',
+            '    /\\ pc\' = "killed" /\\ target\' = Empty\n    /\\ UNCHANGED <<request, stage, incoming, backup>>',
+        ),
+        "FailedHelperRestoresTarget": (
+            "IF success THEN incoming ELSE target",
+            "IF success THEN incoming ELSE Empty",
         ),
     },
     "UpdaterInstallGate": {
@@ -35,19 +47,27 @@ MUTATIONS = {
             r'idleWindow /\ ~retry.failed',
         ),
         "SuspensionClearsLocalResources": (
-            "keeper' = FALSE\n    /\\ IF session",
-            "UNCHANGED keeper\n    /\\ IF session",
+            "keeper' = FALSE\n    /\\ cleanupPending'",
+            "UNCHANGED keeper\n    /\\ cleanupPending'",
         ),
         "IdleClearsLocalResources": (
-            "keeper' = FALSE\n    /\\ IF session",
-            "UNCHANGED keeper\n    /\\ IF session",
+            "keeper' = FALSE\n    /\\ cleanupPending'",
+            "UNCHANGED keeper\n    /\\ cleanupPending'",
         ),
         "EarlyRefreshRestoresBothChannels": (
             'IF restore THEN session.savedVolume ELSE hal.volume',
             'hal.volume',
         ),
+        "SuspensionClearsOrTracksHALFormat": (
+            "' = IF session = NoSession THEN cleanupPending ELSE ~disableOK",
+            "' = FALSE",
+        ),
     },
     "AirPodsVolume": {
+        "ReturnedPairIsConsistent": (
+            'IF profile = "hfp" THEN "right" ELSE "restore"',
+            'IF profile = "hfp" THEN "right" ELSE "returned"',
+        ),
         "RightWriteFailureRestoresLeft": (
             "level' = [level EXCEPT ![1] = Prior[1]]",
             "UNCHANGED level",
@@ -65,6 +85,36 @@ MUTATIONS = {
         "SelfWritesAreNotIngested": (
             "ignored' = board'.id /\\ observed' = board'.id",
             "UNCHANGED <<ignored, observed>>",
+        ),
+        "SettledCacheHasNoOrphans": (
+            r"deletions' = IF success THEN deletions \ {id} ELSE deletions",
+            r"deletions' = deletions \ {id}",
+        ),
+    },
+    "ClipboardCache": {
+        "PinnedFileSurvivesTrim": (
+            "IF pin THEN exists ELSE FALSE",
+            "FALSE",
+        ),
+        "ReferencedImageHasThumbnail": (
+            "IF pin THEN referenced ELSE FALSE",
+            "referenced",
+        ),
+        "LatestPinSurvivesPersistence": (
+            r'/\ \A other \in writes: snapshot.generation <= other.generation',
+            '/\\ TRUE',
+        ),
+    },
+    "DisplayBlackout": {
+        "ObsoleteSuppressionLeavesPanelVisible": (
+            r'LET restore == ~requested \/ ~external',
+            'LET restore == FALSE',
+        ),
+    },
+    "ClamshellLease": {
+        "ArmedStateMatchesHelperAfterSafetyPass": (
+            "armed' = helperArmed",
+            "armed' = armed",
         ),
     },
     "BrightnessWriter": {
@@ -89,6 +139,10 @@ MUTATIONS = {
         "BothSwitchesOffTearsDownTap": (
             r"tap' = (r \/ s)",
             r"tap' = (r \/ s \/ tap)",
+        ),
+        "NoSmoothPostAfterDisable": (
+            'IF pendingPost = "current" /\\ smooth',
+            'IF TRUE',
         ),
     },
 }

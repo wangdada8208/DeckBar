@@ -1,11 +1,11 @@
 ------------------------------ MODULE Updater ------------------------------
-(* Source references are for c9273d5. I = MacUpdateInstallerBackend.swift,
+(* I = MacUpdateInstallerBackend.swift,
    N = MacUpdateNetworkBackend.swift, S = AppUpdaterService.swift. *)
 EXTENDS Naturals
 
 (* Request is an original GitHub request (N:24-40, 83-92) or the latest
    redirect accepted by the delegate (N:154-168). Stage is the result at
-   I:28-31, 40-65. target/incoming/backup are I:85-108 and 133-171.
+   I:28-31, 40-65. target/incoming are the two paths passed to renamex_np.
    pc is the helper's command position, including the caller before spawn.
    "killed" represents process termination between shell commands. *)
 VARIABLES request, stage, target, incoming, backup, pc
@@ -57,52 +57,24 @@ AdvanceHelper(from, to) ==
     /\ pc' = to
     /\ UNCHANGED <<request, stage, target, incoming, backup>>
 
-(* Each shell mv is separate, and a successful rename of siblings on the same
-   filesystem moves a whole directory. Model failures before rename. *)
-MoveTarget ==
-    /\ pc = "moveTarget"
-    /\ target' = Empty
-    /\ backup' = target
-    /\ pc' = "moveIncoming"
-    /\ UNCHANGED <<request, stage, incoming>>
-
-MoveIncoming ==
-    /\ pc = "moveIncoming"
-    /\ target' = incoming
-    /\ incoming' = Empty
-    /\ pc' = "cleanupBackup"
+(* renamex_np(RENAME_SWAP) atomically exchanges sibling directories on
+   a supported volume. On failure the original remains in place. The old
+   directory is now incoming and can be cleaned after successful exchange. *)
+Exchange(success) ==
+    /\ pc = "exchange"
+    /\ target' = IF success THEN incoming ELSE target
+    /\ incoming' = IF success THEN target ELSE incoming
+    /\ pc' = IF success THEN "cleanupOld" ELSE "cleanupIncoming"
     /\ UNCHANGED <<request, stage, backup>>
 
-MoveIncomingFails ==
-    /\ pc = "moveIncoming"
-    /\ pc' = "rollback"
-    /\ UNCHANGED <<request, stage, target, incoming, backup>>
-
-(* I:167. The exit status is discarded, so both outcomes proceed to cleanup. *)
-RestoreBackup(success) ==
-    /\ pc = "rollback"
-    /\ target' = IF success THEN backup ELSE target
-    /\ backup' = IF success THEN Empty ELSE backup
-    /\ pc' = "cleanupIncoming"
-    /\ UNCHANGED <<request, stage, incoming>>
-
-(* I:168-169 and I:171-179. Temporary archive/stage files and relaunch
-   do not affect modeled bundle paths. *)
-ExitFailure ==
-    /\ pc = "cleanupIncoming"
+Cleanup(from, to) ==
+    /\ pc = from
     /\ incoming' = Empty
-    /\ pc' = "failed"
+    /\ pc' = to
     /\ UNCHANGED <<request, stage, target, backup>>
 
-ExitSuccess ==
-    /\ pc = "cleanupBackup"
-    /\ backup' = Empty
-    /\ pc' = "installed"
-    /\ UNCHANGED <<request, stage, target, incoming>>
-
 InterruptHelper ==
-    /\ pc \in {"waitParent", "preflight", "moveTarget", "moveIncoming",
-              "rollback", "cleanupIncoming", "cleanupBackup"}
+    /\ pc \in {"waitParent", "preflight", "exchange", "cleanupIncoming", "cleanupOld"}
     /\ pc' = "killed"
     /\ UNCHANGED <<request, stage, target, incoming, backup>>
 
@@ -113,10 +85,11 @@ Next ==
     \/ AdvanceHelper("quarantine", "readyToSpawn")
     \/ AdvanceHelper("readyToSpawn", "waitParent")
     \/ AdvanceHelper("waitParent", "preflight")
-    \/ AdvanceHelper("preflight", "moveTarget")
-    \/ MoveTarget \/ MoveIncoming \/ MoveIncomingFails
-    \/ \E success \in BOOLEAN: RestoreBackup(success)
-    \/ ExitFailure \/ ExitSuccess \/ InterruptHelper
+    \/ AdvanceHelper("preflight", "exchange")
+    \/ \E success \in BOOLEAN: Exchange(success)
+    \/ Cleanup("cleanupIncoming", "failed")
+    \/ Cleanup("cleanupOld", "installed")
+    \/ InterruptHelper
 
 Spec == Init /\ [][Next]_vars
 

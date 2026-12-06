@@ -1,5 +1,5 @@
 ----------------------------- MODULE MouseScroll ---------------------------
-(* c9273d5. M = Sources/DeckBarMacOS/Peripherals/MacMouseScrollController.swift,
+(* M = Sources/DeckBarMacOS/Peripherals/MacMouseScrollController.swift,
    C = Sources/DeckBarCore/Peripherals/MouseScrollEngine.swift.
    One main run loop and one serial timer queue; permission and tap installation
    always succeed. Wheel payloads are nonzero and otherwise opaque. Model an
@@ -18,8 +18,8 @@ Input(c, phase, momentum, synthetic) ==
 Trackpad(input) == input.continuous \/ input.phase \/ input.momentum
 
 Init ==
-    /\ reverse = FALSE /\ smooth = FALSE /\ tap = FALSE /\ timer = FALSE /\ pendingPost = FALSE
-    /\ post = [sent |-> FALSE, tagged |-> FALSE, smooth |-> FALSE]
+    /\ reverse = FALSE /\ smooth = FALSE /\ tap = FALSE /\ timer = FALSE /\ pendingPost = "none"
+    /\ post = [sent |-> FALSE, tagged |-> FALSE, smooth |-> FALSE, eligible |-> FALSE]
     /\ event = Input(FALSE, FALSE, FALSE, FALSE) /\ decision = "pass"
 
 (* M:43-70,110-120; C:22-24. Configuration and real event handling are on
@@ -27,7 +27,8 @@ Init ==
 Configure(r, s) ==
     /\ reverse' = r /\ smooth' = s /\ tap' = (r \/ s)
     /\ timer' = (s /\ timer)
-    /\ UNCHANGED <<pendingPost, post, event, decision>>
+    /\ pendingPost' = IF ~s /\ pendingPost = "current" THEN "obsolete" ELSE pendingPost
+    /\ UNCHANGED <<post, event, decision>>
 
 (* C:76-88; M:149-176. Synthetic inputs have the observed magic; real
    trackpad phases are modeled by whether they are nonzero. *)
@@ -43,16 +44,18 @@ Handle(input) ==
    final fractional flush and a non-final integral emission are admitted.
    Tick's only exported effect in this slice is its nonzero local output. *)
 Tick(final) ==
-    /\ timer /\ ~pendingPost
-    /\ timer' = ~final /\ pendingPost' = TRUE
+    /\ timer /\ pendingPost = "none"
+    /\ timer' = ~final /\ pendingPost' = "current"
     /\ UNCHANGED <<reverse, smooth, tap, post, event, decision>>
 
-(* M:229-241. setIntegerValueField and post run after releasing stateLock;
-   configuration can reset/cancel between Tick and Post. *)
+(* The prepared event carries its generation. Posting and checking the
+   generation/settings share the configuration lock. *)
 Post ==
-    /\ pendingPost
-    /\ post' = [sent |-> TRUE, tagged |-> TRUE, smooth |-> smooth]
-    /\ pendingPost' = FALSE
+    /\ pendingPost # "none"
+    /\ post' = IF pendingPost = "current" /\ smooth
+                 THEN [sent |-> TRUE, tagged |-> TRUE, smooth |-> smooth, eligible |-> pendingPost = "current"]
+                 ELSE [sent |-> FALSE, tagged |-> FALSE, smooth |-> smooth, eligible |-> FALSE]
+    /\ pendingPost' = "none"
     /\ UNCHANGED <<reverse, smooth, tap, timer, event, decision>>
 
 Next ==
@@ -66,5 +69,5 @@ TrackpadPassesThrough == Trackpad(event) => decision = "pass"
 SyntheticBypassesProcessing == event.tagged => decision = "pass"
 AllPostsAreTagged == post.sent => post.tagged
 BothSwitchesOffTearsDownTap == ~reverse /\ ~smooth => ~tap /\ ~timer
-NoSmoothPostAfterDisable == post.sent => post.smooth
+NoSmoothPostAfterDisable == post.sent => post.smooth /\ post.eligible
 =============================================================================

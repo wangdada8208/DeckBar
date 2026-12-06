@@ -1,5 +1,5 @@
 -------------------------- MODULE DisplayBlackout ---------------------------
-(* c9273d5. C = Sources/DeckBarCore/Store/DeckBarCoordinator.swift,
+(* C = Sources/DeckBarCore/Store/DeckBarCoordinator.swift,
    P = Sources/DeckBarCore/Display/BuiltInPanelPolicy.swift,
    D = Sources/DeckBarMacOS/Display/MacDisplayBackend.swift,
    O = Sources/DeckBarMacOS/Display/SoftwareDimmingOverlayController.swift.
@@ -8,9 +8,10 @@
    original request is suspended. Assume the refresh sees the unplug, hardware
    writes and window operations succeed and no further refresh intervenes. *)
 
-(* requested/external/coordinatorBlack correspond to C:52,114-116,394-409.
-   backlight/blackout are D:211-220 and O:42-54. pc tracks one async
-   suppression call across the Coordinator, backend and MainActor. *)
+(* requested/external/coordinatorBlack correspond to C.refreshDisplays,
+   C.setExternalOnlyMode and C.reconcileBuiltInPanel. backlight/blackout
+   are D.suppressBuiltInPanel and O.setBuiltInBlackout. pc tracks one async
+   suppression call across the coordinator, backend and MainActor. *)
 VARIABLES requested, external, coordinatorBlack, backlight, blackout, pc
 vars == <<requested, external, coordinatorBlack, backlight, blackout, pc>>
 
@@ -18,42 +19,51 @@ Init ==
     /\ requested = FALSE /\ external = TRUE /\ coordinatorBlack = FALSE
     /\ backlight = "visible" /\ blackout = FALSE /\ pc = "idle"
 
-(* C:114-116,394-404 and P:16-21. The original call awaits the backend
-   before publishing the new coordinator suppression state. *)
+(* The coordinator starts one suppressed-panel transition at a time. *)
 RequestSuppression ==
     /\ pc = "idle" /\ external
     /\ requested' = TRUE /\ pc' = "backend"
     /\ UNCHANGED <<external, coordinatorBlack, backlight, blackout>>
 
-(* C:49-55,114-116 and P:23-28. A concurrent call sees suppression
-   .none and has no restore to dispatch. Listing success is summarized by
-   the moment the unplugged display list is assigned to state.displays. *)
+(* The concurrent caller invalidates the current request. For this bound,
+   requested and external summarize both the token and native topology. *)
 CancelOrUnplug(cancellation) ==
     /\ pc \in {"backend", "window", "commit"}
     /\ requested /\ external /\ ~coordinatorBlack
     /\ requested' = ~cancellation /\ external' = cancellation
     /\ UNCHANGED <<coordinatorBlack, backlight, blackout, pc>>
 
-(* D:199-220. Save the initial level and set the native backlight, then
-   await the AppKit overlay. No competing brightness writes in this slice. *)
+(* Save the initial level and set the native backlight, then
+   await the AppKit overlay. Native topology is checked at both stages. *)
 ZeroBacklight ==
     /\ pc = "backend"
-    /\ backlight' = "zero" /\ pc' = "window"
+    /\ backlight' = IF requested /\ external THEN "zero" ELSE "visible"
+    /\ pc' = IF requested /\ external THEN "window" ELSE "returned"
     /\ UNCHANGED <<requested, external, coordinatorBlack, blackout>>
 
 ShowBlackout ==
     /\ pc = "window"
-    /\ blackout' = TRUE /\ pc' = "commit"
+    /\ blackout' = (requested /\ external) /\ pc' = "commit"
     /\ UNCHANGED <<requested, external, coordinatorBlack, backlight>>
 
-(* D:221-223 and C:403-404 publish without re-evaluating policy. *)
+(* The checked restoration below summarizes backend compensation and the
+   coordinator policy loop. No claim is made about the display mid-flight. *)
 CommitSuppression ==
     /\ pc = "commit"
-    /\ coordinatorBlack' = TRUE /\ pc' = "returned"
+    /\ coordinatorBlack' = TRUE /\ pc' = "reconcile"
     /\ UNCHANGED <<requested, external, backlight, blackout>>
 
+Reconcile ==
+    /\ pc = "reconcile"
+    /\ LET restore == ~requested \/ ~external
+       IN /\ coordinatorBlack' = IF restore THEN FALSE ELSE coordinatorBlack
+          /\ backlight' = IF restore THEN "visible" ELSE backlight
+          /\ blackout' = IF restore THEN FALSE ELSE blackout
+    /\ pc' = "returned"
+    /\ UNCHANGED <<requested, external>>
+
 Next == RequestSuppression \/ (\E cancellation \in BOOLEAN: CancelOrUnplug(cancellation))
-        \/ ZeroBacklight \/ ShowBlackout \/ CommitSuppression
+        \/ ZeroBacklight \/ ShowBlackout \/ CommitSuppression \/ Reconcile
 Spec == Init /\ [][Next]_vars
 
 ObsoleteSuppressionLeavesPanelVisible ==

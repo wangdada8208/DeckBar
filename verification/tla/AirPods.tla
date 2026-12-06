@@ -1,5 +1,5 @@
 ------------------------------ MODULE AirPods ------------------------------
-(* c9273d5. E = MacOS/Peripherals/AirPods/AirPodsHighStereoEngine.swift;
+(* E = MacOS/Peripherals/AirPods/AirPodsHighStereoEngine.swift;
    H = AirPodsAudioHardware.swift; K = AirPodsInputKeeper.swift (same directory);
    P = Core/Peripherals/AirPodsHighStereo.swift under Sources/DeckBar{MacOS,Core}.
    One continuously connected headset with present input, authorized instant mic,
@@ -16,8 +16,8 @@ EXTENDS Naturals
    is E:54,253-257 (positive default idle period).
    published is E:170,251,379-382 plus the HAL sample used for that publication.
    Published.requested and .restoration observe the format/volume writes. *)
-VARIABLES hal, session, keeper, lifecycle, idle, idleWindow, retry, scheduled, published
-vars == <<hal, session, keeper, lifecycle, idle, idleWindow, retry, scheduled, published>>
+VARIABLES hal, session, keeper, lifecycle, idle, idleWindow, retry, scheduled, published, cleanupPending
+vars == <<hal, session, keeper, lifecycle, idle, idleWindow, retry, scheduled, published, cleanupPending>>
 NoSession == [savedVolume |-> <<0, 0>>, entered |-> FALSE, keeperAttempted |-> FALSE, age |-> 0]
 NoRestoration == <<<<0, 0>>, <<0, 0>>>>
 Volumes == {<<2, 1>>, <<4, 3>>}
@@ -30,6 +30,7 @@ Init ==
               btfo |-> FALSE, volume |-> <<2, 1>>]
     /\ session = NoSession /\ keeper = FALSE /\ lifecycle = "awake"
     /\ idle = FALSE /\ idleWindow = FALSE /\ retry = [failed |-> FALSE, used |-> FALSE] /\ scheduled = TRUE
+    /\ cleanupPending = FALSE
     /\ published = Report("preparing", FALSE, NoRestoration)
 
 (* HAL/listener and idle conditions can change before the next queue turn.
@@ -39,12 +40,12 @@ Input(allowed, playing, volume, isIdle, window) ==
     /\ lifecycle = "awake"
     /\ hal' = [hal EXCEPT !.allowed = allowed, !.playing = playing, !.volume = volume]
     /\ idle' = isIdle /\ idleWindow' = window
-    /\ UNCHANGED <<session, keeper, lifecycle, retry, scheduled, published>>
+    /\ UNCHANGED <<session, keeper, lifecycle, retry, scheduled, published, cleanupPending>>
 
 ProfileArrives(profile) ==
     /\ lifecycle = "awake" /\ hal.btfo /\ hal.profile = "a2dp"
     /\ hal' = [hal EXCEPT !.profile = profile]
-    /\ UNCHANGED <<session, keeper, lifecycle, idle, idleWindow, retry, scheduled, published>>
+    /\ UNCHANGED <<session, keeper, lifecycle, idle, idleWindow, retry, scheduled, published, cleanupPending>>
 
 Blocked == ~hal.allowed
 IdlePause == idle /\ ~hal.playing
@@ -53,11 +54,13 @@ IdlePause == idle /\ ~hal.playing
    the profile becomes a2dp within the wait. Failure represents a rejected
    AudioObjectSetPropertyData call with no profile change. E drops its own
    session and IOProc reference in both branches. A release with no
-   session returns before writing btfo. *)
+   session leaves pending cleanup intact. disableOK includes the immediate
+   retry. Further refreshes retry a tracked failure. *)
 Release(disableOK, late) ==
     /\ session.age # 3 \/ late
     /\ session' = NoSession
     /\ keeper' = FALSE
+    /\ cleanupPending' = IF session = NoSession THEN cleanupPending ELSE ~disableOK
     /\ IF session = NoSession THEN UNCHANGED hal ELSE
         LET restore == IF late /\ session.entered /\ hal.profile # "a2dp"
                        THEN hal.volume ELSE session.savedVolume
@@ -91,7 +94,7 @@ ReleaseRefresh(disableOK, late) ==
 EngageRefresh(success) ==
     /\ lifecycle = "awake" /\ ~Blocked /\ ~IdlePause
     /\ session = NoSession /\ hal.profile = "a2dp"
-    /\ LET writes == ~hal.playing /\ idleWindow /\ ~retry.failed
+    /\ LET writes == ~hal.playing /\ idleWindow /\ ~retry.failed /\ ~cleanupPending
            engaged == writes /\ success
            state == IF hal.playing THEN "waitingForPlayback"
                     ELSE IF retry.failed \/ (writes /\ ~success) THEN "transitionFailed"
@@ -103,7 +106,7 @@ EngageRefresh(success) ==
           /\ retry' = [retry EXCEPT !.failed = IF hal.playing THEN FALSE ELSE @ \/ (writes /\ ~success)]
     /\ keeper' = FALSE /\ scheduled' = TRUE
     /\ idleWindow' = IF hal.playing THEN FALSE ELSE idleWindow
-    /\ UNCHANGED <<lifecycle, idle>>
+    /\ UNCHANGED <<lifecycle, idle, cleanupPending>>
 
 (* P:156-159 and E:159-161,209-249; an orphaned hardware HFP profile (e.g.
    failed release) has no software session, and cannot start the keeper. *)
@@ -112,7 +115,7 @@ WaitWithoutSession ==
     /\ session = NoSession /\ hal.profile # "a2dp"
     /\ published' = Report(IF hal.profile = "high" THEN "waitingForMic" ELSE "lowStereo", FALSE, NoRestoration)
     /\ keeper' = FALSE /\ idleWindow' = FALSE /\ scheduled' = TRUE
-    /\ UNCHANGED <<hal, session, lifecycle, idle, retry>>
+    /\ UNCHANGED <<hal, session, lifecycle, idle, retry, cleanupPending>>
 
 (* E:209-239, 276-285. Ages 0, 1, 2 and 3 group <0.06, 0.06 through
    the early window, the settled window and >=0.95 seconds. The first
@@ -140,7 +143,7 @@ ObserveSession(age, startOK, inputBusy) ==
                                      [] OTHER -> "lowStereo", FALSE,
                                     IF restore THEN <<session.savedVolume, output>> ELSE NoRestoration)
     /\ scheduled' = TRUE /\ idleWindow' = FALSE
-    /\ UNCHANGED <<lifecycle, idle, retry>>
+    /\ UNCHANGED <<lifecycle, idle, retry, cleanupPending>>
 
 (* E:228-244. The low-rate retry is once per uninterrupted recovery epoch.
    An a2dp transition timeout is latched until the source resets the latch. *)
@@ -156,7 +159,14 @@ Recover(disableOK, late) ==
     /\ scheduled' = TRUE /\ idleWindow' = FALSE
     /\ UNCHANGED <<lifecycle, idle>>
 
+RetryRelease ==
+    /\ lifecycle = "awake" /\ cleanupPending
+    /\ cleanupPending' = FALSE
+    /\ hal' = [hal EXCEPT !.btfo = FALSE, !.profile = "a2dp"]
+    /\ UNCHANGED <<session, keeper, lifecycle, idle, idleWindow, retry, scheduled, published>>
+
 Next ==
+    \/ RetryRelease
     \/ \E allowed, playing, isIdle, window \in BOOLEAN, volume \in Volumes:
           Input(allowed, playing, volume, isIdle, window)
     \/ \E profile \in {"low", "high"}: ProfileArrives(profile)
@@ -176,4 +186,5 @@ EarlyRefreshRestoresBothChannels == published.restoration # NoRestoration
     => published.restoration[1] = published.restoration[2]
 HIDBlockStopsScheduling == published.state = "blockedByBluetoothHID" => ~scheduled
 SuspensionClearsHALFormat == lifecycle # "awake" => ~hal.btfo
+SuspensionClearsOrTracksHALFormat == lifecycle # "awake" => ~hal.btfo \/ cleanupPending
 =============================================================================
