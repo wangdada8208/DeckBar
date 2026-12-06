@@ -201,6 +201,115 @@ struct DeckBarSettingToggle: View {
     }
 }
 
+
+struct DeckBarTextPair: View {
+    let title: String
+    let detail: String
+    var prominent: Bool = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(prominent ? .subheadline.weight(.semibold) : .caption.weight(.semibold))
+            Text(detail)
+                .font(prominent ? .caption : .caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+struct DeckBarIconBadge: View {
+    let systemImage: String
+    var color: Color = .secondary
+    var size: CGFloat = 28
+    var iconSize: CGFloat = 14
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: iconSize, weight: .semibold))
+            .foregroundStyle(color)
+            .frame(width: size, height: size)
+            .background(color.opacity(0.13), in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+    }
+}
+
+struct DeckBarSectionTitle: View {
+    let title: String
+    let systemImage: String
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 5) {
+            DeckBarIconBadge(systemImage: systemImage, color: tint, size: 19, iconSize: 10)
+            Text(title)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct DeckBarCompactToggle: View {
+    let title: String
+    let detail: String
+    let isOn: Binding<Bool>
+
+    var body: some View {
+        HStack(spacing: 8) {
+            DeckBarTextPair(title: title, detail: detail)
+            Spacer(minLength: 4)
+            DeckBarSwitch(isOn: isOn)
+        }
+    }
+}
+
+struct DeckBarCompactEmptyRow: View {
+    let systemImage: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        DeckBarCard(padding: 10) {
+            HStack(spacing: 9) {
+                DeckBarIconBadge(systemImage: systemImage, color: .secondary)
+                DeckBarTextPair(title: title, detail: detail)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+}
+
+struct DeckBarGlassTextButton: View {
+    let title: String
+    let systemImage: String?
+    var busy = false
+    var disabled = false
+    var helpText: String? = nil
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if busy {
+                    ProgressView().controlSize(.mini)
+                } else if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 9, weight: .bold))
+                }
+                Text(title)
+                    .font(.caption2.weight(.semibold))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .contentShape(Capsule())
+            .deckBarGlass(in: Capsule(), interactive: true)
+        }
+        .buttonStyle(DeckBarPressButtonStyle())
+        .disabled(disabled)
+        .help(helpText ?? "")
+    }
+}
+
 struct MenuBarMetricToggles: View {
     let model: DeckBarAppModel
 
