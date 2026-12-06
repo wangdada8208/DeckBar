@@ -5,7 +5,7 @@ description: Run and maintain DeckBar's bounded TLC checks when changing the upd
 
 # Verify DeckBar invariants
 
-Source sync commit `094867dc672bed26e40499b8ac97f2c421633ef8` (Phase 2 product source).
+Source sync commit `5aa051dc7868f3c65c17ed9ece54bac2fa36e705` (Phase 2 product source).
 
 ## Run the checker
 

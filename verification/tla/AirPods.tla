@@ -5,16 +5,16 @@
    One continuously connected headset with present input, authorized instant mic,
    default idle policy, successful speaker volume calls, and no external HFP
    initiator. Initial state is the first enabled refresh with an allowed,
-   idle A2DP headset (E:99-121,191-195). End at first sleep or shutdown.
+   idle A2DP headset (E:100-123,191-195). End at first sleep or shutdown.
    Thresholds use equivalence classes, with monotone age per HFP session. *)
 EXTENDS Naturals
 
-(* hal holds H:49-61, 73-99 property values plus the btfo request H:77-84.
-   session and keeper are E:25-32,44,47. lifecycle abstracts enabled/sleeping
-   at E:61-121. idle is the E:163/P:147-151 threshold. idleWindow is E:191-195
-   retry gate. retry tracks two independent flags at E:45-46. scheduled
-   is E:54,253-257 (positive default idle period).
-   published is E:170,251,379-382 plus the HAL sample used for that publication.
+(* hal holds H:35-64,77-100 property values plus the btfo request H:77-85.
+   session and keeper are E:25-32,44,48. lifecycle abstracts enabled/sleeping
+   at E:62-123. idle is the E:165/P:147-151 threshold. idleWindow is E:191-195
+   retry gate. retry tracks two independent flags at E:46-47. scheduled
+   is E:55,253-258 (positive default idle period).
+   published is E:172,253,398-402 plus the HAL sample used for that publication.
    Published.requested and .restoration observe the format/volume writes. *)
 VARIABLES hal, session, keeper, lifecycle, idle, idleWindow, retry, scheduled, published, cleanupPending
 vars == <<hal, session, keeper, lifecycle, idle, idleWindow, retry, scheduled, published, cleanupPending>>
@@ -34,7 +34,7 @@ Init ==
     /\ published = Report("preparing", FALSE, NoRestoration)
 
 (* HAL/listener and idle conditions can change before the next queue turn.
-   E:335-368 and 385-387; E:192-195 clock boundary. A planned HAL transition
+   E:350-383; E:194-197 clock boundary. A planned HAL transition
    following the btfo write may land at a low rate or at >= 47,950 Hz. *)
 Input(allowed, playing, volume, isIdle, window) ==
     /\ lifecycle = "awake"
@@ -50,7 +50,7 @@ ProfileArrives(profile) ==
 Blocked == ~hal.allowed
 IdlePause == idle /\ ~hal.playing
 
-(* E:288-325 and K:28-34. disableOK = the disable call is accepted and
+(* E:291-333 and K:28-34. disableOK = the disable call is accepted and
    the profile becomes a2dp within the wait. Failure represents a rejected
    AudioObjectSetPropertyData call with no profile change. E drops its own
    session and IOProc reference in both branches. A release with no
@@ -68,7 +68,7 @@ Release(disableOK, late) ==
                               !.profile = IF disableOK THEN "a2dp" ELSE @,
                               !.volume = restore]
 
-(* E:69-75, 92-97, 129-133, 370-376. Sleep publishes a paused snapshot;
+(* E:70-84,93-98,131-136,385-396. Sleep publishes a paused snapshot;
    shutdown tears down without publishing an off snapshot. *)
 Suspend(destination, disableOK, late) ==
     /\ lifecycle = "awake"
@@ -78,7 +78,7 @@ Suspend(destination, disableOK, late) ==
     /\ published' = IF destination = "sleep" THEN Report("pausedForSleep", FALSE, NoRestoration) ELSE published
     /\ UNCHANGED <<idle, retry>>
 
-(* P:144-151 and E:178-187. HID refresh resets recovery and schedules
+(* P:144-151 and E:179-189. HID refresh resets recovery and schedules
    another read in two seconds. Idle release also schedules a recheck. *)
 ReleaseRefresh(disableOK, late) ==
     /\ lifecycle = "awake"
@@ -89,7 +89,7 @@ ReleaseRefresh(disableOK, late) ==
     /\ published' = Report(IF Blocked THEN "blockedByBluetoothHID" ELSE "pausedForIdle", FALSE, NoRestoration)
     /\ UNCHANGED <<lifecycle, idle>>
 
-(* P:152-163 and E:188-205,246-249,260-273. The current HAL guard
+(* P:152-163 and E:190-208,241-247,262-277. The current HAL guard
    and the earlier discovery sample agree in this slice. Writes can fail. *)
 EngageRefresh(success) ==
     /\ lifecycle = "awake" /\ ~Blocked /\ ~IdlePause
@@ -108,7 +108,7 @@ EngageRefresh(success) ==
     /\ idleWindow' = IF hal.playing THEN FALSE ELSE idleWindow
     /\ UNCHANGED <<lifecycle, idle, cleanupPending>>
 
-(* P:156-159 and E:159-161,209-249; an orphaned hardware HFP profile (e.g.
+(* P:156-159 and E:160-163,209-251; an orphaned hardware HFP profile (e.g.
    failed release) has no software session, and cannot start the keeper. *)
 WaitWithoutSession ==
     /\ lifecycle = "awake" /\ ~Blocked /\ ~IdlePause
@@ -117,7 +117,7 @@ WaitWithoutSession ==
     /\ keeper' = FALSE /\ idleWindow' = FALSE /\ scheduled' = TRUE
     /\ UNCHANGED <<hal, session, lifecycle, idle, retry, cleanupPending>>
 
-(* E:209-239, 276-285. Ages 0, 1, 2 and 3 group <0.06, 0.06 through
+(* E:211-240,279-289. Ages 0, 1, 2 and 3 group <0.06, 0.06 through
    the early window, the settled window and >=0.95 seconds. The first
    HFP refresh enters at age 0. At exactly 0.4 either guard can fire.
    Successful scalar-pair writes are a bounded assumption. *)
@@ -145,7 +145,7 @@ ObserveSession(age, startOK, inputBusy) ==
     /\ scheduled' = TRUE /\ idleWindow' = FALSE
     /\ UNCHANGED <<lifecycle, idle, retry, cleanupPending>>
 
-(* E:228-244. The low-rate retry is once per uninterrupted recovery epoch.
+(* E:229-247. The low-rate retry is once per uninterrupted recovery epoch.
    An a2dp transition timeout is latched until the source resets the latch. *)
 Recover(disableOK, late) ==
     /\ lifecycle = "awake" /\ ~Blocked /\ ~IdlePause

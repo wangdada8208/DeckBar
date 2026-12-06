@@ -1,13 +1,13 @@
 -------------------------- MODULE BrightnessWriter --------------------------
-(* c9273d5. W = Sources/DeckBarCore/Store/LatestValueWriter.swift,
-   A = Sources/DeckBarMacOS/UI/DeckBarAppModel.swift:783-810,
-   C = Sources/DeckBarCore/Store/DeckBarCoordinator.swift:65-70.
+(* 5aa051dc7868f3c65c17ed9ece54bac2fa36e705. W = Sources/DeckBarCore/Store/LatestValueWriter.swift,
+   A = Sources/DeckBarMacOS/UI/DeckBarAppModel.swift:762-790,
+   C = Sources/DeckBarCore/Store/DeckBarCoordinator.swift:76-81.
    One existing display and one brightness control. Levels stand for distinct
    normalized targets, with 0 also a valid initial level. No topology changes. *)
 EXTENDS Naturals
 
-(* pending/inFlight/worker correspond to W:4-5, 15-23; optimistic to A:786-788,
-   805; applied to the last successful logical write (C:69-70). desired and
+(* pending/inFlight/worker correspond to W:4-5, 15-23; optimistic to A:765-767,
+   782-789; applied to the last successful logical write (C:80-81). desired and
    lastSucceeded are observations of the last accepted submit and write result. *)
 VARIABLES pending, inFlight, worker, optimistic, applied, desired, lastSucceeded
 vars == <<pending, inFlight, worker, optimistic, applied, desired, lastSucceeded>>
@@ -18,7 +18,7 @@ Init ==
     /\ pending = None /\ inFlight = None /\ worker = FALSE
     /\ optimistic = None /\ applied = 0 /\ desired = 0 /\ lastSucceeded = TRUE
 
-(* A:783-789 and W:15-17. No suspension before the worker is booked. *)
+(* A:762-789 and W:15-17. No suspension before the worker is booked. *)
 Submit(value) ==
     /\ value # optimistic
     /\ pending' = value
@@ -38,7 +38,7 @@ Start ==
     /\ Take(pending)
     /\ UNCHANGED <<applied, desired, lastSucceeded>>
 
-(* W:19-23; A:791-810. The write awaits and can fail. The first model step
+(* W:19-23; A:768-789. The write awaits and can fail. The first model step
    permitted after it resumes includes the next removeValue or didDrain. *)
 Finish(success) ==
     /\ inFlight # None

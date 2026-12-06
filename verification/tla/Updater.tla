@@ -5,7 +5,7 @@ EXTENDS Naturals
 
 (* Request is an original GitHub request (N:24-40, 83-92) or the latest
    redirect accepted by the delegate (N:154-168). Stage is the result at
-   I:28-31, 40-65. target/incoming are the two paths passed to renamex_np.
+   I:21-31,37-65. target/incoming are the two paths passed to renamex_np.
    pc is the helper's command position, including the caller before spawn.
    "killed" represents process termination between shell commands. *)
 VARIABLES request, stage, target, incoming, backup, pc
@@ -27,20 +27,20 @@ Redirect(host, proposedAuth) ==
     /\ request' = [host |-> host, auth |-> IF host # "github" THEN FALSE ELSE proposedAuth]
     /\ UNCHANGED <<stage, target, incoming, backup, pc>>
 
-(* I:28-31 and S:160-167. Local temporary paths are outside the bundle. *)
+(* I:21-31 and S:160-167. Local temporary paths are outside the bundle. *)
 Verify(result) ==
     /\ stage = "unchecked"
     /\ stage' = result
     /\ UNCHANGED <<request, target, incoming, backup, pc>>
 
-(* I:33-61. Extract, bundle facts, codesign and quarantine operations
+(* I:32-65. Extract, bundle facts, codesign and quarantine operations
    affect staging only. This action observes a successful return. *)
 FinishStaging ==
     /\ stage = "hashMatched"
     /\ stage' = "verified"
     /\ UNCHANGED <<request, target, incoming, backup, pc>>
 
-(* I:89-108. The target exists and both per-PID siblings start absent.
+(* I:89-116. The target exists and both per-PID siblings start absent.
    Observe successful ditto completion, when the sibling is complete. *)
 CopyIncoming ==
     /\ stage = "verified"
@@ -49,7 +49,7 @@ CopyIncoming ==
     /\ pc' = "quarantine"
     /\ UNCHANGED <<request, stage, target, backup>>
 
-(* I:109-120 and I:144-157. The quarantine command succeeds; the script
+(* I:117-129 and I:154-167. The quarantine command succeeds; the script
    is prepared before spawn. The helper separately observes the parent exit
    before its preflight. Neither step writes a modeled bundle. *)
 AdvanceHelper(from, to) ==

@@ -1,5 +1,5 @@
 -------------------------- MODULE UpdaterInstallGate -------------------------
-(* c9273d5 Sources/DeckBarCore/Update/AppUpdaterService.swift.
+(* 5aa051dc7868f3c65c17ed9ece54bac2fa36e705 Sources/DeckBarCore/Update/AppUpdaterService.swift.
    Two callers, one live actor, one available offer. No new update checks
    after that offer. Calls can reenter while authentication/checksum awaits
    with state still .available. Scope is service admission, through return. *)
