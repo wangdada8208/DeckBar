@@ -27,8 +27,7 @@ struct PeripheralsTabView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("外设与接口").font(.subheadline.weight(.bold))
                 Text("\(volumeSummary) · \(model.bluetoothPeripherals.count) 个蓝牙外设 · \(model.usbCPorts.count) 个接口")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .deckBarSecondaryDigitCaption2()
                     .lineLimit(2)
             }
             Spacer()
@@ -268,8 +267,7 @@ private struct ExternalVolumeCardView: View {
                             }
                         }
                         Text(volume.subtitle)
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .deckBarSecondaryDigitCaption2()
                             .lineLimit(1)
                     }
                     Spacer(minLength: 4)
@@ -285,15 +283,13 @@ private struct ExternalVolumeCardView: View {
 
                 if let capacity = volume.readOnlyImageCapacity {
                     Text(capacity)
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .deckBarSecondaryDigitCaption2()
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
                         DeckBarProgressBar(value: volume.usedFraction, color: volume.isSlowUSB2 ? DeckBarTheme.amber : DeckBarTheme.cyan, height: 5)
                         HStack {
                             Text("可用 \(ExternalVolumePolicy.formatCapacity(volume.availableBytes)) / 共 \(ExternalVolumePolicy.formatCapacity(volume.totalBytes))")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .deckBarSecondaryDigitCaption2()
                             Spacer()
                             Text("空闲 \(Int((volume.availableFraction * 100).rounded()))%")
                                 .font(.caption2.weight(.medium).monospacedDigit())

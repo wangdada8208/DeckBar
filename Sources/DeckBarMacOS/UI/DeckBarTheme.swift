@@ -754,4 +754,27 @@ struct EmptyStateCard: View {
         }
     }
 }
+
+extension View {
+    func deckBarSecondaryCaption() -> some View {
+        font(.caption)
+            .foregroundStyle(.secondary)
+    }
+
+    func deckBarSecondaryCaption2() -> some View {
+        font(.caption2)
+            .foregroundStyle(.secondary)
+    }
+
+    func deckBarSecondaryDigitCaption() -> some View {
+        font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+    }
+
+    func deckBarSecondaryDigitCaption2() -> some View {
+        font(.caption2.monospacedDigit())
+            .foregroundStyle(.secondary)
+    }
+}
+
 #endif

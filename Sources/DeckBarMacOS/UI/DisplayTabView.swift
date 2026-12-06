@@ -167,8 +167,7 @@ private struct ExternalOnlyCard: View {
                         DeckBarSwitch(isOn: Binding(get: { model.externalOnlyModeRequested }, set: { model.setExternalOnlyMode(enabled: $0) }))
                     }
                     Text("关闭内置屏背光，只使用外接屏。拔掉外接屏或退出 DeckBar 时会自动恢复。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .deckBarSecondaryCaption()
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
