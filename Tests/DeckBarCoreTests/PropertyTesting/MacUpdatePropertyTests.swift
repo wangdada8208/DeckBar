@@ -1,0 +1,59 @@
+#if os(macOS)
+@testable import DeckBarMacOS
+import Foundation
+import XCTest
+
+final class MacUpdatePropertyTests: XCTestCase {
+    // v0.3.0 6b7d3d6: a failed move must restore the old app with whitespace and Unicode install paths.
+    func testReplacementScriptInstallsOrRestoresTargetContents() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("DeckBarRollback-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let install = root.appendingPathComponent("install.sh")
+        let rollback = root.appendingPathComponent("rollback.sh")
+        try MacUpdateInstallerBackend.replacementShellScript(openCommand: "/usr/bin/true")
+            .write(to: install, atomically: true, encoding: .utf8)
+        try MacUpdateInstallerBackend.replacementShellScript(openCommand: "/usr/bin/true", simulateIncomingRemovalForRollbackTest: true)
+            .write(to: rollback, atomically: true, encoding: .utf8)
+
+        assertProperty(iterations: 200, generator: { rng -> (String, String, Bool) in
+            (rng.string(), rng.string(), rng.bool())
+        }, shrink: { input in
+            PropertyShrink.string(input.0).map { ($0, input.1, input.2) }
+                + PropertyShrink.string(input.1).map { (input.0, $0, input.2) }
+        }) { pathSuffix, marker, forceRollback in
+            let label = String(String.UnicodeScalarView(pathSuffix.unicodeScalars.filter { $0.value != 0 }))
+            let directory = root.appendingPathComponent("Some Apps \(label)", isDirectory: true)
+            let target = directory.appendingPathComponent("DeckBar.app", isDirectory: true)
+            let incoming = directory.appendingPathComponent(".incoming", isDirectory: true)
+            let backup = directory.appendingPathComponent(".backup", isDirectory: true)
+            let archive = directory.appendingPathComponent("update.zip")
+            let staging = directory.appendingPathComponent("staging", isDirectory: true)
+            let oldContent = "old:\(marker)"
+            let newContent = "new:\(marker)"
+            defer { try? fm.removeItem(at: directory) }
+            for folder in [target, incoming, staging] {
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+            try oldContent.write(to: target.appendingPathComponent("marker"), atomically: false, encoding: .utf8)
+            try newContent.write(to: incoming.appendingPathComponent("marker"), atomically: false, encoding: .utf8)
+            try Data().write(to: archive)
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = [(forceRollback ? rollback : install).path, String(Int32.max),
+                                 target.path, incoming.path, backup.path, archive.path, staging.path]
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            let content = try String(contentsOf: target.appendingPathComponent("marker"), encoding: .utf8)
+            return process.terminationStatus == (forceRollback ? 1 : 0)
+                && content == (forceRollback ? oldContent : newContent)
+                && !fm.fileExists(atPath: backup.path) && !fm.fileExists(atPath: incoming.path)
+                && fm.fileExists(atPath: archive.path) == forceRollback
+                && fm.fileExists(atPath: staging.path) == forceRollback
+        }
+    }
+}
+#endif
