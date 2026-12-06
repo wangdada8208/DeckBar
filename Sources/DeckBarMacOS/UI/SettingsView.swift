@@ -145,13 +145,7 @@ struct SettingsView: View {
         SettingsSection(title: "应用更新", systemImage: DeckBarSymbols.update, color: DeckBarTheme.green) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 9) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("当前版本")
-                            .font(.subheadline.weight(.semibold))
-                        Text(model.currentVersionDisplay)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
+                    DeckBarTextPair(title: "当前版本", detail: model.currentVersionDisplay, prominent: true, monospacedDetail: true)
                     Spacer()
                     Button {
                         model.checkForUpdates(manual: true)
@@ -235,18 +229,8 @@ struct SettingsView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
-                        Image(systemName: DeckBarSymbols.key)
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(DeckBarTheme.violet)
-                            .frame(width: 20, height: 20)
-                            .background(DeckBarTheme.violet.opacity(0.13), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("私有仓库凭据")
-                                .font(.subheadline.weight(.semibold))
-                            Text("只用于访问 GitHub 更新，不会写入日志。")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                        DeckBarIconBadge(systemImage: DeckBarSymbols.key, color: DeckBarTheme.violet, size: 20, iconSize: 10)
+                        DeckBarTextPair(title: "私有仓库凭据", detail: "只用于访问 GitHub 更新，不会写入日志。", prominent: true)
                         Spacer()
                         DeckBarPill(text: updateAuthBadgeText, color: updateAuthBadgeColor)
                     }
@@ -368,13 +352,7 @@ struct SettingsView: View {
     private var helpSection: some View {
         SettingsSection(title: "帮助", systemImage: DeckBarSymbols.help, color: DeckBarTheme.violet) {
             HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("重新查看使用引导")
-                        .font(.subheadline.weight(.semibold))
-                    Text("重新介绍菜单栏入口、常用设置和权限说明。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                DeckBarTextPair(title: "重新查看使用引导", detail: "重新介绍菜单栏入口、常用设置和权限说明。", prominent: true)
                 Spacer()
                 Button("打开") {
                     model.resetOnboarding()
@@ -391,13 +369,7 @@ struct SettingsView: View {
             VStack(spacing: 9) {
                 HStack {
                     DeckBarMiniBadge(size: 30)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("DeckBar")
-                            .font(.subheadline.weight(.bold))
-                        Text(model.currentVersionDisplay)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
+                    DeckBarTextPair(title: "DeckBar", detail: model.currentVersionDisplay, prominent: true, monospacedDetail: true)
                     Spacer()
                 }
 
@@ -430,15 +402,8 @@ private struct SettingsSection<Content: View>: View {
     var body: some View {
         DeckBarCard {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: systemImage)
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(color)
-                        .frame(width: 20, height: 20)
-                        .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    Text(title)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.secondary)
+                HStack {
+                    DeckBarSectionTitle(title: title, systemImage: systemImage, tint: color)
                     Spacer()
                 }
                 content
