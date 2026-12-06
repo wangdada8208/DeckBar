@@ -128,8 +128,7 @@ struct ClipboardTabView: View {
                 .controlSize(.mini)
             } else {
                 Text(model.clipboardSettings.hotKeyEnabled ? "⌘⇧V 快捷呼出 · 自动跳过密码应用" : "已自动跳过密码管理应用")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .deckBarSecondaryCaption2()
                     .lineLimit(1)
             }
 
@@ -140,8 +139,7 @@ struct ClipboardTabView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
             } else {
                 Text("\(model.clipboardEntries.count) 条")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .deckBarSecondaryDigitCaption2()
             }
         }
         .frame(height: 18)
@@ -249,8 +247,7 @@ private struct ClipboardEntryCardView: View {
             }
             if let appName = entry.sourceAppName, !appName.isEmpty {
                 Text(appName)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .deckBarSecondaryCaption2()
                     .lineLimit(1)
             }
             Text(entry.copiedAt.formatted(date: .omitted, time: .shortened))

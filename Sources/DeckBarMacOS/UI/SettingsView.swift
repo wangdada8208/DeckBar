@@ -172,8 +172,7 @@ struct SettingsView: View {
                         .foregroundStyle(updateStatusColor)
                         .frame(width: 18)
                     Text(updateStatusText)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .deckBarSecondaryCaption()
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                 }
@@ -194,8 +193,7 @@ struct SettingsView: View {
                             .tint(DeckBarTheme.accent)
                         }
                         Text(update.releaseNotes.isEmpty ? "暂无更新说明。" : update.releaseNotes)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .deckBarSecondaryCaption()
                             .lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -378,8 +376,7 @@ struct SettingsView: View {
 
                 HStack {
                     Text("不再使用 DeckBar 时，可以在这里退出。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .deckBarSecondaryCaption()
                     Spacer()
                     Button("退出 DeckBar") {
                         NSApp.terminate(nil)

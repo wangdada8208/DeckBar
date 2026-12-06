@@ -46,8 +46,7 @@ struct AirPodsHighStereoCard: View {
                         Spacer(minLength: 4)
                         Text(selected.sampleRate ?? "采样率未知").monospacedDigit()
                     }
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .deckBarSecondaryCaption2()
                 }
 
                 if let detail = snapshot.state.detail {
