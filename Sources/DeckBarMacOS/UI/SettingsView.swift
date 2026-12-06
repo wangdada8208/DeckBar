@@ -62,46 +62,23 @@ struct SettingsView: View {
 
     private var startupSection: some View {
         SettingsSection(title: "启动", systemImage: DeckBarSymbols.power, color: DeckBarTheme.green) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("开机自动启动")
-                        .font(.subheadline.weight(.semibold))
-                    Text("登录这台 Mac 后自动打开 DeckBar。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Toggle("", isOn: Binding(
-                    get: { model.launchAtLogin },
-                    set: { model.toggleLaunchAtLogin($0) }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-            }
+            DeckBarSettingToggle(
+                title: "开机自动启动",
+                detail: "登录这台 Mac 后自动打开 DeckBar。",
+                isOn: Binding(get: { model.launchAtLogin }, set: { model.toggleLaunchAtLogin($0) })
+            )
         }
     }
 
     private var menuBarSection: some View {
         SettingsSection(title: "菜单栏信息", systemImage: DeckBarSymbols.appMenuBar, color: DeckBarTheme.accent) {
             VStack(alignment: .leading, spacing: 9) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("显示实时摘要")
-                            .font(.subheadline.weight(.semibold))
-                        Text("关闭后只保留 DeckBar 图标。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Toggle("", isOn: Binding(
-                        get: { model.showsMenuBarSummary },
-                        set: { model.setShowsMenuBarSummary($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                }
+                DeckBarSettingToggle(
+                    title: "显示实时摘要",
+                    detail: "关闭后只保留 DeckBar 图标。",
+                    isOn: Binding(get: { model.showsMenuBarSummary }, set: { model.setShowsMenuBarSummary($0) }),
+                    spacing: nil
+                )
 
                 Divider()
                     .opacity(0.35)
@@ -115,13 +92,7 @@ struct SettingsView: View {
                 .font(.subheadline)
                 .disabled(!model.showsMenuBarSummary || model.enabledMenuBarMetrics.isEmpty)
 
-                ForEach(MenuBarMetric.allCases, id: \.defaultsKey) { item in
-                    Toggle(item.title, isOn: menuBarMetricBinding(item))
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .font(.subheadline)
-                        .disabled(!model.showsMenuBarSummary)
-                }
+                MenuBarMetricToggles(model: model)
             }
         }
     }
@@ -129,64 +100,28 @@ struct SettingsView: View {
     private var clipboardSection: some View {
         SettingsSection(title: "剪贴板与快捷键", systemImage: DeckBarSymbols.clipboard, color: DeckBarTheme.cyan) {
             VStack(alignment: .leading, spacing: 9) {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("启用剪贴板历史记录")
-                            .font(.subheadline.weight(.semibold))
-                        Text("自动跳过密码应用与隐私标记内容。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Toggle("", isOn: Binding(
-                        get: { model.clipboardSettings.isRecordingEnabled },
-                        set: { model.setClipboardRecordingEnabled($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                }
+                DeckBarSettingToggle(
+                    title: "启用剪贴板历史记录",
+                    detail: "自动跳过密码应用与隐私标记内容。",
+                    isOn: Binding(get: { model.clipboardSettings.isRecordingEnabled }, set: { model.setClipboardRecordingEnabled($0) })
+                )
 
                 Divider().opacity(0.35)
 
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("全局快捷键呼出剪贴板（⌘⇧V）")
-                            .font(.subheadline.weight(.semibold))
-                        Text("无需辅助功能权限即可打开剪贴板页。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Toggle("", isOn: Binding(
-                        get: { model.clipboardSettings.hotKeyEnabled },
-                        set: { model.setClipboardHotKeyEnabled($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                }
+                DeckBarSettingToggle(
+                    title: "全局快捷键呼出剪贴板（⌘⇧V）",
+                    detail: "无需辅助功能权限即可打开剪贴板页。",
+                    isOn: Binding(get: { model.clipboardSettings.hotKeyEnabled }, set: { model.setClipboardHotKeyEnabled($0) })
+                )
 
                 Divider().opacity(0.35)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("点击条目后直接粘贴")
-                                .font(.subheadline.weight(.semibold))
-                            Text("已授权辅助功能时自动粘贴；未授权则仅复制。")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Toggle("", isOn: Binding(
-                            get: { model.clipboardSettings.pasteOnSelectEnabled },
-                            set: { model.setClipboardPasteOnSelectEnabled($0) }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                    }
+                    DeckBarSettingToggle(
+                        title: "点击条目后直接粘贴",
+                        detail: "已授权辅助功能时自动粘贴；未授权则仅复制。",
+                        isOn: Binding(get: { model.clipboardSettings.pasteOnSelectEnabled }, set: { model.setClipboardPasteOnSelectEnabled($0) })
+                    )
 
                     if model.clipboardSettings.pasteOnSelectEnabled && !model.isAccessibilityTrusted {
                         HStack(spacing: 8) {
@@ -289,23 +224,11 @@ struct SettingsView: View {
                 Divider()
                     .opacity(0.35)
 
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("启动时自动检查更新")
-                            .font(.subheadline.weight(.semibold))
-                        Text("每 6 小时安静检查一次。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Toggle("", isOn: Binding(
-                        get: { model.autoCheckUpdates },
-                        set: { model.setAutoCheckUpdates($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                }
+                DeckBarSettingToggle(
+                    title: "启动时自动检查更新",
+                    detail: "每 6 小时安静检查一次。",
+                    isOn: Binding(get: { model.autoCheckUpdates }, set: { model.setAutoCheckUpdates($0) })
+                )
 
                 Divider()
                     .opacity(0.35)
@@ -496,22 +419,6 @@ struct SettingsView: View {
         }
     }
 
-    private func menuBarMetricBinding(_ item: MenuBarMetric) -> Binding<Bool> {
-        Binding(
-            get: {
-                switch item {
-                case .cpu: model.menuBarShowsCPU
-                case .network: model.menuBarShowsNetwork
-                case .memory: model.menuBarShowsMemory
-                case .temperature: model.menuBarShowsTemperature
-                case .quota: model.menuBarShowsQuota
-                }
-            },
-            set: { enabled in
-                model.setMenuBarItem(item, enabled: enabled)
-            }
-        )
-    }
 }
 
 private struct SettingsSection<Content: View>: View {

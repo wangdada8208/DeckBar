@@ -161,83 +161,14 @@ public actor MacBluetoothBatteryBackend: BluetoothBatteryBackend {
     }
 
     private static func fetchSystemProfilerBluetooth() async -> [BluetoothPeripheralBattery]? {
-        guard let data = try? await BluetoothProfilerProcess.run(timeout: .seconds(3)) else {
-            return nil
-        }
-        return try? BluetoothBatteryParser.parseSystemProfilerBluetooth(data: data)
+        guard let result = try? await MacCommandRunner.run(
+            executablePath: "/usr/sbin/system_profiler",
+            arguments: ["-json", "SPBluetoothDataType"],
+            timeout: .seconds(3),
+            captureStandardError: false
+        ), result.terminationStatus == 0 else { return nil }
+        return try? BluetoothBatteryParser.parseSystemProfilerBluetooth(data: result.stdout)
     }
 }
 
-private final class BluetoothProfilerProcess: @unchecked Sendable {
-    private let process: Process
-    private let outputPipe: Pipe
-    private let lock = NSLock()
-    private var timedOut = false
-
-    private init() {
-        let process = Process()
-        let outputPipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
-        process.arguments = ["-json", "SPBluetoothDataType"]
-        process.standardOutput = outputPipe
-        process.standardError = FileHandle.nullDevice
-        self.process = process
-        self.outputPipe = outputPipe
-    }
-
-    static func run(timeout: Duration) async throws -> Data {
-        let runner = BluetoothProfilerProcess()
-        return try await withThrowingTaskGroup(of: Data.self) { group in
-            group.addTask {
-                try runner.runAndCollect()
-            }
-            group.addTask {
-                try await Task.sleep(for: timeout)
-                try Task.checkCancellation()
-                runner.terminate()
-                try? await Task.sleep(for: .milliseconds(200))
-                runner.forceKill()
-                throw CancellationError()
-            }
-            guard let data = try await group.next() else {
-                throw CancellationError()
-            }
-            group.cancelAll()
-            return data
-        }
-    }
-
-    private func runAndCollect() throws -> Data {
-        try process.run()
-        try? outputPipe.fileHandleForWriting.close()
-        let data = outputPipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        if wasTimedOut() || process.terminationStatus != 0 {
-            throw CancellationError()
-        }
-        return data
-    }
-
-    private func terminate() {
-        lock.lock()
-        timedOut = true
-        lock.unlock()
-        if process.isRunning {
-            process.terminate()
-        }
-    }
-
-    private func forceKill() {
-        if process.isRunning {
-            kill(process.processIdentifier, SIGKILL)
-        }
-    }
-
-    private func wasTimedOut() -> Bool {
-        lock.lock()
-        let value = timedOut
-        lock.unlock()
-        return value
-    }
-}
 #endif

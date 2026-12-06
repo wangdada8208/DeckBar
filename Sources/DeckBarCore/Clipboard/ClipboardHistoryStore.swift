@@ -4,6 +4,9 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
     public static let defaultMaxEntries = 50
 
     public private(set) var entries: [ClipboardEntry]
+    // Older persisted histories can contain repeated hashes. Preserve those
+    // entries and the original first-match behavior when opening such a file.
+    private var uniqueEntriesByHash: [String: ClipboardEntry]?
     public let maxEntries: Int
     public var isRecordingPaused: Bool
 
@@ -15,6 +18,17 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
         self.maxEntries = max(1, maxEntries)
         self.isRecordingPaused = isRecordingPaused
         self.entries = entries.sorted(by: Self.precedes)
+        let index = Dictionary(self.entries.map { ($0.contentHash, $0) }, uniquingKeysWith: { first, _ in first })
+        uniqueEntriesByHash = index.count == entries.count ? index : nil
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.entries == rhs.entries && lhs.maxEntries == rhs.maxEntries && lhs.isRecordingPaused == rhs.isRecordingPaused
+    }
+
+    public func entry(withContentHash hash: String) -> ClipboardEntry? {
+        if let uniqueEntriesByHash { return uniqueEntriesByHash[hash] }
+        return entries.first { $0.contentHash == hash }
     }
 
     @discardableResult
@@ -46,7 +60,7 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
         var removedPaths: [String] = []
         let targetEntry: ClipboardEntry
 
-        if let existingIndex = entries.firstIndex(where: { $0.contentHash == resolvedHash }) {
+        if let existingIndex = index(forContentHash: resolvedHash) {
             var existing = entries.remove(at: existingIndex)
             if let incomingThumb = input.content.thumbnailPath,
                let existingThumb = existing.content.thumbnailPath,
@@ -79,6 +93,7 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
                 break
             }
             let evicted = entries.remove(at: evictionIndex)
+            uniqueEntriesByHash?.removeValue(forKey: evicted.contentHash)
             if let thumb = evicted.content.thumbnailPath {
                 removedPaths.append(thumb)
             }
@@ -108,6 +123,7 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
             return .unchanged
         }
         let removed = entries.remove(at: index)
+        uniqueEntriesByHash?.removeValue(forKey: removed.contentHash)
         let paths = removed.content.thumbnailPath.map { [$0] } ?? []
         return ClipboardMutationResult(didMutate: true, affectedEntry: removed, removedThumbnailPaths: paths)
     }
@@ -119,6 +135,9 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
             return .unchanged
         }
         let removedPaths = unpinned.compactMap(\.content.thumbnailPath)
+        for entry in unpinned {
+            uniqueEntriesByHash?.removeValue(forKey: entry.contentHash)
+        }
         entries.removeAll { !$0.isPinned }
         return ClipboardMutationResult(didMutate: true, removedThumbnailPaths: removedPaths)
     }
@@ -142,17 +161,30 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
     }
 
     private mutating func insert(_ entry: ClipboardEntry) {
+        entries.insert(entry, at: insertionIndex(for: entry))
+        uniqueEntriesByHash?[entry.contentHash] = entry
+    }
+
+    private func index(forContentHash hash: String) -> Int? {
+        guard let uniqueEntriesByHash else { return entries.firstIndex { $0.contentHash == hash } }
+        guard let entry = uniqueEntriesByHash[hash] else { return nil }
+        let position = insertionIndex(for: entry)
+        if position < entries.count, entries[position].contentHash == hash { return position }
+        return entries.firstIndex { $0.contentHash == hash }
+    }
+
+    private func insertionIndex(for entry: ClipboardEntry) -> Int {
         var low = 0
         var high = entries.count
         while low < high {
             let middle = low + (high - low) / 2
-            if Self.precedes(entry, entries[middle]) {
-                high = middle
-            } else {
+            if Self.precedes(entries[middle], entry) {
                 low = middle + 1
+            } else {
+                high = middle
             }
         }
-        entries.insert(entry, at: low)
+        return low
     }
 
     private static func precedes(_ lhs: ClipboardEntry, _ rhs: ClipboardEntry) -> Bool {

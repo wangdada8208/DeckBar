@@ -45,7 +45,7 @@ public enum MenuBarSummaryFormatter {
     }
 
     public static func referenceText(enabledMetrics: Set<MenuBarMetric>) -> String {
-        orderedMetrics(enabledMetrics).map(referenceSegment(for:)).joined(separator: separator)
+        MenuBarMetric.allCases.lazy.filter(enabledMetrics.contains).map(referenceSegment(for:)).joined(separator: separator)
     }
 
     public static func fixedCharacterWidth(enabledMetrics: Set<MenuBarMetric>) -> Int {
@@ -63,33 +63,59 @@ public enum MenuBarSummaryFormatter {
     }
 
     public static func compactNetworkRate(_ bytesPerSecond: UInt64) -> String {
-        let units = compactNetworkUnits
-        var value = Double(bytesPerSecond)
-        var unitIndex = 0
-        while value >= 1000, unitIndex < units.count - 1 {
-            value /= 1000
-            unitIndex += 1
+        NetworkRate(bytesPerSecond).description
+    }
+
+    public struct NetworkRate: Equatable, Sendable, CustomStringConvertible {
+        private let unit: Int
+        private let whole: Int
+        private let decimal: Int?
+
+        fileprivate init(unit: Int, whole: Int, decimal: Int? = nil) {
+            self.unit = unit
+            self.whole = whole
+            self.decimal = decimal
         }
 
-        if unitIndex == 0 {
-            return "\(bytesPerSecond)B"
+        public var isZero: Bool { whole == 0 }
+
+        public var description: String {
+            let suffix = MenuBarSummaryFormatter.compactNetworkUnits[unit]
+            if let decimal { return "\(whole).\(decimal)\(suffix)" }
+            return "\(whole)\(suffix)"
         }
 
-        if value < 10 {
-            let tenths = Int((value * 10).rounded())
-            if tenths < 100 {
-                return "\(tenths / 10).\(tenths % 10)\(units[unitIndex])"
+        public init(_ bytesPerSecond: UInt64) {
+            let unitCount = MenuBarSummaryFormatter.compactNetworkUnits.count
+            var value = Double(bytesPerSecond)
+            var unitIndex = 0
+            while value >= 1000, unitIndex < unitCount - 1 {
+                value /= 1000
+                unitIndex += 1
+            }
+
+            if unitIndex == 0 {
+                self.init(unit: 0, whole: Int(bytesPerSecond))
+                return
+            }
+
+            if value < 10 {
+                let tenths = Int((value * 10).rounded())
+                if tenths < 100 {
+                    self.init(unit: unitIndex, whole: tenths / 10, decimal: tenths % 10)
+                    return
+                }
+            }
+
+            let integerValue = Int(value.rounded())
+            if integerValue < 1000 {
+                self.init(unit: unitIndex, whole: integerValue)
+            } else if unitIndex < unitCount - 1 {
+                self.init(unit: unitIndex + 1, whole: 1, decimal: 0)
+            } else {
+                self.init(unit: unitIndex, whole: 999)
             }
         }
-
-        let integerValue = Int(value.rounded())
-        if integerValue < 1000 {
-            return "\(integerValue)\(units[unitIndex])"
-        }
-        if unitIndex < units.count - 1 {
-            return "1.0\(units[unitIndex + 1])"
-        }
-        return "999\(units[unitIndex])"
     }
 
     public static func fixedWidthNetworkRate(_ bytesPerSecond: UInt64) -> String {
@@ -142,7 +168,4 @@ public enum MenuBarSummaryFormatter {
         return min(1, max(0, fraction)) * 100
     }
 
-    private static func orderedMetrics(_ metrics: Set<MenuBarMetric>) -> [MenuBarMetric] {
-        MenuBarMetric.allCases.filter(metrics.contains)
-    }
 }

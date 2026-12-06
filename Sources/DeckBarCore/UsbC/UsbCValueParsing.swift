@@ -55,14 +55,21 @@ public enum UsbCSpeedParser {
     }
 
     public static func formatNumber(_ value: Double) -> String {
-        if value.rounded() == value {
-            return String(Int(value.rounded()))
+        if let integer = Int(exactly: value) { return String(integer) }
+        let scaled = (value * 100).rounded()
+        if let hundredths = Int(exactly: abs(scaled)) {
+            let whole = hundredths / 100
+            let fraction = hundredths % 100
+            let sign = scaled < 0 ? "-" : ""
+            if fraction == 0 { return "\(sign)\(whole)" }
+            if fraction % 10 == 0 { return "\(sign)\(whole).\(fraction / 10)" }
+            let padding = fraction < 10 ? "0" : ""
+            return "\(sign)\(whole).\(padding)\(fraction)"
         }
-        let rounded = (value * 100).rounded() / 100
-        if rounded.rounded() == rounded {
-            return String(Int(rounded.rounded()))
-        }
-        return String(format: "%.2f", rounded).replacingOccurrences(of: "0+$", with: "", options: .regularExpression).replacingOccurrences(of: "\\.$", with: "", options: .regularExpression)
+        var formatted = String(format: "%.2f", scaled / 100)
+        while formatted.last == "0" { formatted.removeLast() }
+        if formatted.last == "." { formatted.removeLast() }
+        return formatted
     }
 
     private static func firstDecimalNumber(in value: String) -> Double? {

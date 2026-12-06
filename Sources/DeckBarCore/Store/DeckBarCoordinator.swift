@@ -17,7 +17,7 @@ public actor DeckBarCoordinator {
     private var clamshellSafetyTask: Task<ClamshellSafetyDecision?, Never>?
     private var clamshellTerminating = false
     private var displayRefreshGeneration = 0
-    private var applyingPanelPolicy = false
+    private var panelPolicyTask: Task<Void, Error>?
     private var quotaAlertEvaluator = QuotaAlertEvaluator()
 
     public init(
@@ -285,12 +285,12 @@ public actor DeckBarCoordinator {
             return nil
         }
         let status = await Task.detached { clamshellBackend.helperStatus() }.value
-        let actualArmed = status == .ready && state.clamshellArmed ? await clamshellBackend.isSleepDisabled() : nil
+        let actualArmed = status == .ready ? await clamshellBackend.isSleepDisabled() : nil
         guard generation == clamshellRequestGeneration, terminating == clamshellTerminating else { return nil }
         state.clamshellHelperStatus = status
-        let watchdogDidExpire = actualArmed == false
+        let watchdogDidExpire = state.clamshellArmed && actualArmed == false
+        if let actualArmed { state.clamshellArmed = actualArmed }
         if watchdogDidExpire {
-            state.clamshellArmed = false
             state.clamshellRequested = false
         }
         let input = ClamshellSafetyInput(
@@ -422,15 +422,24 @@ public actor DeckBarCoordinator {
             state.clamshellArmed = false
         }
         state.externalOnlyModeRequested = false
-        try? await applyBuiltInPanelPolicy()
+        try? await applyBuiltInPanelPolicy(waitForPending: true)
         await displayBackend.restoreSafetyState()
     }
 
-    private func applyBuiltInPanelPolicy() async throws {
-        guard !applyingPanelPolicy else { return }
-        applyingPanelPolicy = true
-        defer { applyingPanelPolicy = false }
+    private func applyBuiltInPanelPolicy(waitForPending: Bool = false) async throws {
+        if let task = panelPolicyTask {
+            if waitForPending { try await task.value }
+            return
+        }
+        let task = Task {
+            defer { panelPolicyTask = nil }
+            try await reconcileBuiltInPanel()
+        }
+        panelPolicyTask = task
+        try await task.value
+    }
 
+    private func reconcileBuiltInPanel() async throws {
         // Requests arriving during a hardware write update the inputs above.
         // Re-read them before returning, including after a stale suppression.
         while true {
