@@ -14,6 +14,10 @@ public actor DeckBarCoordinator {
     private let bluetoothBatteryBackend: (any BluetoothBatteryBackend)?
     private var telemetryCaptureGeneration = 0
     private var clamshellRequestGeneration = 0
+    private var clamshellSafetyTask: Task<ClamshellSafetyDecision?, Never>?
+    private var clamshellTerminating = false
+    private var displayRefreshGeneration = 0
+    private var applyingPanelPolicy = false
     private var quotaAlertEvaluator = QuotaAlertEvaluator()
 
     public init(
@@ -47,8 +51,11 @@ public actor DeckBarCoordinator {
 
     @discardableResult
     public func refreshDisplays() async -> [DisplayItem] {
+        displayRefreshGeneration += 1
+        let generation = displayRefreshGeneration
         do {
             let displays = try await displayBackend.listDisplays()
+            guard generation == displayRefreshGeneration else { return state.displays }
             state.displays = displays
             state.displayError = nil
             try await applyBuiltInPanelPolicy()
@@ -252,18 +259,48 @@ public actor DeckBarCoordinator {
     }
 
     private func evaluateClamshellSafety(temperature: Double?, isAppTerminating: Bool = false) async -> ClamshellSafetyDecision? {
+        clamshellTerminating = clamshellTerminating || isAppTerminating
+        if let task = clamshellSafetyTask {
+            return await task.value
+        }
+        let task = Task {
+            var generation: Int
+            var terminating: Bool
+            var decision: ClamshellSafetyDecision?
+            repeat {
+                generation = clamshellRequestGeneration
+                terminating = clamshellTerminating
+                decision = await applyClamshellSafety(temperature: temperature, terminating: terminating, generation: generation)
+            } while generation != clamshellRequestGeneration || terminating != clamshellTerminating
+            clamshellSafetyTask = nil
+            return decision
+        }
+        clamshellSafetyTask = task
+        return await task.value
+    }
+
+    private func applyClamshellSafety(temperature: Double?, terminating: Bool, generation: Int) async -> ClamshellSafetyDecision? {
         guard let clamshellBackend else {
             state.clamshellError = "Clamshell backend is not configured"
             return nil
         }
-        state.clamshellHelperStatus = await Task.detached { clamshellBackend.helperStatus() }.value
+        let status = await Task.detached { clamshellBackend.helperStatus() }.value
+        let actualArmed = status == .ready && state.clamshellArmed ? await clamshellBackend.isSleepDisabled() : nil
+        guard generation == clamshellRequestGeneration, terminating == clamshellTerminating else { return nil }
+        state.clamshellHelperStatus = status
+        let watchdogDidExpire = actualArmed == false
+        if watchdogDidExpire {
+            state.clamshellArmed = false
+            state.clamshellRequested = false
+        }
         let input = ClamshellSafetyInput(
             requestedEnabled: state.clamshellRequested,
             currentlyArmed: state.clamshellArmed,
             isOnACPower: state.batteryStatus?.isOnACPower ?? false,
             batteryPercent: state.batteryStatus?.percentage?.value,
             temperatureCelsius: temperature ?? state.telemetry?.cpuTempCelsius,
-            isAppTerminating: isAppTerminating
+            isAppTerminating: terminating,
+            watchdogDidExpire: watchdogDidExpire
         )
         let decision = ClamshellSafetyController.decision(for: input)
         state.clamshellSafetyExplanation = decision.explanation
@@ -279,7 +316,7 @@ public actor DeckBarCoordinator {
             let result = await clamshellBackend.setDisableSleep(false, leaseSeconds: 30)
             if result.success {
                 state.clamshellArmed = false
-                state.clamshellRequested = false
+                if generation == clamshellRequestGeneration { state.clamshellRequested = false }
                 state.clamshellError = nil
             } else {
                 state.clamshellError = result.errorMessage
@@ -384,29 +421,28 @@ public actor DeckBarCoordinator {
             _ = await clamshellBackend?.disarmSafely()
             state.clamshellArmed = false
         }
-        if state.builtInPanelSuppression != .none {
-            try? await displayBackend.setBuiltInPanelSuppressed(false)
-            state.builtInPanelSuppression = .none
-        }
+        state.externalOnlyModeRequested = false
+        try? await applyBuiltInPanelPolicy()
         await displayBackend.restoreSafetyState()
     }
 
     private func applyBuiltInPanelPolicy() async throws {
-        let decision = BuiltInPanelPolicy.decision(
-            externalOnlyModeRequested: state.externalOnlyModeRequested,
-            displays: state.displays,
-            currentSuppression: state.builtInPanelSuppression
-        )
+        guard !applyingPanelPolicy else { return }
+        applyingPanelPolicy = true
+        defer { applyingPanelPolicy = false }
 
-        switch decision {
-        case .suppress:
-            try await displayBackend.setBuiltInPanelSuppressed(true)
-            state.builtInPanelSuppression = .softwareBlackout
-        case .restore:
-            try await displayBackend.setBuiltInPanelSuppressed(false)
-            state.builtInPanelSuppression = .none
-        case .none:
-            break
+        // Requests arriving during a hardware write update the inputs above.
+        // Re-read them before returning, including after a stale suppression.
+        while true {
+            let decision = BuiltInPanelPolicy.decision(
+                externalOnlyModeRequested: state.externalOnlyModeRequested,
+                displays: state.displays,
+                currentSuppression: state.builtInPanelSuppression
+            )
+            guard decision != .none else { return }
+            let suppress = decision == .suppress
+            try await displayBackend.setBuiltInPanelSuppressed(suppress)
+            state.builtInPanelSuppression = suppress ? .softwareBlackout : .none
         }
     }
 

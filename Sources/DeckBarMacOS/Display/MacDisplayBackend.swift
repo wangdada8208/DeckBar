@@ -199,8 +199,10 @@ actor MacDisplayBackend: DisplayBackend {
     func setBuiltInPanelSuppressed(_ suppressed: Bool) async throws {
         let overlayController = await overlayController()
         if suppressed {
-            guard let builtInID = firstBuiltInDisplayID() else {
-                throw DeckBarError.unsupported("No built-in display is present")
+            let ids = onlineDisplayIDs()
+            guard let builtInID = ids.first(where: { CGDisplayIsBuiltin($0) != 0 }),
+                  ids.contains(where: { CGDisplayIsBuiltin($0) == 0 }) else {
+                throw DeckBarError.unsupported("Blackout requires a built-in and an online external display")
             }
             let currentBrightness = nativeBrightness.brightness(displayID: builtInID).map(NormalizedLevel.init)
                 ?? cachedDisplays.values.first(where: { $0.isBuiltIn })?.brightness
@@ -217,19 +219,23 @@ actor MacDisplayBackend: DisplayBackend {
                 isBuiltInPanelSuppressed = false
                 throw DeckBarError.operationFailed("Built-in backlight could not be set to zero")
             }
-            await overlayController.setBuiltInBlackout(enabled: true)
             suppressedBuiltInDisplayID = builtInID
             isBuiltInPanelSuppressed = true
+            let didShow = await overlayController.setBuiltInBlackout(enabled: true)
+            guard didShow, onlineDisplayIDs().contains(where: { CGDisplayIsBuiltin($0) == 0 }) else {
+                try await setBuiltInPanelSuppressed(false)
+                throw DeckBarError.operationFailed("External display disconnected before blackout completed")
+            }
             return
         }
 
+        await overlayController.setBuiltInBlackout(enabled: false)
         if let builtInID = firstBuiltInDisplayID() ?? suppressedBuiltInDisplayID {
             let target = BuiltInPanelBrightnessPolicy.restoreBrightness(saved: savedBuiltInBrightness)
             guard nativeBrightness.setBrightness(displayID: builtInID, level: target.value) else {
                 throw DeckBarError.operationFailed("Built-in backlight could not be restored")
             }
         }
-        await overlayController.setBuiltInBlackout(enabled: false)
         savedBuiltInBrightness = nil
         suppressedBuiltInDisplayID = nil
         isBuiltInPanelSuppressed = false

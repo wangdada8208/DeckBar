@@ -16,7 +16,10 @@ final class UpdateQuotaPropertyTests: XCTestCase {
             let filename = "DeckBar-\(suffix.utf8.map { String($0, radix: 16) }.joined()).zip"
             let valid = String(digits)
             let parsed = try GitHubReleaseParser.parseSHA256Sums("# comment\n\(valid)  *folder/\(filename)", fileName: filename)
-            guard parsed == valid.lowercased() else { return false }
+            guard parsed == valid.lowercased(), GitHubReleaseParser.isValidSHA256Hex(valid) else { return false }
+            var unicodeHash = digits
+            unicodeHash[index] = "²"
+            guard !GitHubReleaseParser.isValidSHA256Hex(String(unicodeHash)) else { return false }
 
             var invalid = digits
             switch corruption {
@@ -52,7 +55,8 @@ final class UpdateQuotaPropertyTests: XCTestCase {
                   let prerelease = SemanticVersion(parsing: "\(base)-rc.\(lower)"),
                   let laterPrerelease = SemanticVersion(parsing: "\(base)-rc.\(higher)+04"),
                   let later = SemanticVersion(parsing: next) else { return false }
-            let invalid = ["0\(base)", "\(base)-0\(lower)", "\(base)+", "\(base)-a..b", "\(base)+_", "\(base).1"]
+            let invalid = ["0\(base)", "\(base)-0\(lower)", "\(base)+", "\(base)-a..b", "\(base)+_", "\(base).1",
+                           "\(base)+ß", "\(base)-ß", "\(base)+²", "\(base)-²"]
             return prerelease < laterPrerelease && laterPrerelease < release && release < later
                 && SemanticVersion(parsing: " V\(base)+build.\(higher)\n") == release
                 && invalid.allSatisfy { SemanticVersion(parsing: $0) == nil }
@@ -143,6 +147,13 @@ final class UpdateQuotaPropertyTests: XCTestCase {
             let encodings: [Any] = [seconds, seconds * 1_000, " \(seconds)\n", String(seconds * 1_000), iso.string(from: date)]
             return encodings.allSatisfy { QuotaDateParser.parse($0) == date }
                 && QuotaDateParser.parse("invalid:\(seconds)") == nil
+        }
+    }
+
+    func testQuotaResetRejectsNonfiniteEpochValues() {
+        let invalid: [Any] = ["inf", "-inf", "NaN", "  +infinity\n", Double.infinity, -Double.infinity, Double.nan]
+        for value in invalid {
+            XCTAssertNil(QuotaDateParser.parse(value))
         }
     }
 

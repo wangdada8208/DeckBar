@@ -7,6 +7,9 @@ final class MacUpdatePropertyTests: XCTestCase, @unchecked Sendable {
     // v0.3.0 6b7d3d6: a failed move must restore the old app with whitespace and Unicode install paths.
     @MainActor
     func testReplacementScriptInstallsOrRestoresTargetContents() async throws {
+        let replacementExecutable = Bundle(for: MacUpdatePropertyTests.self).bundleURL
+            .deletingLastPathComponent().appendingPathComponent("DeckBar")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: replacementExecutable.path))
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("DeckBarRollback-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
@@ -45,7 +48,7 @@ final class MacUpdatePropertyTests: XCTestCase, @unchecked Sendable {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             process.arguments = [(forceRollback ? rollback : install).path, String(Int32.max),
-                                 target.path, incoming.path, backup.path, archive.path, staging.path]
+                                 target.path, incoming.path, backup.path, archive.path, staging.path, replacementExecutable.path]
             process.standardError = FileHandle.nullDevice
             let status = try await withCheckedThrowingContinuation { continuation in
                 process.terminationHandler = { child in

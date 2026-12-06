@@ -14,7 +14,7 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
     ) {
         self.maxEntries = max(1, maxEntries)
         self.isRecordingPaused = isRecordingPaused
-        self.entries = Self.sorted(entries)
+        self.entries = entries.sorted(by: Self.precedes)
     }
 
     @discardableResult
@@ -47,7 +47,7 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
         let targetEntry: ClipboardEntry
 
         if let existingIndex = entries.firstIndex(where: { $0.contentHash == resolvedHash }) {
-            var existing = entries[existingIndex]
+            var existing = entries.remove(at: existingIndex)
             if let incomingThumb = input.content.thumbnailPath,
                let existingThumb = existing.content.thumbnailPath,
                incomingThumb != existingThumb {
@@ -60,10 +60,9 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
             if let sourceBundleID = input.sourceBundleID, !sourceBundleID.isEmpty {
                 existing.sourceBundleID = sourceBundleID
             }
-            entries[existingIndex] = existing
             targetEntry = existing
         } else {
-            let entry = ClipboardEntry(
+            targetEntry = ClipboardEntry(
                 content: input.content,
                 contentHash: resolvedHash,
                 copiedAt: input.copiedAt,
@@ -71,11 +70,9 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
                 sourceBundleID: input.sourceBundleID,
                 isPinned: false
             )
-            entries.append(entry)
-            targetEntry = entry
         }
 
-        entries = Self.sorted(entries)
+        insert(targetEntry)
 
         while entries.count > maxEntries {
             guard let evictionIndex = entries.lastIndex(where: { !$0.isPinned }) else {
@@ -99,9 +96,9 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
         guard let index = entries.firstIndex(where: { $0.id == id }) else {
             return .unchanged
         }
-        entries[index].isPinned.toggle()
-        let updated = entries[index]
-        entries = Self.sorted(entries)
+        var updated = entries.remove(at: index)
+        updated.isPinned.toggle()
+        insert(updated)
         return ClipboardMutationResult(didMutate: true, affectedEntry: updated)
     }
 
@@ -144,15 +141,23 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
         }
     }
 
-    private static func sorted(_ entries: [ClipboardEntry]) -> [ClipboardEntry] {
-        entries.sorted { lhs, rhs in
-            if lhs.isPinned != rhs.isPinned {
-                return lhs.isPinned && !rhs.isPinned
+    private mutating func insert(_ entry: ClipboardEntry) {
+        var low = 0
+        var high = entries.count
+        while low < high {
+            let middle = low + (high - low) / 2
+            if Self.precedes(entry, entries[middle]) {
+                high = middle
+            } else {
+                low = middle + 1
             }
-            if lhs.copiedAt != rhs.copiedAt {
-                return lhs.copiedAt > rhs.copiedAt
-            }
-            return lhs.id.uuidString < rhs.id.uuidString
         }
+        entries.insert(entry, at: low)
+    }
+
+    private static func precedes(_ lhs: ClipboardEntry, _ rhs: ClipboardEntry) -> Bool {
+        if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+        if lhs.copiedAt != rhs.copiedAt { return lhs.copiedAt > rhs.copiedAt }
+        return lhs.id.uuidString < rhs.id.uuidString
     }
 }
