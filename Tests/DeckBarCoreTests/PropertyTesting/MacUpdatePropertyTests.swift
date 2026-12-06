@@ -3,9 +3,10 @@
 import Foundation
 import XCTest
 
-final class MacUpdatePropertyTests: XCTestCase {
+final class MacUpdatePropertyTests: XCTestCase, @unchecked Sendable {
     // v0.3.0 6b7d3d6: a failed move must restore the old app with whitespace and Unicode install paths.
-    func testReplacementScriptInstallsOrRestoresTargetContents() throws {
+    @MainActor
+    func testReplacementScriptInstallsOrRestoresTargetContents() async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("DeckBarRollback-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
@@ -18,7 +19,7 @@ final class MacUpdatePropertyTests: XCTestCase {
         try MacUpdateInstallerBackend.replacementShellScript(openCommand: "/usr/bin/true", simulateIncomingRemovalForRollbackTest: true)
             .write(to: rollback, atomically: true, encoding: .utf8)
 
-        assertProperty(iterations: 200, generator: { rng -> (String, String, Bool) in
+        await assertAsyncProperty(iterations: 200, generator: { rng -> (String, String, Bool) in
             (rng.string(), rng.string(), rng.bool())
         }, shrink: { input in
             PropertyShrink.string(input.0).map { ($0, input.1, input.2) }
@@ -45,10 +46,15 @@ final class MacUpdatePropertyTests: XCTestCase {
             process.arguments = [(forceRollback ? rollback : install).path, String(Int32.max),
                                  target.path, incoming.path, backup.path, archive.path, staging.path]
             process.standardError = FileHandle.nullDevice
-            try process.run()
-            process.waitUntilExit()
+            let status = try await withCheckedThrowingContinuation { continuation in
+                process.terminationHandler = { child in
+                    continuation.resume(returning: child.terminationStatus)
+                }
+                do { try process.run() }
+                catch { continuation.resume(throwing: error) }
+            }
             let content = try String(contentsOf: target.appendingPathComponent("marker"), encoding: .utf8)
-            return process.terminationStatus == (forceRollback ? 1 : 0)
+            return status == (forceRollback ? 1 : 0)
                 && content == (forceRollback ? oldContent : newContent)
                 && !fm.fileExists(atPath: backup.path) && !fm.fileExists(atPath: incoming.path)
                 && fm.fileExists(atPath: archive.path) == forceRollback
