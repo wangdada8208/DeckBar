@@ -78,39 +78,7 @@ public actor MacBluetoothBatteryBackend: BluetoothBatteryBackend {
     }
 
     private static func registryProperties(matchingServiceClass serviceClass: String) -> [[String: Any]] {
-        var iterator = io_iterator_t()
-        guard let matching = IOServiceMatching(serviceClass),
-              IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else {
-            return []
-        }
-        defer { IOObjectRelease(iterator) }
-
-        var result: [[String: Any]] = []
-        while true {
-            let service = IOIteratorNext(iterator)
-            if service == 0 { break }
-            defer { IOObjectRelease(service) }
-
-            var propertiesReference: Unmanaged<CFMutableDictionary>?
-            guard IORegistryEntryCreateCFProperties(service, &propertiesReference, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-                  let propertiesObject = propertiesReference?.takeRetainedValue(),
-                  var properties = propertiesObject as? [String: Any] else {
-                continue
-            }
-
-            var entryNameBuffer = [CChar](repeating: 0, count: 128)
-            if IORegistryEntryGetName(service, &entryNameBuffer) == KERN_SUCCESS {
-                let entryName = entryNameBuffer.withUnsafeBufferPointer { buffer -> String? in
-                    guard let baseAddress = buffer.baseAddress else { return nil }
-                    return String(cString: baseAddress)
-                }
-                if let entryName, !entryName.isEmpty {
-                    properties["IORegistryEntryName"] = entryName
-                }
-            }
-            result.append(properties)
-        }
-        return result
+        MacIORegistry.properties(matchingServiceClass: serviceClass)
     }
 
     private static func collectIOBluetoothConnectedRecords() -> [BluetoothConnectedDeviceRecord] {

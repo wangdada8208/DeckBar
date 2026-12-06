@@ -122,21 +122,11 @@ enum AirPodsAudioHardware {
     }
 
     static func hidNames() -> [String] {
-        var iterator: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(kIOHIDDeviceKey), &iterator) == KERN_SUCCESS
-        else { return [] }
-        defer { IOObjectRelease(iterator) }
-
-        var records: [AirPodsHIDDevice] = []
-        while case let service = IOIteratorNext(iterator), service != 0 {
-            defer { IOObjectRelease(service) }
-            func property(_ key: String) -> Any? {
-                IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
-            }
-            records.append(.init(name: property(kIOHIDProductKey) as? String,
-                                 transport: property(kIOHIDTransportKey) as? String,
-                                 usagePage: (property(kIOHIDPrimaryUsagePageKey) as? NSNumber)?.intValue,
-                                 usage: (property(kIOHIDPrimaryUsageKey) as? NSNumber)?.intValue))
+        let records = MacIORegistry.properties(matchingServiceClass: kIOHIDDeviceKey).map { properties in
+            AirPodsHIDDevice(name: properties[kIOHIDProductKey] as? String,
+                             transport: properties[kIOHIDTransportKey] as? String,
+                             usagePage: (properties[kIOHIDPrimaryUsagePageKey] as? NSNumber)?.intValue,
+                             usage: (properties[kIOHIDPrimaryUsageKey] as? NSNumber)?.intValue)
         }
         return AirPodsHighStereoPolicy.bluetoothHIDNames(from: records)
     }
