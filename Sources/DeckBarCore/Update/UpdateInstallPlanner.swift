@@ -14,9 +14,7 @@ public struct UpdateBundleFacts: Equatable, Sendable {
 
 public enum UpdateReplacementStep: Equatable, Sendable {
     case copyNewVersionBesideCurrentApp
-    case moveCurrentAppToBackup
-    case moveNewVersionIntoPlace
-    case restoreBackupIfNeeded
+    case exchangeCurrentAndIncomingApps
     case removeTemporaryFiles
     case relaunchApp
 }
@@ -65,9 +63,7 @@ public enum UpdateInstallPlanner {
             processID: processID,
             steps: [
                 .copyNewVersionBesideCurrentApp,
-                .moveCurrentAppToBackup,
-                .moveNewVersionIntoPlace,
-                .restoreBackupIfNeeded,
+                .exchangeCurrentAndIncomingApps,
                 .removeTemporaryFiles,
                 .relaunchApp
             ]

@@ -40,16 +40,16 @@ final class SoftwareDimmingOverlayController {
     }
 
     @discardableResult
-    func setBuiltInBlackout(enabled: Bool) -> Bool {
+    func setBuiltInBlackout(enabled: Bool, whileRequested isStillRequested: @Sendable () -> Bool = { true }) -> Bool {
         guard enabled else {
             builtInBlackoutWindow?.orderOut(nil)
             builtInBlackoutWindow = nil
             return true
         }
-        let screens = NSScreen.screens
-        guard let screen = screens.first(where: { displayID(for: $0).map { CGDisplayIsBuiltin($0) != 0 } == true }),
-              screens.contains(where: { displayID(for: $0).map { CGDisplayIsBuiltin($0) == 0 && CGDisplayIsOnline($0) != 0 } == true })
-        else { return false }
+        let ids = onlineDisplayIDs()
+        guard let builtIn = ids.first(where: { CGDisplayIsBuiltin($0) != 0 }),
+              ids.contains(where: { CGDisplayIsBuiltin($0) == 0 }),
+              let screen = screen(for: builtIn), isStillRequested() else { return false }
         let window = builtInBlackoutWindow ?? makeOverlayWindow(for: screen)
         window.setFrame(screen.frame, display: true)
         window.contentView?.layer?.backgroundColor = NSColor.black.withAlphaComponent(1).cgColor

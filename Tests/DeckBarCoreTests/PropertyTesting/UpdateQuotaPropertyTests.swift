@@ -88,7 +88,7 @@ final class UpdateQuotaPropertyTests: XCTestCase {
         }
     }
 
-    // v0.3.0 6b7d3d6: replacement must stage beside the installed app and restore before cleanup.
+    // v0.3.0 6b7d3d6: replacement must stage beside the installed app and preserve the original on failure.
     func testInstallPlanKeepsBackupBesideTargetUntilRollback() {
         assertProperty(generator: { ($0.int(1...Int(Int32.max)), $0.int(0...3), $0.string()) }, shrink: { input in
             PropertyShrink.int(input.0).filter { $0 > 0 }.map { ($0, input.1, input.2) }
@@ -108,8 +108,8 @@ final class UpdateQuotaPropertyTests: XCTestCase {
                     ($0 as NSString).deletingLastPathComponent == parent && $0.hasSuffix(".\(pid)")
                 }
                 && Set([plan.targetAppPath, plan.incomingAppPath, plan.backupAppPath]).count == 3
-                && plan.steps == [.copyNewVersionBesideCurrentApp, .moveCurrentAppToBackup, .moveNewVersionIntoPlace,
-                                  .restoreBackupIfNeeded, .removeTemporaryFiles, .relaunchApp]
+                && plan.steps == [.copyNewVersionBesideCurrentApp, .exchangeCurrentAndIncomingApps,
+                                  .removeTemporaryFiles, .relaunchApp]
         }
     }
 
@@ -154,6 +154,20 @@ final class UpdateQuotaPropertyTests: XCTestCase {
         let invalid: [Any] = ["inf", "-inf", "NaN", "  +infinity\n", Double.infinity, -Double.infinity, Double.nan]
         for value in invalid {
             XCTAssertNil(QuotaDateParser.parse(value))
+        }
+    }
+
+    func testQuotaResetPreservesGregorianBoundariesAndOffsetFallback() {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        for timestamp in ["1600-02-29T23:59:59.025Z", "1900-03-01T00:00:00.999Z",
+                          "1969-12-31T23:59:59.125Z", "2000-02-29T00:00:00.001Z",
+                          "2025-05-31T18:30:00.025-04:00", "2025-05-31T18:30:00.123456Z"] {
+            guard let reference = formatter.date(from: timestamp), let actual = QuotaDateParser.parse(timestamp) else {
+                XCTFail("Could not parse \(timestamp)")
+                continue
+            }
+            XCTAssertEqual(actual.timeIntervalSince(reference), 0, accuracy: 0.000001, timestamp)
         }
     }
 

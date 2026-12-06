@@ -33,10 +33,16 @@ public protocol DisplayBackend: Sendable {
     func setVolume(_ level: NormalizedLevel, for displayID: DisplayID) async throws
     func setMuted(_ muted: Bool, for displayID: DisplayID) async throws
     func setBuiltInPanelSuppressed(_ suppressed: Bool) async throws
+    func suppressBuiltInPanel(whileRequested isStillRequested: @Sendable () -> Bool) async throws
     func restoreSafetyState() async
 }
 
 public extension DisplayBackend {
+    func suppressBuiltInPanel(whileRequested isStillRequested: @Sendable () -> Bool) async throws {
+        guard isStillRequested() else { throw CancellationError() }
+        try await setBuiltInPanelSuppressed(true)
+    }
+
     func restoreSafetyState() async {}
 }
 

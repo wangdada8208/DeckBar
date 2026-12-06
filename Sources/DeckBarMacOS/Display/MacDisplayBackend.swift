@@ -197,38 +197,11 @@ actor MacDisplayBackend: DisplayBackend {
     }
 
     func setBuiltInPanelSuppressed(_ suppressed: Bool) async throws {
-        let overlayController = await overlayController()
         if suppressed {
-            let ids = onlineDisplayIDs()
-            guard let builtInID = ids.first(where: { CGDisplayIsBuiltin($0) != 0 }),
-                  ids.contains(where: { CGDisplayIsBuiltin($0) == 0 }) else {
-                throw DeckBarError.unsupported("Blackout requires a built-in and an online external display")
-            }
-            let currentBrightness = nativeBrightness.brightness(displayID: builtInID).map(NormalizedLevel.init)
-                ?? cachedDisplays.values.first(where: { $0.isBuiltIn })?.brightness
-            savedBuiltInBrightness = BuiltInPanelBrightnessPolicy.brightnessToSave(
-                current: currentBrightness,
-                alreadySaved: savedBuiltInBrightness
-            )
-            let hardwareSucceeded = nativeBrightness.setBrightness(
-                displayID: builtInID,
-                level: BuiltInPanelBrightnessPolicy.suppressionHardwareBrightness.value
-            )
-            guard hardwareSucceeded else {
-                suppressedBuiltInDisplayID = nil
-                isBuiltInPanelSuppressed = false
-                throw DeckBarError.operationFailed("Built-in backlight could not be set to zero")
-            }
-            suppressedBuiltInDisplayID = builtInID
-            isBuiltInPanelSuppressed = true
-            let didShow = await overlayController.setBuiltInBlackout(enabled: true)
-            guard didShow, onlineDisplayIDs().contains(where: { CGDisplayIsBuiltin($0) == 0 }) else {
-                try await setBuiltInPanelSuppressed(false)
-                throw DeckBarError.operationFailed("External display disconnected before blackout completed")
-            }
+            try await suppressBuiltInPanel { true }
             return
         }
-
+        let overlayController = await overlayController()
         await overlayController.setBuiltInBlackout(enabled: false)
         if let builtInID = firstBuiltInDisplayID() ?? suppressedBuiltInDisplayID {
             let target = BuiltInPanelBrightnessPolicy.restoreBrightness(saved: savedBuiltInBrightness)
@@ -239,6 +212,39 @@ actor MacDisplayBackend: DisplayBackend {
         savedBuiltInBrightness = nil
         suppressedBuiltInDisplayID = nil
         isBuiltInPanelSuppressed = false
+    }
+
+    func suppressBuiltInPanel(whileRequested isStillRequested: @Sendable () -> Bool) async throws {
+        let overlayController = await overlayController()
+        guard isStillRequested() else { throw CancellationError() }
+        let ids = onlineDisplayIDs()
+        guard let builtInID = ids.first(where: { CGDisplayIsBuiltin($0) != 0 }),
+              ids.contains(where: { CGDisplayIsBuiltin($0) == 0 }) else {
+            throw DeckBarError.unsupported("Blackout requires a built-in and an online external display")
+        }
+        let currentBrightness = nativeBrightness.brightness(displayID: builtInID).map(NormalizedLevel.init)
+            ?? cachedDisplays.values.first(where: { $0.isBuiltIn })?.brightness
+        savedBuiltInBrightness = BuiltInPanelBrightnessPolicy.brightnessToSave(
+            current: currentBrightness,
+            alreadySaved: savedBuiltInBrightness
+        )
+        let hardwareSucceeded = nativeBrightness.setBrightness(
+            displayID: builtInID,
+            level: BuiltInPanelBrightnessPolicy.suppressionHardwareBrightness.value
+        )
+        guard hardwareSucceeded else {
+            suppressedBuiltInDisplayID = nil
+            isBuiltInPanelSuppressed = false
+            throw DeckBarError.operationFailed("Built-in backlight could not be set to zero")
+        }
+        suppressedBuiltInDisplayID = builtInID
+        isBuiltInPanelSuppressed = true
+        let didShow = await overlayController.setBuiltInBlackout(enabled: true, whileRequested: isStillRequested)
+        guard didShow, isStillRequested(), onlineDisplayIDs().contains(where: { CGDisplayIsBuiltin($0) == 0 }) else {
+            try await setBuiltInPanelSuppressed(false)
+            if !isStillRequested() { throw CancellationError() }
+            throw DeckBarError.operationFailed("External display disconnected before blackout completed")
+        }
     }
 
     func restoreSafetyState() async {
@@ -295,15 +301,16 @@ actor MacDisplayBackend: DisplayBackend {
     private func firstBuiltInDisplayID() -> CGDirectDisplayID? {
         onlineDisplayIDs().first { CGDisplayIsBuiltin($0) != 0 }
     }
-
-    private func onlineDisplayIDs() -> [CGDirectDisplayID] {
-        var count: UInt32 = 0
-        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
-        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
-        guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return [] }
-        return Array(ids.prefix(Int(count)))
-    }
 }
+
+func onlineDisplayIDs() -> [CGDirectDisplayID] {
+    var count: UInt32 = 0
+    guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+    var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+    guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return [] }
+    return Array(ids.prefix(Int(count)))
+}
+
 @MainActor
 private func screenNamesByDisplayID() -> [CGDirectDisplayID: String] {
     var result: [CGDirectDisplayID: String] = [:]
