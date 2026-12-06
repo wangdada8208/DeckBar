@@ -36,13 +36,14 @@ final class PeripheralPropertyTests: XCTestCase {
             PropertyShrink.string(input.1).map { (input.0, $0, input.2, input.3, input.4) }
                 + PropertyShrink.int(input.4).map { (input.0, input.1, input.2, input.3, $0) }
         }) { evidence, suffix, speed, readOnly, size in
+            let classSuffix = suffix.utf8.map { String($0, radix: 16) }.joined()
             let cases = [
                 ExternalVolumePolicy.isDiskImage(deviceProtocol: "dIsK iMaGe", deviceModel: "Model\(suffix)", mediaName: nil),
-                ExternalVolumePolicy.isDiskImage(deviceProtocol: "USB", deviceModel: "Disk Image\(suffix)", mediaName: nil),
-                ExternalVolumePolicy.isDiskImage(deviceProtocol: nil, deviceModel: nil, mediaName: "udif\(suffix)"),
-                ExternalVolumePolicy.isDiskImageDeviceClass("IOHDIXHDDrive\(suffix)"),
-                ExternalVolumePolicy.isDiskImageDeviceClass("AppleDiskImageDevice\(suffix)"),
-                ExternalVolumePolicy.isDiskImageDeviceClass("IOHDIXController\(suffix)")
+                ExternalVolumePolicy.isDiskImage(deviceProtocol: "USB", deviceModel: "Disk Image - \(suffix)", mediaName: nil),
+                ExternalVolumePolicy.isDiskImage(deviceProtocol: nil, deviceModel: nil, mediaName: "udif - \(suffix)"),
+                ExternalVolumePolicy.isDiskImageDeviceClass("IOHDIXHDDrive\(classSuffix)"),
+                ExternalVolumePolicy.isDiskImageDeviceClass("AppleDiskImageDevice\(classSuffix)"),
+                ExternalVolumePolicy.isDiskImageDeviceClass("IOHDIXController\(classSuffix)")
             ]
             let classified = cases[evidence]
             let total = UInt64(size) * 1_000_000
@@ -87,7 +88,7 @@ final class PeripheralPropertyTests: XCTestCase {
         }) { kind, suffix, main, sub, charging, reportsMain in
             let names = ["MOUSE", "KEYBOARD", "TRACKPAD", "AIRPODS", "GAMEPAD", "Fixture"]
             let categories: [BluetoothPeripheralCategory] = [.mouse, .keyboard, .trackpad, .headphones, .gamepad, .other]
-            let label = names[kind] + suffix
+            let label = "\(names[kind]) - \(suffix)"
             let category = BluetoothPeripheralClassifier.classify(name: label)
             let device = BluetoothPeripheralBattery(id: "fixture", name: label, category: category,
                                                     batteryPercent: reportsMain ? main : nil,

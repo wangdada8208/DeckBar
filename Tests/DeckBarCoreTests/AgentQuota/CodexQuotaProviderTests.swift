@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import DeckBarCore
 
-final class CodexQuotaProviderTests: XCTestCase {
+final class CodexQuotaProviderTests: XCTestCase, @unchecked Sendable {
     private let token = "codex-access-secret-token"
     private let authPath = "/home/tester/.codex/auth.json"
 

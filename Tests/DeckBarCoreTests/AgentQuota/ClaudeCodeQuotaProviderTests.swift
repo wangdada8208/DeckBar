@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import DeckBarCore
 
-final class ClaudeCodeQuotaProviderTests: XCTestCase {
+final class ClaudeCodeQuotaProviderTests: XCTestCase, @unchecked Sendable {
     private let token = "sk-ant-oat01-test-secret-token"
     private let credentialsPath = "/home/tester/.claude/.credentials.json"
 

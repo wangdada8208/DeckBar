@@ -1,7 +1,7 @@
 import XCTest
 @testable import DeckBarCore
 
-final class AppUpdaterServiceTests: XCTestCase {
+final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
     private let testToken = "secret-token-12345"
     private let zipSHA256 = String(repeating: "a", count: 64)
 
