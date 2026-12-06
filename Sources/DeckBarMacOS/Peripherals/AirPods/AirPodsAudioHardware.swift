@@ -106,8 +106,11 @@ enum AirPodsAudioHardware {
         if settable(device, left), settable(device, right),
            let priorLeft = level(device, kAudioDevicePropertyVolumeScalar, 1) {
             guard write(device, left, volume.left) else { return }
-            if uint(device, profile) == expectedProfile, !write(device, right, volume.right) {
-                _ = write(device, left, priorLeft)
+            guard uint(device, profile) == expectedProfile, write(device, right, volume.right) else {
+                if !write(device, left, priorLeft) {
+                    NSLog("DeckBar could not restore the left channel on audio device %u", device)
+                }
+                return
             }
             return
         }

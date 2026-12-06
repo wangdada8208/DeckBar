@@ -42,6 +42,7 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
     private var lastConnectedUID: String?
     private var idleSince: TimeInterval?
     private var session: Session?
+    private var pendingFormatReleases: Set<AudioDeviceID> = []
     private var transitionFailed = false
     private var triedRecovery = false
     private var keeper = AirPodsInputKeeper()
@@ -125,6 +126,7 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
         scheduledRefresh?.cancel()
         scheduledRefresh = nil
         guard preferences.isEnabled else { return }
+        retryPendingFormatReleases()
 
         if sleeping {
             release()
@@ -258,6 +260,7 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
     }
 
     private func engage(_ headset: HAL.Headset, at now: TimeInterval) -> Bool {
+        guard !pendingFormatReleases.contains(headset.output) else { return false }
         guard HAL.alive(headset.output), HAL.uint(headset.output, HAL.allowed) != 0,
               HAL.uint(headset.output, HAL.profile) == HAL.a2dp else { return false }
         let savedVolume = HAL.volume(headset.output)
@@ -316,12 +319,24 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
                 if step > 0 { Thread.sleep(forTimeInterval: 0.015) }
             }
         }
-        _ = HAL.setHighStereo(current.output, enabled: false)
+        if !HAL.setHighStereo(current.output, enabled: false) {
+            pendingFormatReleases.insert(current.output)
+            NSLog("DeckBar could not clear High Stereo on audio device %u. Retrying cleanup.", current.output)
+            retryPendingFormatReleases()
+        }
         wait(upTo: 0.6) {
             !HAL.alive(current.output) || HAL.uint(current.output, HAL.profile) == HAL.a2dp
         }
         if let target, let profile = HAL.uint(current.output, HAL.profile) {
             HAL.setVolume(target, on: current.output, expecting: profile)
+        }
+    }
+
+    private func retryPendingFormatReleases() {
+        for output in pendingFormatReleases {
+            if !HAL.alive(output) || HAL.setHighStereo(output, enabled: false) {
+                pendingFormatReleases.remove(output)
+            }
         }
     }
 
@@ -373,6 +388,10 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
         systemListeners.removeAll()
         observe(nil)
         release()
+        retryPendingFormatReleases()
+        if !pendingFormatReleases.isEmpty {
+            NSLog("DeckBar stopped with unresolved AirPods HAL cleanup: %@", String(describing: pendingFormatReleases))
+        }
         wakeUntil = nil
     }
 

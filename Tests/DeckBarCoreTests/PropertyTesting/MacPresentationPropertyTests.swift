@@ -6,6 +6,11 @@ import SwiftUI
 import XCTest
 
 final class MacPresentationPropertyTests: XCTestCase, @unchecked Sendable {
+    @MainActor
+    func testOnboardingQuotaPlaceholderMatchesStatusFormatter() {
+        XCTAssertEqual(OnboardingView.previewPlaceholder(for: [.quota]), "AI 86%")
+    }
+
     // v0.4.0 b76ba0b and v0.8.0 e78f97e: symbols must resolve through the actual AppKit catalog.
     @MainActor
     func testGeneratedSymbolGroupsResolveUniquely() async {

@@ -6,13 +6,16 @@ import XCTest
 
 final class MacUpdateInstallerIntegrationTests: XCTestCase {
     func testRealArchiveVerificationAtomicReplacementAndRollback() async throws {
+        let replacementExecutable = Bundle(for: MacUpdateInstallerIntegrationTests.self).bundleURL
+            .deletingLastPathComponent().appendingPathComponent("DeckBar")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: replacementExecutable.path))
         let fileManager = FileManager.default
         let rootURL = fileManager.temporaryDirectory
             .appendingPathComponent("DeckBarUpdaterIntegration-\(UUID().uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: rootURL) }
 
-        let backend = MacUpdateInstallerBackend(openCommandForTesting: "/usr/bin/true")
+        let backend = MacUpdateInstallerBackend(openCommandForTesting: "/usr/bin/true", replacementExecutable: replacementExecutable)
         let sourceAppURL = rootURL.appendingPathComponent("source/DeckBar.app", isDirectory: true)
         try await makeFakeApp(at: sourceAppURL, marker: "new-version")
 
@@ -95,7 +98,8 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
                 rollbackIncomingURL.path,
                 rollbackBackupURL.path,
                 "",
-                ""
+                "",
+                replacementExecutable.path
             ],
             timeout: 10
         )

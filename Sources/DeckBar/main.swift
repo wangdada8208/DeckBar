@@ -1,5 +1,10 @@
 #if os(macOS)
+import Darwin
 import DeckBarMacOS
+
+if let status = MacUpdateInstallerBackend.runSwapCommand(Array(CommandLine.arguments.dropFirst())) {
+    exit(status)
+}
 
 DeckBarMacOSApp.main()
 #else

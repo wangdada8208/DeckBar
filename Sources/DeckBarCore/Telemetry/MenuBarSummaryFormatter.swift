@@ -35,9 +35,13 @@ public enum MenuBarSummaryFormatter {
     private static let compactNetworkUnits = ["B", "K", "M", "G", "T"]
 
     public static func text(input: MenuBarSummaryInput, enabledMetrics: Set<MenuBarMetric>) -> String {
-        orderedMetrics(enabledMetrics).compactMap { metric in
-            segment(for: metric, input: input)
-        }.joined(separator: separator)
+        var output = ""
+        for metric in MenuBarMetric.allCases where enabledMetrics.contains(metric) {
+            guard let value = segment(for: metric, input: input) else { continue }
+            if !output.isEmpty { output += separator }
+            output += value
+        }
+        return output
     }
 
     public static func referenceText(enabledMetrics: Set<MenuBarMetric>) -> String {

@@ -13,6 +13,12 @@ final class MacClipboardMonitor {
     private nonisolated static let maxThumbnailDimension = 480
 
     private var store = ClipboardHistoryStore()
+    private let historyQueue = DispatchQueue(label: "DeckBar.ClipboardHistory", qos: .utility)
+    private var historyRevision = 0
+    private var captureGeneration = 0
+    private var inFlightThumbnails: Set<String> = []
+    private var pendingUnlinks: Set<String> = []
+    private var cleanupRetry: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
     private var lastObservedChangeCount: Int
     private var ignoredSelfChangeCount: Int?
@@ -36,6 +42,10 @@ final class MacClipboardMonitor {
         self.lastObservedChangeCount = NSPasteboard.general.changeCount
 
         loadPersistedHistory()
+        let loadedCount = store.entries.count
+        reconcileCache(pruneOrphans: true)
+        if store.entries.count != loadedCount { persistHistory() }
+        onHistoryChanged(store.entries)
     }
 
     var entries: [ClipboardEntry] {
@@ -58,24 +68,23 @@ final class MacClipboardMonitor {
     func togglePin(id: UUID) {
         let result = store.togglePin(id: id)
         guard result.didMutate else { return }
-        onHistoryChanged(store.entries)
-        persistHistory()
+        if result.affectedEntry?.content.thumbnailPath != nil { reconcileCache() }
+        publishHistory()
     }
 
     func delete(id: UUID) {
         let result = store.delete(id: id)
         guard result.didMutate else { return }
         deleteFiles(result.removedThumbnailPaths)
-        onHistoryChanged(store.entries)
-        persistHistory()
+        publishHistory()
     }
 
     func clearUnpinned() {
+        captureGeneration &+= 1
         let result = store.clearUnpinned()
         guard result.didMutate else { return }
         deleteFiles(result.removedThumbnailPaths)
-        onHistoryChanged(store.entries)
-        persistHistory()
+        publishHistory()
     }
 
     func copyEntryToPasteboard(_ entry: ClipboardEntry) {
@@ -125,6 +134,7 @@ final class MacClipboardMonitor {
     }
 
     private func stopPolling() {
+        captureGeneration &+= 1
         pollTask?.cancel()
         pollTask = nil
     }
@@ -185,21 +195,22 @@ final class MacClipboardMonitor {
             return
         }
 
-        let cacheDir = cacheDirectory
+        let generation = captureGeneration
+        let target = cacheDirectory.appendingPathComponent("\(UUID().uuidString).png")
+        inFlightThumbnails.insert(target.path)
         let generated = await Task.detached(priority: .utility) {
-            Self.createImageThumbnail(from: imageData, in: cacheDir)
+            Self.createImageThumbnail(from: imageData, at: target)
         }.value
+        inFlightThumbnails.remove(target.path)
 
-        guard !store.isRecordingPaused, let generated else {
-            if let generated {
-                deleteFiles([generated.path])
-            }
+        guard generation == captureGeneration, !Task.isCancelled, let generated else {
+            deleteFiles([target.path])
             return
         }
 
         let input = ClipboardSnapshotInput(
             content: .image(
-                thumbnailPath: generated.path,
+                thumbnailPath: target.path,
                 width: generated.width,
                 height: generated.height,
                 byteSize: imageData.count
@@ -217,16 +228,14 @@ final class MacClipboardMonitor {
         let result = store.ingest(input)
         deleteFiles(result.removedThumbnailPaths)
         guard result.didMutate else { return }
-        onHistoryChanged(store.entries)
-        persistHistory()
-        enforceDiskCacheLimit()
+        if input.content.thumbnailPath != nil { reconcileCache() }
+        publishHistory()
     }
 
     private func loadPersistedHistory() {
         let fileURL = historyFileURL
         guard let data = try? Data(contentsOf: fileURL),
               let decoded = try? JSONDecoder().decode([ClipboardEntry].self, from: data) else {
-            onHistoryChanged(store.entries)
             return
         }
         let valid = decoded.filter { entry in
@@ -236,84 +245,103 @@ final class MacClipboardMonitor {
             return true
         }
         store = ClipboardHistoryStore(entries: valid, isRecordingPaused: store.isRecordingPaused)
+    }
+
+    private func publishHistory() {
         onHistoryChanged(store.entries)
-        pruneOrphanedCacheFiles()
+        persistHistory()
     }
 
     private func persistHistory() {
-        let entriesSnapshot = store.entries
-        let fileURL = historyFileURL
-        Task.detached(priority: .utility) {
-            let fm = FileManager.default
-            let parent = fileURL.deletingLastPathComponent()
-            try? fm.createDirectory(at: parent, withIntermediateDirectories: true)
-            if let data = try? JSONEncoder().encode(entriesSnapshot) {
-                try? data.write(to: fileURL, options: .atomic)
+        historyRevision &+= 1
+        let revision = historyRevision
+        let entries = store.entries
+        let file = historyFileURL
+        historyQueue.async { [weak self] in
+            do {
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try JSONEncoder().encode(entries).write(to: file, options: .atomic)
+            } catch {
+                NSLog("DeckBar could not save clipboard history: %@", error.localizedDescription)
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(2))
+                    guard let self, self.historyRevision == revision else { return }
+                    self.persistHistory()
+                }
             }
         }
     }
 
     private func deleteFiles(_ paths: [String]) {
         guard !paths.isEmpty else { return }
-        Task.detached(priority: .utility) {
-            let fm = FileManager.default
-            for path in paths {
-                try? fm.removeItem(atPath: path)
+        pendingUnlinks.formUnion(paths)
+        flushPendingUnlinks()
+    }
+
+    private func flushPendingUnlinks() {
+        let active = Set(store.entries.compactMap(\.content.thumbnailPath)).union(inFlightThumbnails)
+        for path in pendingUnlinks {
+            do {
+                if !active.contains(path) { try FileManager.default.removeItem(atPath: path) }
+                pendingUnlinks.remove(path)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile {
+                pendingUnlinks.remove(path)
+            } catch {
+                NSLog("DeckBar could not remove a clipboard thumbnail: %@", error.localizedDescription)
             }
+        }
+        guard !pendingUnlinks.isEmpty, cleanupRetry == nil else { return }
+        cleanupRetry = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self else { return }
+            self.cleanupRetry = nil
+            self.flushPendingUnlinks()
         }
     }
 
-    private func pruneOrphanedCacheFiles() {
-        let referenced = Set(store.entries.compactMap(\.content.thumbnailPath))
-        let dir = cacheDirectory
-        Task.detached(priority: .utility) {
-            let fm = FileManager.default
-            guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
-            for fileURL in files where !referenced.contains(fileURL.path) {
-                try? fm.removeItem(at: fileURL)
+    private func reconcileCache(pruneOrphans: Bool = false) {
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: cacheDirectory, includingPropertiesForKeys: Array(keys)
+        ) else { return }
+        let references = Dictionary(grouping: store.entries.compactMap { entry in
+            entry.content.thumbnailPath.map { (path: $0, entry: entry) }
+        }, by: \.path)
+
+        var total = 0
+        var candidates: [(path: String, size: Int, modified: Date)] = []
+        for file in files where !inFlightThumbnails.contains(file.path) {
+            let path = file.path
+            let entries = references[path] ?? []
+            let values = try? file.resourceValues(forKeys: keys)
+            let size = values?.fileSize ?? 0
+            total += size
+            if pruneOrphans, entries.isEmpty {
+                pendingUnlinks.insert(path)
+            } else if !entries.contains(where: { $0.entry.isPinned }) {
+                candidates.append((path, size, values?.contentModificationDate ?? .distantPast))
             }
         }
-    }
 
-    private func enforceDiskCacheLimit() {
-        let dir = cacheDirectory
-        let pinnedPaths = Set(store.entries.filter(\.isPinned).compactMap(\.content.thumbnailPath))
-        let limit = Self.maxThumbnailCacheBytes
-        Task.detached(priority: .utility) {
-            let fm = FileManager.default
-            guard let files = try? fm.contentsOfDirectory(
-                at: dir,
-                includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]
-            ) else { return }
-
-            var items: [(url: URL, size: Int, modifiedAt: Date)] = []
-            var totalBytes = 0
-            for file in files {
-                let values = try? file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-                let size = values?.fileSize ?? 0
-                let date = values?.contentModificationDate ?? .distantPast
-                totalBytes += size
-                if !pinnedPaths.contains(file.path) {
-                    items.append((file, size, date))
+        if total > Self.maxThumbnailCacheBytes {
+            for candidate in candidates.sorted(by: { $0.modified < $1.modified }) {
+                guard total > Self.maxThumbnailCacheBytes else { break }
+                for reference in references[candidate.path] ?? [] {
+                    store.delete(id: reference.entry.id)
                 }
-            }
-            guard totalBytes > limit else { return }
-            items.sort { $0.modifiedAt < $1.modifiedAt }
-            for item in items {
-                guard totalBytes > limit else { break }
-                try? fm.removeItem(at: item.url)
-                totalBytes -= item.size
+                pendingUnlinks.insert(candidate.path)
+                total -= candidate.size
             }
         }
+        flushPendingUnlinks()
     }
 
     private struct GeneratedThumbnail: Sendable {
-        let path: String
         let width: Int
         let height: Int
     }
 
-    private nonisolated static func createImageThumbnail(from data: Data, in directory: URL) -> GeneratedThumbnail? {
+    private nonisolated static func createImageThumbnail(from data: Data, at targetURL: URL) -> GeneratedThumbnail? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [AnyHashable: Any]
         let pixelWidth = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
@@ -329,8 +357,7 @@ final class MacClipboardMonitor {
         }
 
         let fm = FileManager.default
-        try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        let targetURL = directory.appendingPathComponent("\(UUID().uuidString).png", isDirectory: false)
+        try? fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard let destination = CGImageDestinationCreateWithURL(
             targetURL as CFURL,
             "public.png" as CFString,
@@ -340,13 +367,9 @@ final class MacClipboardMonitor {
             return nil
         }
         CGImageDestinationAddImage(destination, cgImage, nil)
-        guard CGImageDestinationFinalize(destination) else {
-            try? fm.removeItem(at: targetURL)
-            return nil
-        }
+        guard CGImageDestinationFinalize(destination) else { return nil }
 
         return GeneratedThumbnail(
-            path: targetURL.path,
             width: pixelWidth > 0 ? pixelWidth : cgImage.width,
             height: pixelHeight > 0 ? pixelHeight : cgImage.height
         )

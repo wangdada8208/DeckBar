@@ -269,15 +269,16 @@ struct OnboardingView: View {
         if !liveText.isEmpty {
             return liveText
         }
-        var parts: [String] = []
-        if model.showsMenuBarSummary {
-            if model.menuBarShowsCPU { parts.append("CPU 12%") }
-            if model.menuBarShowsNetwork { parts.append("↓128 KB/s") }
-            if model.menuBarShowsMemory { parts.append("M 46%") }
-            if model.menuBarShowsTemperature { parts.append("52°C") }
-            if model.menuBarShowsQuota { parts.append("🤖 86%") }
-        }
-        return parts.isEmpty ? "未选择常驻指标" : parts.joined(separator: " ")
+        return Self.previewPlaceholder(for: model.showsMenuBarSummary ? model.enabledMenuBarMetrics : [])
+    }
+
+    static func previewPlaceholder(for metrics: Set<MenuBarMetric>) -> String {
+        guard !metrics.isEmpty else { return "未选择常驻指标" }
+        return MenuBarSummaryFormatter.text(
+            input: .init(cpuFraction: 0.12, networkDownBytesPerSecond: 128_000,
+                         memoryFraction: 0.46, temperatureCelsius: 52, quotaRemainingPercent: 86),
+            enabledMetrics: metrics
+        )
     }
 
     private func menuBarMetricBinding(_ item: MenuBarMetric) -> Binding<Bool> {
