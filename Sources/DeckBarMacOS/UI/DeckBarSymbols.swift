@@ -7,7 +7,10 @@ enum DeckBarSymbols {
     static let settings = "gearshape"
     static let power = "power"
     static let back = "chevron.left"
+    static let forward = "chevron.right"
     static let close = "xmark"
+    static let terminate = "xmark.circle.fill"
+    static let processFallback = "terminal"
     static let refresh = "arrow.clockwise"
     static let update = "arrow.triangle.2.circlepath"
     static let updateInProgress = "arrow.triangle.2.circlepath.circle.fill"
@@ -87,7 +90,10 @@ enum DeckBarSymbols {
         settings,
         power,
         back,
+        forward,
         close,
+        terminate,
+        processFallback,
         refresh,
         update,
         updateInProgress,

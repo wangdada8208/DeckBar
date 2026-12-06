@@ -104,6 +104,7 @@ final class DeckBarAppModel {
     private let displayWriter = LatestValueWriter<LiveControl, NormalizedLevel>()
 
     let airPodsHighStereo: MacAirPodsHighStereoController
+    let processDrilldown: SystemProcessDrilldownController
 
     private enum LiveControl: Hashable, Sendable {
         case brightness(DisplayID)
@@ -145,7 +146,8 @@ final class DeckBarAppModel {
         quotaNotifier: any QuotaAlertSending,
         updateService: AppUpdaterService? = nil,
         startupDisplayBackend: MacDisplayBackend? = nil,
-        enablesLiveHardwareMonitors: Bool = false
+        enablesLiveHardwareMonitors: Bool = false,
+        processInspector: (any ProcessInspecting)? = nil
     ) {
         self.coordinator = coordinator
         self.startupDisplayBackend = startupDisplayBackend
@@ -154,6 +156,8 @@ final class DeckBarAppModel {
         self.updateService = updateService ?? Self.makeDefaultUpdateService()
         self.enablesLiveHardwareMonitors = enablesLiveHardwareMonitors
         airPodsHighStereo = MacAirPodsHighStereoController(defaults: enablesLiveHardwareMonitors ? .standard : nil)
+        let resolvedInspector = processInspector ?? (enablesLiveHardwareMonitors ? MacProcessInspector() : NoopProcessInspector())
+        processDrilldown = SystemProcessDrilldownController(inspector: resolvedInspector)
         let defaults = UserDefaults.standard
         launchAtLogin = SMAppService.mainApp.status == .enabled
         showsMenuBarSummary = defaults.object(forKey: "menuBar.showsSummary") as? Bool ?? true
@@ -224,6 +228,7 @@ final class DeckBarAppModel {
 
     func stop() {
         airPodsHighStereo.stop()
+        processDrilldown.stop()
         initialLoadTask?.cancel()
         telemetryTask?.cancel()
         powerTask?.cancel()
@@ -252,6 +257,7 @@ final class DeckBarAppModel {
 
     func setPopoverVisible(_ visible: Bool) {
         isPopoverOpen = visible
+        processDrilldown.setPopoverVisible(visible)
         updateTelemetrySchedule()
         updateBluetoothSchedule()
         refreshVisibleTab()
