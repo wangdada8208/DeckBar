@@ -22,7 +22,11 @@ enum MacCommandRunner {
         let process = MonitoredProcess(executablePath: executablePath, arguments: arguments, captureStandardError: captureStandardError)
         return try await withThrowingTaskGroup(of: CommandResult.self) { group in
             group.addTask {
-                try await process.runAndCollectOutput()
+                try await withCheckedThrowingContinuation { continuation in
+                    DispatchQueue.global(qos: .utility).async {
+                        continuation.resume(with: Result { try process.runAndCollectOutput() })
+                    }
+                }
             }
             group.addTask {
                 try await Task.sleep(for: max(.milliseconds(100), timeout))
@@ -48,6 +52,7 @@ private final class MonitoredProcess: @unchecked Sendable {
     private let errorPipe: Pipe?
     private let lock = NSLock()
     private var timedOut = false
+    private var stderr = Data()
 
     init(executablePath: String, arguments: [String], captureStandardError: Bool) {
         let process = Process()
@@ -62,7 +67,7 @@ private final class MonitoredProcess: @unchecked Sendable {
         self.errorPipe = errorPipe
     }
 
-    func runAndCollectOutput() async throws -> CommandResult {
+    func runAndCollectOutput() throws -> CommandResult {
         try lock.withLock {
             guard !timedOut else { throw CommandFailure.timedOut }
             do { try process.run() } catch { throw CommandFailure.launchFailed }
@@ -70,21 +75,21 @@ private final class MonitoredProcess: @unchecked Sendable {
         try? outputPipe.fileHandleForWriting.close()
         try? errorPipe?.fileHandleForWriting.close()
 
-        // Both pipes must drain while the process runs, even when one fills first.
-        async let stdout = Self.readPipe(outputPipe)
-        async let stderr = Self.readPipe(errorPipe)
-        let output = await (stdout, stderr)
-        process.waitUntilExit()
-        if lock.withLock({ timedOut }) { throw CommandFailure.timedOut }
-        return CommandResult(terminationStatus: process.terminationStatus, stdout: output.0, stderr: output.1)
-    }
-
-    private static func readPipe(_ pipe: Pipe?) async -> Data {
-        guard let pipe else { return Data() }
-        return await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                continuation.resume(returning: pipe.fileHandleForReading.readDataToEndOfFile())
+        // Keep Process.run and waitUntilExit on one thread. Drain stderr in
+        // parallel so a full pipe cannot stall the child before stdout closes.
+        let drains = DispatchGroup()
+        if let errorPipe {
+            DispatchQueue.global(qos: .utility).async(group: drains) {
+                let output = errorPipe.fileHandleForReading.readDataToEndOfFile()
+                self.lock.withLock { self.stderr = output }
             }
+        }
+        let stdout = outputPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        drains.wait()
+        return try lock.withLock {
+            if timedOut { throw CommandFailure.timedOut }
+            return CommandResult(terminationStatus: process.terminationStatus, stdout: stdout, stderr: stderr)
         }
     }
 
@@ -100,6 +105,5 @@ private final class MonitoredProcess: @unchecked Sendable {
             kill(process.processIdentifier, SIGKILL)
         }
     }
-
 }
 #endif
