@@ -286,6 +286,17 @@ final class DeckBarAppModel {
         }
     }
 
+    private func runCoordinatorAction(_ action: @escaping () async throws -> Void) {
+        Task {
+            do {
+                try await action()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            await publishState()
+        }
+    }
+
     func refreshDisplays() {
         Task {
             await coordinator.handleDisplayConfigurationChanged()
@@ -302,35 +313,20 @@ final class DeckBarAppModel {
     }
 
     func setMuted(displayID: DisplayID, muted: Bool) {
-        Task {
-            do {
-                try await coordinator.setMuted(muted, for: displayID)
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-            await publishState()
+        runCoordinatorAction {
+            try await coordinator.setMuted(muted, for: displayID)
         }
     }
 
     func synchronizeBrightness() {
-        Task {
-            do {
-                _ = try await coordinator.synchronizeBrightness()
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-            await publishState()
+        runCoordinatorAction {
+            _ = try await coordinator.synchronizeBrightness()
         }
     }
 
     func setExternalOnlyMode(enabled: Bool) {
-        Task {
-            do {
-                try await coordinator.setExternalOnlyMode(enabled: enabled)
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-            await publishState()
+        runCoordinatorAction {
+            try await coordinator.setExternalOnlyMode(enabled: enabled)
         }
     }
 

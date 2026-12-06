@@ -206,6 +206,7 @@ struct DeckBarTextPair: View {
     let title: String
     let detail: String
     var prominent: Bool = false
+    var monospacedDetail = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -213,6 +214,7 @@ struct DeckBarTextPair: View {
                 .font(prominent ? .subheadline.weight(.semibold) : .caption.weight(.semibold))
             Text(detail)
                 .font(prominent ? .caption : .caption2)
+                .monospacedDigit(monospacedDetail)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
