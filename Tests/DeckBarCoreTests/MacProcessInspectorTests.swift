@@ -56,7 +56,10 @@ final class MacProcessInspectorTests: XCTestCase {
 
         // Opening popover while category is active starts sampling immediately.
         controller.setPopoverVisible(true)
-        try await waitUntil { await mock.sampleCount >= 2 && !controller.rankedEntries(for: .cpu).isEmpty }
+        try await waitUntil {
+            let count = await mock.sampleCount
+            return count >= 2 && !controller.rankedEntries(for: .cpu).isEmpty
+        }
         XCTAssertTrue(controller.isSamplingActive)
 
         // Switching to .network immediately passes includeNetwork == true.
@@ -66,7 +69,11 @@ final class MacProcessInspectorTests: XCTestCase {
         // Returning to System overview (activeCategory = nil) stops sampling immediately.
         controller.setActiveCategory(nil)
         XCTAssertFalse(controller.isSamplingActive)
-        try await waitUntil { await mock.cancelCount >= 1 && await mock.resetCount >= 1 }
+        try await waitUntil {
+            let cancelled = await mock.cancelCount >= 1
+            let reset = await mock.resetCount >= 1
+            return cancelled && reset
+        }
         let countAtReturn = await mock.sampleCount
 
         try await Task.sleep(for: .milliseconds(120))
