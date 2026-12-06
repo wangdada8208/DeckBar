@@ -184,27 +184,14 @@ actor MacTelemetryBackend: TelemetryBackend {
     }
 
     private static func readDiskIOCounters() -> DiskIOCounters? {
-        var iterator: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOBlockStorageDriver"), &iterator) == KERN_SUCCESS else {
-            return nil
-        }
-        defer { IOObjectRelease(iterator) }
-
         var readBytes: UInt64 = 0
         var writtenBytes: UInt64 = 0
         var foundService = false
-        var service = IOIteratorNext(iterator)
-        while service != IO_OBJECT_NULL {
-            var properties: Unmanaged<CFMutableDictionary>?
-            if IORegistryEntryCreateCFProperties(service, &properties, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-               let dictionary = properties?.takeRetainedValue() as? [String: Any],
-               let statistics = dictionary["Statistics"] as? [String: Any] {
-                foundService = true
-                readBytes += uint64Value(statistics["Bytes (Read)"] ?? statistics["Bytes read from block device"])
-                writtenBytes += uint64Value(statistics["Bytes (Write)"] ?? statistics["Bytes written to block device"])
-            }
-            IOObjectRelease(service)
-            service = IOIteratorNext(iterator)
+        for dictionary in MacIORegistry.properties(matchingServiceClass: "IOBlockStorageDriver") {
+            guard let statistics = dictionary["Statistics"] as? [String: Any] else { continue }
+            foundService = true
+            readBytes += uint64Value(statistics["Bytes (Read)"] ?? statistics["Bytes read from block device"])
+            writtenBytes += uint64Value(statistics["Bytes (Write)"] ?? statistics["Bytes written to block device"])
         }
         return foundService ? DiskIOCounters(bytesRead: readBytes, bytesWritten: writtenBytes) : nil
     }
