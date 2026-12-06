@@ -3,8 +3,16 @@ import AppKit
 import DeckBarCore
 import SwiftUI
 
-enum DeckBarPopoverSurfaceKind {
+enum DeckBarPopoverSurfaceKind: Equatable {
     case main, settings, onboarding
+    case processDrilldown(SystemMetricCategory)
+
+    var drilldownCategory: SystemMetricCategory? {
+        if case .processDrilldown(let category) = self {
+            return category
+        }
+        return nil
+    }
 }
 
 enum DeckBarQuickPanelKind {
@@ -115,6 +123,23 @@ struct DeckBarPopoverView: View {
                 mainSurface
                     .padding(DeckBarTheme.outerPadding)
                     .transition(.opacity)
+            case .processDrilldown(let category):
+                SystemProcessDrilldownView(
+                    model: model,
+                    category: category,
+                    onBack: {
+                        animate {
+                            surface = .main
+                        }
+                    },
+                    onSelectCategory: { nextCategory in
+                        animate {
+                            surface = .processDrilldown(nextCategory)
+                        }
+                    }
+                )
+                .padding(DeckBarTheme.outerPadding)
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
 
             if let errorMessage = model.errorMessage {
@@ -139,14 +164,19 @@ struct DeckBarPopoverView: View {
             }
         }
         .onAppear {
-            model.setDisplayedTab(surface == .main ? selectedTab : nil)
+            let showsSystemTab = surface == .main || surface.drilldownCategory != nil
+            model.setDisplayedTab(showsSystemTab ? selectedTab : nil)
+            model.processDrilldown.setActiveCategory(surface.drilldownCategory)
             onPreferredHeightChange?(preferredHeight)
         }
         .onChange(of: selectedTab) { _, tab in
-            model.setDisplayedTab(surface == .main ? tab : nil)
+            let showsSystemTab = surface == .main || surface.drilldownCategory != nil
+            model.setDisplayedTab(showsSystemTab ? tab : nil)
         }
         .onChange(of: surface) { _, surface in
-            model.setDisplayedTab(surface == .main ? selectedTab : nil)
+            let showsSystemTab = surface == .main || surface.drilldownCategory != nil
+            model.setDisplayedTab(showsSystemTab ? selectedTab : nil)
+            model.processDrilldown.setActiveCategory(surface.drilldownCategory)
         }
         .onChange(of: preferredHeight) { _, newHeight in
             onPreferredHeightChange?(newHeight)
@@ -163,6 +193,7 @@ struct DeckBarPopoverView: View {
         switch surface {
         case .onboarding: return 500
         case .settings: return DeckBarTheme.maximumWindowHeight
+        case .processDrilldown: return DeckBarTheme.defaultWindowHeight
         case .main:
             let expansion = activeQuickPanel == .none ? 0 : measuredHeights[.quickPanel, default: 0]
             return min(DeckBarTheme.maximumWindowHeight, DeckBarTheme.defaultWindowHeight + expansion)
@@ -220,7 +251,12 @@ struct DeckBarPopoverView: View {
         case .display: DisplayTabView(model: model)
         case .peripherals: PeripheralsTabView(model: model)
         case .clipboard: ClipboardTabView(model: model)
-        case .system: SystemTabView(model: model)
+        case .system:
+            SystemTabView(model: model) { category in
+                animate {
+                    surface = .processDrilldown(category)
+                }
+            }
         case .quota: AgentQuotaTabView(model: model)
         }
     }
