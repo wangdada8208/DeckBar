@@ -39,7 +39,7 @@ final class MacProcessInspectorTests: XCTestCase {
         let controller = SystemProcessDrilldownController(
             inspector: mock,
             warmupInterval: .milliseconds(25),
-            steadyInterval: .milliseconds(50)
+            steadyInterval: .milliseconds(40)
         )
 
         try await Task.sleep(for: .milliseconds(60))
@@ -56,46 +56,54 @@ final class MacProcessInspectorTests: XCTestCase {
 
         // Opening popover while category is active starts sampling immediately.
         controller.setPopoverVisible(true)
-        try await Task.sleep(for: .milliseconds(90))
-        let samplesWhileActive = await mock.sampleCount
-        XCTAssertGreaterThanOrEqual(samplesWhileActive, 2)
+        try await waitUntil { await mock.sampleCount >= 2 && !controller.rankedEntries(for: .cpu).isEmpty }
         XCTAssertTrue(controller.isSamplingActive)
-        XCTAssertFalse(controller.rankedEntries(for: .cpu).isEmpty)
 
         // Switching to .network immediately passes includeNetwork == true.
         controller.setActiveCategory(.network)
-        try await Task.sleep(for: .milliseconds(80))
-        let sawNetworkSample = await mock.sawNetworkSample
-        XCTAssertTrue(sawNetworkSample)
+        try await waitUntil { await mock.sawNetworkSample }
 
         // Returning to System overview (activeCategory = nil) stops sampling immediately.
         controller.setActiveCategory(nil)
         XCTAssertFalse(controller.isSamplingActive)
-        try await Task.sleep(for: .milliseconds(80))
+        try await waitUntil { await mock.cancelCount >= 1 && await mock.resetCount >= 1 }
         let countAtReturn = await mock.sampleCount
-        let cancelCountAfterReturn = await mock.cancelCount
-        let resetCountAfterReturn = await mock.resetCount
-        XCTAssertGreaterThanOrEqual(cancelCountAfterReturn, 1)
-        XCTAssertGreaterThanOrEqual(resetCountAfterReturn, 1)
 
-        try await Task.sleep(for: .milliseconds(80))
+        try await Task.sleep(for: .milliseconds(120))
         let countAfterIdleWait = await mock.sampleCount
         XCTAssertEqual(countAfterIdleWait, countAtReturn)
 
         // Re-enter drilldown, then close popover: sampling must stop immediately.
         controller.setActiveCategory(.memory)
-        try await Task.sleep(for: .milliseconds(60))
+        try await waitUntil { await mock.sampleCount > countAtReturn }
         XCTAssertTrue(controller.isSamplingActive)
 
+        let cancelBeforeClose = await mock.cancelCount
         controller.setPopoverVisible(false)
         XCTAssertFalse(controller.isSamplingActive)
-        try await Task.sleep(for: .milliseconds(80))
+        try await waitUntil { await mock.cancelCount > cancelBeforeClose }
         let countAtPopoverClose = await mock.sampleCount
-        try await Task.sleep(for: .milliseconds(80))
+        try await Task.sleep(for: .milliseconds(120))
         let countAfterPopoverClosedWait = await mock.sampleCount
         XCTAssertEqual(countAfterPopoverClosedWait, countAtPopoverClose)
 
         controller.stop()
+    }
+
+    @MainActor
+    private func waitUntil(
+        timeout: Duration = .seconds(2),
+        condition: @MainActor () async -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while ContinuousClock.now < deadline {
+            if await condition() {
+                return
+            }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        let satisfied = await condition()
+        XCTAssertTrue(satisfied, "Timed out waiting for condition")
     }
 
     @MainActor
