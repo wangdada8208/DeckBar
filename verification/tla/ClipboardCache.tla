@@ -6,9 +6,9 @@
    Up to two pin snapshots join one serial persistence queue. *)
 EXTENDS Naturals
 
-(* pin is the S:102 mutation, exists represents the monitored thumbnail path.
+(* pin is the S:110-117 mutation, exists represents the monitored thumbnail path.
    referenced is whether the image still has a live store entry. quotaPending
-   is the pending MainActor quota pass. submitted bounds the number of M:243 calls after ingestion. writes
+   is the pending MainActor quota pass. submitted bounds the number of M:250-272 calls after ingestion. writes
    holds captured entriesSnapshot pins, and savedPin is the last atomic JSON
    write. The ingestion's JSON write has already completed in this slice. *)
 VARIABLES pin, exists, referenced, quotaPending, submitted, writes, savedPin
@@ -18,7 +18,7 @@ Init ==
     /\ pin = FALSE /\ exists = TRUE /\ referenced = TRUE /\ quotaPending = TRUE
     /\ submitted = 0 /\ writes = {} /\ savedPin = FALSE
 
-(* M:58-63 and 243-250; the actor changes the pin then snapshots the store,
+(* M:68-72 and 250-272; the actor changes the pin then snapshots the store,
    with no suspension between those operations. *)
 ToggleAndQueuePersistence ==
     /\ submitted < 2 /\ referenced

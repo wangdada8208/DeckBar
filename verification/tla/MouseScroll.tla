@@ -8,9 +8,9 @@
 EXTENDS Naturals
 
 (* reverse/smooth/tap/timer are M:27-37. pendingPost is the nonzero emitX/Y
-   kept in locals after unlock (M:198-229); post is an observation of the event
-   source marker and tap settings at M:240-241. event/decision observe the
-   last handler's input flags and actual branch in M:129-177 / C:68-89. *)
+   kept in locals after unlock (M:200-230); post is an observation of the event
+   source marker and tap settings at M:243-247. event/decision observe the
+   last handler's input flags and actual branch in M:131-177 / C:72-89. *)
 VARIABLES reverse, smooth, tap, timer, pendingPost, post, event, decision
 vars == <<reverse, smooth, tap, timer, pendingPost, post, event, decision>>
 Input(c, phase, momentum, synthetic) ==
@@ -22,7 +22,7 @@ Init ==
     /\ post = [sent |-> FALSE, tagged |-> FALSE, smooth |-> FALSE, eligible |-> FALSE]
     /\ event = Input(FALSE, FALSE, FALSE, FALSE) /\ decision = "pass"
 
-(* M:43-70,110-120; C:22-24. Configuration and real event handling are on
+(* M:44-72,112-122; C:22-24. Configuration and real event handling are on
    the main run loop. A timer tick sees the new locked settings after this. *)
 Configure(r, s) ==
     /\ reverse' = r /\ smooth' = s /\ tap' = (r \/ s)
@@ -30,7 +30,7 @@ Configure(r, s) ==
     /\ pendingPost' = IF ~s /\ pendingPost = "current" THEN "obsolete" ELSE pendingPost
     /\ UNCHANGED <<post, event, decision>>
 
-(* C:76-88; M:149-176. Synthetic inputs have the observed magic; real
+(* C:76-88; M:131-177. Synthetic inputs have the observed magic; real
    trackpad phases are modeled by whether they are nonzero. *)
 Handle(input) ==
     /\ tap
@@ -40,7 +40,7 @@ Handle(input) ==
     /\ timer' = (timer \/ decision' = "enqueue")
     /\ UNCHANGED <<reverse, smooth, tap, pendingPost, post>>
 
-(* M:203-229. An emitting tick observed while the timer exists; both a
+(* M:200-230. An emitting tick observed while the timer exists; both a
    final fractional flush and a non-final integral emission are admitted.
    Tick's only exported effect in this slice is its nonzero local output. *)
 Tick(final) ==
