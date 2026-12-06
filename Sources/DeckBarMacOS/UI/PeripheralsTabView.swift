@@ -215,13 +215,7 @@ struct PeripheralsTabView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 4)
-                        Toggle("", isOn: Binding(
-                            get: { model.mouseScrollSettings.reverseExternalMouseScroll },
-                            set: { model.setReverseExternalMouseScroll($0) }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
+                        DeckBarSwitch(isOn: Binding(get: { model.mouseScrollSettings.reverseExternalMouseScroll }, set: { model.setReverseExternalMouseScroll($0) }))
                     }
 
                     Divider().opacity(0.32)
@@ -236,13 +230,7 @@ struct PeripheralsTabView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 4)
-                        Toggle("", isOn: Binding(
-                            get: { model.mouseScrollSettings.smoothMouseScrollEnabled },
-                            set: { model.setSmoothMouseScrollEnabled($0) }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
+                        DeckBarSwitch(isOn: Binding(get: { model.mouseScrollSettings.smoothMouseScrollEnabled }, set: { model.setSmoothMouseScrollEnabled($0) }))
                     }
 
                     if model.mouseScrollSettings.smoothMouseScrollEnabled {

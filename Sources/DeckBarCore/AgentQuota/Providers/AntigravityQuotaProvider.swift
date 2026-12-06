@@ -357,23 +357,4 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
         }
     }
 
-    private func snapshot(
-        status: QuotaStatus,
-        remainingPercent: Double? = nil,
-        summary: String,
-        resetsAt: Date? = nil,
-        updatedAt: Date,
-        windows: [AgentQuotaWindow] = []
-    ) -> AgentQuotaSnapshot {
-        AgentQuotaSnapshot(
-            id: providerID,
-            displayName: displayName,
-            status: status,
-            remainingPercent: remainingPercent,
-            usageSummary: summary,
-            resetsAt: resetsAt,
-            updatedAt: updatedAt,
-            windows: windows
-        )
-    }
 }

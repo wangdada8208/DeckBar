@@ -170,11 +170,13 @@ public enum AirPodsHighStereoPolicy {
         return .lowStereo
     }
 
+    private static let classicHIDUsages: Set<Int> = [1, 2, 4, 5, 6, 7, 8]
+
     public static func bluetoothHIDNames(from records: [AirPodsHIDDevice]) -> [String] {
         var seen = Set<String>()
         return records.compactMap { record in
             guard record.transport?.localizedCaseInsensitiveContains("bluetooth") == true,
-                  record.usagePage == 0x0D || (record.usagePage == 0x01 && [1, 2, 4, 5, 6, 7, 8].contains(record.usage ?? 0)),
+                  record.usagePage == 0x0D || (record.usagePage == 0x01 && classicHIDUsages.contains(record.usage ?? 0)),
                   let name = record.name?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !name.isEmpty, seen.insert(name).inserted else { return nil }
             return name

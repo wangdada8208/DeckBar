@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import DeckBarCore
 import SwiftUI
 
 enum DeckBarTheme {
@@ -165,6 +166,55 @@ struct DeckBarCard<Content: View>: View {
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .deckBarGlass(in: RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous))
+    }
+}
+
+struct DeckBarSwitch: View {
+    let isOn: Binding<Bool>
+
+    var body: some View {
+        Toggle("", isOn: isOn)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+    }
+}
+
+struct DeckBarSettingToggle: View {
+    let title: String
+    let detail: String
+    let isOn: Binding<Bool>
+    var spacing: CGFloat? = 10
+
+    var body: some View {
+        HStack(spacing: spacing) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            DeckBarSwitch(isOn: isOn)
+        }
+    }
+}
+
+struct MenuBarMetricToggles: View {
+    let model: DeckBarAppModel
+
+    var body: some View {
+        ForEach(MenuBarMetric.allCases, id: \.self) { metric in
+            Toggle(metric.title, isOn: Binding(
+                get: { model.enabledMenuBarMetrics.contains(metric) },
+                set: { model.setMenuBarItem(metric, enabled: $0) }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .font(.subheadline)
+            .disabled(!model.showsMenuBarSummary)
+        }
     }
 }
 

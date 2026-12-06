@@ -40,13 +40,7 @@ public enum ClipboardPrivacyFilter {
         pasteboardTypes: [String],
         sourceBundleID: String?
     ) -> Bool {
-        if hasSensitivePasteboardType(pasteboardTypes) {
-            return true
-        }
-        if isSensitiveBundleID(sourceBundleID) {
-            return true
-        }
-        return false
+        hasSensitivePasteboardType(pasteboardTypes) || isSensitiveBundleID(sourceBundleID)
     }
 
     public static func hasSensitivePasteboardType(_ types: [String]) -> Bool {
@@ -74,6 +68,7 @@ public enum ClipboardPrivacyFilter {
     }
 
     public static func isMeaningfulText(_ text: String) -> Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if let first = text.utf8.first, (33...126).contains(first) { return true }
+        return text.unicodeScalars.contains { !CharacterSet.whitespacesAndNewlines.contains($0) }
     }
 }

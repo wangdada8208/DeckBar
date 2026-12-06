@@ -89,7 +89,7 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         ).write(to: rollbackScriptURL, atomically: true, encoding: .utf8)
         try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: rollbackScriptURL.path)
 
-        let rollbackResult = try await MacUpdateCommandRunner.run(
+        let rollbackResult = try await MacCommandRunner.run(
             executablePath: "/bin/sh",
             arguments: [
                 rollbackScriptURL.path,
@@ -101,7 +101,7 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
                 "",
                 replacementExecutable.path
             ],
-            timeout: 10
+            timeout: .seconds(10)
         )
         XCTAssertNotEqual(rollbackResult.terminationStatus, 0)
         let rollbackMarker = try String(
@@ -162,11 +162,11 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
     }
 
     @discardableResult
-    private func runCommand(_ executablePath: String, _ arguments: [String]) async throws -> UpdateCommandResult {
-        let result = try await MacUpdateCommandRunner.run(
+    private func runCommand(_ executablePath: String, _ arguments: [String]) async throws -> CommandResult {
+        let result = try await MacCommandRunner.run(
             executablePath: executablePath,
             arguments: arguments,
-            timeout: 30
+            timeout: .seconds(30)
         )
         let stderr = String(data: result.stderr, encoding: .utf8) ?? ""
         XCTAssertEqual(result.terminationStatus, 0, stderr)

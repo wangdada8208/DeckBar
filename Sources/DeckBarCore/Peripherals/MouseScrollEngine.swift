@@ -123,7 +123,6 @@ public struct SmoothScrollEngine: Equatable, Sendable {
     }
 
     public mutating func enqueue(deltaX: Double, deltaY: Double, strength: Double = MouseScrollSettings.defaultStrength) {
-        _ = MouseScrollSettings.clampStrength(strength)
         Self.accumulate(remaining: &remainingX, addedPixels: deltaX * Self.pixelsPerDiscreteNotch)
         Self.accumulate(remaining: &remainingY, addedPixels: deltaY * Self.pixelsPerDiscreteNotch)
     }

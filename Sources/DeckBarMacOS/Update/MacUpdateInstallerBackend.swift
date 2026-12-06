@@ -231,10 +231,10 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         timeout: TimeInterval,
         failure: UpdateFailure
     ) async throws {
-        guard let result = try? await MacUpdateCommandRunner.run(
+        guard let result = try? await MacCommandRunner.run(
             executablePath: executablePath,
             arguments: arguments,
-            timeout: timeout
+            timeout: .seconds(timeout)
         ), result.terminationStatus == 0 else {
             throw failure
         }

@@ -6,8 +6,8 @@ struct MenuBarVisualSnapshot: Equatable {
     let metrics: Set<MenuBarMetric>
     let showsIcon: Bool
     let cpu: Int?
-    let upload: String?
-    let download: String?
+    let upload: MenuBarSummaryFormatter.NetworkRate?
+    let download: MenuBarSummaryFormatter.NetworkRate?
     let memory: Int?
     let temperature: Int?
     let quota: Int?
@@ -16,8 +16,8 @@ struct MenuBarVisualSnapshot: Equatable {
         self.metrics = metrics
         self.showsIcon = metrics.isEmpty || showsIcon
         cpu = metrics.contains(.cpu) ? Self.rounded(telemetry.map { $0.cpuTotal * 100 }) : nil
-        upload = metrics.contains(.network) ? Self.rate(telemetry?.netUpBytesPerSec) : nil
-        download = metrics.contains(.network) ? Self.rate(telemetry?.netDownBytesPerSec) : nil
+        upload = metrics.contains(.network) ? telemetry.map { .init($0.netUpBytesPerSec) } : nil
+        download = metrics.contains(.network) ? telemetry.map { .init($0.netDownBytesPerSec) } : nil
         memory = metrics.contains(.memory) ? Self.rounded(telemetry.flatMap { sample in
             guard sample.memoryTotalBytes > 0 else { return nil }
             return Double(sample.memoryUsedBytes) / Double(sample.memoryTotalBytes) * 100
@@ -31,9 +31,6 @@ struct MenuBarVisualSnapshot: Equatable {
         return Int(min(maximum, max(0, value)).rounded())
     }
 
-    private static func rate(_ bytes: UInt64?) -> String? {
-        bytes.map(MenuBarSummaryFormatter.compactNetworkRate)
-    }
 }
 
 @MainActor
@@ -109,11 +106,13 @@ final class MenuBarStatusView: NSView {
             case .memory:
                 load("MEM", snapshot.memory, amber: 80, x: x, midY: midY)
             case .network:
-                for (arrow, rate, offset) in [("↑", snapshot.upload, CGFloat(0)), ("↓", snapshot.download, -9)] {
-                    let color = rate == nil || rate == "0B" ? muted : ink
-                    text(arrow, font: Self.networkFont, color: color, x: x + 1, y: midY + offset)
-                    text(rate ?? "—", font: Self.networkFont, color: color, x: rect.maxX - 2, y: midY + offset, rightAligned: true)
+                func drawRate(_ arrow: String, _ rate: MenuBarSummaryFormatter.NetworkRate?, y: CGFloat) {
+                    let color = rate?.isZero == false ? ink : muted
+                    text(arrow, font: Self.networkFont, color: color, x: x + 1, y: y)
+                    text(rate?.description ?? "—", font: Self.networkFont, color: color, x: rect.maxX - 2, y: y, rightAligned: true)
                 }
+                drawRate("↑", snapshot.upload, y: midY)
+                drawRate("↓", snapshot.download, y: midY - 9)
             case .temperature:
                 text("TMP", font: Self.labelFont, color: muted, x: x + 2, y: midY + 1)
                 text(snapshot.temperature.map { "\($0)°" } ?? "—", font: Self.valueFont,
@@ -176,7 +175,9 @@ final class MenuBarStatusView: NSView {
     private func accessibilitySummary(_ snapshot: MenuBarVisualSnapshot) -> String {
         var parts = ["DeckBar"]
         if snapshot.metrics.contains(.cpu) { parts.append("CPU \(percentText(snapshot.cpu))") }
-        if snapshot.metrics.contains(.network) { parts.append("上传 \(snapshot.upload ?? "—")，下载 \(snapshot.download ?? "—")") }
+        if snapshot.metrics.contains(.network) {
+            parts.append("上传 \(snapshot.upload?.description ?? "—")，下载 \(snapshot.download?.description ?? "—")")
+        }
         if snapshot.metrics.contains(.memory) { parts.append("内存 \(percentText(snapshot.memory))") }
         if snapshot.metrics.contains(.temperature) { parts.append("温度 \(snapshot.temperature.map { "\($0)°" } ?? "—")") }
         if snapshot.metrics.contains(.quota) { parts.append("AI 额度 \(percentText(snapshot.quota))") }

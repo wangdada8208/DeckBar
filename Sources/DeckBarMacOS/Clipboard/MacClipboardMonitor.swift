@@ -182,7 +182,7 @@ final class MacClipboardMonitor {
         }
 
         let imageHash = ClipboardHash.fnv1aHex(imageData)
-        if let existing = store.entries.first(where: { $0.contentHash == imageHash }) {
+        if let existing = store.entry(withContentHash: imageHash) {
             let input = ClipboardSnapshotInput(
                 content: existing.content,
                 contentHash: imageHash,

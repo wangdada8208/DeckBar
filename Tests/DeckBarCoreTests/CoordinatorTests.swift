@@ -9,6 +9,7 @@ actor MockDisplayBackend: DisplayBackend {
     private(set) var muteWrites: [(DisplayID, Bool)] = []
     private(set) var suppressionWrites: [Bool] = []
     private(set) var restoreSafetyStateCalls = 0
+    private var suppressionGates: (started: AsyncStream<Void>.Continuation, resume: AsyncStream<Void>)?
 
     init(displays: [DisplayItem]) {
         self.displays = displays
@@ -35,7 +36,16 @@ actor MockDisplayBackend: DisplayBackend {
     }
 
     func setBuiltInPanelSuppressed(_ suppressed: Bool) async throws {
+        if suppressed, let gates = suppressionGates {
+            suppressionGates = nil
+            gates.started.yield(())
+            for await _ in gates.resume { break }
+        }
         suppressionWrites.append(suppressed)
+    }
+
+    func pauseNextSuppression(started: AsyncStream<Void>.Continuation, resume: AsyncStream<Void>) {
+        suppressionGates = (started, resume)
     }
 
     func restoreSafetyState() async {
@@ -258,6 +268,31 @@ final class CoordinatorTests: XCTestCase {
         let suppressionWrites = await displayBackend.suppressionWrites
         XCTAssertEqual(state.builtInPanelSuppression, .none)
         XCTAssertEqual(suppressionWrites, [true, false])
+    }
+
+    func testObsoleteBlackoutIsRestoredAfterBackendReturns() async throws {
+        for unplug in [true, false] {
+            let builtIn = display(id: 1, builtIn: true)
+            let (coordinator, backend, _, _) = makeCoordinator(displays: [builtIn, display(id: 2)])
+            _ = await coordinator.refreshDisplays()
+            let started = AsyncStream<Void>.makeStream()
+            let resume = AsyncStream<Void>.makeStream()
+            await backend.pauseNextSuppression(started: started.continuation, resume: resume.stream)
+            let suppress = Task { try await coordinator.setExternalOnlyMode(enabled: true) }
+            for await _ in started.stream { break }
+            if unplug {
+                await backend.setDisplays([builtIn])
+                await coordinator.handleDisplayConfigurationChanged()
+            } else {
+                try await coordinator.setExternalOnlyMode(enabled: false)
+            }
+            resume.continuation.finish()
+            try await suppress.value
+            let state = await coordinator.state
+            let writes = await backend.suppressionWrites
+            XCTAssertEqual(state.builtInPanelSuppression, .none)
+            XCTAssertEqual(writes, [true, false])
+        }
     }
 
     func testTelemetryRefreshUsesCurrentAdaptiveProfileAndStoresSnapshot() async {

@@ -53,11 +53,7 @@ final class DeckBarAppModel {
     var launchAtLogin: Bool
     var showsMenuBarSummary: Bool
     private(set) var menuBarShowsIcon: Bool
-    var menuBarShowsCPU: Bool
-    var menuBarShowsNetwork: Bool
-    var menuBarShowsMemory: Bool
-    var menuBarShowsTemperature: Bool
-    var menuBarShowsQuota: Bool
+    var enabledMenuBarMetrics: Set<MenuBarMetric>
     var errorMessage: String?
     private(set) var isRefreshingUsbC = false
     private(set) var usbCLastUpdatedAt: Date?
@@ -158,11 +154,10 @@ final class DeckBarAppModel {
         launchAtLogin = SMAppService.mainApp.status == .enabled
         showsMenuBarSummary = defaults.object(forKey: "menuBar.showsSummary") as? Bool ?? true
         menuBarShowsIcon = defaults.bool(forKey: "menuBar.showsIcon")
-        menuBarShowsCPU = defaults.object(forKey: "menuBar.showsCPU") as? Bool ?? true
-        menuBarShowsNetwork = defaults.object(forKey: "menuBar.showsNetwork") as? Bool ?? true
-        menuBarShowsMemory = defaults.object(forKey: "menuBar.showsMemory") as? Bool ?? false
-        menuBarShowsTemperature = defaults.object(forKey: "menuBar.showsTemperature") as? Bool ?? false
-        menuBarShowsQuota = defaults.object(forKey: "menuBar.showsQuota") as? Bool ?? true
+        let defaultMetrics: Set<MenuBarMetric> = [.cpu, .network, .quota]
+        enabledMenuBarMetrics = Set(MenuBarMetric.allCases.filter { metric in
+            defaults.object(forKey: metric.defaultsKey) as? Bool ?? defaultMetrics.contains(metric)
+        })
         hasCompletedOnboarding = defaults.object(forKey: "app.hasCompletedOnboarding") as? Bool ?? false
         autoCheckUpdates = defaults.object(forKey: "updates.autoCheckEnabled") as? Bool ?? true
         dismissedUpdateTagName = defaults.string(forKey: "updates.dismissedTagName")
@@ -214,7 +209,7 @@ final class DeckBarAppModel {
                 guard let self else { return }
                 _ = await self.coordinator.evaluatePowerSafety()
                 await self.publishState()
-                if self.showsMenuBarSummary, self.menuBarShowsQuota, self.isQuotaStale {
+                if self.showsMenuBarSummary, self.enabledMenuBarMetrics.contains(.quota), self.isQuotaStale {
                     Task(priority: .utility) { await self.performQuotaRefresh(force: false) }
                 }
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
@@ -590,12 +585,10 @@ final class DeckBarAppModel {
     }
 
     func setMenuBarItem(_ item: MenuBarMetric, enabled: Bool) {
-        switch item {
-        case .cpu: menuBarShowsCPU = enabled
-        case .network: menuBarShowsNetwork = enabled
-        case .memory: menuBarShowsMemory = enabled
-        case .temperature: menuBarShowsTemperature = enabled
-        case .quota: menuBarShowsQuota = enabled
+        if enabled {
+            enabledMenuBarMetrics.insert(item)
+        } else {
+            enabledMenuBarMetrics.remove(item)
         }
         UserDefaults.standard.set(enabled, forKey: item.defaultsKey)
         onMenuBarChange?()
@@ -697,16 +690,6 @@ final class DeckBarAppModel {
         case .untilBatteryBelow(let percent):
             return "电量高于 \(percent.value)%"
         }
-    }
-
-    var enabledMenuBarMetrics: Set<MenuBarMetric> {
-        var metrics = Set<MenuBarMetric>()
-        if menuBarShowsCPU { metrics.insert(.cpu) }
-        if menuBarShowsNetwork { metrics.insert(.network) }
-        if menuBarShowsMemory { metrics.insert(.memory) }
-        if menuBarShowsTemperature { metrics.insert(.temperature) }
-        if menuBarShowsQuota { metrics.insert(.quota) }
-        return metrics
     }
 
     func menuBarVisualSnapshot(for metrics: Set<MenuBarMetric>, showsIcon: Bool) -> MenuBarVisualSnapshot {
@@ -966,7 +949,7 @@ final class DeckBarAppModel {
         let context = TelemetryPresentationContext(
             isPopoverOpen: isPopoverOpen && displayedTab == .system,
             showsMenuBarSummary: showsMenuBarSummary,
-            needsTemperature: safetyNeedsTemperature || (showsMenuBarSummary && menuBarShowsTemperature)
+            needsTemperature: safetyNeedsTemperature || (showsMenuBarSummary && enabledMenuBarMetrics.contains(.temperature))
         )
         let profile = TelemetryRatePolicy.profile(for: context)
         guard currentTelemetryProfile != profile else { return }

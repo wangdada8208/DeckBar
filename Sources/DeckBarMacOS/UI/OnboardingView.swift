@@ -105,13 +105,7 @@ struct OnboardingView: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Toggle("", isOn: Binding(
-                            get: { model.launchAtLogin },
-                            set: { model.toggleLaunchAtLogin($0) }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
+                        DeckBarSwitch(isOn: Binding(get: { model.launchAtLogin }, set: { model.toggleLaunchAtLogin($0) }))
                     }
                 }
 
@@ -131,25 +125,13 @@ struct OnboardingView: View {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Toggle("", isOn: Binding(
-                                get: { model.showsMenuBarSummary },
-                                set: { model.setShowsMenuBarSummary($0) }
-                            ))
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
+                            DeckBarSwitch(isOn: Binding(get: { model.showsMenuBarSummary }, set: { model.setShowsMenuBarSummary($0) }))
                         }
 
                         Divider()
                             .opacity(0.35)
 
-                        ForEach(MenuBarMetric.allCases, id: \.defaultsKey) { item in
-                            Toggle(item.title, isOn: menuBarMetricBinding(item))
-                                .toggleStyle(.switch)
-                                .controlSize(.small)
-                                .font(.subheadline)
-                                .disabled(!model.showsMenuBarSummary)
-                        }
+                        MenuBarMetricToggles(model: model)
 
                         menuBarPreview
                     }
@@ -281,22 +263,6 @@ struct OnboardingView: View {
         )
     }
 
-    private func menuBarMetricBinding(_ item: MenuBarMetric) -> Binding<Bool> {
-        Binding(
-            get: {
-                switch item {
-                case .cpu: model.menuBarShowsCPU
-                case .network: model.menuBarShowsNetwork
-                case .memory: model.menuBarShowsMemory
-                case .temperature: model.menuBarShowsTemperature
-                case .quota: model.menuBarShowsQuota
-                }
-            },
-            set: { enabled in
-                model.setMenuBarItem(item, enabled: enabled)
-            }
-        )
-    }
 
     private func finish() {
         model.completeOnboarding()
