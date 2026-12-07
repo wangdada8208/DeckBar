@@ -201,10 +201,12 @@ public enum ExternalVolumePolicy {
 
     public static func isDiskImage(deviceProtocol: String?, deviceModel: String?, mediaName: String?) -> Bool {
         if deviceProtocol?.caseInsensitiveCompare("Disk Image") == .orderedSame { return true }
-        return [deviceModel, mediaName].compactMap { $0 }.contains { name in
-            name.range(of: "Disk Image", options: .caseInsensitive) != nil
+        func namesDiskImage(_ name: String?) -> Bool {
+            guard let name else { return false }
+            return name.range(of: "Disk Image", options: .caseInsensitive) != nil
                 || name.range(of: "UDIF", options: .caseInsensitive) != nil
         }
+        return namesDiskImage(deviceModel) || namesDiskImage(mediaName)
     }
 
     public static func isDiskImageDeviceClass(_ className: String) -> Bool {

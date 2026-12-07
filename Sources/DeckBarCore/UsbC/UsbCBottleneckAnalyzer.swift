@@ -9,48 +9,19 @@ public enum UsbCBottleneckSeverity: String, Codable, Equatable, Sendable {
 
 public struct UsbCAnalysisInput: Equatable, Sendable, Codable {
     public var isConnected: Bool
-    public var connectedDeviceName: String?
-    public var deviceKind: UsbCDeviceKind
-    public var downstreamDeviceNames: [String]
-    public var physicalCapabilityMbps: Int?
-    public var negotiatedSpeedMbps: Int?
-    public var usesThunderboltLink: Bool
-    public var thunderboltGeneration: Int?
-    public var hasUSB4Capability: Bool
-    public var pdVoltageVolts: Double?
-    public var pdCurrentAmps: Double?
-    public var pdPowerWatts: Double?
-    public var dpAltModeActive: Bool
+    public var connectedDeviceName: String? = nil
+    public var deviceKind: UsbCDeviceKind = .unknown
+    public var downstreamDeviceNames: [String] = []
+    public var physicalCapabilityMbps: Int? = nil
+    public var negotiatedSpeedMbps: Int? = nil
+    public var usesThunderboltLink: Bool = false
+    public var thunderboltGeneration: Int? = nil
+    public var hasUSB4Capability: Bool = false
+    public var pdVoltageVolts: Double? = nil
+    public var pdCurrentAmps: Double? = nil
+    public var pdPowerWatts: Double? = nil
+    public var dpAltModeActive: Bool = false
 
-    public init(
-        isConnected: Bool,
-        connectedDeviceName: String? = nil,
-        deviceKind: UsbCDeviceKind = .unknown,
-        downstreamDeviceNames: [String] = [],
-        physicalCapabilityMbps: Int? = nil,
-        negotiatedSpeedMbps: Int? = nil,
-        usesThunderboltLink: Bool = false,
-        thunderboltGeneration: Int? = nil,
-        hasUSB4Capability: Bool = false,
-        pdVoltageVolts: Double? = nil,
-        pdCurrentAmps: Double? = nil,
-        pdPowerWatts: Double? = nil,
-        dpAltModeActive: Bool = false
-    ) {
-        self.isConnected = isConnected
-        self.connectedDeviceName = connectedDeviceName
-        self.deviceKind = deviceKind
-        self.downstreamDeviceNames = downstreamDeviceNames
-        self.physicalCapabilityMbps = physicalCapabilityMbps
-        self.negotiatedSpeedMbps = negotiatedSpeedMbps
-        self.usesThunderboltLink = usesThunderboltLink
-        self.thunderboltGeneration = thunderboltGeneration
-        self.hasUSB4Capability = hasUSB4Capability
-        self.pdVoltageVolts = pdVoltageVolts
-        self.pdCurrentAmps = pdCurrentAmps
-        self.pdPowerWatts = pdPowerWatts
-        self.dpAltModeActive = dpAltModeActive
-    }
 }
 
 public struct UsbCAnalysisResult: Equatable, Sendable, Codable {
@@ -60,19 +31,6 @@ public struct UsbCAnalysisResult: Equatable, Sendable, Codable {
     public var powerDeliverySummary: String?
     public var honestyNote: String
 
-    public init(
-        linkProtocol: String,
-        bottleneckWarning: String?,
-        bottleneckSeverity: UsbCBottleneckSeverity,
-        powerDeliverySummary: String?,
-        honestyNote: String
-    ) {
-        self.linkProtocol = linkProtocol
-        self.bottleneckWarning = bottleneckWarning
-        self.bottleneckSeverity = bottleneckSeverity
-        self.powerDeliverySummary = powerDeliverySummary
-        self.honestyNote = honestyNote
-    }
 }
 
 public enum UsbCBottleneckAnalyzer {

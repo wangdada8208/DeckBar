@@ -7,19 +7,6 @@ public struct AgentQuotaMenuSummary: Equatable, Sendable {
     public let status: QuotaStatus
     public let text: String
 
-    public init(
-        lowestRemainingPercent: Double,
-        providerID: String,
-        providerDisplayName: String,
-        status: QuotaStatus,
-        text: String
-    ) {
-        self.lowestRemainingPercent = lowestRemainingPercent
-        self.providerID = providerID
-        self.providerDisplayName = providerDisplayName
-        self.status = status
-        self.text = text
-    }
 }
 
 public actor AgentQuotaHub {

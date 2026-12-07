@@ -1,17 +1,21 @@
 #if os(macOS)
 import CryptoKit
+import Darwin
 import DeckBarCore
 import Foundation
 
 public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
     private let openCommand: String
+    private let replacementExecutable: URL?
 
     public init() {
         openCommand = "/usr/bin/open -n"
+        replacementExecutable = Bundle.main.executableURL
     }
 
-    init(openCommandForTesting: String) {
+    init(openCommandForTesting: String, replacementExecutable: URL) {
         openCommand = openCommandForTesting
+        self.replacementExecutable = replacementExecutable
     }
 
     public func verifyAndStage(update: AvailableUpdate, archiveURL: URL, expectedSHA256: String) async throws -> UpdateStagedInstallation {
@@ -89,6 +93,10 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         guard fileManager.fileExists(atPath: plan.targetAppPath) else {
             throw UpdateFailure.invalidInstallPath
         }
+        guard let replacementExecutable,
+              try currentAppURL.resourceValues(forKeys: [.volumeSupportsSwapRenamingKey]).volumeSupportsSwapRenaming == true else {
+            throw UpdateFailure.installFailed("安装位置不支持原子交换。请手动更新 DeckBar。")
+        }
 
         do {
             let incomingURL = URL(fileURLWithPath: plan.incomingAppPath, isDirectory: true)
@@ -117,7 +125,7 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
             try Self.replacementShellScript(openCommand: openCommand).write(to: scriptURL, atomically: true, encoding: .utf8)
             try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
 
-            try spawnReplacementHelper(scriptURL: scriptURL, plan: plan, stagedInstallation: stagedInstallation)
+            try spawnReplacementHelper(scriptURL: scriptURL, executable: replacementExecutable, plan: plan, stagedInstallation: stagedInstallation)
         } catch {
             try? fileManager.removeItem(atPath: plan.incomingAppPath)
             removeIfInsideTemporaryDirectory(stagedInstallation.stagingDirectoryURL)
@@ -127,59 +135,58 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
     }
 
     static func replacementShellScript(openCommand: String = "/usr/bin/open -n", simulateIncomingRemovalForRollbackTest: Bool = false) -> String {
-        var lines = [
-            "#!/bin/sh",
-            "set -u",
-            "pid=\"$1\"",
-            "target_app=\"$2\"",
-            "incoming_app=\"$3\"",
-            "backup_app=\"$4\"",
-            "archive_file=\"$5\"",
-            "staging_root=\"$6\"",
-            "for required_path in \"$target_app\" \"$incoming_app\" \"$backup_app\"; do",
-            "  if [ -z \"$required_path\" ] || [ \"$required_path\" = \"/\" ]; then",
-            "    exit 1",
-            "  fi",
-            "done",
-            "wait_count=0",
-            "while kill -0 \"$pid\" 2>/dev/null; do",
-            "  wait_count=$((wait_count + 1))",
-            "  if [ \"$wait_count\" -gt 10 ]; then",
-            "    exit 1",
-            "  fi",
-            "  sleep 1",
-            "done",
-            "if [ ! -d \"$target_app\" ] || [ ! -d \"$incoming_app\" ]; then",
-            "  exit 1",
-            "fi",
-            "if [ -e \"$backup_app\" ]; then",
-            "  rm -rf \"$backup_app\" || exit 1",
-            "fi",
-            "if ! mv \"$target_app\" \"$backup_app\"; then",
-            "  exit 1",
-            "fi"
-        ]
-        if simulateIncomingRemovalForRollbackTest {
-            lines.append("rm -rf \"$incoming_app\" >/dev/null 2>&1 || true")
+        let removeIncoming = simulateIncomingRemovalForRollbackTest ? #"rm -rf "$incoming_app" || exit 1"# : ""
+        return """
+        #!/bin/sh
+        set -u
+        pid="$1"
+        target_app="$2"
+        incoming_app="$3"
+        archive_file="$4"
+        staging_root="$5"
+        replacement_executable="$6"
+        [ "$incoming_app" != "$target_app" ] && [ "$incoming_app" != "/" ] && [ "$target_app" != "/" ] || exit 1
+        wait_count=0
+        while kill -0 "$pid" 2>/dev/null; do
+          wait_count=$((wait_count + 1))
+          [ "$wait_count" -le 10 ] || exit 1
+          sleep 1
+        done
+        [ -d "$target_app" ] && [ -d "$incoming_app" ] || exit 1
+        \(removeIncoming)
+        if ! "$replacement_executable" --swap-staged-app "$incoming_app" "$target_app"; then
+          rm -rf "$incoming_app"
+          exit 1
+        fi
+        rm -rf "$incoming_app"
+        if [ -n "$archive_file" ] && [ "$archive_file" != "/" ]; then
+          rm -f "$archive_file"
+        fi
+        if [ -n "$staging_root" ] && [ "$staging_root" != "/" ]; then
+          rm -rf "$staging_root"
+        fi
+        \(openCommand) "$target_app" >/dev/null 2>&1 &
+        exit 0
+
+        """
+    }
+
+    public static func runSwapCommand(_ arguments: [String]) -> Int32? {
+        guard arguments.first == "--swap-staged-app" else { return nil }
+        guard arguments.count == 3, arguments[1].hasPrefix("/"), arguments[2].hasPrefix("/") else { return 1 }
+        let incoming = URL(fileURLWithPath: arguments[1]).standardizedFileURL
+        let target = URL(fileURLWithPath: arguments[2]).standardizedFileURL
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+        guard incoming != target,
+              incoming.deletingLastPathComponent() == target.deletingLastPathComponent(),
+              let from = try? incoming.resourceValues(forKeys: keys), from.isDirectory == true, from.isSymbolicLink == false,
+              let to = try? target.resourceValues(forKeys: keys), to.isDirectory == true, to.isSymbolicLink == false else { return 1 }
+        let status = renamex_np(incoming.path, target.path, UInt32(RENAME_SWAP))
+        if status != 0 {
+            NSLog("DeckBar update app exchange failed with errno %d", errno)
+            return 1
         }
-        lines += [
-            "if ! mv \"$incoming_app\" \"$target_app\"; then",
-            "  mv \"$backup_app\" \"$target_app\" >/dev/null 2>&1 || true",
-            "  rm -rf \"$incoming_app\" >/dev/null 2>&1 || true",
-            "  exit 1",
-            "fi",
-            "rm -rf \"$backup_app\" >/dev/null 2>&1 || true",
-            "if [ -n \"$archive_file\" ] && [ \"$archive_file\" != \"/\" ]; then",
-            "  rm -f \"$archive_file\" >/dev/null 2>&1 || true",
-            "fi",
-            "if [ -n \"$staging_root\" ] && [ \"$staging_root\" != \"/\" ]; then",
-            "  rm -rf \"$staging_root\" >/dev/null 2>&1 || true",
-            "fi",
-            "\(openCommand) \"$target_app\" >/dev/null 2>&1 &",
-            "exit 0",
-            ""
-        ]
-        return lines.joined(separator: "\n")
+        return 0
     }
 
     private func validateStagedApp(at appURL: URL) throws {
@@ -225,10 +232,10 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         timeout: TimeInterval,
         failure: UpdateFailure
     ) async throws {
-        guard let result = try? await MacUpdateCommandRunner.run(
+        guard let result = try? await MacCommandRunner.run(
             executablePath: executablePath,
             arguments: arguments,
-            timeout: timeout
+            timeout: .seconds(timeout)
         ), result.terminationStatus == 0 else {
             throw failure
         }
@@ -236,6 +243,7 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
 
     private func spawnReplacementHelper(
         scriptURL: URL,
+        executable: URL,
         plan: UpdateInstallPlan,
         stagedInstallation: UpdateStagedInstallation
     ) throws {
@@ -247,9 +255,9 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
             String(plan.processID),
             plan.targetAppPath,
             plan.incomingAppPath,
-            plan.backupAppPath,
             stagedInstallation.archiveURL.path,
-            stagedInstallation.stagingDirectoryURL.path
+            stagedInstallation.stagingDirectoryURL.path,
+            executable.path
         ]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice

@@ -132,11 +132,7 @@ final class MenuBarStatusViewTests: XCTestCase {
         _ = NSApplication.shared
         let model = makeUIModel()
         model.showsMenuBarSummary = true
-        model.menuBarShowsCPU = true
-        model.menuBarShowsNetwork = true
-        model.menuBarShowsMemory = true
-        model.menuBarShowsTemperature = true
-        model.menuBarShowsQuota = true
+        model.enabledMenuBarMetrics = Set(MenuBarMetric.allCases)
 
         let controller = MenuBarController(model: model)
         let item = controller.statusItem

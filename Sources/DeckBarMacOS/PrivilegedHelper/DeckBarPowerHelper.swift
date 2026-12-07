@@ -22,11 +22,8 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
     public typealias PmsetRunner = @Sendable (PmsetCommand) throws -> Void
 
     private let pmsetRunner: PmsetRunner
-    private let stateLock = NSLock()
     private let watchdogQueue = DispatchQueue(label: "DeckBar.PowerHelper.Watchdog")
     private var watchdogTimer: DispatchSourceTimer?
-    private var watchdogArmed = false
-    private var disableSleepEnabled = false
     private var leaseExpiresAt: Date?
 
     public override init() {
@@ -44,117 +41,66 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
     }
 
     public func setDisableSleep(_ enabled: Bool, leaseSeconds: Int, reply: @escaping (Bool, String?) -> Void) {
-        if enabled {
-            guard leaseSeconds > 0 else {
-                reply(false, DeckBarPowerHelperError.invalidLeaseSeconds.localizedDescription)
-                return
+        guard !enabled || leaseSeconds > 0 else {
+            reply(false, DeckBarPowerHelperError.invalidLeaseSeconds.localizedDescription)
+            return
+        }
+        do {
+            try watchdogQueue.sync {
+                try pmsetRunner(PmsetCommandPolicy.command(enabled: enabled))
+                leaseExpiresAt = enabled ? Date().addingTimeInterval(TimeInterval(leaseSeconds)) : nil
+                scheduleWatchdog(at: leaseExpiresAt)
             }
-            do {
-                try pmsetRunner(PmsetCommandPolicy.command(enabled: true))
-                let expiresAt = Date().addingTimeInterval(TimeInterval(leaseSeconds))
-                stateLock.lock()
-                disableSleepEnabled = true
-                leaseExpiresAt = expiresAt
-                stateLock.unlock()
-                scheduleWatchdog(expiresAt: expiresAt)
-                reply(true, nil)
-            } catch {
-                reply(false, error.localizedDescription)
-            }
-        } else {
-            do {
-                try pmsetRunner(PmsetCommandPolicy.command(enabled: false))
-                stateLock.lock()
-                disableSleepEnabled = false
-                leaseExpiresAt = nil
-                stateLock.unlock()
-                cancelWatchdog()
-                reply(true, nil)
-            } catch {
-                reply(false, error.localizedDescription)
-            }
+            reply(true, nil)
+        } catch {
+            reply(false, error.localizedDescription)
         }
     }
 
     public func heartbeat(leaseSeconds: Int, reply: @escaping (Bool) -> Void) {
-        guard leaseSeconds > 0 else {
-            reply(false)
-            return
-        }
-        stateLock.lock()
-        let isEnabled = disableSleepEnabled
-        if isEnabled {
+        let renewed = watchdogQueue.sync {
+            guard leaseSeconds > 0, leaseExpiresAt != nil else { return false }
             leaseExpiresAt = Date().addingTimeInterval(TimeInterval(leaseSeconds))
+            scheduleWatchdog(at: leaseExpiresAt)
+            return true
         }
-        let expiresAt = leaseExpiresAt
-        stateLock.unlock()
-
-        guard isEnabled, let expiresAt else {
-            reply(false)
-            return
-        }
-        scheduleWatchdog(expiresAt: expiresAt)
-        reply(true)
+        reply(renewed)
     }
 
     public func queryStatus(reply: @escaping (NSDictionary) -> Void) {
-        stateLock.lock()
-        let enabled = disableSleepEnabled
-        let expiresAt = leaseExpiresAt
-        let timerIsActive = watchdogArmed
-        stateLock.unlock()
-
-        reply([
-            "disableSleepEnabled": enabled,
-            "leaseExpiresAt": expiresAt?.timeIntervalSince1970 ?? 0,
-            "watchdogArmed": timerIsActive
-        ] as NSDictionary)
+        let status = watchdogQueue.sync {
+            [
+                "disableSleepEnabled": leaseExpiresAt != nil,
+                "leaseExpiresAt": leaseExpiresAt?.timeIntervalSince1970 ?? 0,
+                "watchdogArmed": watchdogTimer != nil
+            ] as NSDictionary
+        }
+        reply(status)
     }
 
-    private func scheduleWatchdog(expiresAt: Date) {
-        stateLock.lock()
-        watchdogArmed = true
-        stateLock.unlock()
-        watchdogQueue.async { [weak self] in
-            guard let self else { return }
-            self.watchdogTimer?.cancel()
-            let interval = max(0.1, expiresAt.timeIntervalSinceNow)
-            let timer = DispatchSource.makeTimerSource(queue: self.watchdogQueue)
-            timer.schedule(deadline: .now() + .milliseconds(max(100, Int(interval * 1_000))))
-            timer.setEventHandler { [weak self] in
-                self?.watchdogDidExpire()
-            }
-            self.watchdogTimer = timer
-            timer.resume()
-        }
-    }
-
-    private func cancelWatchdog() {
-        stateLock.lock()
-        watchdogArmed = false
-        stateLock.unlock()
-        watchdogQueue.async { [weak self] in
-            self?.watchdogTimer?.cancel()
-            self?.watchdogTimer = nil
-        }
+    private func scheduleWatchdog(at deadline: Date?) {
+        watchdogTimer?.cancel()
+        watchdogTimer = nil
+        guard let deadline else { return }
+        let timer = DispatchSource.makeTimerSource(queue: watchdogQueue)
+        timer.schedule(deadline: .now() + max(0.1, deadline.timeIntervalSinceNow))
+        timer.setEventHandler { [weak self] in self?.watchdogDidExpire() }
+        watchdogTimer = timer
+        timer.resume()
     }
 
     private func watchdogDidExpire() {
-        stateLock.lock()
-        let enabled = disableSleepEnabled
-        let expiresAt = leaseExpiresAt
-        stateLock.unlock()
-
-        guard enabled, let expiresAt, Date() >= expiresAt else { return }
+        guard let expiresAt = leaseExpiresAt else { return }
+        guard Date() >= expiresAt else {
+            scheduleWatchdog(at: expiresAt)
+            return
+        }
         do {
             try pmsetRunner(PmsetCommandPolicy.command(enabled: false))
-            stateLock.lock()
-            disableSleepEnabled = false
             leaseExpiresAt = nil
-            stateLock.unlock()
-            cancelWatchdog()
+            scheduleWatchdog(at: nil)
         } catch {
-            scheduleWatchdog(expiresAt: Date().addingTimeInterval(2))
+            scheduleWatchdog(at: Date().addingTimeInterval(2))
         }
     }
 

@@ -4,10 +4,6 @@ public struct PmsetCommand: Equatable, Sendable, Codable {
     public var executablePath: String
     public var arguments: [String]
 
-    public init(executablePath: String, arguments: [String]) {
-        self.executablePath = executablePath
-        self.arguments = arguments
-    }
 }
 
 public enum PmsetCommandPolicyError: Error, Equatable, Sendable {

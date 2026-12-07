@@ -103,10 +103,10 @@ public struct MacUpdateAuthProvider: UpdateAuthProvider {
 
     private func readGitHubCLIToken() async -> String? {
         guard let executablePath = findGitHubCLIExecutable() else { return nil }
-        guard let result = try? await MacUpdateCommandRunner.run(
+        guard let result = try? await MacCommandRunner.run(
             executablePath: executablePath,
             arguments: ["auth", "token"],
-            timeout: 3
+            timeout: .seconds(3)
         ), result.terminationStatus == 0 else {
             return nil
         }

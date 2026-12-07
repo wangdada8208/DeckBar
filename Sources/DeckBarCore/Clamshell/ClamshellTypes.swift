@@ -41,28 +41,11 @@ public struct ClamshellSafetyInput: Equatable, Sendable, Codable {
     public var requestedEnabled: Bool
     public var currentlyArmed: Bool
     public var isOnACPower: Bool
-    public var batteryPercent: Int?
-    public var temperatureCelsius: Double?
-    public var isAppTerminating: Bool
-    public var watchdogDidExpire: Bool
+    public var batteryPercent: Int? = nil
+    public var temperatureCelsius: Double? = nil
+    public var isAppTerminating: Bool = false
+    public var watchdogDidExpire: Bool = false
 
-    public init(
-        requestedEnabled: Bool,
-        currentlyArmed: Bool,
-        isOnACPower: Bool,
-        batteryPercent: Int? = nil,
-        temperatureCelsius: Double? = nil,
-        isAppTerminating: Bool = false,
-        watchdogDidExpire: Bool = false
-    ) {
-        self.requestedEnabled = requestedEnabled
-        self.currentlyArmed = currentlyArmed
-        self.isOnACPower = isOnACPower
-        self.batteryPercent = batteryPercent
-        self.temperatureCelsius = temperatureCelsius
-        self.isAppTerminating = isAppTerminating
-        self.watchdogDidExpire = watchdogDidExpire
-    }
 }
 
 public struct ClamshellSafetyDecision: Equatable, Sendable, Codable {
@@ -70,11 +53,6 @@ public struct ClamshellSafetyDecision: Equatable, Sendable, Codable {
     public var armingAllowed: Bool
     public var explanation: String
 
-    public init(action: ClamshellPowerAction, armingAllowed: Bool, explanation: String) {
-        self.action = action
-        self.armingAllowed = armingAllowed
-        self.explanation = explanation
-    }
 }
 
 public struct ClamshellLeaseWatchdogState: Equatable, Sendable, Codable {

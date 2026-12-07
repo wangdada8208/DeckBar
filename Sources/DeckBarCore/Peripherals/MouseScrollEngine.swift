@@ -94,11 +94,6 @@ public struct SmoothScrollStep: Equatable, Sendable {
     public let deltaY: Double
     public let shouldContinue: Bool
 
-    public init(deltaX: Double, deltaY: Double, shouldContinue: Bool) {
-        self.deltaX = deltaX
-        self.deltaY = deltaY
-        self.shouldContinue = shouldContinue
-    }
 }
 
 public struct SmoothScrollEngine: Equatable, Sendable {
@@ -123,7 +118,6 @@ public struct SmoothScrollEngine: Equatable, Sendable {
     }
 
     public mutating func enqueue(deltaX: Double, deltaY: Double, strength: Double = MouseScrollSettings.defaultStrength) {
-        _ = MouseScrollSettings.clampStrength(strength)
         Self.accumulate(remaining: &remainingX, addedPixels: deltaX * Self.pixelsPerDiscreteNotch)
         Self.accumulate(remaining: &remainingY, addedPixels: deltaY * Self.pixelsPerDiscreteNotch)
     }

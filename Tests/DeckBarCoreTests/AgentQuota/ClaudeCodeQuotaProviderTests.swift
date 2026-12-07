@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import DeckBarCore
 
-final class ClaudeCodeQuotaProviderTests: XCTestCase {
+final class ClaudeCodeQuotaProviderTests: XCTestCase, @unchecked Sendable {
     private let token = "sk-ant-oat01-test-secret-token"
     private let credentialsPath = "/home/tester/.claude/.credentials.json"
 
@@ -117,6 +117,25 @@ final class ClaudeCodeQuotaProviderTests: XCTestCase {
         XCTAssertEqual(requests.first?.method, .get)
         XCTAssertEqual(requests.first?.headers["anthropic-beta"], "oauth-2025-04-20")
         XCTAssertEqual(requests.first?.headers["Authorization"], "Bearer \(token)")
+    }
+
+    // v0.6.0 cefb0e1: a provider must preserve both usage windows and their separate reset times.
+    @MainActor
+    func testIndependentQuotaWindowsThroughProviderProperty() async {
+        await assertAsyncProperty(generator: { ($0.int(-20...120), $0.int(-20...120)) }, shrink: { input in
+            PropertyShrink.int(input.0).map { ($0, input.1) }
+                + PropertyShrink.int(input.1).map { (input.0, $0) }
+        }) { [self] primary, secondary in
+            let response = quotaResponse(fiveHourUtilization: Double(primary), weeklyUtilization: Double(secondary))
+            let provider = makeProvider(http: MockQuotaHTTPClient(result: .success(response)))
+            let snapshot = await provider.fetchQuota()
+            let remaining = [primary, secondary].map { Double(min(100, max(0, 100 - $0))) }
+            return snapshot.windows.map(\.label) == ["5 小时额度", "周额度"]
+                && snapshot.windows.map(\.remainingPercent) == remaining
+                && snapshot.windows.map(\.resetsAt) == [TestClock.date(secondsFromNow: 3600),
+                                                       TestClock.date(secondsFromNow: 86400)]
+                && snapshot.remainingPercent == remaining.min()
+        }
     }
 
     private func makeProvider(http: MockQuotaHTTPClient) -> ClaudeCodeQuotaProvider {

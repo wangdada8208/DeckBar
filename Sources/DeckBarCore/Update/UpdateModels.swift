@@ -1,22 +1,15 @@
 import Foundation
 
 public struct AppUpdateConfig: Equatable, Sendable, Codable {
-    public var owner: String
-    public var repo: String
-    public var autoCheckEnabled: Bool
-    public var checkIntervalSeconds: TimeInterval
+    public var owner: String = "wangdada8208"
+    public var repo: String = "DeckBar"
+    public var autoCheckEnabled: Bool = true
+    public var checkIntervalSeconds: TimeInterval = 21_600
 
-    public init(
-        owner: String = "wangdada8208",
-        repo: String = "DeckBar",
-        autoCheckEnabled: Bool = true,
-        checkIntervalSeconds: TimeInterval = 21_600
-    ) {
-        self.owner = owner
-        self.repo = repo
-        self.autoCheckEnabled = autoCheckEnabled
-        self.checkIntervalSeconds = checkIntervalSeconds
-    }
+}
+
+extension AppUpdateConfig {
+    public static let `default` = AppUpdateConfig()
 }
 
 public struct ReleaseAsset: Equatable, Sendable, Codable {
@@ -26,13 +19,6 @@ public struct ReleaseAsset: Equatable, Sendable, Codable {
     public let browserDownloadURL: String
     public let sizeBytes: Int64
 
-    public init(id: Int, name: String, apiURL: String, browserDownloadURL: String, sizeBytes: Int64) {
-        self.id = id
-        self.name = name
-        self.apiURL = apiURL
-        self.browserDownloadURL = browserDownloadURL
-        self.sizeBytes = sizeBytes
-    }
 }
 
 public struct AvailableUpdate: Equatable, Sendable, Codable {
@@ -44,23 +30,6 @@ public struct AvailableUpdate: Equatable, Sendable, Codable {
     public let checksumAsset: ReleaseAsset?
     public let publishedAt: Date?
 
-    public init(
-        version: SemanticVersion,
-        tagName: String,
-        releaseURL: String,
-        releaseNotes: String,
-        zipAsset: ReleaseAsset,
-        checksumAsset: ReleaseAsset?,
-        publishedAt: Date?
-    ) {
-        self.version = version
-        self.tagName = tagName
-        self.releaseURL = releaseURL
-        self.releaseNotes = releaseNotes
-        self.zipAsset = zipAsset
-        self.checksumAsset = checksumAsset
-        self.publishedAt = publishedAt
-    }
 }
 
 public enum UpdateState: Equatable, Sendable {

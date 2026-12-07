@@ -39,14 +39,13 @@ public final class MacUsbCBackend: UsbCBackend, @unchecked Sendable {
     }
 
     private func collectSystemProfilerInputOrNil() async -> UsbCInspectionInput? {
-        guard let data = try? await MonitoredProcess.run(
+        guard let result = try? await MacCommandRunner.run(
             executablePath: "/usr/sbin/system_profiler",
             arguments: ["-json", "SPUSBDataType", "SPThunderboltDataType", "SPPowerDataType"],
-            timeout: .seconds(4)
-        ) else {
-            return nil
-        }
-        return try? UsbCSystemProfilerParser.parse(data: data)
+            timeout: .seconds(4),
+            captureStandardError: false
+        ), result.terminationStatus == 0 else { return nil }
+        return try? UsbCSystemProfilerParser.parse(data: result.stdout)
     }
 
     private func collectIORegistryInput() -> UsbCInspectionInput {
@@ -65,44 +64,9 @@ public final class MacUsbCBackend: UsbCBackend, @unchecked Sendable {
     }
 
     private func registryProperties(matchingServiceClass serviceClass: String) -> [[String: Any]] {
-        var iterator = io_iterator_t()
-        let matching = IOServiceMatching(serviceClass)
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else {
-            return []
-        }
-        defer {
-            IOObjectRelease(iterator)
-        }
-
-        var result: [[String: Any]] = []
-        while true {
-            let service = IOIteratorNext(iterator)
-            if service == 0 { break }
-            defer {
-                IOObjectRelease(service)
-            }
-
-            var propertiesReference: Unmanaged<CFMutableDictionary>?
-            guard IORegistryEntryCreateCFProperties(service, &propertiesReference, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-                  let propertiesObject = propertiesReference?.takeRetainedValue(),
-                  var properties = propertiesObject as? [String: Any] else {
-                continue
-            }
-            properties["IOServiceClass"] = serviceClass
-            var entryNameBuffer = [CChar](repeating: 0, count: 128)
-            if IORegistryEntryGetName(service, &entryNameBuffer) == KERN_SUCCESS {
-                let entryName = entryNameBuffer.withUnsafeBufferPointer { buffer -> String? in
-                    guard let baseAddress = buffer.baseAddress else { return nil }
-                    return String(cString: baseAddress)
-                }
-                if let entryName, !entryName.isEmpty {
-                    properties["IORegistryEntryName"] = entryName
-                }
-            }
-            result.append(properties)
-        }
-        return result
+        MacIORegistry.properties(matchingServiceClass: serviceClass, includeServiceClass: true)
     }
+
 }
 
 private final class IOHotplugCallbackContext {
@@ -236,81 +200,4 @@ private func deckBarIOServiceMatchingCallback(reference: UnsafeMutableRawPointer
     context.observer?.emit(context.event)
 }
 
-private final class MonitoredProcess: @unchecked Sendable {
-    let process: Process
-    let outputPipe: Pipe
-    private let lock = NSLock()
-    private var timedOut = false
-
-    init(executablePath: String, arguments: [String]) {
-        let process = Process()
-        let outputPipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: executablePath)
-        process.arguments = arguments
-        process.standardOutput = outputPipe
-        process.standardError = FileHandle.nullDevice
-        self.process = process
-        self.outputPipe = outputPipe
-    }
-
-    static func run(executablePath: String, arguments: [String], timeout: Duration) async throws -> Data {
-        let monitoredProcess = MonitoredProcess(executablePath: executablePath, arguments: arguments)
-        return try await withThrowingTaskGroup(of: Data.self) { group in
-            group.addTask {
-                try monitoredProcess.runAndCollectOutput()
-            }
-            group.addTask {
-                try await Task.sleep(for: timeout)
-                try Task.checkCancellation()
-                monitoredProcess.markTimedOutAndTerminate()
-                try? await Task.sleep(for: .milliseconds(250))
-                monitoredProcess.forceKillIfRunning()
-                throw MacUsbCCollectionError.collectionTimedOut
-            }
-
-            guard let output = try await group.next() else {
-                throw MacUsbCCollectionError.collectionTimedOut
-            }
-            group.cancelAll()
-            return output
-        }
-    }
-
-    private func runAndCollectOutput() throws -> Data {
-        try process.run()
-        try? outputPipe.fileHandleForWriting.close()
-        let outputData = outputPipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-
-        if wasTimedOut() {
-            throw MacUsbCCollectionError.collectionTimedOut
-        }
-        guard process.terminationStatus == 0 else {
-            throw MacUsbCCollectionError.processFailed(terminationStatus: process.terminationStatus)
-        }
-        return outputData
-    }
-
-    private func markTimedOutAndTerminate() {
-        lock.lock()
-        timedOut = true
-        lock.unlock()
-        if process.isRunning {
-            process.terminate()
-        }
-    }
-
-    private func forceKillIfRunning() {
-        if process.isRunning {
-            kill(process.processIdentifier, SIGKILL)
-        }
-    }
-
-    private func wasTimedOut() -> Bool {
-        lock.lock()
-        let value = timedOut
-        lock.unlock()
-        return value
-    }
-}
 #endif
