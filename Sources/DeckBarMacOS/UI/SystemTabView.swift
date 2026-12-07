@@ -4,6 +4,7 @@ import SwiftUI
 
 struct SystemTabView: View {
     let model: DeckBarAppModel
+    var onSelectCategory: ((SystemMetricCategory) -> Void)? = nil
 
     var body: some View {
         ScrollView {
@@ -39,7 +40,12 @@ struct SystemTabView: View {
     }
 
     private func cpuCard(_ telemetry: SystemSnapshot) -> some View {
-        BentoMetricCard(title: "CPU", systemImage: DeckBarSymbols.cpu, tint: DeckBarTheme.accent) {
+        BentoMetricCard(
+            title: "CPU",
+            systemImage: DeckBarSymbols.cpu,
+            tint: DeckBarTheme.accent,
+            action: categoryAction(.cpu)
+        ) {
             HStack(alignment: .firstTextBaseline) {
                 Text(TelemetryFormatting.percent(telemetry.cpuTotal))
                     .font(.system(size: 25, weight: .bold, design: .rounded))
@@ -56,7 +62,12 @@ struct SystemTabView: View {
     }
 
     private func networkCard(_ telemetry: SystemSnapshot) -> some View {
-        BentoMetricCard(title: "实时网速", systemImage: DeckBarSymbols.network, tint: DeckBarTheme.green) {
+        BentoMetricCard(
+            title: "实时网速",
+            systemImage: DeckBarSymbols.network,
+            tint: DeckBarTheme.green,
+            action: categoryAction(.network)
+        ) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
                     Label(TelemetryFormatting.bytesPerSecond(telemetry.netDownBytesPerSec), systemImage: DeckBarSymbols.downloadArrow)
@@ -74,7 +85,12 @@ struct SystemTabView: View {
 
     private func memoryCard(_ telemetry: SystemSnapshot) -> some View {
         let ratio = memoryRatio(telemetry)
-        return BentoMetricCard(title: "内存", systemImage: DeckBarSymbols.memory, tint: DeckBarTheme.violet) {
+        return BentoMetricCard(
+            title: "内存",
+            systemImage: DeckBarSymbols.memory,
+            tint: DeckBarTheme.violet,
+            action: categoryAction(.memory)
+        ) {
             HStack(alignment: .firstTextBaseline) {
                 Text(TelemetryFormatting.percent(ratio))
                     .font(.system(size: 23, weight: .bold, design: .rounded))
@@ -90,7 +106,12 @@ struct SystemTabView: View {
     }
 
     private func diskCard(_ telemetry: SystemSnapshot) -> some View {
-        BentoMetricCard(title: "磁盘", systemImage: DeckBarSymbols.disk, tint: DeckBarTheme.amber) {
+        BentoMetricCard(
+            title: "磁盘",
+            systemImage: DeckBarSymbols.disk,
+            tint: DeckBarTheme.amber,
+            action: categoryAction(.disk)
+        ) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(TelemetryFormatting.byteCount(telemetry.diskFreeBytes))
                     .font(.system(size: 22, weight: .bold, design: .rounded))
@@ -108,6 +129,11 @@ struct SystemTabView: View {
             .lineLimit(1)
             .minimumScaleFactor(0.7)
         }
+    }
+
+    private func categoryAction(_ category: SystemMetricCategory) -> (() -> Void)? {
+        guard let onSelectCategory else { return nil }
+        return { onSelectCategory(category) }
     }
 
     private func memoryRatio(_ telemetry: SystemSnapshot) -> Double {
@@ -143,9 +169,23 @@ private struct BentoMetricCard<Content: View>: View {
     let title: String
     let systemImage: String
     let tint: Color
+    var action: (() -> Void)? = nil
     @ViewBuilder let content: Content
+    @State private var isHovered = false
 
     var body: some View {
+        if let action {
+            Button(action: action) {
+                cardBody
+            }
+            .buttonStyle(DeckBarPressButtonStyle())
+            .help("点击查看 \(title) 占用进程")
+        } else {
+            cardBody
+        }
+    }
+
+    private var cardBody: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 5) {
                 Image(systemName: systemImage)
@@ -157,12 +197,32 @@ private struct BentoMetricCard<Content: View>: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
+                if action != nil {
+                    Image(systemName: DeckBarSymbols.forward)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(isHovered ? Color.primary.opacity(0.72) : Color.secondary.opacity(0.55))
+                }
             }
             content
         }
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
-        .deckBarGlass(in: RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous), tint: tint.opacity(0.35))
+        .contentShape(RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous))
+        .deckBarGlass(
+            in: RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous),
+            tint: tint.opacity(isHovered ? 0.55 : 0.35),
+            interactive: action != nil && isHovered
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous)
+                .strokeBorder(tint.opacity(isHovered && action != nil ? 0.32 : 0), lineWidth: 1)
+        )
+        .onHover { hovering in
+            guard action != nil else { return }
+            withAnimation(.easeOut(duration: 0.14)) {
+                isHovered = hovering
+            }
+        }
     }
 }
 

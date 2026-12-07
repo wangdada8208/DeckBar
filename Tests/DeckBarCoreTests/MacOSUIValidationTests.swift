@@ -59,6 +59,13 @@ final class SFSymbolValidationTests: XCTestCase {
         XCTAssertEqual(Set(DeckBarSymbols.all).count, DeckBarSymbols.all.count)
     }
 
+    func testSystemMetricCategorySymbolsAreIncludedInValidation() {
+        for category in SystemMetricCategory.allCases {
+            XCTAssertTrue(DeckBarSymbols.all.contains(category.symbolName), "Missing category symbol \(category.symbolName)")
+            XCTAssertNotNil(NSImage(systemSymbolName: category.symbolName, accessibilityDescription: nil))
+        }
+    }
+
     @MainActor
     func testDiskImageSymbolRendersVisiblePixels() throws {
         let symbol = try XCTUnwrap(NSImage(systemSymbolName: DeckBarSymbols.diskImage, accessibilityDescription: nil))
@@ -79,9 +86,9 @@ final class SFSymbolValidationTests: XCTestCase {
 
 final class MacAppVersionInfoTests: XCTestCase {
     func testSwiftPackageVersionFallbackMatchesRelease() {
-        XCTAssertEqual(MacAppVersionInfo.shortVersion, "0.8.0")
-        XCTAssertEqual(MacAppVersionInfo.buildNumber, "9")
-        XCTAssertEqual(MacAppVersionInfo.semanticVersion, SemanticVersion(major: 0, minor: 8, patch: 0))
+        XCTAssertEqual(MacAppVersionInfo.shortVersion, "0.9.0")
+        XCTAssertEqual(MacAppVersionInfo.buildNumber, "10")
+        XCTAssertEqual(MacAppVersionInfo.semanticVersion, SemanticVersion(major: 0, minor: 9, patch: 0))
     }
 }
 
@@ -197,8 +204,35 @@ final class PopoverFittingSizeTests: XCTestCase {
     private func assertPopoverFitsEachPage(appearance: NSAppearance.Name, colorScheme: ColorScheme) async throws {
         _ = NSApplication.shared
         let model = makeUIModel()
+        let sampleEntries: [ProcessUsageEntry] = (1...12).map { (index: Int) -> ProcessUsageEntry in
+            let descending = Double(13 - index)
+            return ProcessUsageEntry(
+                pid: Int32(2000 + index),
+                name: "VeryLongProcessApplicationNameExample Helper (Renderer) #\(index)",
+                bundleIdentifier: "com.example.app\(index)",
+                cpuPercent: Double(80 - index * 4),
+                memoryBytes: UInt64(13 - index) * 250_000_000,
+                diskReadBytesPerSec: descending * 2_400_000,
+                diskWriteBytesPerSec: descending * 650_000,
+                networkDownBytesPerSec: descending * 85_000,
+                networkUpBytesPerSec: descending * 14_000,
+                isCurrentUserOwned: index > 2
+            )
+        }
+        model.processDrilldown.seedForTesting(
+            snapshot: ProcessResourceSnapshot(
+                timestamp: Date(),
+                entries: sampleEntries,
+                hasRateBaseline: true,
+                networkStatus: .ready,
+                isPartialVisibility: true,
+                logicalCPUCount: 8
+            )
+        )
         let pages: [(DeckBarPopoverSurfaceKind, DeckBarPopoverTabKind, DeckBarQuickPanelKind, ClosedRange<CGFloat>)] =
-            DeckBarPopoverTabKind.allCases.map { (.main, $0, .none, 452...452) } + [
+            DeckBarPopoverTabKind.allCases.map { (.main, $0, .none, 452...452) }
+            + SystemMetricCategory.allCases.map { (.processDrilldown($0), .system, .none, 452...452) }
+            + [
                 (.main, .display, .keepAwake, 453...520),
                 (.main, .quota, .clamshell, 453...520),
                 (.settings, .display, .none, 520...520),

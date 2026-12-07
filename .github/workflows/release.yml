@@ -100,6 +100,12 @@ jobs:
                 test -n "$(plutil -extract NSMicrophoneUsageDescription raw "$PLIST")"
                 test -s "$package/DeckBar.app/Contents/Resources/THIRD_PARTY_NOTICES.md"
                 ;;
+              v0.9.0)
+                test "$PACKAGE_BUILD" = "10"
+                test -n "$(plutil -extract NSMicrophoneUsageDescription raw "$PLIST")"
+                test -s "$package/DeckBar.app/Contents/Resources/AppIcon.icns"
+                test -s "$package/DeckBar.app/Contents/Resources/THIRD_PARTY_NOTICES.md"
+                ;;
             esac
           done
           (cd dist && shasum -a 256 -c SHA256SUMS.txt)
@@ -111,20 +117,26 @@ jobs:
           cat > dist/RELEASE_NOTES.md <<'NOTES'
           # DeckBar __VERSION__
 
-          ## AirPods 高清开麦
+          ## 本版核心升级
 
-          - 在「外设」开启 AirPods 高清开麦后，支持的耳机可在使用麦克风时保持 48 kHz 立体声。播放中会等待短暂停顿再切换，避免落入 24 kHz 模式。
-          - 可选「极速开麦（<100ms）」在获得麦克风权限后空载预热链路，不录音、不存储音频。
-          - 卡片显示当前耳机、采样率与限制原因。支持选择耳机、连接时自动恢复、空闲自动暂停及锁屏暂停。电脑睡眠时会释放音频链路。
-          - 需要搭载苹果芯片、运行 macOS 26 或更新版本的 Mac，以及 AirPods Pro 2 或更新机型、AirPods 4。
+          ### 1. 系统页四卡点击下钻查看具体占用进程（PR #10）
+          - 在「系统」页点击 **CPU**、**实时网速**、**内存**、**磁盘** 任意卡片，即可平滑切入对应维度的进程明细页，严格保持 `396×452 pt` 零跳动。
+          - 顶部提供「返回」、总占用摘要胶囊、**CPU / 网速 / 内存 / 磁盘** 一键横切胶囊，以及「立即刷新」与「活动监视器」快捷入口。
+          - **零后台额外开销**：仅在下钻页面打开且弹窗可见时采样（约 1.8s 刷新），返回、切页或关闭弹窗立即停止采样并清理所有子任务；CPU / 物理内存（`ri_phys_footprint`）/ 磁盘使用零子进程 Darwin `libproc`，实时网速按需调用带超时与立即取消保护的 `nettop`。
+          - **防误触安全策略**：展示真实应用图标与 Top 12 排行；自动隐藏对 `pid <= 1`、DeckBar、`Finder`、`Dock`、`WindowServer` 等关键系统进程的结束入口，用户进程采用「悬停结束 → 行内确认结束」温和退出。
 
-          ## 已知限制
+          ### 2. 状态机并发加固、形式化证明与性能瘦身（PR #9）
+          - **11 项高危并发与边界修复**：加固更新回滚与安装门禁、剪贴板监听去重与缓存一致性、显示器亮度写入与防黑屏保护、合盖运行租约、AirPods 切换与蓝牙/USB-C 采集链路。
+          - **10 套 TLA+ 模型 / 31 条 TLC 不变量证明**：全部通过穷举状态检查及 31 项变异注入捕获验证。
+          - **核心热点提速与结构瘦身**：统一 5 家 AI 额度服务商基础设施、共享 IORegistry 与 UI 基础组件；相对 `v0.8.0` 净减 859 行有效源码，发布态基准测试中标准 UTC 日期解析提速 **1,056.79×**、USB-C 速度格式化提速 **34.08×**、合成全链路刷新提速 **11.74×**。
+          - **36 项历史缺陷属性测试**：覆盖更新、剪贴板、显示控制、外设与多维度进程计算回归不变量（含 B1–B4 修复）。
 
-          - 蓝牙键盘、鼠标、触控板或手柄可能让 macOS 限制高清开麦。卡片会列出检测到的设备，断开后会自动重试。
-          - 双向高清模式可能改变耳机的低音表现、停用空间音频，并把耳机柄的单按从播放控制切换为麦克风静音。
-          - 48 kHz 切换、极速开麦延迟和切换音量仍待实体 AirPods 验证。
+          ## 物理 Mac 实机待确认项
 
-          感谢 Kaeden Murphy 的 [Airband](https://github.com/kaedendev/airband)（MIT）。
+          1. 系统页点击「CPU / 实时网速 / 内存 / 磁盘」卡片下钻及横切时动画流畅、弹窗严格保持 `396×452 pt` 无跳动。
+          2. 真机下载或浏览网页时切换至「实时网速」，确认 1–2 秒内出现上下行进程排行，返回或关闭弹窗后无残留 `nettop`。
+          3. 确认关键系统进程无结束按钮，普通用户态测试进程通过「结束 → 确认结束」可温和退出；受系统权限限制的 root 进程仅展示可读取部分。
+          4. 实机验证 AirPods 48 kHz 切换与极速开麦延迟。
 
           ## 安装（macOS 14 或更新，Apple Silicon）
 
@@ -141,22 +153,6 @@ jobs:
           ```
 
           然后再次打开 DeckBar。`SHA256SUMS.txt` 可用于核对下载文件是否完整。
-
-          ## Install (macOS 14 or later, Apple Silicon)
-
-          1. Download `DeckBar-__VERSION__-arm64.dmg`.
-          2. Open the DMG and drag `DeckBar.app` into `Applications`.
-          3. Open DeckBar from the Applications folder.
-
-          You may also download `DeckBar-__VERSION__-arm64.zip`, unzip it, and move `DeckBar.app` into Applications.
-
-          **Important**: this build uses a local ad-hoc signature and is not notarized with an Apple Developer ID. If macOS says the developer cannot be verified or blocks the first launch, run this command in Terminal:
-
-          ```sh
-          xattr -cr /Applications/DeckBar.app
-          ```
-
-          Then open DeckBar again. Use `SHA256SUMS.txt` to verify that the downloaded files are intact.
           NOTES
           sed -i '' "s/__VERSION__/$VERSION/g" dist/RELEASE_NOTES.md
 
