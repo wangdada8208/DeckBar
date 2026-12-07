@@ -81,8 +81,8 @@ public struct SemanticVersion: Comparable, Equatable, Hashable, Sendable, Codabl
             let right = rhs.prereleaseIdentifiers[index]
             if left == right { continue }
 
-            let leftIsNumeric = left.allSatisfy(\.isNumber)
-            let rightIsNumeric = right.allSatisfy(\.isNumber)
+            let leftIsNumeric = left.utf8.allSatisfy(Self.isDigit)
+            let rightIsNumeric = right.utf8.allSatisfy(Self.isDigit)
             if leftIsNumeric && rightIsNumeric {
                 return compareNumericIdentifiers(left, right)
             }
@@ -116,16 +116,22 @@ public struct SemanticVersion: Comparable, Equatable, Hashable, Sendable, Codabl
     }
 
     private static func isValidNumericComponent(_ value: String) -> Bool {
-        guard !value.isEmpty, value.allSatisfy(\.isNumber) else { return false }
+        guard !value.isEmpty, value.utf8.allSatisfy(isDigit) else { return false }
         return value == "0" || !value.hasPrefix("0")
     }
 
+    private static func isDigit(_ byte: UInt8) -> Bool {
+        (48...57).contains(byte)
+    }
+
     private static func isValidDotSeparatedIdentifiers(_ value: String, allowNumericLeadingZero: Bool) -> Bool {
-        let parts = value.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
         guard !parts.isEmpty else { return false }
         return parts.allSatisfy { part in
-            guard !part.isEmpty, part.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }) else { return false }
-            if part.allSatisfy(\.isNumber), !allowNumericLeadingZero {
+            guard !part.isEmpty, part.utf8.allSatisfy({ byte in
+                isDigit(byte) || (65...90).contains(byte) || (97...122).contains(byte) || byte == 45
+            }) else { return false }
+            if !allowNumericLeadingZero, part.utf8.allSatisfy(isDigit) {
                 return part == "0" || !part.hasPrefix("0")
             }
             return true

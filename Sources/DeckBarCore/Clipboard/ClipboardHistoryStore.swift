@@ -4,6 +4,9 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
     public static let defaultMaxEntries = 50
 
     public private(set) var entries: [ClipboardEntry]
+    // Older persisted histories can contain repeated hashes. Preserve those
+    // entries and the original first-match behavior when opening such a file.
+    private var uniqueEntriesByHash: [String: ClipboardEntry]?
     public let maxEntries: Int
     public var isRecordingPaused: Bool
 
@@ -14,7 +17,18 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
     ) {
         self.maxEntries = max(1, maxEntries)
         self.isRecordingPaused = isRecordingPaused
-        self.entries = Self.sorted(entries)
+        self.entries = entries.sorted(by: Self.precedes)
+        let index = Dictionary(self.entries.map { ($0.contentHash, $0) }, uniquingKeysWith: { first, _ in first })
+        uniqueEntriesByHash = index.count == entries.count ? index : nil
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.entries == rhs.entries && lhs.maxEntries == rhs.maxEntries && lhs.isRecordingPaused == rhs.isRecordingPaused
+    }
+
+    public func entry(withContentHash hash: String) -> ClipboardEntry? {
+        if let uniqueEntriesByHash { return uniqueEntriesByHash[hash] }
+        return entries.first { $0.contentHash == hash }
     }
 
     @discardableResult
@@ -46,8 +60,8 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
         var removedPaths: [String] = []
         let targetEntry: ClipboardEntry
 
-        if let existingIndex = entries.firstIndex(where: { $0.contentHash == resolvedHash }) {
-            var existing = entries[existingIndex]
+        if let existingIndex = index(forContentHash: resolvedHash) {
+            var existing = entries.remove(at: existingIndex)
             if let incomingThumb = input.content.thumbnailPath,
                let existingThumb = existing.content.thumbnailPath,
                incomingThumb != existingThumb {
@@ -60,10 +74,9 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
             if let sourceBundleID = input.sourceBundleID, !sourceBundleID.isEmpty {
                 existing.sourceBundleID = sourceBundleID
             }
-            entries[existingIndex] = existing
             targetEntry = existing
         } else {
-            let entry = ClipboardEntry(
+            targetEntry = ClipboardEntry(
                 content: input.content,
                 contentHash: resolvedHash,
                 copiedAt: input.copiedAt,
@@ -71,17 +84,16 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
                 sourceBundleID: input.sourceBundleID,
                 isPinned: false
             )
-            entries.append(entry)
-            targetEntry = entry
         }
 
-        entries = Self.sorted(entries)
+        insert(targetEntry)
 
         while entries.count > maxEntries {
             guard let evictionIndex = entries.lastIndex(where: { !$0.isPinned }) else {
                 break
             }
             let evicted = entries.remove(at: evictionIndex)
+            uniqueEntriesByHash?.removeValue(forKey: evicted.contentHash)
             if let thumb = evicted.content.thumbnailPath {
                 removedPaths.append(thumb)
             }
@@ -99,9 +111,9 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
         guard let index = entries.firstIndex(where: { $0.id == id }) else {
             return .unchanged
         }
-        entries[index].isPinned.toggle()
-        let updated = entries[index]
-        entries = Self.sorted(entries)
+        var updated = entries.remove(at: index)
+        updated.isPinned.toggle()
+        insert(updated)
         return ClipboardMutationResult(didMutate: true, affectedEntry: updated)
     }
 
@@ -111,6 +123,7 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
             return .unchanged
         }
         let removed = entries.remove(at: index)
+        uniqueEntriesByHash?.removeValue(forKey: removed.contentHash)
         let paths = removed.content.thumbnailPath.map { [$0] } ?? []
         return ClipboardMutationResult(didMutate: true, affectedEntry: removed, removedThumbnailPaths: paths)
     }
@@ -122,6 +135,9 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
             return .unchanged
         }
         let removedPaths = unpinned.compactMap(\.content.thumbnailPath)
+        for entry in unpinned {
+            uniqueEntriesByHash?.removeValue(forKey: entry.contentHash)
+        }
         entries.removeAll { !$0.isPinned }
         return ClipboardMutationResult(didMutate: true, removedThumbnailPaths: removedPaths)
     }
@@ -131,10 +147,10 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
         guard !trimmed.isEmpty else { return entries }
 
         return entries.filter { entry in
-            if let rawText = entry.content.textValue, rawText.localizedCaseInsensitiveContains(trimmed) {
-                return true
-            }
-            if entry.previewText.localizedCaseInsensitiveContains(trimmed) {
+            let text = entry.content.textValue
+            if text?.localizedCaseInsensitiveContains(trimmed) == true { return true }
+            if text?.utf8.elementsEqual(entry.previewText.utf8) != true,
+               entry.previewText.localizedCaseInsensitiveContains(trimmed) {
                 return true
             }
             if let appName = entry.sourceAppName, appName.localizedCaseInsensitiveContains(trimmed) {
@@ -144,15 +160,36 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
         }
     }
 
-    private static func sorted(_ entries: [ClipboardEntry]) -> [ClipboardEntry] {
-        entries.sorted { lhs, rhs in
-            if lhs.isPinned != rhs.isPinned {
-                return lhs.isPinned && !rhs.isPinned
+    private mutating func insert(_ entry: ClipboardEntry) {
+        entries.insert(entry, at: insertionIndex(for: entry))
+        uniqueEntriesByHash?[entry.contentHash] = entry
+    }
+
+    private func index(forContentHash hash: String) -> Int? {
+        guard let uniqueEntriesByHash else { return entries.firstIndex { $0.contentHash == hash } }
+        guard let entry = uniqueEntriesByHash[hash] else { return nil }
+        let position = insertionIndex(for: entry)
+        if position < entries.count, entries[position].contentHash == hash { return position }
+        return entries.firstIndex { $0.contentHash == hash }
+    }
+
+    private func insertionIndex(for entry: ClipboardEntry) -> Int {
+        var low = 0
+        var high = entries.count
+        while low < high {
+            let middle = low + (high - low) / 2
+            if Self.precedes(entries[middle], entry) {
+                low = middle + 1
+            } else {
+                high = middle
             }
-            if lhs.copiedAt != rhs.copiedAt {
-                return lhs.copiedAt > rhs.copiedAt
-            }
-            return lhs.id.uuidString < rhs.id.uuidString
         }
+        return low
+    }
+
+    private static func precedes(_ lhs: ClipboardEntry, _ rhs: ClipboardEntry) -> Bool {
+        if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+        if lhs.copiedAt != rhs.copiedAt { return lhs.copiedAt > rhs.copiedAt }
+        return lhs.id.uuidString < rhs.id.uuidString
     }
 }

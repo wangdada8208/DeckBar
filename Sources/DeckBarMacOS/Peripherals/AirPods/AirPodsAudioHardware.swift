@@ -106,8 +106,11 @@ enum AirPodsAudioHardware {
         if settable(device, left), settable(device, right),
            let priorLeft = level(device, kAudioDevicePropertyVolumeScalar, 1) {
             guard write(device, left, volume.left) else { return }
-            if uint(device, profile) == expectedProfile, !write(device, right, volume.right) {
-                _ = write(device, left, priorLeft)
+            guard uint(device, profile) == expectedProfile, write(device, right, volume.right) else {
+                if !write(device, left, priorLeft) {
+                    NSLog("DeckBar could not restore the left channel on audio device %u", device)
+                }
+                return
             }
             return
         }
@@ -119,21 +122,11 @@ enum AirPodsAudioHardware {
     }
 
     static func hidNames() -> [String] {
-        var iterator: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(kIOHIDDeviceKey), &iterator) == KERN_SUCCESS
-        else { return [] }
-        defer { IOObjectRelease(iterator) }
-
-        var records: [AirPodsHIDDevice] = []
-        while case let service = IOIteratorNext(iterator), service != 0 {
-            defer { IOObjectRelease(service) }
-            func property(_ key: String) -> Any? {
-                IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
-            }
-            records.append(.init(name: property(kIOHIDProductKey) as? String,
-                                 transport: property(kIOHIDTransportKey) as? String,
-                                 usagePage: (property(kIOHIDPrimaryUsagePageKey) as? NSNumber)?.intValue,
-                                 usage: (property(kIOHIDPrimaryUsageKey) as? NSNumber)?.intValue))
+        let records = MacIORegistry.properties(matchingServiceClass: kIOHIDDeviceKey).map { properties in
+            AirPodsHIDDevice(name: properties[kIOHIDProductKey] as? String,
+                             transport: properties[kIOHIDTransportKey] as? String,
+                             usagePage: (properties[kIOHIDPrimaryUsagePageKey] as? NSNumber)?.intValue,
+                             usage: (properties[kIOHIDPrimaryUsageKey] as? NSNumber)?.intValue)
         }
         return AirPodsHighStereoPolicy.bluetoothHIDNames(from: records)
     }

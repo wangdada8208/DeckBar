@@ -164,17 +164,10 @@ private struct ExternalOnlyCard: View {
                         Text("内置屏一键黑屏")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
-                        Toggle("", isOn: Binding(
-                            get: { model.externalOnlyModeRequested },
-                            set: { model.setExternalOnlyMode(enabled: $0) }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
+                        DeckBarSwitch(isOn: Binding(get: { model.externalOnlyModeRequested }, set: { model.setExternalOnlyMode(enabled: $0) }))
                     }
                     Text("关闭内置屏背光，只使用外接屏。拔掉外接屏或退出 DeckBar 时会自动恢复。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .deckBarSecondaryCaption()
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

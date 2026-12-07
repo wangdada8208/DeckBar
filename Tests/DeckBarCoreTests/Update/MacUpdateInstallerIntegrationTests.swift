@@ -6,13 +6,16 @@ import XCTest
 
 final class MacUpdateInstallerIntegrationTests: XCTestCase {
     func testRealArchiveVerificationAtomicReplacementAndRollback() async throws {
+        let replacementExecutable = Bundle(for: MacUpdateInstallerIntegrationTests.self).bundleURL
+            .deletingLastPathComponent().appendingPathComponent("DeckBar")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: replacementExecutable.path))
         let fileManager = FileManager.default
         let rootURL = fileManager.temporaryDirectory
             .appendingPathComponent("DeckBarUpdaterIntegration-\(UUID().uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: rootURL) }
 
-        let backend = MacUpdateInstallerBackend(openCommandForTesting: "/usr/bin/true")
+        let backend = MacUpdateInstallerBackend(openCommandForTesting: "/usr/bin/true", replacementExecutable: replacementExecutable)
         let sourceAppURL = rootURL.appendingPathComponent("source/DeckBar.app", isDirectory: true)
         try await makeFakeApp(at: sourceAppURL, marker: "new-version")
 
@@ -86,18 +89,18 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         ).write(to: rollbackScriptURL, atomically: true, encoding: .utf8)
         try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: rollbackScriptURL.path)
 
-        let rollbackResult = try await MacUpdateCommandRunner.run(
+        let rollbackResult = try await MacCommandRunner.run(
             executablePath: "/bin/sh",
             arguments: [
                 rollbackScriptURL.path,
                 "999999",
                 rollbackTargetURL.path,
                 rollbackIncomingURL.path,
-                rollbackBackupURL.path,
                 "",
-                ""
+                "",
+                replacementExecutable.path
             ],
-            timeout: 10
+            timeout: .seconds(10)
         )
         XCTAssertNotEqual(rollbackResult.terminationStatus, 0)
         let rollbackMarker = try String(
@@ -158,11 +161,11 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
     }
 
     @discardableResult
-    private func runCommand(_ executablePath: String, _ arguments: [String]) async throws -> UpdateCommandResult {
-        let result = try await MacUpdateCommandRunner.run(
+    private func runCommand(_ executablePath: String, _ arguments: [String]) async throws -> CommandResult {
+        let result = try await MacCommandRunner.run(
             executablePath: executablePath,
             arguments: arguments,
-            timeout: 30
+            timeout: .seconds(30)
         )
         let stderr = String(data: result.stderr, encoding: .utf8) ?? ""
         XCTAssertEqual(result.terminationStatus, 0, stderr)

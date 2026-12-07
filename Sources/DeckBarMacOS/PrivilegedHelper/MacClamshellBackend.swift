@@ -101,6 +101,10 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
         }
     }
 
+    public func isSleepDisabled() async -> Bool? {
+        await queryHelperStatus()?["disableSleepEnabled"]?.boolValue
+    }
+
     public func disarmSafely() async -> Bool {
         let result = await setDisableSleep(false, leaseSeconds: 30)
         return result.success

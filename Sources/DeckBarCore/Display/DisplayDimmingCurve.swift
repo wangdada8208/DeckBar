@@ -2,11 +2,6 @@ public struct DisplayDimmingPlan: Equatable, Hashable, Sendable, Codable {
     public let hardwareLevel: NormalizedLevel?
     public let overlayAlpha: NormalizedLevel
 
-    public init(hardwareLevel: NormalizedLevel?, overlayAlpha: NormalizedLevel) {
-        self.hardwareLevel = hardwareLevel
-        self.overlayAlpha = overlayAlpha
-    }
-
     public var usesOverlay: Bool {
         overlayAlpha.value > 0
     }

@@ -24,9 +24,7 @@ final class UpdateInstallPlannerTests: XCTestCase {
         XCTAssertEqual(plan.processID, 456)
         XCTAssertEqual(plan.steps, [
             .copyNewVersionBesideCurrentApp,
-            .moveCurrentAppToBackup,
-            .moveNewVersionIntoPlace,
-            .restoreBackupIfNeeded,
+            .exchangeCurrentAndIncomingApps,
             .removeTemporaryFiles,
             .relaunchApp
         ])

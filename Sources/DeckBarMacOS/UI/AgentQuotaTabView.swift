@@ -56,8 +56,7 @@ struct AgentQuotaTabView: View {
                 Text("额度中心")
                     .font(.subheadline.weight(.bold))
                 Text("已检测 \(snapshots.count) 个")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .deckBarSecondaryDigitCaption2()
             }
             Spacer()
             CompactCapsuleToggle(isOn: showUninstalled) {
@@ -167,8 +166,7 @@ private struct AgentQuotaCardView: View {
                 }
 
                 Text(snapshot.usageSummary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .deckBarSecondaryCaption()
                     .fixedSize(horizontal: false, vertical: true)
 
                 HStack {
@@ -195,8 +193,7 @@ private struct AgentQuotaCardView: View {
                 if let resetsAt = window.resetsAt {
                     TimelineView(.periodic(from: .now, by: 60)) { context in
                         Text(QuotaFormatting.resetCountdown(from: context.date, to: resetsAt))
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .deckBarSecondaryDigitCaption2()
                             .lineLimit(1)
                     }
                 }

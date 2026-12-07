@@ -39,7 +39,7 @@ public actor AppUpdaterService {
     private var isInstalling = false
 
     public init(
-        config: AppUpdateConfig = AppUpdateConfig(),
+        config: AppUpdateConfig = .default,
         currentVersion: SemanticVersion,
         architecture: String = GitHubReleaseParser.currentArchitecture,
         networkBackend: any UpdateNetworkBackend,
