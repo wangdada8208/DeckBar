@@ -91,7 +91,7 @@ public enum GitHubReleaseParser {
             guard !line.isEmpty, !line.hasPrefix("#") else { continue }
             guard let separatorIndex = line.firstIndex(where: { $0 == " " || $0 == "\t" }) else { continue }
 
-            let hash = String(line[..<separatorIndex]).lowercased()
+            let hash = String(line[..<separatorIndex])
             var listedName = String(line[separatorIndex...]).trimmingCharacters(in: .whitespaces)
             if listedName.hasPrefix("*") {
                 listedName.removeFirst()
@@ -101,15 +101,15 @@ public enum GitHubReleaseParser {
             guard isValidSHA256Hex(hash) else {
                 throw UpdateFailure.invalidChecksumManifest
             }
-            return hash
+            return hash.lowercased()
         }
         throw UpdateFailure.checksumMissing(fileName: fileName)
     }
 
     public static func isValidSHA256Hex(_ value: String) -> Bool {
-        guard value.count == 64 else { return false }
-        return value.allSatisfy { character in
-            character.isNumber || ("a"..."f").contains(character)
+        guard value.utf8.count == 64 else { return false }
+        return value.utf8.allSatisfy { byte in
+            (48...57).contains(byte) || (65...70).contains(byte) || (97...102).contains(byte)
         }
     }
 

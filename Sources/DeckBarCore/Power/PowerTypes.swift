@@ -76,15 +76,4 @@ public struct PowerSafetySample: Equatable, Sendable, Codable {
     public let isCharging: Bool?
     public let maxTemperatureCelsius: Double?
 
-    public init(
-        now: Date,
-        batteryPercentage: BatteryPercentage?,
-        isCharging: Bool?,
-        maxTemperatureCelsius: Double?
-    ) {
-        self.now = now
-        self.batteryPercentage = batteryPercentage
-        self.isCharging = isCharging
-        self.maxTemperatureCelsius = maxTemperatureCelsius
-    }
 }

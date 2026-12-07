@@ -30,12 +30,6 @@ public struct CPULoadBreakdown: Equatable, Sendable, Codable {
     public let efficiencyCores: Double?
     public let perCore: [Int: Double]
 
-    public init(total: Double, performanceCores: Double?, efficiencyCores: Double?, perCore: [Int: Double]) {
-        self.total = total
-        self.performanceCores = performanceCores
-        self.efficiencyCores = efficiencyCores
-        self.perCore = perCore
-    }
 }
 
 public enum CPUUsageCalculator {
@@ -101,11 +95,6 @@ public struct NetworkRates: Equatable, Sendable, Codable {
     public let downBytesPerSec: UInt64
     public let upBytesPerSec: UInt64
 
-    public init(downBytesPerSec: UInt64, upBytesPerSec: UInt64) {
-        self.downBytesPerSec = downBytesPerSec
-        self.upBytesPerSec = upBytesPerSec
-    }
-
     public static let zero = NetworkRates(downBytesPerSec: 0, upBytesPerSec: 0)
 }
 
@@ -156,11 +145,6 @@ public struct DiskIOCounters: Equatable, Sendable, Codable {
 public struct DiskIORates: Equatable, Sendable, Codable {
     public let readBytesPerSec: UInt64
     public let writeBytesPerSec: UInt64
-
-    public init(readBytesPerSec: UInt64, writeBytesPerSec: UInt64) {
-        self.readBytesPerSec = readBytesPerSec
-        self.writeBytesPerSec = writeBytesPerSec
-    }
 
     public static let zero = DiskIORates(readBytesPerSec: 0, writeBytesPerSec: 0)
 }

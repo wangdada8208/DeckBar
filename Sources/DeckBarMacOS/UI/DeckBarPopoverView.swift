@@ -328,8 +328,7 @@ private struct UpdateBannerView: View {
                     .font(.caption.weight(.bold))
                     .lineLimit(1)
                 Text("更新后会自动校验并重启")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .deckBarSecondaryCaption2()
                     .lineLimit(1)
             }
 
@@ -561,8 +560,7 @@ private struct QuickActionTileContent: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .deckBarSecondaryDigitCaption2()
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
             }
@@ -634,8 +632,7 @@ private struct ClamshellHelpPanel: View {
                     .font(.caption.weight(.bold))
                     .fixedSize(horizontal: false, vertical: true)
                 Text("插电并接外接屏时，macOS 原生支持合盖运行。不插电合盖需要授权 DeckBar 特权助手。")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .deckBarSecondaryCaption2()
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
                     helpButton(title: "重试检测", systemImage: DeckBarSymbols.refresh) {

@@ -70,10 +70,9 @@ struct OnboardingView: View {
             }
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                CapabilityTile(title: "显示控制", detail: "亮度、音量、息屏", systemImage: DeckBarSymbols.display, color: DeckBarTheme.accent)
-                CapabilityTile(title: "外设与接口", detail: "硬盘推出、蓝牙、滚轮", systemImage: DeckBarSymbols.ports, color: DeckBarTheme.violet)
-                CapabilityTile(title: "轻量剪贴板", detail: "⌘⇧V 呼出、隐私过滤", systemImage: DeckBarSymbols.clipboard, color: DeckBarTheme.cyan)
-                CapabilityTile(title: "系统与额度", detail: "性能遥测、Agent 余量", systemImage: DeckBarSymbols.quota, color: DeckBarTheme.amber)
+                ForEach(CapabilityTile.defaults, id: \.title) { tile in
+                    tile
+                }
             }
             Spacer(minLength: 2)
         }
@@ -86,70 +85,31 @@ struct OnboardingView: View {
                     Text("先调成你喜欢的样子")
                         .font(.system(size: 21, weight: .bold, design: .rounded))
                     Text("这些设置以后随时可以在齿轮页里修改。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .deckBarSecondaryCaption()
                 }
 
                 DeckBarCard {
                     HStack(spacing: 10) {
-                        Image(systemName: DeckBarSymbols.power)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(DeckBarTheme.green)
-                            .frame(width: 30, height: 30)
-                            .background(DeckBarTheme.green.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("开机自动启动")
-                                .font(.subheadline.weight(.semibold))
-                            Text("登录 Mac 后自动常驻菜单栏。")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                        DeckBarIconBadge(systemImage: DeckBarSymbols.power, color: DeckBarTheme.green, size: 30)
+                        DeckBarTextPair(title: "开机自动启动", detail: "登录 Mac 后自动常驻菜单栏。", prominent: true)
                         Spacer()
-                        Toggle("", isOn: Binding(
-                            get: { model.launchAtLogin },
-                            set: { model.toggleLaunchAtLogin($0) }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
+                        DeckBarSwitch(isOn: Binding(get: { model.launchAtLogin }, set: { model.toggleLaunchAtLogin($0) }))
                     }
                 }
 
                 DeckBarCard {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 10) {
-                            Image(systemName: DeckBarSymbols.appMenuBar)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(DeckBarTheme.accent)
-                                .frame(width: 30, height: 30)
-                                .background(DeckBarTheme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("菜单栏实时信息")
-                                    .font(.subheadline.weight(.semibold))
-                                Text("选择要常驻显示的指标。")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
+                            DeckBarIconBadge(systemImage: DeckBarSymbols.appMenuBar, color: DeckBarTheme.accent, size: 30)
+                            DeckBarTextPair(title: "菜单栏实时信息", detail: "选择要常驻显示的指标。", prominent: true)
                             Spacer()
-                            Toggle("", isOn: Binding(
-                                get: { model.showsMenuBarSummary },
-                                set: { model.setShowsMenuBarSummary($0) }
-                            ))
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
+                            DeckBarSwitch(isOn: Binding(get: { model.showsMenuBarSummary }, set: { model.setShowsMenuBarSummary($0) }))
                         }
 
                         Divider()
                             .opacity(0.35)
 
-                        ForEach(MenuBarMetric.allCases, id: \.defaultsKey) { item in
-                            Toggle(item.title, isOn: menuBarMetricBinding(item))
-                                .toggleStyle(.switch)
-                                .controlSize(.small)
-                                .font(.subheadline)
-                                .disabled(!model.showsMenuBarSummary)
-                        }
+                        MenuBarMetricToggles(model: model)
 
                         menuBarPreview
                     }
@@ -170,30 +130,14 @@ struct OnboardingView: View {
                 Text("权限与小贴士")
                     .font(.system(size: 22, weight: .bold, design: .rounded))
                 Text("DeckBar 默认只做必要的事，并把敏感操作说清楚。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .deckBarSecondaryCaption()
                     .multilineTextAlignment(.center)
             }
 
             VStack(spacing: 8) {
-                PermissionRow(
-                    title: "亮度、音量和息屏",
-                    detail: "开箱即用。外接屏优先走硬件控制，不支持时才会用软件调光。",
-                    systemImage: DeckBarSymbols.brightness,
-                    color: DeckBarTheme.amber
-                )
-                PermissionRow(
-                    title: "合盖运行",
-                    detail: "需要安装并授权系统助手。低电量或过热时会自动解除保护。",
-                    systemImage: DeckBarSymbols.laptop,
-                    color: DeckBarTheme.violet
-                )
-                PermissionRow(
-                    title: "Agent 额度",
-                    detail: "只读取本地客户端公开显示的额度信息，不读取、不上传任何密钥。",
-                    systemImage: DeckBarSymbols.lock,
-                    color: DeckBarTheme.green
-                )
+                ForEach(PermissionRow.defaults, id: \.title) { row in
+                    row
+                }
             }
             Spacer(minLength: 5)
         }
@@ -246,12 +190,10 @@ struct OnboardingView: View {
     private var menuBarPreview: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text("状态栏预览")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .deckBarSecondaryCaption2()
             HStack {
                 Image(systemName: DeckBarSymbols.appMenuBar)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .deckBarSecondaryCaption()
                 Text(previewText)
                     .font(.caption.monospacedDigit())
                     .lineLimit(1)
@@ -269,33 +211,18 @@ struct OnboardingView: View {
         if !liveText.isEmpty {
             return liveText
         }
-        var parts: [String] = []
-        if model.showsMenuBarSummary {
-            if model.menuBarShowsCPU { parts.append("CPU 12%") }
-            if model.menuBarShowsNetwork { parts.append("↓128 KB/s") }
-            if model.menuBarShowsMemory { parts.append("M 46%") }
-            if model.menuBarShowsTemperature { parts.append("52°C") }
-            if model.menuBarShowsQuota { parts.append("🤖 86%") }
-        }
-        return parts.isEmpty ? "未选择常驻指标" : parts.joined(separator: " ")
+        return Self.previewPlaceholder(for: model.showsMenuBarSummary ? model.enabledMenuBarMetrics : [])
     }
 
-    private func menuBarMetricBinding(_ item: MenuBarMetric) -> Binding<Bool> {
-        Binding(
-            get: {
-                switch item {
-                case .cpu: model.menuBarShowsCPU
-                case .network: model.menuBarShowsNetwork
-                case .memory: model.menuBarShowsMemory
-                case .temperature: model.menuBarShowsTemperature
-                case .quota: model.menuBarShowsQuota
-                }
-            },
-            set: { enabled in
-                model.setMenuBarItem(item, enabled: enabled)
-            }
+    static func previewPlaceholder(for metrics: Set<MenuBarMetric>) -> String {
+        guard !metrics.isEmpty else { return "未选择常驻指标" }
+        return MenuBarSummaryFormatter.text(
+            input: .init(cpuFraction: 0.12, networkDownBytesPerSecond: 128_000,
+                         memoryFraction: 0.46, temperatureCelsius: 52, quotaRemainingPercent: 86),
+            enabledMetrics: metrics
         )
     }
+
 
     private func finish() {
         model.completeOnboarding()
@@ -338,18 +265,20 @@ private struct CapabilityTile: View {
     let systemImage: String
     let color: Color
 
+    static let defaults = [
+        CapabilityTile(title: "显示控制", detail: "亮度、音量、息屏", systemImage: DeckBarSymbols.display, color: DeckBarTheme.accent),
+        CapabilityTile(title: "外设与接口", detail: "硬盘推出、蓝牙、滚轮", systemImage: DeckBarSymbols.ports, color: DeckBarTheme.violet),
+        CapabilityTile(title: "轻量剪贴板", detail: "⌘⇧V 呼出、隐私过滤", systemImage: DeckBarSymbols.clipboard, color: DeckBarTheme.cyan),
+        CapabilityTile(title: "系统与额度", detail: "性能遥测、Agent 余量", systemImage: DeckBarSymbols.quota, color: DeckBarTheme.amber)
+    ]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Image(systemName: systemImage)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(color)
-                .frame(width: 28, height: 28)
-                .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            DeckBarIconBadge(systemImage: systemImage, color: color)
             Text(title)
                 .font(.caption.weight(.bold))
             Text(detail)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .deckBarSecondaryCaption2()
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }
@@ -365,19 +294,20 @@ private struct PermissionRow: View {
     let systemImage: String
     let color: Color
 
+    static let defaults = [
+        PermissionRow(title: "亮度、音量和息屏", detail: "开箱即用。外接屏优先走硬件控制，不支持时才会用软件调光。", systemImage: DeckBarSymbols.brightness, color: DeckBarTheme.amber),
+        PermissionRow(title: "合盖运行", detail: "需要安装并授权系统助手。低电量或过热时会自动解除保护。", systemImage: DeckBarSymbols.laptop, color: DeckBarTheme.violet),
+        PermissionRow(title: "Agent 额度", detail: "只读取本地客户端公开显示的额度信息，不读取、不上传任何密钥。", systemImage: DeckBarSymbols.lock, color: DeckBarTheme.green)
+    ]
+
     var body: some View {
         HStack(alignment: .top, spacing: 9) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(color)
-                .frame(width: 29, height: 29)
-                .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            DeckBarIconBadge(systemImage: systemImage, color: color, size: 29, iconSize: 13)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.caption.weight(.bold))
                 Text(detail)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .deckBarSecondaryCaption2()
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()

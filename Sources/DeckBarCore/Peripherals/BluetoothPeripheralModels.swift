@@ -130,78 +130,32 @@ public enum BluetoothPeripheralClassifier {
             }
         }
 
-        if let minor = minorClass?.lowercased() {
-            if minor.contains("trackpad") || minor.contains("touchpad") {
-                return .trackpad
-            }
-            if minor.contains("mouse") {
-                return .mouse
-            }
-            if minor.contains("keyboard") {
-                return .keyboard
-            }
-            if minor.contains("headphone") || minor.contains("headset") || minor.contains("audio") || minor.contains("earbud") || minor.contains("loudspeaker") {
-                return .headphones
-            }
-            if minor.contains("gamepad") || minor.contains("joystick") || minor.contains("controller") {
-                return .gamepad
-            }
+        if let minor = minorClass?.lowercased(), let category = match(minor, rules: minorClassRules) {
+            return category
         }
+        return match(name.lowercased(), rules: nameRules) ?? .other
+    }
 
-        let lowered = name.lowercased()
-        if lowered.contains("trackpad") || lowered.contains("触控板") {
-            return .trackpad
-        }
-        if lowered.contains("mouse")
-            || lowered.contains("鼠标")
-            || lowered.contains("mx master")
-            || lowered.contains("mx anywhere")
-            || lowered.contains("mx vertical")
-            || lowered.contains("lift")
-            || lowered.contains("deathadder")
-            || lowered.contains("viper")
-            || lowered.contains("superlight")
-            || lowered.contains("g pro x")
-            || lowered.contains("g304")
-            || lowered.contains("g502") {
-            return .mouse
-        }
-        if lowered.contains("keyboard")
-            || lowered.contains("keychron")
-            || lowered.contains("hhkb")
-            || lowered.contains("nuphy")
-            || lowered.contains("mx keys")
-            || lowered.contains("mx mechanical")
-            || lowered.contains("realforce")
-            || lowered.contains("键盘") {
-            return .keyboard
-        }
-        if lowered.contains("airpods")
-            || lowered.contains("beats")
-            || lowered.contains("headphone")
-            || lowered.contains("headset")
-            || lowered.contains("earbud")
-            || lowered.contains("earphone")
-            || lowered.contains("bose")
-            || lowered.contains("sennheiser")
-            || lowered.contains("wh-1000xm")
-            || lowered.contains("wf-1000xm")
-            || lowered.contains("homepod")
-            || lowered.contains("耳机") {
-            return .headphones
-        }
-        if lowered.contains("gamepad")
-            || lowered.contains("controller")
-            || lowered.contains("dualsense")
-            || lowered.contains("dualshock")
-            || lowered.contains("xbox")
-            || lowered.contains("switch pro")
-            || lowered.contains("joy-con")
-            || lowered.contains("8bitdo")
-            || lowered.contains("手柄") {
-            return .gamepad
-        }
-        return .other
+    private static let minorClassRules: [(BluetoothPeripheralCategory, [String])] = [
+        (.trackpad, ["trackpad", "touchpad"]),
+        (.mouse, ["mouse"]),
+        (.keyboard, ["keyboard"]),
+        (.headphones, ["headphone", "headset", "audio", "earbud", "loudspeaker"]),
+        (.gamepad, ["gamepad", "joystick", "controller"])
+    ]
+
+    private static let nameRules: [(BluetoothPeripheralCategory, [String])] = [
+        (.trackpad, ["trackpad", "触控板"]),
+        (.mouse, ["mouse", "鼠标", "mx master", "mx anywhere", "mx vertical", "lift", "deathadder",
+                  "viper", "superlight", "g pro x", "g304", "g502"]),
+        (.keyboard, ["keyboard", "keychron", "hhkb", "nuphy", "mx keys", "mx mechanical", "realforce", "键盘"]),
+        (.headphones, ["airpods", "beats", "headphone", "headset", "earbud", "earphone", "bose",
+                       "sennheiser", "wh-1000xm", "wf-1000xm", "homepod", "耳机"]),
+        (.gamepad, ["gamepad", "controller", "dualsense", "dualshock", "xbox", "switch pro", "joy-con", "8bitdo", "手柄"])
+    ]
+
+    private static func match(_ text: String, rules: [(BluetoothPeripheralCategory, [String])]) -> BluetoothPeripheralCategory? {
+        rules.first { _, terms in terms.contains { text.contains($0) } }?.0
     }
 
     public static func symbolName(for category: BluetoothPeripheralCategory) -> String {
@@ -242,8 +196,8 @@ public enum BluetoothPeripheralClassifier {
             }
 
             if lhs.isLowBattery && rhs.isLowBattery {
-                let lhsEffective = lhs.batteryPercent ?? lhs.subBatteries.map(\.percent).min() ?? 100
-                let rhsEffective = rhs.batteryPercent ?? rhs.subBatteries.map(\.percent).min() ?? 100
+                let lhsEffective = lhs.batteryPercent ?? lhs.subBatteries.lazy.map(\.percent).min() ?? 100
+                let rhsEffective = rhs.batteryPercent ?? rhs.subBatteries.lazy.map(\.percent).min() ?? 100
                 if lhsEffective != rhsEffective {
                     return lhsEffective < rhsEffective
                 }

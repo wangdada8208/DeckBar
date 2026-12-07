@@ -20,6 +20,7 @@ actor IntegrationUsbCBackend: UsbCBackend {
 actor IntegrationClamshellBackend: ClamshellBackend {
     private(set) var writes: [Bool] = []
     var succeed = true
+    private var armed = false
 
     nonisolated func helperStatus() -> ClamshellHelperStatus {
         .ready
@@ -27,16 +28,37 @@ actor IntegrationClamshellBackend: ClamshellBackend {
 
     func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) {
         writes.append(enabled)
+        if succeed { armed = enabled }
         return (succeed, succeed ? nil : "helper failed")
     }
 
     func disarmSafely() async -> Bool {
         writes.append(false)
+        if succeed { armed = false }
         return succeed
     }
+
+    func isSleepDisabled() async -> Bool? { armed }
+
+    func expireLease() { armed = false }
 }
 
 final class IntegratedCoordinatorTests: XCTestCase {
+    func testWatchdogDisarmClearsTheAppStateWithoutRearming() async {
+        let (coordinator, _, _, helper) = makeBase()
+        await coordinator.setClamshellEnabled(true)
+        let armed = await coordinator.state
+        XCTAssertTrue(armed.clamshellArmed)
+
+        await helper.expireLease()
+        _ = await coordinator.evaluateClamshellSafety()
+        _ = await coordinator.evaluateClamshellSafety()
+        let expired = await coordinator.state
+        let writes = await helper.writes
+        XCTAssertFalse(expired.clamshellArmed)
+        XCTAssertFalse(expired.clamshellRequested)
+        XCTAssertEqual(writes, [true])
+    }
     private func baseSnapshot(temperature: Double = 50) -> SystemSnapshot {
         SystemSnapshot(
             timestamp: Date(),

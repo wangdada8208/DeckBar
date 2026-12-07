@@ -39,19 +39,23 @@ final class SoftwareDimmingOverlayController {
         }
     }
 
-    func setBuiltInBlackout(enabled: Bool) {
+    @discardableResult
+    func setBuiltInBlackout(enabled: Bool, whileRequested isStillRequested: @Sendable () -> Bool = { true }) -> Bool {
         guard enabled else {
             builtInBlackoutWindow?.orderOut(nil)
             builtInBlackoutWindow = nil
-            return
+            return true
         }
-        guard let builtInID = firstBuiltInDisplayID(),
-              let screen = NSScreen.screens.first(where: { displayID(for: $0) == builtInID }) else { return }
+        let ids = onlineDisplayIDs()
+        guard let builtIn = ids.first(where: { CGDisplayIsBuiltin($0) != 0 }),
+              ids.contains(where: { CGDisplayIsBuiltin($0) == 0 }),
+              let screen = screen(for: builtIn), isStillRequested() else { return false }
         let window = builtInBlackoutWindow ?? makeOverlayWindow(for: screen)
         window.setFrame(screen.frame, display: true)
         window.contentView?.layer?.backgroundColor = NSColor.black.withAlphaComponent(1).cgColor
         window.orderFrontRegardless()
         builtInBlackoutWindow = window
+        return true
     }
 
     func removeAll() {
@@ -74,14 +78,6 @@ final class SoftwareDimmingOverlayController {
         view.layer?.backgroundColor = NSColor.clear.cgColor
         window.contentView = view
         return window
-    }
-
-    private func firstBuiltInDisplayID() -> CGDirectDisplayID? {
-        var count: UInt32 = 0
-        guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return nil }
-        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
-        guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return nil }
-        return ids.prefix(Int(count)).first { CGDisplayIsBuiltin($0) != 0 }
     }
 
     private func screen(for displayID: CGDirectDisplayID) -> NSScreen? {
