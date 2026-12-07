@@ -16,27 +16,6 @@ public struct UsbCPortStatus: Identifiable, Equatable, Sendable, Codable {
     public let dpAltModeActive: Bool
     public let bottleneckWarning: String?
 
-    public init(
-        id: String,
-        connectedDeviceName: String?,
-        linkProtocol: String,
-        negotiatedSpeedMbps: Int?,
-        pdVoltageVolts: Double?,
-        pdCurrentAmps: Double?,
-        pdPowerWatts: Double?,
-        dpAltModeActive: Bool,
-        bottleneckWarning: String?
-    ) {
-        self.id = id
-        self.connectedDeviceName = connectedDeviceName
-        self.linkProtocol = linkProtocol
-        self.negotiatedSpeedMbps = negotiatedSpeedMbps
-        self.pdVoltageVolts = pdVoltageVolts
-        self.pdCurrentAmps = pdCurrentAmps
-        self.pdPowerWatts = pdPowerWatts
-        self.dpAltModeActive = dpAltModeActive
-        self.bottleneckWarning = bottleneckWarning
-    }
 }
 
 public enum QuotaStatus: String, Equatable, Sendable, Codable {
@@ -55,7 +34,7 @@ public struct AgentQuotaSnapshot: Identifiable, Equatable, Sendable, Codable {
     public let usageSummary: String
     public let resetsAt: Date?
     public let updatedAt: Date
-    public let windows: [AgentQuotaWindow]
+    public private(set) var windows: [AgentQuotaWindow] = []
 
     public init(
         id: String,
@@ -76,7 +55,9 @@ public struct AgentQuotaSnapshot: Identifiable, Equatable, Sendable, Codable {
         self.updatedAt = updatedAt
         self.windows = windows
     }
+}
 
+extension AgentQuotaSnapshot {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -90,7 +71,6 @@ public struct AgentQuotaSnapshot: Identifiable, Equatable, Sendable, Codable {
             windows: try container.decodeIfPresent([AgentQuotaWindow].self, forKey: .windows) ?? []
         )
     }
-
 }
 
 public protocol AgentQuotaProvider: Sendable {
@@ -98,4 +78,26 @@ public protocol AgentQuotaProvider: Sendable {
     var displayName: String { get }
     func isInstalledLocally() -> Bool
     func fetchQuota() async -> AgentQuotaSnapshot
+}
+
+extension AgentQuotaProvider {
+    func snapshot(
+        status: QuotaStatus,
+        remainingPercent: Double? = nil,
+        summary: String,
+        resetsAt: Date? = nil,
+        updatedAt: Date,
+        windows: [AgentQuotaWindow] = []
+    ) -> AgentQuotaSnapshot {
+        AgentQuotaSnapshot(
+            id: providerID,
+            displayName: displayName,
+            status: status,
+            remainingPercent: remainingPercent,
+            usageSummary: summary,
+            resetsAt: resetsAt,
+            updatedAt: updatedAt,
+            windows: windows
+        )
+    }
 }

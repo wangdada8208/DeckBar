@@ -53,7 +53,7 @@ public struct ClipboardEntry: Identifiable, Equatable, Sendable, Codable {
     public static func defaultHash(for content: ClipboardEntryContent) -> String {
         switch content {
         case .text(let text):
-            return ClipboardHash.fnv1aHex("text:" + text)
+            return ClipboardHash.fnv1aHex(text, prefix: "text:")
         case .image(let thumbnailPath, let width, let height, let byteSize):
             return ClipboardHash.fnv1aHex("image:\(width)x\(height):\(byteSize):\(thumbnailPath)")
         }
@@ -107,18 +107,8 @@ public struct ClipboardSnapshotInput: Equatable, Sendable {
 
 public struct ClipboardMutationResult: Equatable, Sendable {
     public let didMutate: Bool
-    public let affectedEntry: ClipboardEntry?
-    public let removedThumbnailPaths: [String]
-
-    public init(
-        didMutate: Bool,
-        affectedEntry: ClipboardEntry? = nil,
-        removedThumbnailPaths: [String] = []
-    ) {
-        self.didMutate = didMutate
-        self.affectedEntry = affectedEntry
-        self.removedThumbnailPaths = removedThumbnailPaths
-    }
+    public private(set) var affectedEntry: ClipboardEntry? = nil
+    public private(set) var removedThumbnailPaths: [String] = []
 
     public static let unchanged = ClipboardMutationResult(didMutate: false)
 }
@@ -141,16 +131,27 @@ public struct ClipboardSettings: Equatable, Sendable, Codable {
 
 public enum ClipboardHash {
     public static func fnv1aHex(_ string: String) -> String {
-        fnv1aHex(Data(string.utf8))
+        hex(hash(string.utf8))
     }
 
     public static func fnv1aHex(_ data: Data) -> String {
-        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
-        let prime: UInt64 = 0x0100_0000_01b3
-        for byte in data {
-            hash ^= UInt64(byte)
-            hash &*= prime
+        data.withUnsafeBytes { hex(hash($0)) }
+    }
+
+    static func fnv1aHex(_ string: String, prefix: String) -> String {
+        hex(hash(string.utf8, seed: hash(prefix.utf8)))
+    }
+
+    private static func hash(_ bytes: some Sequence<UInt8>, seed: UInt64 = 0xcbf2_9ce4_8422_2325) -> UInt64 {
+        var value = seed
+        for byte in bytes {
+            value = (value ^ UInt64(byte)) &* 0x0100_0000_01b3
         }
-        return String(format: "%016llx", hash)
+        return value
+    }
+
+    private static func hex(_ value: UInt64) -> String {
+        let digits = String(value, radix: 16)
+        return String(repeating: "0", count: 16 - digits.utf8.count) + digits
     }
 }

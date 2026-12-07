@@ -55,8 +55,7 @@ struct SystemTabView: View {
                     Text("P 核 \(optionalPercent(telemetry.cpuPerformanceCores))")
                     Text("E 核 \(optionalPercent(telemetry.cpuEfficiencyCores))")
                 }
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .deckBarSecondaryDigitCaption2()
             }
             LiveAreaChart(values: model.telemetry.cpuHistory, color: DeckBarTheme.accent, height: 36)
         }
@@ -101,8 +100,7 @@ struct SystemTabView: View {
             }
             DeckBarProgressBar(value: ratio, color: memoryPressureColor(telemetry.memoryPressure), height: 7)
             Text("\(TelemetryFormatting.byteCount(telemetry.memoryUsedBytes)) / \(TelemetryFormatting.byteCount(telemetry.memoryTotalBytes))")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .deckBarSecondaryDigitCaption2()
                 .lineLimit(1)
         }
     }
@@ -119,8 +117,7 @@ struct SystemTabView: View {
                     .font(.system(size: 22, weight: .bold, design: .rounded))
                     .monospacedDigit()
                 Text("剩余可用")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .deckBarSecondaryCaption2()
             }
             Spacer(minLength: 0)
             HStack {
@@ -128,8 +125,7 @@ struct SystemTabView: View {
                 Spacer()
                 Label("写 \(TelemetryFormatting.bytesPerSecond(telemetry.diskWriteBytesPerSec))", systemImage: DeckBarSymbols.diskWrite)
             }
-            .font(.caption2.monospacedDigit())
-            .foregroundStyle(.secondary)
+            .deckBarSecondaryDigitCaption2()
             .lineLimit(1)
             .minimumScaleFactor(0.7)
         }
@@ -284,8 +280,7 @@ private struct SensorCapsule: View {
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(color)
             Text(title)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .deckBarSecondaryCaption2()
             Text(value)
                 .font(.caption2.weight(.semibold).monospacedDigit())
                 .lineLimit(1)

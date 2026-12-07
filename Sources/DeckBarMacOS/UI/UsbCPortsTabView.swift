@@ -41,8 +41,7 @@ struct UsbCPortsSectionView: View {
                     Text("正在读取接口信息")
                         .font(.subheadline.weight(.semibold))
                     Text("检测在后台进行，不会卡住整个面板。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .deckBarSecondaryCaption()
                 }
                 Spacer()
             }
@@ -90,8 +89,7 @@ struct UsbCPortCardView: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 18)
                         Text("视频通道")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .deckBarSecondaryCaption()
                         Spacer()
                         DeckBarPill(
                             text: port.dpAltModeActive ? "DP 已启用" : "未启用",
@@ -103,8 +101,7 @@ struct UsbCPortCardView: View {
 
                 if let powerSummary {
                     Text(powerSummary)
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .deckBarSecondaryDigitCaption2()
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -161,8 +158,7 @@ struct UsbCPortCardView: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 18)
             Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .deckBarSecondaryCaption()
             Spacer()
             Text(value)
                 .font(.caption.weight(.semibold).monospacedDigit())

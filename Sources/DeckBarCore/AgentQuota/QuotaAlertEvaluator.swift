@@ -15,25 +15,6 @@ public struct QuotaAlert: Identifiable, Equatable, Sendable {
     public let title: String
     public let body: String
 
-    public init(
-        id: String,
-        providerID: String,
-        displayName: String,
-        level: QuotaAlertLevel,
-        remainingPercent: Double,
-        resetsAt: Date?,
-        title: String,
-        body: String
-    ) {
-        self.id = id
-        self.providerID = providerID
-        self.displayName = displayName
-        self.level = level
-        self.remainingPercent = remainingPercent
-        self.resetsAt = resetsAt
-        self.title = title
-        self.body = body
-    }
 }
 
 public struct QuotaAlertEvaluator: Equatable, Sendable {

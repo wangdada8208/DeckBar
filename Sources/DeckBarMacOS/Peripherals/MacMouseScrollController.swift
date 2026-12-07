@@ -31,6 +31,7 @@ final class MacMouseScrollController: @unchecked Sendable {
     private var fractionalY: Double = 0
     private var lastTickUptime: TimeInterval = 0
     private var smoothTimer: DispatchSourceTimer?
+    private var smoothGeneration = 0
     private let timerQueue = DispatchQueue(label: "DeckBar.MouseScroll.SmoothTimer", qos: .userInteractive)
 
     @MainActor private var eventTapPort: CFMachPort?
@@ -44,6 +45,7 @@ final class MacMouseScrollController: @unchecked Sendable {
         stateLock.lock()
         settings = newSettings
         if !newSettings.smoothMouseScrollEnabled {
+            smoothGeneration &+= 1
             engine.reset()
             fractionalX = 0
             fractionalY = 0
@@ -201,10 +203,11 @@ final class MacMouseScrollController: @unchecked Sendable {
         var emitY: Int32 = 0
 
         stateLock.lock()
-        guard smoothTimer != nil else {
+        guard settings.smoothMouseScrollEnabled, smoothTimer != nil else {
             stateLock.unlock()
             return
         }
+        let generation = smoothGeneration
         let dt = lastTickUptime > 0 ? now - lastTickUptime : (1.0 / 120.0)
         lastTickUptime = now
 
@@ -238,7 +241,11 @@ final class MacMouseScrollController: @unchecked Sendable {
             return
         }
         syntheticEvent.setIntegerValueField(.eventSourceUserData, value: ScrollWheelEventTag.syntheticMagic)
-        syntheticEvent.post(tap: .cgSessionEventTap)
+        stateLock.withLock {
+            if settings.smoothMouseScrollEnabled && smoothGeneration == generation {
+                syntheticEvent.post(tap: .cgSessionEventTap)
+            }
+        }
     }
 }
 
@@ -256,7 +263,8 @@ private func deckBarScrollWheelTapCallback(
         return Unmanaged.passUnretained(event)
     }
 
-    guard type == .scrollWheel else {
+    guard type == .scrollWheel,
+          event.getIntegerValueField(.eventSourceUserData) != ScrollWheelEventTag.syntheticMagic else {
         return Unmanaged.passUnretained(event)
     }
 
