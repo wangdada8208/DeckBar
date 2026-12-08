@@ -50,6 +50,8 @@ def instrument(package):
         for anchor, metric in anchors:
             if metric == "telemetry" and "demand: TelemetryDemand) async throws" in source:
                 anchor = anchor.replace("profile: TelemetryRateProfile)", "profile: TelemetryRateProfile, demand: TelemetryDemand)")
+            if metric == "processScan" and anchor not in source:
+                anchor = "let processRead = Self.readAllProcesses(currentUID: currentUID)"
             if source.count(anchor) != 1:
                 raise RuntimeError(f"Expected one {metric} anchor in {path}")
             probe = f'PowerMeasurementCounters.increment("{metric}")'

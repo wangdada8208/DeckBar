@@ -58,9 +58,9 @@ actor MacProcessInspector: ProcessInspecting {
     private let activeNettop = ActiveNettopProcessBox()
 
     private var previousProcessSamples: [RawProcessSample]?
-    private var previousProcessSampleTime: ContinuousClock.Instant?
+    private var previousProcessSampleTime: UInt64?
     private var previousNetworkSnapshot: [Int32: RawProcessNetworkSample]?
-    private var previousNetworkSampleTime: ContinuousClock.Instant?
+    private var previousNetworkSampleTime: UInt64?
     private var latestNetworkRates: [Int32: ProcessNetworkRate] = [:]
     private var latestNetworkNames: [Int32: String] = [:]
     private var lastNetworkStatus: ProcessNetworkSamplingStatus = .idle
@@ -92,21 +92,19 @@ actor MacProcessInspector: ProcessInspecting {
     }
 
     func sample(includeNetwork: Bool) async -> ProcessResourceSnapshot {
-        let processReadStart = ContinuousClock.now
         let processRead = Self.readAllProcesses(currentUID: currentUID)
-        let now = ContinuousClock.now
+        let now = DispatchTime.now().uptimeNanoseconds
 
         let processElapsed: Double
-        if let previousProcessSampleTime {
-            let duration = previousProcessSampleTime.duration(to: now)
-            processElapsed = Self.seconds(from: duration)
+        if let previousProcessSampleTime, now > previousProcessSampleTime {
+            processElapsed = Double(now - previousProcessSampleTime) / 1_000_000_000
         } else {
             processElapsed = 0
         }
         let hasRateBaseline = previousProcessSamples != nil && processElapsed > 0
 
         if includeNetwork {
-            await sampleNetworkIfNeeded(referenceTime: processReadStart)
+            await sampleNetwork()
         }
 
         let entries = ProcessMetricsCalculator.calculateUsageEntries(
@@ -119,8 +117,10 @@ actor MacProcessInspector: ProcessInspecting {
             networkNames: includeNetwork ? latestNetworkNames : [:]
         )
 
-        previousProcessSamples = processRead.samples
-        previousProcessSampleTime = now
+        if !Task.isCancelled {
+            previousProcessSamples = processRead.samples
+            previousProcessSampleTime = now
+        }
 
         return ProcessResourceSnapshot(
             timestamp: Date(),
@@ -170,17 +170,18 @@ actor MacProcessInspector: ProcessInspecting {
         }
     }
 
-    private func sampleNetworkIfNeeded(referenceTime: ContinuousClock.Instant) async {
+    private func sampleNetwork() async {
         if previousNetworkSnapshot == nil {
             lastNetworkStatus = .sampling
         }
         do {
             let output = try await runNettopSnapshot()
-            let captureTime = ContinuousClock.now
+            try Task.checkCancellation()
+            let captureTime = DispatchTime.now().uptimeNanoseconds
             let parsed = NettopOutputParser.parseLatestSnapshot(from: output)
 
-            if let previousNetworkSnapshot, let previousNetworkSampleTime {
-                let dt = Self.seconds(from: previousNetworkSampleTime.duration(to: captureTime))
+            if let previousNetworkSnapshot, let previousNetworkSampleTime, captureTime > previousNetworkSampleTime {
+                let dt = Double(captureTime - previousNetworkSampleTime) / 1_000_000_000
                 if dt > 0 {
                     latestNetworkRates = ProcessMetricsCalculator.calculateNetworkRates(
                         previous: previousNetworkSnapshot,
@@ -203,7 +204,6 @@ actor MacProcessInspector: ProcessInspecting {
             if previousNetworkSnapshot == nil {
                 lastNetworkStatus = .unavailable("无法读取实时进程网速，请稍后重试")
             }
-            _ = referenceTime
         }
     }
 
@@ -215,11 +215,6 @@ actor MacProcessInspector: ProcessInspecting {
             activeBox: activeNettop
         )
         return String(decoding: data, as: UTF8.self)
-    }
-
-    private static func seconds(from duration: Duration) -> Double {
-        let parts = duration.components
-        return Double(parts.seconds) + (Double(parts.attoseconds) / 1_000_000_000_000_000_000.0)
     }
 
     private static func readAllProcesses(currentUID: uid_t) -> (samples: [RawProcessSample], permissionDeniedCount: Int) {
@@ -569,6 +564,7 @@ final class SystemProcessDrilldownController {
     @ObservationIgnored private let steadyInterval: Duration
     @ObservationIgnored private var isPopoverOpen = false
     @ObservationIgnored private var samplingTask: Task<Void, Never>?
+    @ObservationIgnored private var drainingTask: Task<Void, Never>?
     @ObservationIgnored private var feedbackClearTask: Task<Void, Never>?
     @ObservationIgnored private var metadataCache: [Int32: RunningAppMetadata] = [:]
     @ObservationIgnored private var rawNamesByPID: [Int32: String] = [:]
@@ -601,10 +597,8 @@ final class SystemProcessDrilldownController {
         let previous = activeCategory
         guard previous != category else { return }
         activeCategory = category
-        let switchedToNetwork = category == .network && previous != .network
-        if switchedToNetwork, samplingTask != nil {
-            samplingTask?.cancel()
-            samplingTask = nil
+        if category != nil, (category == .network) != (previous == .network) {
+            stopSampling()
         }
         reconcileSampling()
     }
@@ -683,25 +677,22 @@ final class SystemProcessDrilldownController {
     private func reconcileSampling() {
         let shouldSample = isPopoverOpen && activeCategory != nil
         if !shouldSample {
-            samplingTask?.cancel()
-            samplingTask = nil
+            stopSampling()
             isRefreshing = false
             if !isTestSeeded {
                 metadataCache.removeAll()
                 rawNamesByPID.removeAll()
                 snapshot = .empty
             }
-            let inspector = self.inspector
-            Task {
-                await inspector.cancelInFlightWork()
-                await inspector.resetBaseline()
-            }
             return
         }
 
         guard samplingTask == nil else { return }
+        let drainingTask = self.drainingTask
         samplingTask = Task { @MainActor [weak self] in
-            guard let self else { return }
+            await drainingTask?.value
+            guard let self, !Task.isCancelled else { return }
+            self.drainingTask = nil
             var tickCount = 0
             while !Task.isCancelled, self.isPopoverOpen, let category = self.activeCategory {
                 await self.performSingleSample(includeNetwork: category == .network)
@@ -710,8 +701,24 @@ final class SystemProcessDrilldownController {
                 tickCount += 1
                 try? await Task.sleep(for: delay)
             }
-            self.samplingTask = nil
-            self.isRefreshing = false
+            if !Task.isCancelled {
+                self.samplingTask = nil
+                self.isRefreshing = false
+            }
+        }
+    }
+
+    private func stopSampling() {
+        guard let samplingTask else { return }
+        samplingTask.cancel()
+        self.samplingTask = nil
+        let pending = drainingTask
+        let inspector = self.inspector
+        drainingTask = Task {
+            await pending?.value
+            await inspector.cancelInFlightWork()
+            await samplingTask.value
+            await inspector.resetBaseline()
         }
     }
 

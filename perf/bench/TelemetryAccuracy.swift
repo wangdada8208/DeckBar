@@ -25,7 +25,11 @@ for delta in [2, 5, 15, 44, 77] {
                               system: 101, idle: 150, nice: 1)
     let after = CPUCoreTicks(coreID: 0, cluster: .unknown, user: UInt64(delta - 2),
                              system: 111, idle: 200, nice: 3)
+    #if DECKBAR_BEFORE
     let measured = CPUUsageCalculator.calculate(previous: [before], current: [after])?.total ?? 0
+    #else
+    let measured = CPUUsageCalculator.calculate(previous: [before], current: [after], wrapping32BitCounters: true)?.total ?? 0
+    #endif
     cpu.measure(measured, truth: Double(delta + 12) / Double(delta + 62))
 }
 cpu.printSummary("cpu_32bit_wrap_fraction")
@@ -40,14 +44,21 @@ for interval in [700_000_000, 1_100_000_000, 1_200_000_000, 1_350_000_000, 1_500
     func counters(_ received: UInt64) -> [NetworkInterfaceCounters] {
         [NetworkInterfaceCounters(name: "en0", isLoopback: false, isActive: true, bytesReceived: received, bytesSent: 0)]
     }
+    #if DECKBAR_BEFORE
     let observedNetwork = NetworkRateCalculator.rates(
         previous: counters(before), current: counters(UInt64(UInt32(truncatingIfNeeded: before + delta))),
         elapsedSeconds: elapsed
     )?.downBytesPerSec ?? 0
+    #else
+    let observedNetwork = NetworkRateCalculator.rates(
+        previous: counters(before), current: counters(before + delta), elapsedNanoseconds: delta
+    )?.downBytesPerSec ?? 0
+    #endif
     network.measure(Double(observedNetwork), truth: 1_000_000_000)
 
     let diskBefore = DiskIOCounters(bytesRead: 1024, bytesWritten: 1024)
     let diskAfter = DiskIOCounters(bytesRead: 1024 + delta, bytesWritten: 1024 + delta)
+    #if DECKBAR_BEFORE
     let wallStart = Date(timeIntervalSinceReferenceDate: 786_000_000)
     let ordinaryWallEnd = wallStart.addingTimeInterval(elapsed)
     let correctedWallEnd = wallStart.addingTimeInterval(elapsed - 0.6)
@@ -55,6 +66,10 @@ for interval in [700_000_000, 1_100_000_000, 1_200_000_000, 1_350_000_000, 1_500
                                            elapsedSeconds: correctedWallEnd.timeIntervalSince(wallStart))
     let ordinary = DiskRateCalculator.rates(previous: diskBefore, current: diskAfter,
                                             elapsedSeconds: ordinaryWallEnd.timeIntervalSince(wallStart))
+    #else
+    let shifted = DiskRateCalculator.rates(previous: diskBefore, current: diskAfter, elapsedNanoseconds: delta)
+    let ordinary = shifted
+    #endif
     disk.measure(Double(shifted?.readBytesPerSec ?? 0), truth: 1_000_000_000)
     diskJitter.measure(Double(ordinary?.readBytesPerSec ?? 0), truth: 1_000_000_000)
 }

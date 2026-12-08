@@ -311,6 +311,14 @@ private struct BatteryCapsule: View {
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
         .deckBarGlass(in: Capsule())
+        .help(details)
+    }
+
+    private var details: String {
+        var values: [String] = []
+        if let watts = battery.powerWatts { values.append(TelemetryFormatting.power(watts)) }
+        if let health = battery.healthFraction { values.append("电池健康 \((health * 100).formatted(.number.precision(.fractionLength(1))))%") }
+        return values.joined(separator: " · ")
     }
 
     private var batterySymbolName: String {

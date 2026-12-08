@@ -77,9 +77,7 @@ final class DeckBarAppModel {
     private let startupDisplayBackend: MacDisplayBackend?
     private let updateService: AppUpdaterService
     private let enablesLiveHardwareMonitors: Bool
-    private var telemetryTask: Task<Void, Never>?
-    private var powerTask: Task<Void, Never>?
-    private var quotaTask: Task<Void, Never>?
+    private let polling = MacPollingScheduler()
     private var powerSourceMonitor: MacPowerSourceMonitor?
     private var lifecycleObservers: [(NotificationCenter, NSObjectProtocol)] = []
     private var isRunning = false
@@ -91,7 +89,6 @@ final class DeckBarAppModel {
         let process = ProcessInfo.processInfo
         return process.isLowPowerModeEnabled || process.thermalState == .serious || process.thermalState == .critical
     }
-    private var bluetoothRefreshTask: Task<Void, Never>?
     private var volumeFeedbackClearTask: Task<Void, Never>?
     private var clipboardFeedbackClearTask: Task<Void, Never>?
     private var updateAutoCheckTask: Task<Void, Never>?
@@ -239,24 +236,17 @@ final class DeckBarAppModel {
         lifecycleObservers.removeAll()
         powerSourceMonitor?.stop()
         powerSourceMonitor = nil
-        quotaTask?.cancel()
-        quotaTask = nil
+        polling.stop()
         systemSleeping = false
         screenSleeping = false
         sessionInactive = false
         airPodsHighStereo.stop()
         processDrilldown.stop()
         initialLoadTask?.cancel()
-        telemetryTask?.cancel()
-        powerTask?.cancel()
-        bluetoothRefreshTask?.cancel()
         volumeFeedbackClearTask?.cancel()
         clipboardFeedbackClearTask?.cancel()
         updateAutoCheckTask?.cancel()
-        telemetryTask = nil
         telemetrySchedule = nil
-        powerTask = nil
-        bluetoothRefreshTask = nil
         volumeFeedbackClearTask = nil
         clipboardFeedbackClearTask = nil
         updateAutoCheckTask = nil
@@ -859,11 +849,7 @@ final class DeckBarAppModel {
     }
 
     private func initialLoad() async {
-        async let display: Void = loadDisplays()
-        if showsMenuBarSummary && enabledMenuBarMetrics.contains(.quota) {
-            await performQuotaRefresh(force: false)
-        }
-        _ = await display
+        await loadDisplays()
     }
 
     private func startLiveMonitors() {
@@ -950,17 +936,11 @@ final class DeckBarAppModel {
 
     private func updateBluetoothSchedule() {
         guard isRunning, enablesLiveHardwareMonitors, !samplingSuspended, isPopoverOpen, displayedTab == .peripherals else {
-            bluetoothRefreshTask?.cancel()
-            bluetoothRefreshTask = nil
+            polling.cancel(.bluetooth)
             return
         }
-        guard bluetoothRefreshTask == nil else { return }
-        bluetoothRefreshTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await ContinuousClock().sleep(for: .seconds(45), tolerance: .seconds(12))
-                guard !Task.isCancelled, let self else { return }
-                await self.performBluetoothRefresh(allowAudioFallback: true)
-            }
+        polling.schedule(.bluetooth, every: .seconds(45), tolerance: .seconds(12), firstDelay: .seconds(45)) { [weak self] in
+            await self?.performBluetoothRefresh(allowAudioFallback: true)
         }
     }
 
@@ -982,8 +962,7 @@ final class DeckBarAppModel {
         var demand = isSystemVisible ? TelemetryDemand.system : TelemetryDemand.menuBar(metrics)
         if safetyNeedsTemperature && !systemSleeping { demand.insert(.temperature) }
         guard isRunning, !demand.isEmpty else {
-            telemetryTask?.cancel()
-            telemetryTask = nil
+            polling.cancel(.telemetry)
             telemetrySchedule = nil
             return
         }
@@ -999,17 +978,12 @@ final class DeckBarAppModel {
         let schedule = TelemetrySchedule(profile: profile, demand: demand, interval: interval)
         guard telemetrySchedule != schedule else { return }
         telemetrySchedule = schedule
-        telemetryTask?.cancel()
-        telemetryTask = Task { [weak self] in
+        let tolerance = interval * (isSystemVisible ? 0.2 : 0.35)
+        polling.schedule(.telemetry, every: interval, tolerance: tolerance, replacing: true) { [weak self] in
             guard let self else { return }
-            await coordinator.updateTelemetryPresentation(context)
-            while !Task.isCancelled {
-                await coordinator.refreshTelemetry(demand: demand)
-                guard !Task.isCancelled else { return }
-                await publishState()
-                let tolerance = interval * (isSystemVisible ? 0.2 : 0.35)
-                try? await ContinuousClock().sleep(for: interval, tolerance: tolerance)
-            }
+            await coordinator.refreshTelemetry(demand: demand, presentation: context)
+            guard !Task.isCancelled else { return }
+            await publishState()
         }
     }
 
@@ -1017,18 +991,15 @@ final class DeckBarAppModel {
         let visible = isPopoverOpen && displayedTab == .quota
         let menu = showsMenuBarSummary && enabledMenuBarMetrics.contains(.quota)
         guard isRunning, !samplingSuspended, visible || menu else {
-            quotaTask?.cancel()
-            quotaTask = nil
+            polling.cancel(.quota)
             return
         }
-        guard quotaTask == nil else { return }
-        quotaTask = Task { [weak self] in
-            while !Task.isCancelled, let self {
-                if self.isQuotaStale { await self.performQuotaRefresh(force: false) }
-                let elapsed = self.quotaLastUpdatedAt.map { Date().timeIntervalSince($0) } ?? 0
-                let delay = max(10, AgentQuotaHub.defaultRefreshInterval - elapsed)
-                try? await ContinuousClock().sleep(for: .seconds(delay), tolerance: .seconds(20))
-            }
+        let interval = AgentQuotaHub.defaultRefreshInterval
+        let elapsed = quotaLastUpdatedAt.map { Date().timeIntervalSince($0) } ?? interval
+        polling.schedule(.quota, every: .seconds(interval), tolerance: .seconds(30),
+                         firstDelay: .seconds(max(0, interval - elapsed))) { [weak self] in
+            guard let self, self.isQuotaStale else { return }
+            await self.performQuotaRefresh(force: false)
         }
     }
 
@@ -1036,16 +1007,11 @@ final class DeckBarAppModel {
         let needsSafety = latestState.clamshellRequested || latestState.clamshellArmed
             || latestState.powerKeep.preventIdleSleep != .off
         guard isRunning, needsSafety, !systemSleeping else {
-            powerTask?.cancel()
-            powerTask = nil
+            polling.cancel(.power)
             return
         }
-        guard powerTask == nil else { return }
-        powerTask = Task { [weak self] in
-            while !Task.isCancelled, let self {
-                await self.checkPowerSafety()
-                try? await ContinuousClock().sleep(for: .seconds(10), tolerance: .seconds(2))
-            }
+        polling.schedule(.power, every: .seconds(10), tolerance: .seconds(2)) { [weak self] in
+            await self?.checkPowerSafety()
         }
     }
 
@@ -1158,8 +1124,15 @@ final class DeckBarAppModel {
             updated.error = newState.telemetryError
             telemetry = updated
         }
-        if oldState.telemetry != newState.telemetry || oldState.agentQuotaMenuSummary != newState.agentQuotaMenuSummary {
-            onMenuBarChange?()
+        if showsMenuBarSummary {
+            let metrics = enabledMenuBarMetrics
+            let oldMenu = MenuBarVisualSnapshot(metrics: metrics, telemetry: oldState.telemetry,
+                                                quotaRemaining: oldState.agentQuotaMenuSummary?.lowestRemainingPercent,
+                                                showsIcon: menuBarShowsIcon)
+            let newMenu = MenuBarVisualSnapshot(metrics: metrics, telemetry: newState.telemetry,
+                                                quotaRemaining: newState.agentQuotaMenuSummary?.lowestRemainingPercent,
+                                                showsIcon: menuBarShowsIcon)
+            if oldMenu != newMenu { onMenuBarChange?() }
         }
         if oldState.clamshellRequested != newState.clamshellRequested
             || oldState.clamshellArmed != newState.clamshellArmed || oldState.powerKeep != newState.powerKeep {
