@@ -76,7 +76,7 @@ def prepare(parent, ref, label):
             raise RuntimeError(f"git archive failed for {ref}")
     instrument(package)
     subprocess.run(
-        ["swift", "build", "--build-tests", "--package-path", package, "-c", "release"],
+        ["swift", "test", "list", "--package-path", package, "-c", "release"],
         stdout=sys.stderr, check=True,
     )
     return package
