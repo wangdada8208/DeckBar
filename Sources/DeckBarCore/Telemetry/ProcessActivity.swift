@@ -425,8 +425,7 @@ public enum NettopOutputParser {
         }
         guard let multiplier else { return nil }
         let scaled = (number * multiplier).rounded()
-        guard scaled.isFinite, scaled >= 0, scaled <= Double(UInt64.max) else { return nil }
-        return UInt64(scaled)
+        return UInt64(exactly: scaled)
     }
 }
 

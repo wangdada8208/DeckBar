@@ -84,10 +84,21 @@ actor MacPowerBackend: PowerBackend {
             } else {
                 percentage = nil
             }
+            let smartBattery = MacIORegistry.properties(matchingServiceClass: "AppleSmartBattery").first
+            let amperage = (smartBattery?["InstantAmperage"] as? NSNumber)?.int64Value
+            let voltage = (smartBattery?["Voltage"] as? NSNumber)?.uint64Value
+            let watts = amperage.flatMap { current in
+                voltage.map { BatteryTelemetry.watts(signedMilliamps: current, millivolts: $0) }
+            }
+            let rawCapacity = (smartBattery?["AppleRawMaxCapacity"] as? NSNumber)?.uint64Value
+            let designCapacity = (smartBattery?["DesignCapacity"] as? NSNumber)?.uint64Value
+            let health = BatteryTelemetry.healthFraction(maximum: rawCapacity ?? 0, design: designCapacity ?? 0)
             return BatteryStatus(
                 percentage: percentage,
                 isCharging: description[kIOPSIsChargingKey] as? Bool ?? false,
-                isOnACPower: isOnAC
+                isOnACPower: isOnAC,
+                powerWatts: watts,
+                healthFraction: health
             )
         }
 

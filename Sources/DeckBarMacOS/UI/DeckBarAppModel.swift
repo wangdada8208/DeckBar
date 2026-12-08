@@ -79,6 +79,18 @@ final class DeckBarAppModel {
     private let enablesLiveHardwareMonitors: Bool
     private var telemetryTask: Task<Void, Never>?
     private var powerTask: Task<Void, Never>?
+    private var quotaTask: Task<Void, Never>?
+    private var powerSourceMonitor: MacPowerSourceMonitor?
+    private var lifecycleObservers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var isRunning = false
+    private var systemSleeping = false
+    private var screenSleeping = false
+    private var sessionInactive = false
+    private var samplingSuspended: Bool { systemSleeping || screenSleeping }
+    private var reducedSampling: Bool {
+        let process = ProcessInfo.processInfo
+        return process.isLowPowerModeEnabled || process.thermalState == .serious || process.thermalState == .critical
+    }
     private var bluetoothRefreshTask: Task<Void, Never>?
     private var volumeFeedbackClearTask: Task<Void, Never>?
     private var clipboardFeedbackClearTask: Task<Void, Never>?
@@ -95,7 +107,13 @@ final class DeckBarAppModel {
     @ObservationIgnored private var quotaRefreshInProgress = false
     @ObservationIgnored private var needsForcedQuotaRefresh = false
     @ObservationIgnored private var initialLoadTask: Task<Void, Never>?
-    @ObservationIgnored private var currentTelemetryProfile: TelemetryRateProfile?
+    @ObservationIgnored private var telemetrySchedule: TelemetrySchedule?
+
+    private struct TelemetrySchedule: Equatable {
+        let profile: TelemetryRateProfile
+        let demand: TelemetryDemand
+        let interval: Duration
+    }
     @ObservationIgnored private var optimisticLevels: [LiveControl: NormalizedLevel] = [:]
     private let displayWriter = LatestValueWriter<LiveControl, NormalizedLevel>()
 
@@ -186,7 +204,9 @@ final class DeckBarAppModel {
     }
 
     func start() {
-        guard telemetryTask == nil else { return }
+        guard !isRunning else { return }
+        isRunning = true
+        installLifecycleObservers()
         if enablesLiveHardwareMonitors {
             startLiveMonitors()
             airPodsHighStereo.start()
@@ -208,20 +228,22 @@ final class DeckBarAppModel {
             await self?.initialLoad()
         }
         updateTelemetrySchedule()
-        powerTask = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self else { return }
-                _ = await self.coordinator.evaluatePowerSafety()
-                await self.publishState()
-                if self.showsMenuBarSummary, self.enabledMenuBarMetrics.contains(.quota), self.isQuotaStale {
-                    Task(priority: .utility) { await self.performQuotaRefresh(force: false) }
-                }
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
-            }
-        }
+        updateQuotaSchedule()
+        updatePowerSchedule()
+        refreshPowerSafety()
     }
 
     func stop() {
+        isRunning = false
+        lifecycleObservers.forEach { $0.0.removeObserver($0.1) }
+        lifecycleObservers.removeAll()
+        powerSourceMonitor?.stop()
+        powerSourceMonitor = nil
+        quotaTask?.cancel()
+        quotaTask = nil
+        systemSleeping = false
+        screenSleeping = false
+        sessionInactive = false
         airPodsHighStereo.stop()
         processDrilldown.stop()
         initialLoadTask?.cancel()
@@ -232,7 +254,7 @@ final class DeckBarAppModel {
         clipboardFeedbackClearTask?.cancel()
         updateAutoCheckTask?.cancel()
         telemetryTask = nil
-        currentTelemetryProfile = nil
+        telemetrySchedule = nil
         powerTask = nil
         bluetoothRefreshTask = nil
         volumeFeedbackClearTask = nil
@@ -252,7 +274,8 @@ final class DeckBarAppModel {
 
     func setPopoverVisible(_ visible: Bool) {
         isPopoverOpen = visible
-        processDrilldown.setPopoverVisible(visible)
+        processDrilldown.setPopoverVisible(visible && !samplingSuspended)
+        updateQuotaSchedule()
         updateTelemetrySchedule()
         updateBluetoothSchedule()
         refreshVisibleTab()
@@ -261,13 +284,14 @@ final class DeckBarAppModel {
     func setDisplayedTab(_ tab: DeckBarPopoverTabKind?) {
         guard displayedTab != tab else { return }
         displayedTab = tab
+        updateQuotaSchedule()
         updateTelemetrySchedule()
         updateBluetoothSchedule()
         refreshVisibleTab()
     }
 
     private func refreshVisibleTab() {
-        guard isPopoverOpen else { return }
+        guard isPopoverOpen, !samplingSuspended else { return }
         switch displayedTab {
         case .peripherals:
             airPodsHighStereo.refreshMicrophonePermission()
@@ -574,25 +598,30 @@ final class DeckBarAppModel {
     }
 
     func setShowsMenuBarSummary(_ enabled: Bool) {
+        guard showsMenuBarSummary != enabled else { return }
         showsMenuBarSummary = enabled
+        updateQuotaSchedule()
         UserDefaults.standard.set(enabled, forKey: "menuBar.showsSummary")
         onMenuBarChange?()
         updateTelemetrySchedule()
     }
 
     func setMenuBarShowsIcon(_ enabled: Bool) {
+        guard menuBarShowsIcon != enabled else { return }
         menuBarShowsIcon = enabled
         UserDefaults.standard.set(enabled, forKey: "menuBar.showsIcon")
         onMenuBarChange?()
     }
 
     func setMenuBarItem(_ item: MenuBarMetric, enabled: Bool) {
+        guard enabledMenuBarMetrics.contains(item) != enabled else { return }
         if enabled {
             enabledMenuBarMetrics.insert(item)
         } else {
             enabledMenuBarMetrics.remove(item)
         }
         UserDefaults.standard.set(enabled, forKey: item.defaultsKey)
+        updateQuotaSchedule()
         onMenuBarChange?()
         updateTelemetrySchedule()
     }
@@ -831,10 +860,10 @@ final class DeckBarAppModel {
 
     private func initialLoad() async {
         async let display: Void = loadDisplays()
-        async let usb: Void = performUsbCRefresh()
-        async let volumes: Void = performExternalVolumesRefresh()
-        async let quota: Void = performQuotaRefresh(force: false)
-        _ = await (display, usb, volumes, quota)
+        if showsMenuBarSummary && enabledMenuBarMetrics.contains(.quota) {
+            await performQuotaRefresh(force: false)
+        }
+        _ = await display
     }
 
     private func startLiveMonitors() {
@@ -920,7 +949,7 @@ final class DeckBarAppModel {
     }
 
     private func updateBluetoothSchedule() {
-        guard enablesLiveHardwareMonitors, isPopoverOpen, displayedTab == .peripherals else {
+        guard isRunning, enablesLiveHardwareMonitors, !samplingSuspended, isPopoverOpen, displayedTab == .peripherals else {
             bluetoothRefreshTask?.cancel()
             bluetoothRefreshTask = nil
             return
@@ -928,7 +957,7 @@ final class DeckBarAppModel {
         guard bluetoothRefreshTask == nil else { return }
         bluetoothRefreshTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(45))
+                try? await ContinuousClock().sleep(for: .seconds(45), tolerance: .seconds(12))
                 guard !Task.isCancelled, let self else { return }
                 await self.performBluetoothRefresh(allowAudioFallback: true)
             }
@@ -948,25 +977,155 @@ final class DeckBarAppModel {
     private func updateTelemetrySchedule() {
         let safetyNeedsTemperature = latestState.clamshellRequested || latestState.clamshellArmed
             || latestState.powerKeep.preventIdleSleep != .off
+        let isSystemVisible = isPopoverOpen && displayedTab == .system && !samplingSuspended
+        let metrics: Set<MenuBarMetric> = showsMenuBarSummary && !samplingSuspended ? enabledMenuBarMetrics : []
+        var demand = isSystemVisible ? TelemetryDemand.system : TelemetryDemand.menuBar(metrics)
+        if safetyNeedsTemperature && !systemSleeping { demand.insert(.temperature) }
+        guard isRunning, !demand.isEmpty else {
+            telemetryTask?.cancel()
+            telemetryTask = nil
+            telemetrySchedule = nil
+            return
+        }
+
         let context = TelemetryPresentationContext(
-            isPopoverOpen: isPopoverOpen && displayedTab == .system,
-            showsMenuBarSummary: showsMenuBarSummary,
-            needsTemperature: safetyNeedsTemperature || (showsMenuBarSummary && enabledMenuBarMetrics.contains(.temperature))
+            isPopoverOpen: isSystemVisible,
+            showsMenuBarSummary: !metrics.isEmpty,
+            needsTemperature: demand.contains(.temperature)
         )
         let profile = TelemetryRatePolicy.profile(for: context)
-        guard currentTelemetryProfile != profile else { return }
-        currentTelemetryProfile = profile
+        let lowPriority = !safetyNeedsTemperature && !isSystemVisible && reducedSampling
+        let interval = Duration.seconds(profile.interval * (lowPriority ? 2 : 1))
+        let schedule = TelemetrySchedule(profile: profile, demand: demand, interval: interval)
+        guard telemetrySchedule != schedule else { return }
+        telemetrySchedule = schedule
         telemetryTask?.cancel()
         telemetryTask = Task { [weak self] in
             guard let self else { return }
             await coordinator.updateTelemetryPresentation(context)
             while !Task.isCancelled {
-                await coordinator.refreshTelemetry()
+                await coordinator.refreshTelemetry(demand: demand)
                 guard !Task.isCancelled else { return }
                 await publishState()
-                try? await Task.sleep(for: .seconds(profile.interval))
+                let tolerance = interval * (isSystemVisible ? 0.2 : 0.35)
+                try? await ContinuousClock().sleep(for: interval, tolerance: tolerance)
             }
         }
+    }
+
+    private func updateQuotaSchedule() {
+        let visible = isPopoverOpen && displayedTab == .quota
+        let menu = showsMenuBarSummary && enabledMenuBarMetrics.contains(.quota)
+        guard isRunning, !samplingSuspended, visible || menu else {
+            quotaTask?.cancel()
+            quotaTask = nil
+            return
+        }
+        guard quotaTask == nil else { return }
+        quotaTask = Task { [weak self] in
+            while !Task.isCancelled, let self {
+                if self.isQuotaStale { await self.performQuotaRefresh(force: false) }
+                let elapsed = self.quotaLastUpdatedAt.map { Date().timeIntervalSince($0) } ?? 0
+                let delay = max(10, AgentQuotaHub.defaultRefreshInterval - elapsed)
+                try? await ContinuousClock().sleep(for: .seconds(delay), tolerance: .seconds(20))
+            }
+        }
+    }
+
+    private func updatePowerSchedule() {
+        let needsSafety = latestState.clamshellRequested || latestState.clamshellArmed
+            || latestState.powerKeep.preventIdleSleep != .off
+        guard isRunning, needsSafety, !systemSleeping else {
+            powerTask?.cancel()
+            powerTask = nil
+            return
+        }
+        guard powerTask == nil else { return }
+        powerTask = Task { [weak self] in
+            while !Task.isCancelled, let self {
+                await self.checkPowerSafety()
+                try? await ContinuousClock().sleep(for: .seconds(10), tolerance: .seconds(2))
+            }
+        }
+    }
+
+    private func checkPowerSafety() async {
+        _ = await coordinator.evaluatePowerSafety()
+        await publishState()
+    }
+
+    private func refreshPowerSafety() {
+        guard isRunning, !systemSleeping else { return }
+        Task { [weak self] in await self?.checkPowerSafety() }
+    }
+
+    private func installLifecycleObservers() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        observe(workspace, NSWorkspace.willSleepNotification) { model in
+            model.systemSleeping = true
+            model.updateSampling()
+        }
+        observe(workspace, NSWorkspace.didWakeNotification) { model in
+            model.systemSleeping = false
+            model.updateSampling()
+        }
+        observe(workspace, NSWorkspace.screensDidSleepNotification) { model in
+            model.screenSleeping = true
+            model.updateSampling()
+        }
+        observe(workspace, NSWorkspace.screensDidWakeNotification) { model in
+            model.screenSleeping = false
+            model.updateSampling()
+        }
+        observe(workspace, NSWorkspace.sessionDidResignActiveNotification) { model in
+            model.sessionInactive = true
+            model.updateSampling()
+        }
+        observe(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { model in
+            model.sessionInactive = false
+            model.updateSampling()
+        }
+        let distributed = DistributedNotificationCenter.default()
+        observe(distributed, Notification.Name("com.apple.screenIsLocked")) { model in
+            model.sessionInactive = true
+            model.updateSampling()
+        }
+        observe(distributed, Notification.Name("com.apple.screenIsUnlocked")) { model in
+            model.sessionInactive = false
+            model.updateSampling()
+        }
+        observe(.default, .NSProcessInfoPowerStateDidChange) { $0.updateSampling() }
+        observe(.default, ProcessInfo.thermalStateDidChangeNotification) { $0.updateSampling() }
+
+        if enablesLiveHardwareMonitors {
+            let monitor = MacPowerSourceMonitor { [weak self] in self?.refreshPowerSafety() }
+            powerSourceMonitor = monitor
+            monitor.start()
+        }
+    }
+
+    private func observe(
+        _ center: NotificationCenter, _ name: Notification.Name,
+        action: @escaping @MainActor @Sendable (DeckBarAppModel) -> Void
+    ) {
+        let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isRunning else { return }
+                action(self)
+            }
+        }
+        lifecycleObservers.append((center, token))
+    }
+
+    private func updateSampling() {
+        clipboardMonitor?.setPollingState(suspended: samplingSuspended, sessionInactive: sessionInactive)
+        processDrilldown.setPopoverVisible(isPopoverOpen && !samplingSuspended)
+        updateTelemetrySchedule()
+        updatePowerSchedule()
+        updateQuotaSchedule()
+        updateBluetoothSchedule()
+        refreshVisibleTab()
+        if !samplingSuspended { refreshPowerSafety() }
     }
 
     private func publishState() async {
@@ -1005,6 +1164,7 @@ final class DeckBarAppModel {
         if oldState.clamshellRequested != newState.clamshellRequested
             || oldState.clamshellArmed != newState.clamshellArmed || oldState.powerKeep != newState.powerKeep {
             updateTelemetrySchedule()
+            updatePowerSchedule()
         }
     }
 
