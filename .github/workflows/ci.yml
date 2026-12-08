@@ -49,6 +49,17 @@ jobs:
         run: |
           test -x dist/DeckBar.app/Contents/MacOS/DeckBar
           plutil -lint dist/DeckBar.app/Contents/Info.plist
+      - name: Measure v0.9.0 before changing production sources
+        if: github.event_name == 'pull_request' && github.head_ref == 'feat/power-100x-accuracy-1000x'
+        shell: bash
+        run: |
+          git fetch --no-tags origin tag v0.9.0
+          python3 perf/bench/power.py baseline | tee deckbar-measurement.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'pull_request' && github.head_ref == 'feat/power-100x-accuracy-1000x'
+        with:
+          name: deckbar-measurement
+          path: deckbar-measurement.jsonl
 
   macos-release-measurement:
     if: github.event_name == 'workflow_dispatch' && inputs.measurement != 'none'
