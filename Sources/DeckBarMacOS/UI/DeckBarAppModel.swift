@@ -3,6 +3,7 @@ import AppKit
 import Observation
 import DeckBarCore
 import Foundation
+import Network
 import ServiceManagement
 
 @MainActor @Observable
@@ -91,7 +92,8 @@ final class DeckBarAppModel {
     }
     private var volumeFeedbackClearTask: Task<Void, Never>?
     private var clipboardFeedbackClearTask: Task<Void, Never>?
-    private var updateAutoCheckTask: Task<Void, Never>?
+    private var nextUpdateCheck: ContinuousClock.Instant?
+    private var networkMonitor: NWPathMonitor?
     private var updateConfigurationTask: Task<Void, Never>?
     private var volumeMonitor: MacVolumeMountMonitor?
     private var mouseScrollController: MacMouseScrollController?
@@ -211,16 +213,7 @@ final class DeckBarAppModel {
         updateConfigurationTask = Task { [weak self] in
             await self?.configureUpdateService()
         }
-        updateAutoCheckTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
-            guard !Task.isCancelled, let self else { return }
-            await self.performUpdateCheck(manual: false)
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 21_600_000_000_000)
-                guard !Task.isCancelled else { return }
-                await self.performUpdateCheck(manual: false)
-            }
-        }
+        updateAutoCheckSchedule()
         initialLoadTask = Task { [weak self] in
             await self?.initialLoad()
         }
@@ -237,6 +230,8 @@ final class DeckBarAppModel {
         powerSourceMonitor?.stop()
         powerSourceMonitor = nil
         polling.stop()
+        networkMonitor?.cancel()
+        networkMonitor = nil
         systemSleeping = false
         screenSleeping = false
         sessionInactive = false
@@ -245,11 +240,9 @@ final class DeckBarAppModel {
         initialLoadTask?.cancel()
         volumeFeedbackClearTask?.cancel()
         clipboardFeedbackClearTask?.cancel()
-        updateAutoCheckTask?.cancel()
         telemetrySchedule = nil
         volumeFeedbackClearTask = nil
         clipboardFeedbackClearTask = nil
-        updateAutoCheckTask = nil
         volumeMonitor?.stop()
         mouseScrollController?.stop()
         clipboardMonitor?.stop()
@@ -269,6 +262,11 @@ final class DeckBarAppModel {
         updateTelemetrySchedule()
         updateBluetoothSchedule()
         refreshVisibleTab()
+    }
+
+    func setProcessCategory(_ category: SystemMetricCategory?) {
+        processDrilldown.setActiveCategory(category)
+        updateTelemetrySchedule()
     }
 
     func setDisplayedTab(_ tab: DeckBarPopoverTabKind?) {
@@ -650,6 +648,7 @@ final class DeckBarAppModel {
 
     func setAutoCheckUpdates(_ enabled: Bool) {
         autoCheckUpdates = enabled
+        updateAutoCheckSchedule()
         UserDefaults.standard.set(enabled, forKey: "updates.autoCheckEnabled")
         Task {
             await updateService.setAutoCheckEnabled(enabled)
@@ -959,8 +958,18 @@ final class DeckBarAppModel {
             || latestState.powerKeep.preventIdleSleep != .off
         let isSystemVisible = isPopoverOpen && displayedTab == .system && !samplingSuspended
         let metrics: Set<MenuBarMetric> = showsMenuBarSummary && !samplingSuspended ? enabledMenuBarMetrics : []
-        var demand = isSystemVisible ? TelemetryDemand.system : TelemetryDemand.menuBar(metrics)
+        var demand = TelemetryDemand.menuBar(metrics)
+        if isSystemVisible {
+            switch processDrilldown.activeCategory {
+            case .cpu: demand.insert(.cpu)
+            case .memory: demand.insert(.memory)
+            case .network: demand.insert(.network)
+            case .disk: demand.insert(.disk)
+            case nil: demand.formUnion(.system)
+            }
+        }
         if safetyNeedsTemperature && !systemSleeping { demand.insert(.temperature) }
+        updateNetworkMonitor(needed: isRunning && demand.contains(.network))
         guard isRunning, !demand.isEmpty else {
             polling.cancel(.telemetry)
             telemetrySchedule = nil
@@ -977,13 +986,48 @@ final class DeckBarAppModel {
         let interval = Duration.seconds(profile.interval * (lowPriority ? 2 : 1))
         let schedule = TelemetrySchedule(profile: profile, demand: demand, interval: interval)
         guard telemetrySchedule != schedule else { return }
+        var reset = schedule.demand.subtracting(telemetrySchedule?.demand ?? [])
         telemetrySchedule = schedule
         let tolerance = interval * (isSystemVisible ? 0.2 : 0.35)
         polling.schedule(.telemetry, every: interval, tolerance: tolerance, replacing: true) { [weak self] in
             guard let self else { return }
+            if !reset.isEmpty {
+                await coordinator.invalidateRateBaselines(for: reset)
+                reset = []
+            }
             await coordinator.refreshTelemetry(demand: demand, presentation: context)
             guard !Task.isCancelled else { return }
             await publishState()
+        }
+    }
+
+    private func updateNetworkMonitor(needed: Bool) {
+        guard enablesLiveHardwareMonitors, needed else {
+            networkMonitor?.cancel()
+            networkMonitor = nil
+            return
+        }
+        guard networkMonitor == nil else { return }
+        let monitor = NWPathMonitor()
+        let coordinator = self.coordinator
+        monitor.pathUpdateHandler = { _ in
+            Task { await coordinator.invalidateRateBaselines(for: .network) }
+        }
+        networkMonitor = monitor
+        monitor.start(queue: DispatchQueue.global(qos: .utility))
+    }
+
+    private func updateAutoCheckSchedule() {
+        guard isRunning, autoCheckUpdates, !samplingSuspended else {
+            polling.cancel(.updates)
+            return
+        }
+        let now = ContinuousClock.now
+        let delay = nextUpdateCheck.map { max(.zero, now.duration(to: $0)) } ?? .seconds(5)
+        polling.schedule(.updates, every: .seconds(21_600), tolerance: .seconds(900), firstDelay: delay) { [weak self] in
+            guard let self else { return }
+            await self.performUpdateCheck(manual: false)
+            self.nextUpdateCheck = ContinuousClock.now + .seconds(21_600)
         }
     }
 
@@ -1090,6 +1134,7 @@ final class DeckBarAppModel {
         updatePowerSchedule()
         updateQuotaSchedule()
         updateBluetoothSchedule()
+        updateAutoCheckSchedule()
         refreshVisibleTab()
         if !samplingSuspended { refreshPowerSafety() }
     }

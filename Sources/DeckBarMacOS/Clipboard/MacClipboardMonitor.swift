@@ -20,6 +20,7 @@ final class MacClipboardMonitor {
     private var pendingUnlinks: Set<String> = []
     private var cleanupRetry: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
+    private var drainingPoll: Task<Void, Never>?
     private var pollingSuspended = false
     private var sessionInactive = false
     private var lastObservedChangeCount: Int
@@ -136,7 +137,11 @@ final class MacClipboardMonitor {
 
     private func startPollingIfNeeded() {
         guard pollTask == nil, !pollingSuspended, !store.isRecordingPaused else { return }
+        let previous = drainingPoll
         pollTask = Task { @MainActor [weak self] in
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            self?.drainingPoll = nil
             var unchangedPolls = 0
             while !Task.isCancelled {
                 guard !Task.isCancelled, let self else { return }
@@ -153,7 +158,9 @@ final class MacClipboardMonitor {
 
     private func stopPolling() {
         captureGeneration &+= 1
-        pollTask?.cancel()
+        guard let pollTask else { return }
+        pollTask.cancel()
+        drainingPoll = pollTask
         pollTask = nil
     }
 

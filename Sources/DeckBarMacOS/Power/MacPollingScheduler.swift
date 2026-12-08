@@ -4,21 +4,23 @@ import Foundation
 @MainActor
 final class MacPollingScheduler {
     enum Job: Hashable {
-        case telemetry, power, quota, bluetooth
+        case telemetry, power, quota, bluetooth, updates
     }
 
     private final class Entry {
         let interval: Duration
         let tolerance: Duration
         var deadline: ContinuousClock.Instant
+        var wakeTolerance: Duration
         let action: @MainActor () async -> Void
         var task: Task<Void, Never>?
 
-        init(interval: Duration, tolerance: Duration, deadline: ContinuousClock.Instant,
+        init(interval: Duration, tolerance: Duration, deadline: ContinuousClock.Instant, wakeTolerance: Duration,
              action: @escaping @MainActor () async -> Void) {
             self.interval = interval
             self.tolerance = tolerance
             self.deadline = deadline
+            self.wakeTolerance = wakeTolerance
             self.action = action
         }
     }
@@ -31,7 +33,8 @@ final class MacPollingScheduler {
                   replacing: Bool = false, action: @escaping @MainActor () async -> Void) {
         guard replacing || entries[job] == nil else { return }
         entries[job]?.task?.cancel()
-        entries[job] = Entry(interval: interval, tolerance: tolerance, deadline: clock.now + firstDelay, action: action)
+        entries[job] = Entry(interval: interval, tolerance: tolerance, deadline: clock.now + firstDelay,
+                             wakeTolerance: min(tolerance, firstDelay * 0.25), action: action)
         arm()
     }
 
@@ -53,8 +56,12 @@ final class MacPollingScheduler {
         wake = nil
         let pending = entries.values.filter { $0.task == nil }
         guard let first = pending.min(by: { $0.deadline < $1.deadline }) else { return }
-        let latest = pending.map { $0.deadline + $0.tolerance }.min() ?? first.deadline
         let deadline = first.deadline
+        if deadline <= clock.now {
+            runDueJobs()
+            return
+        }
+        let latest = pending.map { $0.deadline + $0.wakeTolerance }.min() ?? deadline
         let tolerance = max(.zero, deadline.duration(to: latest))
         wake = Task { [weak self, clock] in
             do {
@@ -76,6 +83,7 @@ final class MacPollingScheduler {
                 guard let self, self.entries[job] === entry else { return }
                 entry.task = nil
                 entry.deadline = self.clock.now + entry.interval
+                entry.wakeTolerance = entry.tolerance
                 self.arm()
             }
         }

@@ -166,7 +166,7 @@ struct DeckBarPopoverView: View {
         .onAppear {
             let showsSystemTab = surface == .main || surface.drilldownCategory != nil
             model.setDisplayedTab(showsSystemTab ? selectedTab : nil)
-            model.processDrilldown.setActiveCategory(surface.drilldownCategory)
+            model.setProcessCategory(surface.drilldownCategory)
             onPreferredHeightChange?(preferredHeight)
         }
         .onChange(of: selectedTab) { _, tab in
@@ -176,7 +176,7 @@ struct DeckBarPopoverView: View {
         .onChange(of: surface) { _, surface in
             let showsSystemTab = surface == .main || surface.drilldownCategory != nil
             model.setDisplayedTab(showsSystemTab ? selectedTab : nil)
-            model.processDrilldown.setActiveCategory(surface.drilldownCategory)
+            model.setProcessCategory(surface.drilldownCategory)
         }
         .onChange(of: preferredHeight) { _, newHeight in
             onPreferredHeightChange?(newHeight)

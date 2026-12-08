@@ -3,6 +3,12 @@ import os
 
 enum PowerMeasurementCounters {
     private static let counts = OSAllocatedUnfairLock(initialState: [String: Int]())
+    private static let lowPower = OSAllocatedUnfairLock(initialState: false)
+
+    static var simulatedLowPower: Bool {
+        get { lowPower.withLock { $0 } }
+        set { lowPower.withLock { $0 = newValue } }
+    }
 
     static func increment(_ metric: String) {
         counts.withLock { $0[metric, default: 0] += 1 }

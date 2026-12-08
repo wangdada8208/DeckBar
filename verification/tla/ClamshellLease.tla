@@ -11,34 +11,41 @@
    leaseExpiresAt presence. elapsed observes the 30-second deadline.
    checkedAfterRelease records
    at least one normal app safety pass after watchdog disarm was committed. *)
-VARIABLES armed, helperArmed, elapsed, checkedAfterRelease
-vars == <<armed, helperArmed, elapsed, checkedAfterRelease>>
+VARIABLES armed, helperArmed, elapsed, checkedAfterRelease, awake
+vars == <<armed, helperArmed, elapsed, checkedAfterRelease, awake>>
 
 Init ==
-    /\ armed = TRUE /\ helperArmed = TRUE /\ elapsed = FALSE /\ checkedAfterRelease = FALSE
+    /\ armed = TRUE /\ helperArmed = TRUE /\ elapsed = FALSE /\ checkedAfterRelease = FALSE /\ awake = TRUE
 
 (* The periodic evaluator queries the helper and does not renew the lease.
    watchdogDidExpire compares wall time to the expiration set at arming. *)
 Deadline ==
     /\ ~elapsed
     /\ elapsed' = TRUE
-    /\ UNCHANGED <<armed, helperArmed, checkedAfterRelease>>
+    /\ UNCHANGED <<armed, helperArmed, checkedAfterRelease, awake>>
 
 (* watchdogDidExpire serializes pmset and lease publication with XPC
    queries. This action observes the completed helper disarm. *)
 WatchdogDisarms ==
     /\ elapsed /\ helperArmed
     /\ helperArmed' = FALSE
-    /\ UNCHANGED <<armed, elapsed, checkedAfterRelease>>
+    /\ UNCHANGED <<armed, elapsed, checkedAfterRelease, awake>>
 
 (* DeckBarCoordinator.applyClamshellSafety queries the live XPC state when
    locally armed. The connected helper reports its completed watchdog disarm. *)
 EvaluateAndPublish ==
+    /\ awake
     /\ checkedAfterRelease' = (checkedAfterRelease \/ ~helperArmed)
     /\ armed' = helperArmed
-    /\ UNCHANGED <<helperArmed, elapsed>>
+    /\ UNCHANGED <<helperArmed, elapsed, awake>>
 
-Next == Deadline \/ WatchdogDisarms \/ EvaluateAndPublish
+(* A.updatePowerSchedule pauses during system sleep. The lease
+   deadline and helper watchdog remain independent of the app timer. *)
+ChangeSystemSleep ==
+    /\ awake' = ~awake
+    /\ UNCHANGED <<armed, helperArmed, elapsed, checkedAfterRelease>>
+
+Next == Deadline \/ WatchdogDisarms \/ EvaluateAndPublish \/ ChangeSystemSleep
 Spec == Init /\ [][Next]_vars
 
 ArmedStateMatchesHelperAfterSafetyPass == checkedAfterRelease => armed = helperArmed

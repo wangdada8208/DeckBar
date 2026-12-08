@@ -69,6 +69,11 @@ def instrument(package):
         ("PowerMeasurementTests.swift", package / "Tests/DeckBarCoreTests"),
     ):
         (destination / name).write_bytes((PROBES / name).read_bytes())
+    model = macos / "UI/DeckBarAppModel.swift"
+    original = "return process.isLowPowerModeEnabled ||"
+    source = model.read_text()
+    if original in source:
+        model.write_text(source.replace(original, "return PowerMeasurementCounters.simulatedLowPower || process.isLowPowerModeEnabled ||", 1))
 
 
 def prepare(parent, ref, label):
