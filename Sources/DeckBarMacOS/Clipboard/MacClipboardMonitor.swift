@@ -20,6 +20,8 @@ final class MacClipboardMonitor {
     private var pendingUnlinks: Set<String> = []
     private var cleanupRetry: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
+    private var pollingSuspended = false
+    private var sessionInactive = false
     private var lastObservedChangeCount: Int
     private var ignoredSelfChangeCount: Int?
     private let cacheDirectory: URL
@@ -53,6 +55,9 @@ final class MacClipboardMonitor {
     }
 
     func setRecordingEnabled(_ enabled: Bool) {
+        if enabled && store.isRecordingPaused {
+            lastObservedChangeCount = NSPasteboard.general.changeCount
+        }
         store.isRecordingPaused = !enabled
         if enabled {
             startPollingIfNeeded()
@@ -63,6 +68,14 @@ final class MacClipboardMonitor {
 
     func stop() {
         stopPolling()
+    }
+
+    func setPollingState(suspended: Bool, sessionInactive: Bool) {
+        guard pollingSuspended != suspended || self.sessionInactive != sessionInactive else { return }
+        pollingSuspended = suspended
+        self.sessionInactive = sessionInactive
+        stopPolling()
+        startPollingIfNeeded()
     }
 
     func togglePin(id: UUID) {
@@ -122,13 +135,18 @@ final class MacClipboardMonitor {
     }
 
     private func startPollingIfNeeded() {
-        guard pollTask == nil else { return }
-        lastObservedChangeCount = NSPasteboard.general.changeCount
+        guard pollTask == nil, !pollingSuspended, !store.isRecordingPaused else { return }
         pollTask = Task { @MainActor [weak self] in
+            var unchangedPolls = 0
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(600))
                 guard !Task.isCancelled, let self else { return }
+                let before = self.lastObservedChangeCount
                 await self.pollPasteboardOnce()
+                unchangedPolls = before == self.lastObservedChangeCount ? min(3, unchangedPolls + 1) : 0
+                let multiplier = self.sessionInactive ? 1 << unchangedPolls : 1
+                try? await ContinuousClock().sleep(
+                    for: .milliseconds(600 * multiplier), tolerance: .milliseconds(120 * multiplier)
+                )
             }
         }
     }

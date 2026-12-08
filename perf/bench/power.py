@@ -48,6 +48,8 @@ def instrument(package):
         path = macos / name
         source = path.read_text()
         for anchor, metric in anchors:
+            if metric == "telemetry" and "demand: TelemetryDemand) async throws" in source:
+                anchor = anchor.replace("profile: TelemetryRateProfile)", "profile: TelemetryRateProfile, demand: TelemetryDemand)")
             if source.count(anchor) != 1:
                 raise RuntimeError(f"Expected one {metric} anchor in {path}")
             probe = f'PowerMeasurementCounters.increment("{metric}")'

@@ -42,11 +42,29 @@ public struct BatteryStatus: Equatable, Sendable, Codable {
     public let percentage: BatteryPercentage?
     public let isCharging: Bool
     public let isOnACPower: Bool
+    public let powerWatts: Double?
+    public let healthFraction: Double?
 
-    public init(percentage: BatteryPercentage?, isCharging: Bool, isOnACPower: Bool) {
+    public init(
+        percentage: BatteryPercentage?, isCharging: Bool, isOnACPower: Bool,
+        powerWatts: Double? = nil, healthFraction: Double? = nil
+    ) {
         self.percentage = percentage
         self.isCharging = isCharging
         self.isOnACPower = isOnACPower
+        self.powerWatts = powerWatts
+        self.healthFraction = healthFraction
+    }
+}
+
+public enum BatteryTelemetry {
+    public static func watts(signedMilliamps: Int64, millivolts: UInt64) -> Double {
+        Double(signedMilliamps) * Double(millivolts) / 1_000_000
+    }
+
+    public static func healthFraction(maximum: UInt64, design: UInt64) -> Double? {
+        guard maximum > 0, design > 0 else { return nil }
+        return Double(maximum) / Double(design)
     }
 }
 
