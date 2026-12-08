@@ -128,8 +128,9 @@ public actor DeckBarCoordinator {
         try await applyBuiltInPanelPolicy()
     }
 
-    public func refreshTelemetry(demand: TelemetryDemand? = nil) async {
+    public func refreshTelemetry(demand: TelemetryDemand? = nil, presentation: TelemetryPresentationContext? = nil) async {
         guard !Task.isCancelled else { return }
+        if let presentation { updateTelemetryPresentation(presentation) }
         telemetryCaptureGeneration += 1
         let generation = telemetryCaptureGeneration
         do {
