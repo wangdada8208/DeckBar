@@ -158,9 +158,9 @@ final class MacClipboardMonitor {
 
     private func stopPolling() {
         captureGeneration &+= 1
-        guard let pollTask else { return }
-        pollTask.cancel()
-        drainingPoll = pollTask
+        guard let previous = pollTask else { return }
+        previous.cancel()
+        drainingPoll = previous
         pollTask = nil
     }
 
