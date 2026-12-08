@@ -16,6 +16,12 @@ actor MacTelemetryBackend: TelemetryBackend {
     private var cpuClusters: [CPUCoreCluster] = []
     private var diskCapacity: (important: UInt64, immediate: UInt64?, expiresAt: ContinuousClock.Instant)?
 
+    func invalidateRateBaselines(for demand: TelemetryDemand) {
+        if demand.contains(.cpu) { previousCPUTicks = nil }
+        if demand.contains(.network) { previousNetwork = nil }
+        if demand.contains(.disk) { previousDisk = nil }
+    }
+
     func captureSnapshot(using profile: TelemetryRateProfile) async throws -> SystemSnapshot {
         var demand: TelemetryDemand = [.cpu, .memory, .disk, .network]
         if profile.includesExpensiveSensors { demand.insert(.sensors) }

@@ -163,6 +163,10 @@ public actor DeckBarCoordinator {
         state.telemetryProfile = TelemetryRatePolicy.profile(for: context)
     }
 
+    public func invalidateRateBaselines(for demand: TelemetryDemand) async {
+        await telemetryBackend.invalidateRateBaselines(for: demand)
+    }
+
     @discardableResult
     public func refreshUsbCPorts() async -> [UsbCPortStatus] {
         guard let usbCInspector else {

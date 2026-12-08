@@ -49,12 +49,15 @@ public extension DisplayBackend {
 public protocol TelemetryBackend: Sendable {
     func captureSnapshot(using profile: TelemetryRateProfile) async throws -> SystemSnapshot
     func captureSnapshot(using profile: TelemetryRateProfile, demand: TelemetryDemand) async throws -> SystemSnapshot
+    func invalidateRateBaselines(for demand: TelemetryDemand) async
 }
 
 public extension TelemetryBackend {
     func captureSnapshot(using profile: TelemetryRateProfile, demand: TelemetryDemand) async throws -> SystemSnapshot {
         try await captureSnapshot(using: profile)
     }
+
+    func invalidateRateBaselines(for demand: TelemetryDemand) async {}
 }
 
 public protocol PowerBackend: Sendable {

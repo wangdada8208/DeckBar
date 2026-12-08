@@ -32,7 +32,7 @@ final class PowerMeasurementTests: XCTestCase {
             startupDisplayBackend: displayBackend,
             enablesLiveHardwareMonitors: true
         )
-        model.showsMenuBarSummary = scenario == "menu"
+        model.showsMenuBarSummary = scenario == "menu" || scenario == "low-power-notification"
         model.enabledMenuBarMetrics = [.cpu, .network]
         let menu = MenuBarController(model: model)
         defer {
@@ -51,7 +51,8 @@ final class PowerMeasurementTests: XCTestCase {
             NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
         }
         if scenario == "low-power-notification" {
-            NotificationCenter.default.post(name: .NSProcessInfoPowerStateDidChange, object: nil)
+            PowerMeasurementCounters.simulatedLowPower = true
+            NotificationCenter.default.post(name: .NSProcessInfoPowerStateDidChange, object: ProcessInfo.processInfo)
         }
         try await Task.sleep(for: .milliseconds(100))
         PowerMeasurementCounters.reset()
@@ -64,7 +65,7 @@ final class PowerMeasurementTests: XCTestCase {
         if scenario == "network-detail" {
             XCTAssertGreaterThan(counters["processScan", default: 0], 0)
         }
-        if scenario == "menu" {
+        if scenario == "menu" || scenario == "low-power-notification" {
             XCTAssertGreaterThan(counters["telemetry", default: 0], 0)
         }
         if scenario == "sleep-notification" {
@@ -92,6 +93,7 @@ final class PowerMeasurementTests: XCTestCase {
             "storage_available_bytes": volume.volumeAvailableCapacity.map { $0 as Any } ?? NSNull(),
             "storage_important_usage_bytes": volume.volumeAvailableCapacityForImportantUsage.map { $0 as Any } ?? NSNull(),
             "low_power_reported_by_os": ProcessInfo.processInfo.isLowPowerModeEnabled,
+            "simulated_low_power": PowerMeasurementCounters.simulatedLowPower,
             "system_telemetry_published": model.telemetry.snapshot != nil,
             "process_network_status": String(describing: model.processDrilldown.snapshot.networkStatus),
         ]

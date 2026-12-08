@@ -5,28 +5,35 @@ import IOKit.ps
 @MainActor
 final class MacPowerSourceMonitor {
     private let onChange: @MainActor () -> Void
-    private var source: CFRunLoopSource?
+    private var registration: Registration?
+
+    private final class Registration {
+        let source: CFRunLoopSource
+
+        init(_ source: CFRunLoopSource) { self.source = source }
+
+        deinit { CFRunLoopSourceInvalidate(source) }
+    }
 
     init(onChange: @escaping @MainActor () -> Void) {
         self.onChange = onChange
     }
 
     func start() {
-        guard source == nil, let registration = IOPSNotificationCreateRunLoopSource({ context in
+        guard registration == nil, let handle = IOPSNotificationCreateRunLoopSource({ context in
             guard let context else { return }
             let monitor = Unmanaged<MacPowerSourceMonitor>.fromOpaque(context).takeUnretainedValue()
             MainActor.assumeIsolated {
                 monitor.onChange()
             }
         }, Unmanaged.passUnretained(self).toOpaque()) else { return }
-        let source = registration.takeRetainedValue()
-        self.source = source
+        let source = handle.takeRetainedValue()
+        registration = Registration(source)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
     }
 
     func stop() {
-        if let source { CFRunLoopSourceInvalidate(source) }
-        source = nil
+        registration = nil
     }
 }
 #endif
