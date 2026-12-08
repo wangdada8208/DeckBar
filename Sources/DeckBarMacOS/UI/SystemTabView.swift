@@ -100,6 +100,7 @@ struct SystemTabView: View {
             }
             DeckBarProgressBar(value: ratio, color: memoryPressureColor(telemetry.memoryPressure), height: 7)
             Text("\(TelemetryFormatting.byteCount(telemetry.memoryUsedBytes)) / \(TelemetryFormatting.byteCount(telemetry.memoryTotalBytes))")
+                .help(memoryDetails(telemetry.memoryBreakdown))
                 .deckBarSecondaryDigitCaption2()
                 .lineLimit(1)
         }
@@ -118,6 +119,7 @@ struct SystemTabView: View {
                     .monospacedDigit()
                 Text("剩余可用")
                     .deckBarSecondaryCaption2()
+                    .help(diskDetails(telemetry))
             }
             Spacer(minLength: 0)
             HStack {
@@ -134,6 +136,18 @@ struct SystemTabView: View {
     private func categoryAction(_ category: SystemMetricCategory) -> (() -> Void)? {
         guard let onSelectCategory else { return nil }
         return { onSelectCategory(category) }
+    }
+
+    private func memoryDetails(_ details: MemoryBreakdown?) -> String {
+        guard let details else { return "" }
+        let bytes = TelemetryFormatting.byteCount
+        return "应用 \(bytes(details.appBytes)) · 固定 \(bytes(details.wiredBytes)) · 压缩 \(bytes(details.compressedBytes)) · 缓存 \(bytes(details.cachedFileBytes))"
+    }
+
+    private func diskDetails(_ telemetry: SystemSnapshot) -> String {
+        guard let immediate = telemetry.diskImmediatelyAvailableBytes else { return "系统估计可供重要用途使用的空间" }
+        let difference = telemetry.diskFreeBytes > immediate ? telemetry.diskFreeBytes - immediate : 0
+        return "立即可用 \(TelemetryFormatting.byteCount(immediate)) · 预计额外可用 \(TelemetryFormatting.byteCount(difference))"
     }
 
     private func memoryRatio(_ telemetry: SystemSnapshot) -> Double {

@@ -13,6 +13,23 @@ public enum CPUCoreCluster: String, Equatable, Sendable, Codable {
     case unknown
 }
 
+public struct MemoryBreakdown: Equatable, Sendable, Codable {
+    public let appBytes: UInt64
+    public let wiredBytes: UInt64
+    public let compressedBytes: UInt64
+    public let cachedFileBytes: UInt64
+
+    public init(internalPages: UInt32, purgeablePages: UInt32, wiredPages: UInt32,
+                compressedPages: UInt32, externalPages: UInt32, pageSize: UInt64) {
+        appBytes = UInt64(internalPages - min(internalPages, purgeablePages)) * pageSize
+        wiredBytes = UInt64(wiredPages) * pageSize
+        compressedBytes = UInt64(compressedPages) * pageSize
+        cachedFileBytes = (UInt64(externalPages) + UInt64(purgeablePages)) * pageSize
+    }
+
+    public var usedBytes: UInt64 { appBytes + wiredBytes + compressedBytes }
+}
+
 public struct SystemSnapshot: Equatable, Sendable, Codable {
     public let timestamp: Date
     public let cpuTotal: Double
@@ -29,6 +46,8 @@ public struct SystemSnapshot: Equatable, Sendable, Codable {
     public let systemPowerWatts: Double?
     public let netDownBytesPerSec: UInt64
     public let netUpBytesPerSec: UInt64
+    public let memoryBreakdown: MemoryBreakdown?
+    public let diskImmediatelyAvailableBytes: UInt64?
 
     public init(
         timestamp: Date,
@@ -45,7 +64,9 @@ public struct SystemSnapshot: Equatable, Sendable, Codable {
         fanRpm: [Int],
         systemPowerWatts: Double?,
         netDownBytesPerSec: UInt64,
-        netUpBytesPerSec: UInt64
+        netUpBytesPerSec: UInt64,
+        memoryBreakdown: MemoryBreakdown? = nil,
+        diskImmediatelyAvailableBytes: UInt64? = nil
     ) {
         self.timestamp = timestamp
         self.cpuTotal = cpuTotal
@@ -62,6 +83,8 @@ public struct SystemSnapshot: Equatable, Sendable, Codable {
         self.systemPowerWatts = systemPowerWatts
         self.netDownBytesPerSec = netDownBytesPerSec
         self.netUpBytesPerSec = netUpBytesPerSec
+        self.memoryBreakdown = memoryBreakdown
+        self.diskImmediatelyAvailableBytes = diskImmediatelyAvailableBytes
     }
 }
 
@@ -86,6 +109,29 @@ public enum TelemetryRateProfile: String, Equatable, Sendable, Codable, CaseIter
 
     public var includesTemperature: Bool {
         self == .popoverOpen || self == .menuBarTemperature || self == .backgroundTemperature
+    }
+}
+
+public struct TelemetryDemand: OptionSet, Sendable {
+    public let rawValue: UInt8
+
+    public init(rawValue: UInt8) { self.rawValue = rawValue }
+
+    public static let cpu = Self(rawValue: 1 << 0)
+    public static let memory = Self(rawValue: 1 << 1)
+    public static let disk = Self(rawValue: 1 << 2)
+    public static let network = Self(rawValue: 1 << 3)
+    public static let temperature = Self(rawValue: 1 << 4)
+    public static let sensors = Self(rawValue: 1 << 5)
+    public static let system: Self = [.cpu, .memory, .disk, .network, .temperature, .sensors]
+
+    public static func menuBar(_ metrics: Set<MenuBarMetric>) -> Self {
+        var demand: Self = []
+        if metrics.contains(.cpu) { demand.insert(.cpu) }
+        if metrics.contains(.memory) { demand.insert(.memory) }
+        if metrics.contains(.network) { demand.insert(.network) }
+        if metrics.contains(.temperature) { demand.insert(.temperature) }
+        return demand
     }
 }
 

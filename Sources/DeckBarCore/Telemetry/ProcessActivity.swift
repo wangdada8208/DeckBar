@@ -204,13 +204,17 @@ public struct MachTimebase: Equatable, Sendable, Codable {
     public static let nanoseconds = MachTimebase(numer: 1, denom: 1)
     public static let appleSilicon24MHz = MachTimebase(numer: 125, denom: 3)
 
-    /// Converts Mach tick deltas in Double space to prevent `UInt64` overflow on long-lived processes.
     public func seconds(fromTickDelta deltaTicks: UInt64) -> Double {
         guard numer > 0, denom > 0, deltaTicks > 0 else { return 0 }
-        let ratio = Double(numer) / Double(denom)
-        let seconds = (Double(deltaTicks) * ratio) / 1_000_000_000.0
-        guard seconds.isFinite, seconds >= 0 else { return 0 }
-        return seconds
+        if numer == denom { return Double(deltaTicks) / 1_000_000_000 }
+        let denominator = UInt64(denom)
+        let product = deltaTicks.multipliedFullWidth(by: UInt64(numer))
+        if product.high < denominator {
+            let result = denominator.dividingFullWidth(product)
+            return (Double(result.quotient) + Double(result.remainder) / Double(denominator)) / 1_000_000_000
+        }
+        let nanos = (Double(product.high) * 0x1p64 + Double(product.low)) / Double(denominator)
+        return nanos / 1_000_000_000
     }
 }
 
@@ -425,8 +429,7 @@ public enum NettopOutputParser {
         }
         guard let multiplier else { return nil }
         let scaled = (number * multiplier).rounded()
-        guard scaled.isFinite, scaled >= 0, scaled <= Double(UInt64.max) else { return nil }
-        return UInt64(scaled)
+        return UInt64(exactly: scaled)
     }
 }
 
@@ -481,11 +484,13 @@ public enum ProcessMetricsCalculator {
             if validElapsed,
                let prev = previousByPID[sample.pid],
                isSameProcessInstance(previous: prev, current: sample) {
-                let currentTicks = sample.totalCPUTicks
-                let previousTicks = prev.totalCPUTicks
-                if currentTicks >= previousTicks {
-                    let deltaTicks = currentTicks - previousTicks
-                    let cpuSeconds = timebase.seconds(fromTickDelta: deltaTicks)
+                if sample.cpuUserTicks >= prev.cpuUserTicks, sample.cpuSystemTicks >= prev.cpuSystemTicks {
+                    let userDelta = sample.cpuUserTicks - prev.cpuUserTicks
+                    let systemDelta = sample.cpuSystemTicks - prev.cpuSystemTicks
+                    let sum = userDelta.addingReportingOverflow(systemDelta)
+                    let cpuSeconds = sum.overflow
+                        ? timebase.seconds(fromTickDelta: userDelta) + timebase.seconds(fromTickDelta: systemDelta)
+                        : timebase.seconds(fromTickDelta: sum.partialValue)
                     let rawPercent = (cpuSeconds / dt) * 100.0
                     if rawPercent.isFinite, rawPercent > 0 {
                         cpuPercent = min(maxCPUPercent, rawPercent)

@@ -128,8 +128,9 @@ public actor DeckBarCoordinator {
         try await applyBuiltInPanelPolicy()
     }
 
-    public func refreshTelemetry() async {
+    public func refreshTelemetry(demand: TelemetryDemand? = nil, presentation: TelemetryPresentationContext? = nil) async {
         guard !Task.isCancelled else { return }
+        if let presentation { updateTelemetryPresentation(presentation) }
         telemetryCaptureGeneration += 1
         let generation = telemetryCaptureGeneration
         do {
@@ -141,7 +142,13 @@ public actor DeckBarCoordinator {
             } else {
                 captureProfile = profile
             }
-            let snapshot = try await telemetryBackend.captureSnapshot(using: captureProfile)
+            let snapshot: SystemSnapshot
+            if var demand {
+                if needsSafetyTemperature { demand.insert(.temperature) }
+                snapshot = try await telemetryBackend.captureSnapshot(using: captureProfile, demand: demand)
+            } else {
+                snapshot = try await telemetryBackend.captureSnapshot(using: captureProfile)
+            }
             guard !Task.isCancelled, generation == telemetryCaptureGeneration else { return }
             state.telemetry = snapshot
             state.telemetryError = nil
@@ -154,6 +161,10 @@ public actor DeckBarCoordinator {
     public func updateTelemetryPresentation(_ context: TelemetryPresentationContext) {
         guard !Task.isCancelled else { return }
         state.telemetryProfile = TelemetryRatePolicy.profile(for: context)
+    }
+
+    public func invalidateRateBaselines(for demand: TelemetryDemand) async {
+        await telemetryBackend.invalidateRateBaselines(for: demand)
     }
 
     @discardableResult
@@ -236,7 +247,7 @@ public actor DeckBarCoordinator {
         } ?? false
         if enabled, !hasFreshTemperature {
             // Idle sampling omits sensors. Check the temperature before requesting arming.
-            let sample = try? await telemetryBackend.captureSnapshot(using: .backgroundTemperature)
+            let sample = try? await telemetryBackend.captureSnapshot(using: .backgroundTemperature, demand: .temperature)
             guard generation == clamshellRequestGeneration else { return }
             temperature = sample?.cpuTempCelsius ?? temperature
             if let sample, state.telemetry.map({ $0.timestamp <= sample.timestamp }) ?? true {
