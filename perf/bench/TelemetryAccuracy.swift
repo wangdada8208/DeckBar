@@ -36,6 +36,7 @@ cpu.printSummary("cpu_32bit_wrap_fraction")
 
 var network = Observations()
 var disk = Observations()
+var diskBackward = Observations()
 var diskJitter = Observations()
 for interval in [700_000_000, 1_100_000_000, 1_200_000_000, 1_350_000_000, 1_500_000_000] {
     let delta = UInt64(interval)
@@ -62,20 +63,26 @@ for interval in [700_000_000, 1_100_000_000, 1_200_000_000, 1_350_000_000, 1_500
     let wallStart = Date(timeIntervalSinceReferenceDate: 786_000_000)
     let ordinaryWallEnd = wallStart.addingTimeInterval(elapsed)
     let correctedWallEnd = wallStart.addingTimeInterval(elapsed - 0.6)
+    let backwardWallEnd = wallStart.addingTimeInterval(elapsed - 1.8)
     let shifted = DiskRateCalculator.rates(previous: diskBefore, current: diskAfter,
                                            elapsedSeconds: correctedWallEnd.timeIntervalSince(wallStart))
     let ordinary = DiskRateCalculator.rates(previous: diskBefore, current: diskAfter,
                                             elapsedSeconds: ordinaryWallEnd.timeIntervalSince(wallStart))
+    let backward = DiskRateCalculator.rates(previous: diskBefore, current: diskAfter,
+                                            elapsedSeconds: backwardWallEnd.timeIntervalSince(wallStart))
     #else
     let shifted = DiskRateCalculator.rates(previous: diskBefore, current: diskAfter, elapsedNanoseconds: delta)
     let ordinary = shifted
+    let backward = shifted
     #endif
     disk.measure(Double(shifted?.readBytesPerSec ?? 0), truth: 1_000_000_000)
     diskJitter.measure(Double(ordinary?.readBytesPerSec ?? 0), truth: 1_000_000_000)
+    diskBackward.measure(Double(backward?.readBytesPerSec ?? 0), truth: 1_000_000_000)
 }
 network.printSummary("network_32bit_wrap_Bps")
 disk.printSummary("disk_wall_clock_adjustment_Bps")
 diskJitter.printSummary("disk_timer_variation_Bps")
+diskBackward.printSummary("disk_negative_wall_interval_Bps")
 
 var mach = Observations()
 let timebase = MachTimebase(numer: 125, denom: 3)
