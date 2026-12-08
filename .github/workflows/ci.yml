@@ -5,6 +5,12 @@ on:
     branches: [main, feat/v1-core]
   pull_request:
   workflow_dispatch:
+    inputs:
+      measurement:
+        description: Run the macOS release measurement suite
+        type: choice
+        options: [none, baseline, paired]
+        default: none
 
 jobs:
   linux-core-tests:
@@ -43,3 +49,20 @@ jobs:
         run: |
           test -x dist/DeckBar.app/Contents/MacOS/DeckBar
           plutil -lint dist/DeckBar.app/Contents/Info.plist
+  macos-release-measurement:
+    if: github.event_name == 'workflow_dispatch' && inputs.measurement != 'none'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Measure release builds
+        env:
+          DECKBAR_MEASUREMENT: ${{ inputs.measurement }}
+        shell: bash
+        run: python3 perf/bench/power.py "$DECKBAR_MEASUREMENT" | tee deckbar-measurement.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deckbar-measurement
+          path: deckbar-measurement.jsonl

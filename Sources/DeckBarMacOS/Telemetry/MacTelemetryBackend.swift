@@ -6,82 +6,100 @@ import IOKit
 
 actor MacTelemetryBackend: TelemetryBackend {
     private var previousCPUTicks: [CPUCoreTicks]?
-    private var previousNetworkCounters: [NetworkInterfaceCounters]?
-    private var previousNetworkDate: Date?
-    private var smoothedNetworkRates: NetworkRates?
-    private var previousDiskCounters: DiskIOCounters?
-    private var previousDiskDate: Date?
+    private var previousNetwork: (counters: [NetworkInterfaceCounters], time: UInt64)?
+    private var previousDisk: (counters: DiskIOCounters, time: UInt64)?
 
     private lazy var smcReader = SMCSensorReader()
     private lazy var hidTemperatureReader = HIDTemperatureReader()
     private lazy var memoryTotal = Self.sysctlUInt64("hw.memsize") ?? ProcessInfo.processInfo.physicalMemory
     private lazy var pageSize = Self.sysctlUInt64("hw.pagesize") ?? UInt64(getpagesize())
     private var cpuClusters: [CPUCoreCluster] = []
-    private var diskCapacity: (value: UInt64, expiresAt: ContinuousClock.Instant)?
+    private var diskCapacity: (important: UInt64, immediate: UInt64?, expiresAt: ContinuousClock.Instant)?
+
+    func invalidateRateBaselines(for demand: TelemetryDemand) {
+        if demand.contains(.cpu) { previousCPUTicks = nil }
+        if demand.contains(.network) { previousNetwork = nil }
+        if demand.contains(.disk) { previousDisk = nil }
+    }
 
     func captureSnapshot(using profile: TelemetryRateProfile) async throws -> SystemSnapshot {
+        var demand: TelemetryDemand = [.cpu, .memory, .disk, .network]
+        if profile.includesExpensiveSensors { demand.insert(.sensors) }
+        if profile.includesTemperature { demand.insert(.temperature) }
+        return try await captureSnapshot(using: profile, demand: demand)
+    }
+
+    func captureSnapshot(using profile: TelemetryRateProfile, demand: TelemetryDemand) async throws -> SystemSnapshot {
+        try Task.checkCancellation()
         let now = Date()
-
-        let cpuTicks = readCPUTicks()
-        let cpuLoad = previousCPUTicks.flatMap { CPUUsageCalculator.calculate(previous: $0, current: cpuTicks) }
-        previousCPUTicks = cpuTicks
-
-        let memory = readMemoryInfo()
-        let nowMonotonic = ContinuousClock.now
-        if diskCapacity.map({ nowMonotonic >= $0.expiresAt }) ?? true {
-            diskCapacity = (Self.readDiskFreeBytes(), nowMonotonic.advanced(by: .seconds(15)))
+        let cpuTicks = demand.contains(.cpu) ? readCPUTicks() : []
+        let cpuLoad = previousCPUTicks.flatMap {
+            CPUUsageCalculator.calculate(previous: $0, current: cpuTicks, wrapping32BitCounters: true)
         }
-        let diskFreeBytes = diskCapacity?.value ?? 0
+        previousCPUTicks = cpuTicks.isEmpty ? nil : cpuTicks
 
-        let diskCounters = Self.readDiskIOCounters()
-        var diskRates = DiskIORates.zero
-        if let previousDiskCounters, let previousDiskDate, let diskCounters {
-            diskRates = DiskRateCalculator.rates(
-                previous: previousDiskCounters,
-                current: diskCounters,
-                elapsedSeconds: now.timeIntervalSince(previousDiskDate)
-            ) ?? .zero
-        }
-        previousDiskCounters = diskCounters
-        previousDiskDate = now
+        let memory = demand.contains(.memory) ? readMemoryInfo() : nil
+        let diskRates = demand.contains(.disk) ? readDiskRates() : .zero
+        if !demand.contains(.disk) { previousDisk = nil }
+        let networkRates = demand.contains(.network) ? readNetworkRates() : .zero
+        if !demand.contains(.network) { previousNetwork = nil }
 
-        let networkCounters = Self.readNetworkCounters()
-        var networkRates = NetworkRates.zero
-        if let previousNetworkCounters, let previousNetworkDate {
-            networkRates = NetworkRateCalculator.rates(
-                previous: previousNetworkCounters,
-                current: networkCounters,
-                elapsedSeconds: now.timeIntervalSince(previousNetworkDate)
-            ) ?? .zero
-        }
-        smoothedNetworkRates = NetworkRateCalculator.smoothed(previous: smoothedNetworkRates, new: networkRates)
-        previousNetworkCounters = networkCounters
-        previousNetworkDate = now
-
-        let includeSensors = profile.includesExpensiveSensors
-        let cpuTemperature = profile.includesTemperature
+        let cpuTemperature = demand.contains(.temperature)
             ? hidTemperatureReader.cpuTemperatureCelsius() ?? smcReader.temperatureCelsius()
             : nil
-        let fanRPMs = includeSensors ? smcReader.fanRPMs() : []
-        let systemPower = includeSensors ? smcReader.systemPowerWatts() : nil
+        let fanRPMs = demand.contains(.sensors) ? smcReader.fanRPMs() : []
+        let systemPower = demand.contains(.sensors) ? smcReader.systemPowerWatts() : nil
+
+        if demand.contains(.disk) {
+            let monotonic = ContinuousClock.now
+            if diskCapacity.map({ monotonic >= $0.expiresAt }) ?? true {
+                let capacity = Self.readDiskCapacity()
+                diskCapacity = (capacity.important, capacity.immediate, monotonic.advanced(by: .seconds(15)))
+            }
+        }
+        let diskFreeBytes = demand.contains(.disk) ? diskCapacity?.important ?? 0 : 0
 
         return SystemSnapshot(
             timestamp: now,
             cpuTotal: cpuLoad?.total ?? 0,
             cpuPerformanceCores: cpuLoad?.performanceCores,
             cpuEfficiencyCores: cpuLoad?.efficiencyCores,
-            memoryUsedBytes: memory.usedBytes,
-            memoryTotalBytes: memory.totalBytes,
-            memoryPressure: memory.pressure,
+            memoryUsedBytes: min(memory?.breakdown?.usedBytes ?? 0, memory?.total ?? 0),
+            memoryTotalBytes: memory?.total ?? 0,
+            memoryPressure: memory?.pressure ?? .unknown,
             diskFreeBytes: diskFreeBytes,
             diskReadBytesPerSec: diskRates.readBytesPerSec,
             diskWriteBytesPerSec: diskRates.writeBytesPerSec,
             cpuTempCelsius: cpuTemperature,
             fanRpm: fanRPMs,
             systemPowerWatts: systemPower,
-            netDownBytesPerSec: smoothedNetworkRates?.downBytesPerSec ?? networkRates.downBytesPerSec,
-            netUpBytesPerSec: smoothedNetworkRates?.upBytesPerSec ?? networkRates.upBytesPerSec
+            netDownBytesPerSec: networkRates.downBytesPerSec,
+            netUpBytesPerSec: networkRates.upBytesPerSec,
+            memoryBreakdown: memory?.breakdown,
+            diskImmediatelyAvailableBytes: demand.contains(.disk) ? diskCapacity?.immediate : nil
         )
+    }
+
+    private func readDiskRates() -> DiskIORates {
+        let counters = Self.readDiskIOCounters()
+        let now = DispatchTime.now().uptimeNanoseconds
+        let previous = previousDisk
+        previousDisk = counters.map { ($0, now) }
+        guard let previous, let counters, now > previous.time else { return .zero }
+        return DiskRateCalculator.rates(
+            previous: previous.counters, current: counters, elapsedNanoseconds: now - previous.time
+        ) ?? .zero
+    }
+
+    private func readNetworkRates() -> NetworkRates {
+        let counters = Self.readNetworkCounters()
+        let now = DispatchTime.now().uptimeNanoseconds
+        let previous = previousNetwork
+        previousNetwork = counters.isEmpty ? nil : (counters, now)
+        guard let previous, now > previous.time else { return .zero }
+        return NetworkRateCalculator.rates(
+            previous: previous.counters, current: counters, elapsedNanoseconds: now - previous.time
+        ) ?? .zero
     }
 
     private func readCPUTicks() -> [CPUCoreTicks] {
@@ -150,7 +168,7 @@ actor MacTelemetryBackend: TelemetryBackend {
         return clusters
     }
 
-    private func readMemoryInfo() -> (usedBytes: UInt64, totalBytes: UInt64, pressure: MemoryPressureLevel) {
+    private func readMemoryInfo() -> (total: UInt64, pressure: MemoryPressureLevel, breakdown: MemoryBreakdown?) {
         var stats = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
         let result = withUnsafeMutablePointer(to: &stats) { statsPointer in
@@ -160,11 +178,15 @@ actor MacTelemetryBackend: TelemetryBackend {
         }
         let totalBytes = memoryTotal
         guard result == KERN_SUCCESS else {
-            return (0, totalBytes, Self.memoryPressureLevel())
+            return (totalBytes, Self.memoryPressureLevel(), nil)
         }
 
-        let used = (UInt64(stats.active_count) + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)) * pageSize
-        return (min(used, totalBytes), totalBytes, Self.memoryPressureLevel())
+        let breakdown = MemoryBreakdown(
+            internalPages: stats.internal_page_count, purgeablePages: stats.purgeable_count,
+            wiredPages: stats.wire_count, compressedPages: stats.compressor_page_count,
+            externalPages: stats.external_page_count, pageSize: pageSize
+        )
+        return (totalBytes, Self.memoryPressureLevel(), breakdown)
     }
 
     private static func memoryPressureLevel() -> MemoryPressureLevel {
@@ -177,10 +199,13 @@ actor MacTelemetryBackend: TelemetryBackend {
         }
     }
 
-    private static func readDiskFreeBytes() -> UInt64 {
-        let values = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        guard let capacity = values?.volumeAvailableCapacityForImportantUsage else { return 0 }
-        return capacity > 0 ? UInt64(capacity) : 0
+    private static func readDiskCapacity() -> (important: UInt64, immediate: UInt64?) {
+        let values = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [
+            .volumeAvailableCapacityKey, .volumeAvailableCapacityForImportantUsageKey,
+        ])
+        let immediate = values?.volumeAvailableCapacity.flatMap(UInt64.init(exactly:))
+        let important = values?.volumeAvailableCapacityForImportantUsage.flatMap(UInt64.init(exactly:))
+        return (important ?? immediate ?? 0, immediate)
     }
 
     private static func readDiskIOCounters() -> DiskIOCounters? {
@@ -197,32 +222,44 @@ actor MacTelemetryBackend: TelemetryBackend {
     }
 
     private static func readNetworkCounters() -> [NetworkInterfaceCounters] {
-        var firstInterface: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&firstInterface) == 0, let firstInterface else { return [] }
-        defer { freeifaddrs(firstInterface) }
+        var mib = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
+        var length = 0
+        let mibLength = u_int(mib.count)
+        guard sysctl(&mib, mibLength, nil, &length, nil, 0) == 0, length > 0 else { return [] }
+        var buffer = [UInt8](repeating: 0, count: length)
+        let result = buffer.withUnsafeMutableBytes { sysctl(&mib, mibLength, $0.baseAddress, &length, nil, 0) }
+        guard result == 0, length <= buffer.count else { return [] }
 
-        var seenNames = Set<String>()
-        var result: [NetworkInterfaceCounters] = []
-        var cursor: UnsafeMutablePointer<ifaddrs>? = firstInterface
-        while let interface = cursor {
-            defer { cursor = interface.pointee.ifa_next }
-            guard let address = interface.pointee.ifa_addr,
-                  address.pointee.sa_family == UInt8(AF_LINK),
-                  let rawData = interface.pointee.ifa_data else { continue }
-            let name = String(cString: interface.pointee.ifa_name)
-            guard seenNames.insert(name).inserted else { continue }
-
-            let flags = UInt32(interface.pointee.ifa_flags)
-            let data = rawData.load(as: if_data.self)
-            result.append(NetworkInterfaceCounters(
-                name: name,
-                isLoopback: (flags & UInt32(IFF_LOOPBACK)) != 0,
-                isActive: (flags & UInt32(IFF_UP)) != 0 && (flags & UInt32(IFF_RUNNING)) != 0,
-                bytesReceived: UInt64(data.ifi_ibytes),
-                bytesSent: UInt64(data.ifi_obytes)
-            ))
+        return buffer.withUnsafeBytes { bytes in
+            var result: [NetworkInterfaceCounters] = []
+            var cursor = 0
+            let headerSize = MemoryLayout<if_msghdr2>.size
+            let addressNameOffset = MemoryLayout<sockaddr_dl>.offset(of: \.sdl_data)!
+            while length - cursor >= 4 {
+                let size = Int(bytes.loadUnaligned(fromByteOffset: cursor, as: UInt16.self))
+                guard size >= 4, size <= length - cursor else { break }
+                let offset = cursor
+                cursor += size
+                guard bytes[offset + 2] == UInt8(RTM_VERSION), bytes[offset + 3] == UInt8(RTM_IFINFO2),
+                      size >= headerSize + addressNameOffset else { continue }
+                let header = bytes.loadUnaligned(fromByteOffset: offset, as: if_msghdr2.self)
+                let nameStart = offset + headerSize + addressNameOffset
+                let nameLength = Int(bytes[offset + headerSize + 5])
+                guard nameLength > 0, nameStart + nameLength <= cursor else { continue }
+                let name = String(decoding: bytes[nameStart..<(nameStart + nameLength)], as: UTF8.self)
+                // A bridge, tunnel or Apple side interface can report the same traffic as its en uplink.
+                guard name.hasPrefix("en"), name.dropFirst(2).allSatisfy(\.isNumber) else { continue }
+                let flags = UInt32(bitPattern: header.ifm_flags)
+                result.append(NetworkInterfaceCounters(
+                    name: name,
+                    isLoopback: (flags & UInt32(IFF_LOOPBACK)) != 0,
+                    isActive: (flags & UInt32(IFF_UP)) != 0 && (flags & UInt32(IFF_RUNNING)) != 0,
+                    bytesReceived: header.ifm_data.ifi_ibytes,
+                    bytesSent: header.ifm_data.ifi_obytes
+                ))
+            }
+            return result
         }
-        return result
     }
 
     private static func uint64Value(_ value: Any?) -> UInt64 {

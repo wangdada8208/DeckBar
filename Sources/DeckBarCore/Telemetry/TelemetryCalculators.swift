@@ -33,7 +33,11 @@ public struct CPULoadBreakdown: Equatable, Sendable, Codable {
 }
 
 public enum CPUUsageCalculator {
-    public static func calculate(previous: [CPUCoreTicks], current: [CPUCoreTicks]) -> CPULoadBreakdown? {
+    public static func calculate(
+        previous: [CPUCoreTicks],
+        current: [CPUCoreTicks],
+        wrapping32BitCounters: Bool = false
+    ) -> CPULoadBreakdown? {
         var perCore: [Int: Double] = [:]
         var totalBusyDelta: UInt64 = 0
         var totalDelta: UInt64 = 0
@@ -44,9 +48,21 @@ public enum CPUUsageCalculator {
 
         for currentCore in current {
             guard let previousCore = previous.first(where: { $0.coreID == currentCore.coreID }) else { continue }
-            guard currentCore.total >= previousCore.total, currentCore.busy >= previousCore.busy else { continue }
-            let deltaTotal = currentCore.total - previousCore.total
-            let deltaBusy = currentCore.busy - previousCore.busy
+            let deltaBusy: UInt64
+            let deltaTotal: UInt64
+            if wrapping32BitCounters {
+                func delta(_ current: UInt64, _ previous: UInt64) -> UInt64 {
+                    UInt64(UInt32(truncatingIfNeeded: current) &- UInt32(truncatingIfNeeded: previous))
+                }
+                deltaBusy = delta(currentCore.user, previousCore.user)
+                    + delta(currentCore.system, previousCore.system)
+                    + delta(currentCore.nice, previousCore.nice)
+                deltaTotal = deltaBusy + delta(currentCore.idle, previousCore.idle)
+            } else {
+                guard currentCore.total >= previousCore.total, currentCore.busy >= previousCore.busy else { continue }
+                deltaTotal = currentCore.total - previousCore.total
+                deltaBusy = currentCore.busy - previousCore.busy
+            }
             guard deltaTotal > 0 else { continue }
 
             perCore[currentCore.coreID] = min(1, max(0, Double(deltaBusy) / Double(deltaTotal)))
@@ -104,26 +120,41 @@ public enum NetworkRateCalculator {
         current: [NetworkInterfaceCounters],
         elapsedSeconds: Double
     ) -> NetworkRates? {
-        guard elapsedSeconds.isFinite, elapsedSeconds > 0 else { return nil }
-        var down: UInt64 = 0
-        var up: UInt64 = 0
+        guard let elapsedNanoseconds = RateInterval.nanoseconds(elapsedSeconds) else { return nil }
+        return rates(previous: previous, current: current, elapsedNanoseconds: elapsedNanoseconds)
+    }
+
+    public static func rates(
+        previous: [NetworkInterfaceCounters],
+        current: [NetworkInterfaceCounters],
+        elapsedNanoseconds: UInt64
+    ) -> NetworkRates? {
+        guard elapsedNanoseconds > 0 else { return nil }
+        var down = ByteDelta()
+        var up = ByteDelta()
+        var seen = Set<String>()
 
         for currentInterface in current where currentInterface.isActive && !currentInterface.isLoopback {
-            guard let previousInterface = previous.first(where: { $0.name == currentInterface.name }) else { continue }
-            guard currentInterface.bytesReceived >= previousInterface.bytesReceived,
-                  currentInterface.bytesSent >= previousInterface.bytesSent else { continue }
-            down += UInt64(Double(currentInterface.bytesReceived - previousInterface.bytesReceived) / elapsedSeconds)
-            up += UInt64(Double(currentInterface.bytesSent - previousInterface.bytesSent) / elapsedSeconds)
+            guard seen.insert(currentInterface.name).inserted,
+                  let previousInterface = previous.first(where: { $0.name == currentInterface.name && $0.isActive && !$0.isLoopback }) else { continue }
+            if currentInterface.bytesReceived >= previousInterface.bytesReceived {
+                down.add(currentInterface.bytesReceived - previousInterface.bytesReceived)
+            }
+            if currentInterface.bytesSent >= previousInterface.bytesSent {
+                up.add(currentInterface.bytesSent - previousInterface.bytesSent)
+            }
         }
 
-        return NetworkRates(downBytesPerSec: down, upBytesPerSec: up)
+        return NetworkRates(downBytesPerSec: down.rate(over: elapsedNanoseconds), upBytesPerSec: up.rate(over: elapsedNanoseconds))
     }
 
     public static func smoothed(previous: NetworkRates?, new: NetworkRates, alpha: Double = 0.35) -> NetworkRates {
         guard let previous else { return new }
+        guard alpha.isFinite else { return new }
         let boundedAlpha = min(1, max(0, alpha))
         func smooth(_ old: UInt64, _ newValue: UInt64) -> UInt64 {
-            UInt64((Double(old) * (1 - boundedAlpha) + Double(newValue) * boundedAlpha).rounded())
+            let value = (Double(old) * (1 - boundedAlpha) + Double(newValue) * boundedAlpha).rounded()
+            return UInt64(exactly: value) ?? .max
         }
         return NetworkRates(
             downBytesPerSec: smooth(previous.downBytesPerSec, new.downBytesPerSec),
@@ -151,12 +182,46 @@ public struct DiskIORates: Equatable, Sendable, Codable {
 
 public enum DiskRateCalculator {
     public static func rates(previous: DiskIOCounters, current: DiskIOCounters, elapsedSeconds: Double) -> DiskIORates? {
-        guard elapsedSeconds.isFinite, elapsedSeconds > 0,
+        guard let elapsedNanoseconds = RateInterval.nanoseconds(elapsedSeconds) else { return nil }
+        return rates(previous: previous, current: current, elapsedNanoseconds: elapsedNanoseconds)
+    }
+
+    public static func rates(previous: DiskIOCounters, current: DiskIOCounters, elapsedNanoseconds: UInt64) -> DiskIORates? {
+        guard elapsedNanoseconds > 0,
               current.bytesRead >= previous.bytesRead,
               current.bytesWritten >= previous.bytesWritten else { return nil }
         return DiskIORates(
-            readBytesPerSec: UInt64(Double(current.bytesRead - previous.bytesRead) / elapsedSeconds),
-            writeBytesPerSec: UInt64(Double(current.bytesWritten - previous.bytesWritten) / elapsedSeconds)
+            readBytesPerSec: ByteDelta(low: current.bytesRead - previous.bytesRead).rate(over: elapsedNanoseconds),
+            writeBytesPerSec: ByteDelta(low: current.bytesWritten - previous.bytesWritten).rate(over: elapsedNanoseconds)
         )
+    }
+}
+
+private enum RateInterval {
+    static func nanoseconds(_ seconds: Double) -> UInt64? {
+        UInt64(exactly: (seconds * 1_000_000_000).rounded())
+    }
+}
+
+private struct ByteDelta {
+    var low: UInt64 = 0
+    private var high: UInt64 = 0
+
+    init(low: UInt64 = 0) {
+        self.low = low
+    }
+
+    mutating func add(_ bytes: UInt64) {
+        let sum = low.addingReportingOverflow(bytes)
+        low = sum.partialValue
+        if sum.overflow { high += 1 }
+    }
+
+    func rate(over nanoseconds: UInt64) -> UInt64 {
+        let scaledLow = low.multipliedFullWidth(by: 1_000_000_000)
+        let scaledHigh = high.multipliedReportingOverflow(by: 1_000_000_000)
+        let upper = scaledLow.high.addingReportingOverflow(scaledHigh.partialValue)
+        guard !scaledHigh.overflow, !upper.overflow, upper.partialValue < nanoseconds else { return .max }
+        return nanoseconds.dividingFullWidth((upper.partialValue, scaledLow.low)).quotient
     }
 }
