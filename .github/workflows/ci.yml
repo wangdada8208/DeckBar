@@ -60,6 +60,7 @@ jobs:
       - name: Measure release builds
         env:
           DECKBAR_MEASUREMENT: ${{ inputs.measurement }}
+        shell: bash
         run: python3 perf/bench/power.py "$DECKBAR_MEASUREMENT" | tee deckbar-measurement.jsonl
       - uses: actions/upload-artifact@v4
         if: always()

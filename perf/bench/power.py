@@ -103,7 +103,7 @@ def main():
     head = subprocess.check_output(["git", "-C", ROOT, "rev-parse", "HEAD"], text=True).strip()
     scenarios = ("idle", "menu", "sleep-notification", "low-power-notification", "network-detail")
     print(json.dumps({"baseline": BASELINE, "candidate": head if mode == "paired" else None,
-                      "host": os.uname()._asdict(), "mode": mode}), flush=True)
+                      "host": list(os.uname()), "mode": mode}), flush=True)
     with tempfile.TemporaryDirectory(prefix="deckbar-power-") as directory:
         parent = Path(directory)
         pair = [("before", prepare(parent, BASELINE, "before"))]
