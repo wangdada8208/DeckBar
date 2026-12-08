@@ -86,9 +86,9 @@ final class SFSymbolValidationTests: XCTestCase {
 
 final class MacAppVersionInfoTests: XCTestCase {
     func testSwiftPackageVersionFallbackMatchesRelease() {
-        XCTAssertEqual(MacAppVersionInfo.shortVersion, "0.9.0")
-        XCTAssertEqual(MacAppVersionInfo.buildNumber, "10")
-        XCTAssertEqual(MacAppVersionInfo.semanticVersion, SemanticVersion(major: 0, minor: 9, patch: 0))
+        XCTAssertEqual(MacAppVersionInfo.shortVersion, "0.10.0")
+        XCTAssertEqual(MacAppVersionInfo.buildNumber, "11")
+        XCTAssertEqual(MacAppVersionInfo.semanticVersion, SemanticVersion(major: 0, minor: 10, patch: 0))
     }
 }
 
