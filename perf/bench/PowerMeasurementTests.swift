@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import Darwin
+import DeckBarCore
 import Foundation
 import XCTest
 @testable import DeckBarMacOS
@@ -13,7 +14,24 @@ final class PowerMeasurementTests: XCTestCase {
         UserDefaults.standard.set(true, forKey: "app.hasCompletedOnboarding")
         UserDefaults.standard.set(true, forKey: "clipboard.recordingEnabled")
         UserDefaults.standard.set(false, forKey: "updates.autoCheckEnabled")
-        let model = DeckBarAppModel()
+        let quotaHub = AgentQuotaHub(providers: MacAgentQuotaProviderFactory.makeDefaultProviders())
+        let displayBackend = MacDisplayBackend()
+        let model = DeckBarAppModel(
+            coordinator: DeckBarCoordinator(
+                displayBackend: displayBackend,
+                telemetryBackend: MacTelemetryBackend(),
+                powerBackend: MacPowerBackend(),
+                usbCInspector: UsbCInspectorService(backend: MacUsbCBackend()),
+                clamshellBackend: MacClamshellBackend(),
+                agentQuotaHub: quotaHub,
+                externalVolumeBackend: MacExternalVolumeBackend(),
+                bluetoothBatteryBackend: MacBluetoothBatteryBackend()
+            ),
+            agentQuotaHub: quotaHub,
+            quotaNotifier: MeasurementQuotaNotifier(),
+            startupDisplayBackend: displayBackend,
+            enablesLiveHardwareMonitors: true
+        )
         model.showsMenuBarSummary = scenario == "menu"
         model.enabledMenuBarMetrics = [.cpu, .network]
         let menu = MenuBarController(model: model)
@@ -58,11 +76,21 @@ final class PowerMeasurementTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(value, prior, name)
             return (name, value - prior)
         })
+        var timebase = mach_timebase_info_data_t()
+        XCTAssertEqual(mach_timebase_info(&timebase), KERN_SUCCESS)
+        XCTAssertGreaterThan(timebase.denom, 0)
+        let volume = try URL(fileURLWithPath: "/").resourceValues(forKeys: [
+            .volumeAvailableCapacityKey, .volumeAvailableCapacityForImportantUsageKey,
+        ])
         let runtime: [String: Any] = [
             "window_ns": end - start,
             "rusage_deltas": usage,
             "callbacks": counters,
             "memory_page_bytes": getpagesize(),
+            "mach_timebase_numerator": timebase.numer,
+            "mach_timebase_denominator": timebase.denom,
+            "storage_available_bytes": volume.volumeAvailableCapacity.map { $0 as Any } ?? NSNull(),
+            "storage_important_usage_bytes": volume.volumeAvailableCapacityForImportantUsage.map { $0 as Any } ?? NSNull(),
             "low_power_reported_by_os": ProcessInfo.processInfo.isLowPowerModeEnabled,
             "system_telemetry_published": model.telemetry.snapshot != nil,
             "process_network_status": String(describing: model.processDrilldown.snapshot.networkStatus),
@@ -95,5 +123,9 @@ final class PowerMeasurementTests: XCTestCase {
         if energyResult == 0 { counters["ri_energy_nj"] = energy.ri_energy_nj }
         return counters
     }
+}
+
+private struct MeasurementQuotaNotifier: QuotaAlertSending {
+    func send(_ alert: QuotaAlert) async -> Bool { false }
 }
 #endif
