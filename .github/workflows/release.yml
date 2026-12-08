@@ -9,7 +9,7 @@ on:
       version:
         description: "Release version tag (for example v0.1.0)"
         required: true
-        default: "v0.1.0"
+        default: "v0.10.0"
         type: string
 
 permissions:
@@ -100,8 +100,12 @@ jobs:
                 test -n "$(plutil -extract NSMicrophoneUsageDescription raw "$PLIST")"
                 test -s "$package/DeckBar.app/Contents/Resources/THIRD_PARTY_NOTICES.md"
                 ;;
-              v0.9.0)
-                test "$PACKAGE_BUILD" = "10"
+              v0.9.0|v0.10.0)
+                EXPECTED_BUILD=10
+                if [[ "$VERSION" == "v0.10.0" ]]; then
+                  EXPECTED_BUILD=11
+                fi
+                test "$PACKAGE_BUILD" = "$EXPECTED_BUILD"
                 test -n "$(plutil -extract NSMicrophoneUsageDescription raw "$PLIST")"
                 test -s "$package/DeckBar.app/Contents/Resources/AppIcon.icns"
                 test -s "$package/DeckBar.app/Contents/Resources/THIRD_PARTY_NOTICES.md"
@@ -117,26 +121,24 @@ jobs:
           cat > dist/RELEASE_NOTES.md <<'NOTES'
           # DeckBar __VERSION__
 
-          ## 本版核心升级
+          ## 按需采样与省电
 
-          ### 1. 系统页四卡点击下钻查看具体占用进程（PR #10）
-          - 在「系统」页点击 **CPU**、**实时网速**、**内存**、**磁盘** 任意卡片，即可平滑切入对应维度的进程明细页，严格保持 `396×452 pt` 零跳动。
-          - 顶部提供「返回」、总占用摘要胶囊、**CPU / 网速 / 内存 / 磁盘** 一键横切胶囊，以及「立即刷新」与「活动监视器」快捷入口。
-          - **零后台额外开销**：仅在下钻页面打开且弹窗可见时采样（约 1.8s 刷新），返回、切页或关闭弹窗立即停止采样并清理所有子任务；CPU / 物理内存（`ri_phys_footprint`）/ 磁盘使用零子进程 Darwin `libproc`，实时网速按需调用带超时与立即取消保护的 `nettop`。
-          - **防误触安全策略**：展示真实应用图标与 Top 12 排行；自动隐藏对 `pid <= 1`、DeckBar、`Finder`、`Dock`、`WindowServer` 等关键系统进程的结束入口，用户进程采用「悬停结束 → 行内确认结束」温和退出。
+          菜单栏只采集已启用的指标，系统页根据当前页面或进程明细采样。系统和屏幕休眠时暂停周期采集，锁屏时降低剪贴板轮询频率，低电量或高热时放宽后台采集间隔。关闭弹窗或离开网络进程明细后会取消对应采样和 `nettop`。
 
-          ### 2. 状态机并发加固、形式化证明与性能瘦身（PR #9）
-          - **11 项高危并发与边界修复**：加固更新回滚与安装门禁、剪贴板监听去重与缓存一致性、显示器亮度写入与防黑屏保护、合盖运行租约、AirPods 切换与蓝牙/USB-C 采集链路。
-          - **10 套 TLA+ 模型 / 31 条 TLC 不变量证明**：全部通过穷举状态检查及 31 项变异注入捕获验证。
-          - **核心热点提速与结构瘦身**：统一 5 家 AI 额度服务商基础设施、共享 IORegistry 与 UI 基础组件；相对 `v0.8.0` 净减 859 行有效源码，发布态基准测试中标准 UTC 日期解析提速 **1,056.79×**、USB-C 速度格式化提速 **34.08×**、合成全链路刷新提速 **11.74×**。
-          - **36 项历史缺陷属性测试**：覆盖更新、剪贴板、显示控制、外设与多维度进程计算回归不变量（含 B1–B4 修复）。
+          在同一台 macOS ARM64 虚拟机上与 v0.9.0 交替对照 50 次，进程 CPU 时间中位数在空闲、菜单栏显示 CPU 与网络、模拟休眠、模拟低电量四个场景分别降至原来的 **1/2.08、1/2.21、1/3.50、1/3.21**。隐藏摘要的空闲场景中，系统采样、周期电源查询和冗余状态栏刷新均降为零。内核唤醒的测量区间仍有重叠。虚拟机未提供可用的能耗差值。
 
-          ## 物理 Mac 实机待确认项
+          ## 计量修正
 
-          1. 系统页点击「CPU / 实时网速 / 内存 / 磁盘」卡片下钻及横切时动画流畅、弹窗严格保持 `396×452 pt` 无跳动。
-          2. 真机下载或浏览网页时切换至「实时网速」，确认 1–2 秒内出现上下行进程排行，返回或关闭弹窗后无残留 `nettop`。
-          3. 确认关键系统进程无结束按钮，普通用户态测试进程通过「结束 → 确认结束」可温和退出；受系统权限限制的 root 进程仅展示可读取部分。
-          4. 实机验证 AirPods 48 kHz 切换与极速开麦延迟。
+          - 系统吞吐使用单调纳秒计算。CPU 32 位计数回绕、网络 4 GiB 计数回绕、墙钟校时和采样间隔变化四类确定性用例在本轮测试中误差归零。
+          - 系统网络读取 Darwin 64 位接口计数，按接口去重并排除桥和隧道重复计量。
+          - 内存按实际系统页大小计算，按活动监视器口径区分应用内存、联动内存、压缩内存和缓存文件。16 KiB 页已有测试覆盖。
+          - 电池由带符号的即时电流与电压计算实时瓦数，保留充放电方向。磁盘分别展示 APFS 重要用途可用容量和立即可用容量。
+
+          ## 真机待核对
+
+          - 在 Apple Silicon MacBook 上测量电池充放电、低电量模式、黑屏、合盖休眠及高热场景的实际功耗和唤醒。
+          - 对照活动监视器、Finder 与超过 4 GiB 的真实网络传输，核对内存分类、容量和网速。
+          - 切换系统页与网络进程明细，检查睡醒后恢复采样以及退出明细后是否清理 `nettop`，并确认弹窗保持 `396 × 452 pt`。
 
           ## 安装（macOS 14 或更新，Apple Silicon）
 
