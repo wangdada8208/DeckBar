@@ -63,7 +63,7 @@ jobs:
           fi
           echo "EXPECTED_BUILD=$EXPECTED_BUILD" >> "$GITHUB_ENV"
           echo "DECKBAR_BUILD=$EXPECTED_BUILD" >> "$GITHUB_ENV"
-          echo "Building release version $VERSION (expected build $EXPECTED_BUILD)" 
+          echo "Building release version $VERSION (expected build $EXPECTED_BUILD)"
 
       - name: Check source hygiene
         run: bash scripts/check-source-hygiene.sh
@@ -221,7 +221,7 @@ jobs:
             SIGNING_NOTE="本版本为临时签名（ad-hoc）。由于每次构建的签名指纹都会变化，macOS 可能把每次更新认作新的应用，导致蓝牙、麦克风与辅助功能的授权在更新后失效并需要重新授权；更新后保存到钥匙串的 GitHub 令牌也可能失效（DeckBar 现已把令牌改存为本地文件以缓解此问题）。如需稳定授权，请等待正式 Developer ID 签名版本或使用手动下载的正式版。"
           fi
           # Replace placeholder without word-splitting issues.
-          python3 -c "import pathlib,sys; p=pathlib.Path('dist/RELEASE_NOTES.md'); t=p.read_text(); t=t.replace('__SIGNING_NOTE__', sys.argv[1]); p.write_text(t)" "$SIGNING_NOTE" 
+          python3 -c "import pathlib,sys; p=pathlib.Path('dist/RELEASE_NOTES.md'); t=p.read_text(); t=t.replace('__SIGNING_NOTE__', sys.argv[1]); p.write_text(t)" "$SIGNING_NOTE"
 
           if gh release view "$VERSION" --repo wangdada8208/DeckBar >/dev/null 2>&1; then
             gh release edit "$VERSION" \

@@ -79,20 +79,84 @@ enum QuotaJSON {
 public enum QuotaDateParser {
     public static func parse(_ value: Any?) -> Date? {
         guard let value, !(value is NSNull) else { return nil }
+
         if let string = value as? String {
+            // Hand-written UTC byte fast path (v0.9.0, ~1056x vs ISO8601DateFormatter):
+            // restored at integration because the quota slimming branch replaced it
+            // with formatter-only parsing. Non-finite guards in QuotaJSON.number /
+            // dateFromEpochNumber below are kept intact.
+            if let parsed = string.utf8.withContiguousStorageIfAvailable(parseISOBytes) ?? nil {
+                return parsed
+            }
             let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
-            return parseISO8601(trimmed) ?? Double(trimmed).flatMap(dateFromEpochNumber)
+            if let numeric = Double(trimmed) {
+                return dateFromEpochNumber(numeric)
+            }
+            return parseISO8601(trimmed)
         }
-        return QuotaJSON.number(value).flatMap(dateFromEpochNumber)
+
+        if let number = QuotaJSON.number(value) {
+            return dateFromEpochNumber(number)
+        }
+
+        return nil
+    }
+
+    private static func parseISOBytes(_ bytes: UnsafeBufferPointer<UInt8>) -> Date? {
+        // Common provider forms are UTC, with optional milliseconds.
+        guard bytes.count == 20 || bytes.count == 24,
+              bytes[4] == 45, bytes[7] == 45, bytes[10] == 84,
+              bytes[13] == 58, bytes[16] == 58, bytes[bytes.count - 1] == 90 else { return nil }
+
+        func digits(at start: Int, count: Int) -> Int? {
+            var number = 0
+            for i in start..<(start + count) {
+                let digit = bytes[i] &- 48
+                guard digit < 10 else { return nil }
+                number = number * 10 + Int(digit)
+            }
+            return number
+        }
+
+        guard let year = digits(at: 0, count: 4), year >= 1600,
+              let month = digits(at: 5, count: 2), (1...12).contains(month),
+              let day = digits(at: 8, count: 2), day > 0,
+              let hour = digits(at: 11, count: 2), hour < 24,
+              let minute = digits(at: 14, count: 2), minute < 60,
+              let second = digits(at: 17, count: 2), second < 60 else { return nil }
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+        let monthDays = switch month {
+        case 2: leap ? 29 : 28
+        case 4, 6, 9, 11: 30
+        default: 31
+        }
+        guard day <= monthDays else { return nil }
+
+        var milliseconds = 0
+        if bytes.count == 24 {
+            guard bytes[19] == 46, let fraction = digits(at: 20, count: 3) else { return nil }
+            milliseconds = fraction
+        }
+
+        // March-based Gregorian years put leap day at the end of the year.
+        let marchYear = month <= 2 ? year - 1 : year
+        let marchMonth = month <= 2 ? month + 9 : month - 3
+        let dayOfYear = (153 * marchMonth + 2) / 5 + day - 1
+        let days = 365 * marchYear + marchYear / 4 - marchYear / 100 + marchYear / 400 + dayOfYear - 719_468
+        let seconds = ((days * 24 + hour) * 60 + minute) * 60 + second
+        return Date(timeIntervalSince1970: Double(seconds) + Double(milliseconds) / 1_000)
     }
 
     private static func parseISO8601(_ string: String) -> Date? {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: string) { return date }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: string)
+        let fractionalFormatter = ISO8601DateFormatter()
+        fractionalFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractionalFormatter.date(from: string) {
+            return date
+        }
+
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: string)
     }
 
     private static func dateFromEpochNumber(_ number: Double) -> Date? {

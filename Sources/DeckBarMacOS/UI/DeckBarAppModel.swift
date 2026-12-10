@@ -291,6 +291,10 @@ final class DeckBarAppModel {
 
     func setPopoverVisible(_ visible: Bool) {
         isPopoverOpen = visible
+        // Opening the popover is user interaction with a running app, so the
+        // system cannot still be asleep: reconcile a missed didWake instead
+        // of leaving samplingSuspended stuck on.
+        if visible, systemSleeping { systemSleeping = false }
         processDrilldown.setPopoverVisible(visible && !samplingSuspended)
         refreshSchedules()
         refreshVisibleTab()
@@ -1149,6 +1153,9 @@ final class DeckBarAppModel {
         }
         observe(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { model in
             model.sessionInactive = false
+            // An active session implies the system is awake; clear a stale
+            // systemSleeping left by a missed didWake so sampling resumes.
+            if model.systemSleeping { model.systemSleeping = false }
             model.updateSampling()
         }
         let distributed = DistributedNotificationCenter.default()
