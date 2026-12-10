@@ -62,7 +62,7 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
         }
     }
 
-    public func heartbeat(leaseSeconds: Int = 30) async -> Bool {
+    public func heartbeatClamshellLease(leaseSeconds: Int = 30) async -> Bool {
         await performXPC { proxy, resumer, connectionBox in
             proxy.heartbeat(leaseSeconds: leaseSeconds) { success in
                 resumer.resume(success)
