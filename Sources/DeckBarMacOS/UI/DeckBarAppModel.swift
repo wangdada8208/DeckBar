@@ -238,7 +238,7 @@ final class DeckBarAppModel {
         return task
     }
 
-    private func spawn(@_implicitSelfCapture _ body: @escaping @MainActor () async -> Void) {
+    private func spawn(_ body: @escaping @MainActor () async -> Void) {
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             await body()
@@ -412,11 +412,11 @@ final class DeckBarAppModel {
     }
 
     func toggleClamshell(enabled: Bool) {
-        runCoordinatorAction { try await coordinator.setClamshellEnabled(enabled) }
+        runCoordinatorAction { try await self.coordinator.setClamshellEnabled(enabled) }
     }
 
     func retryClamshellHelperDetection() {
-        runCoordinatorAction { _ = await coordinator.evaluateClamshellSafety() }
+        runCoordinatorAction { _ = await self.coordinator.evaluateClamshellSafety() }
     }
 
     func installClamshellHelper() {
@@ -795,7 +795,7 @@ final class DeckBarAppModel {
     }
 
     private func setSleepMode(_ mode: SleepKeepMode) {
-        runCoordinatorAction { try await coordinator.setSleepKeepMode(mode) }
+        runCoordinatorAction { try await self.coordinator.setSleepKeepMode(mode) }
     }
 
     private func submitLevel(_ value: Double, for control: LiveControl) {
