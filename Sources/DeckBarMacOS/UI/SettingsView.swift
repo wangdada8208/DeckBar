@@ -76,8 +76,7 @@ struct SettingsView: View {
                 DeckBarSettingToggle(
                     title: "显示实时摘要",
                     detail: "关闭后只保留 DeckBar 图标。",
-                    isOn: Binding(get: { model.showsMenuBarSummary }, set: { model.setShowsMenuBarSummary($0) }),
-                    spacing: nil
+                    isOn: Binding(get: { model.showsMenuBarSummary }, set: { model.setShowsMenuBarSummary($0) })
                 )
 
                 Divider()
@@ -238,18 +237,16 @@ struct SettingsView: View {
                             SecureField("粘贴个人访问令牌", text: $gitHubTokenInput)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.caption)
+                                .onSubmit(saveGitHubToken)
                             HStack(spacing: 8) {
-                                Button("保存到钥匙串") {
-                                    model.saveGitHubToken(gitHubTokenInput)
-                                    gitHubTokenInput = ""
-                                    showsTokenEditor = false
-                                }
+                                Button("保存到钥匙串", action: saveGitHubToken)
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
                                 .disabled(gitHubTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                                 Button("清除已存令牌") {
                                     model.clearGitHubToken()
+                                    gitHubTokenInput = ""
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
@@ -265,6 +262,14 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    private func saveGitHubToken() {
+        let token = gitHubTokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        model.saveGitHubToken(token)
+        gitHubTokenInput = ""
+        showsTokenEditor = false
     }
 
     private var isCheckingForUpdates: Bool {
