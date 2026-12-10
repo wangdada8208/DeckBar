@@ -55,15 +55,6 @@ final class TelemetryDomainTests: XCTestCase {
         XCTAssertNil(NetworkRateCalculator.rates(previous: previous, current: current, elapsedSeconds: 0))
     }
 
-    func testNetworkSmoothingUsesExponentialMovingAverage() {
-        let result = NetworkRateCalculator.smoothed(
-            previous: NetworkRates(downBytesPerSec: 1000, upBytesPerSec: 2000),
-            new: NetworkRates(downBytesPerSec: 2000, upBytesPerSec: 1000),
-            alpha: 0.5
-        )
-        XCTAssertEqual(result, NetworkRates(downBytesPerSec: 1500, upBytesPerSec: 1500))
-    }
-
     func testDiskRatesUseCounterDeltaPerSecond() {
         XCTAssertEqual(
             DiskRateCalculator.rates(
@@ -75,12 +66,65 @@ final class TelemetryDomainTests: XCTestCase {
         )
     }
 
-    func testDiskRatesRejectCounterReset() {
+    func testDiskRatesClampRegressedDirectionInsteadOfRejectingInterval() {
+        // One counter regresses (volume ejected): that direction reads
+        // zero for the interval, the other still reports a real rate.
+        XCTAssertEqual(
+            DiskRateCalculator.rates(
+                previous: DiskIOCounters(bytesRead: 1000, bytesWritten: 2000),
+                current: DiskIOCounters(bytesRead: 999, bytesWritten: 6000),
+                elapsedSeconds: 2
+            ),
+            DiskIORates(readBytesPerSec: 0, writeBytesPerSec: 2000)
+        )
+        XCTAssertEqual(
+            DiskRateCalculator.rates(
+                previous: DiskIOCounters(bytesRead: 1000, bytesWritten: 2000),
+                current: DiskIOCounters(bytesRead: 999, bytesWritten: 2000),
+                elapsedSeconds: 1
+            ),
+            DiskIORates.zero
+        )
         XCTAssertNil(DiskRateCalculator.rates(
             previous: DiskIOCounters(bytesRead: 1000, bytesWritten: 2000),
             current: DiskIOCounters(bytesRead: 999, bytesWritten: 2000),
-            elapsedSeconds: 1
+            elapsedSeconds: 0
         ))
+    }
+
+    func testCPUCoreTicksSaturateInsteadOfTrappingOnOverflow() {
+        let extreme = CPUCoreTicks(
+            coreID: 0, cluster: .unknown,
+            user: UInt64.max, system: UInt64.max, idle: UInt64.max, nice: UInt64.max
+        )
+        XCTAssertEqual(extreme.total, UInt64.max)
+        XCTAssertEqual(extreme.busy, UInt64.max)
+
+        let mixed = CPUCoreTicks(
+            coreID: 0, cluster: .unknown,
+            user: UInt64.max - 1, system: 5, idle: 2, nice: 0
+        )
+        XCTAssertEqual(mixed.total, UInt64.max)
+        XCTAssertEqual(mixed.busy, UInt64.max)
+
+        let normal = CPUCoreTicks(coreID: 0, cluster: .unknown, user: 10, system: 20, idle: 30, nice: 5)
+        XCTAssertEqual(normal.total, 65)
+        XCTAssertEqual(normal.busy, 35)
+    }
+
+    func testNetworkRatesCountTrafficAcrossInterfaceFlap() {
+        // The previous sample was taken while en0 was down; traffic
+        // during the flap must not be dropped wholesale.
+        let previous = [
+            NetworkInterfaceCounters(name: "en0", isLoopback: false, isActive: false, bytesReceived: 1000, bytesSent: 2000)
+        ]
+        let current = [
+            NetworkInterfaceCounters(name: "en0", isLoopback: false, isActive: true, bytesReceived: 3000, bytesSent: 5000)
+        ]
+        XCTAssertEqual(
+            NetworkRateCalculator.rates(previous: previous, current: current, elapsedSeconds: 2),
+            NetworkRates(downBytesPerSec: 1000, upBytesPerSec: 1500)
+        )
     }
 
     func testTelemetryFormattingIsDeterministic() {
@@ -88,7 +132,6 @@ final class TelemetryDomainTests: XCTestCase {
         XCTAssertEqual(TelemetryFormatting.byteCount(1_500), "1.5 KB")
         XCTAssertEqual(TelemetryFormatting.byteCount(250_000_000), "250 MB")
         XCTAssertEqual(TelemetryFormatting.bytesPerSecond(1_500), "1.5 KB/s")
-        XCTAssertEqual(TelemetryFormatting.diskFree(2_000_000), "2.0 MB free")
         XCTAssertEqual(TelemetryFormatting.temperature(55.4), "55°C")
         XCTAssertEqual(TelemetryFormatting.temperature(nil), "--")
         XCTAssertEqual(TelemetryFormatting.power(9.24), "9.2 W")

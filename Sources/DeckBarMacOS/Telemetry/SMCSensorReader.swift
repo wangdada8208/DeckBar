@@ -51,6 +51,7 @@ private struct SMCParamStruct {
 
 final class SMCSensorReader: @unchecked Sendable {
     private var connection: io_connect_t = 0
+    private var didRetryOpen = false
 
     init() {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"))
@@ -69,7 +70,7 @@ final class SMCSensorReader: @unchecked Sendable {
     }
 
     func fanRPMs() -> [Int] {
-        guard connection != 0 else { return [] }
+        guard ensureConnection() else { return [] }
         let count = Int(readNumber(key: "FNum", validRange: 0...16) ?? 0)
         guard count > 0 else { return [] }
         return (0..<min(count, 8)).compactMap { index in
@@ -78,18 +79,36 @@ final class SMCSensorReader: @unchecked Sendable {
     }
 
     func systemPowerWatts() -> Double? {
-        guard connection != 0 else { return nil }
+        guard ensureConnection() else { return nil }
         return readNumber(key: "PSTR", validRange: 0.1...500)
     }
 
     func temperatureCelsius() -> Double? {
-        guard connection != 0 else { return nil }
+        guard ensureConnection() else { return nil }
         for key in ["TC0P", "TC0p", "Tp01", "Tp05", "TB0T"] {
-            if let value = readNumber(key: key, validRange: 0...150) {
+            if let value = readNumber(key: key, validRange: 0.1...150) {
                 return value
             }
         }
         return nil
+    }
+
+    /// Lazily (re)opens the SMC connection. The init-time open failing
+    /// used to leave the reader permanently dead; one retry on first
+    /// use recovers from transient early-boot failures. Callers are
+    /// the serial telemetry actor, which is what makes the unsynchronised
+    /// `connection` safe here (documented `@unchecked Sendable` boundary).
+    private func ensureConnection() -> Bool {
+        if connection != 0 { return true }
+        guard !didRetryOpen else { return false }
+        didRetryOpen = true
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"))
+        guard service != IO_OBJECT_NULL else { return false }
+        defer { IOObjectRelease(service) }
+        var connect: io_connect_t = 0
+        guard IOServiceOpen(service, mach_task_self_, 0, &connect) == kIOReturnSuccess else { return false }
+        connection = connect
+        return true
     }
 
     private func readNumber(key: String, validRange: ClosedRange<Double>) -> Double? {
@@ -140,9 +159,11 @@ final class SMCSensorReader: @unchecked Sendable {
 
         switch type {
         case "flt " where bytes.count >= 4:
-            let littleBits = bytes[0...3].enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << UInt32($1.offset * 8) }
+            // SMC stores `flt ` big-endian. Decoding little-endian first
+            // (the previous behaviour) turns e.g. 55.0°C into ~6e-8,
+            // which lies inside the 0...150 temperature range and was
+            // returned as a bogus ~0°C. Decode big-endian only.
             let bigBits = bytes[0...3].enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << UInt32((3 - $1.offset) * 8) }
-            candidates.append(Double(Float(bitPattern: littleBits)))
             candidates.append(Double(Float(bitPattern: bigBits)))
         case "sp78" where bytes.count >= 2:
             let raw = Int16(bitPattern: UInt16(bytes[0]) << 8 | UInt16(bytes[1]))

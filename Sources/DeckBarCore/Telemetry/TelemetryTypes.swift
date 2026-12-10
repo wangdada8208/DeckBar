@@ -21,13 +21,13 @@ public struct MemoryBreakdown: Equatable, Sendable, Codable {
 
     public init(internalPages: UInt32, purgeablePages: UInt32, wiredPages: UInt32,
                 compressedPages: UInt32, externalPages: UInt32, pageSize: UInt64) {
-        appBytes = UInt64(internalPages - min(internalPages, purgeablePages)) * pageSize
-        wiredBytes = UInt64(wiredPages) * pageSize
-        compressedBytes = UInt64(compressedPages) * pageSize
-        cachedFileBytes = (UInt64(externalPages) + UInt64(purgeablePages)) * pageSize
+        appBytes = UInt64(internalPages - min(internalPages, purgeablePages)) &* pageSize
+        wiredBytes = UInt64(wiredPages) &* pageSize
+        compressedBytes = UInt64(compressedPages) &* pageSize
+        cachedFileBytes = (UInt64(externalPages) &+ UInt64(purgeablePages)) &* pageSize
     }
 
-    public var usedBytes: UInt64 { appBytes + wiredBytes + compressedBytes }
+    public var usedBytes: UInt64 { (appBytes &+ wiredBytes) &+ compressedBytes }
 }
 
 public struct SystemSnapshot: Equatable, Sendable, Codable {
