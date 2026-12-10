@@ -45,7 +45,7 @@ final class ClipboardHistoryTests: XCTestCase {
         )
     }
 
-    func testStoreDeduplicatesAndRefreshesTimestampWhilePreservingPin() {
+    func testStoreDeduplicatesAndRefreshesTimestampWhilePreservingPin() throws {
         let t0 = Date(timeIntervalSince1970: 1000)
         let t1 = Date(timeIntervalSince1970: 2000)
         let t2 = Date(timeIntervalSince1970: 3000)
@@ -56,7 +56,7 @@ final class ClipboardHistoryTests: XCTestCase {
         XCTAssertTrue(first.didMutate)
         XCTAssertTrue(second.didMutate)
 
-        let helloID = try! XCTUnwrap(first.affectedEntry?.id)
+        let helloID = try XCTUnwrap(first.affectedEntry?.id)
         store.togglePin(id: helloID)
 
         let deduped = store.ingest(ClipboardSnapshotInput(content: .text("hello world"), sourceAppName: "Terminal", copiedAt: t2))
@@ -68,12 +68,12 @@ final class ClipboardHistoryTests: XCTestCase {
         XCTAssertEqual(store.entries.first?.sourceAppName, "Terminal")
     }
 
-    func testStoreEnforcesMaxEntriesAndNeverEvictsPinnedEntries() {
+    func testStoreEnforcesMaxEntriesAndNeverEvictsPinnedEntries() throws {
         var store = ClipboardHistoryStore(maxEntries: 3)
         let base = Date(timeIntervalSince1970: 10_000)
 
         let pinnedText = store.ingest(ClipboardSnapshotInput(content: .text("pinned"), copiedAt: base))
-        let pinnedID = pinnedText.affectedEntry!.id
+        let pinnedID = try XCTUnwrap(pinnedText.affectedEntry?.id)
         store.togglePin(id: pinnedID)
 
         _ = store.ingest(ClipboardSnapshotInput(
@@ -102,7 +102,7 @@ final class ClipboardHistoryTests: XCTestCase {
         XCTAssertEqual(result.removedThumbnailPaths, ["/tmp/paused.png"])
     }
 
-    func testClearUnpinnedPreservesPinnedEntriesAndDeletesUnpinnedImages() {
+    func testClearUnpinnedPreservesPinnedEntriesAndDeletesUnpinnedImages() throws {
         var store = ClipboardHistoryStore()
         let base = Date(timeIntervalSince1970: 5000)
 
@@ -111,7 +111,7 @@ final class ClipboardHistoryTests: XCTestCase {
             contentHash: "keep",
             copiedAt: base
         ))
-        store.togglePin(id: pinnedImg.affectedEntry!.id)
+        store.togglePin(id: try XCTUnwrap(pinnedImg.affectedEntry?.id))
 
         _ = store.ingest(ClipboardSnapshotInput(
             content: .image(thumbnailPath: "/tmp/drop.png", width: 100, height: 100, byteSize: 4000),
@@ -127,14 +127,14 @@ final class ClipboardHistoryTests: XCTestCase {
         XCTAssertEqual(cleared.removedThumbnailPaths, ["/tmp/drop.png"])
     }
 
-    func testDeleteRemovesEntryAndReturnsImageThumbnailPath() {
+    func testDeleteRemovesEntryAndReturnsImageThumbnailPath() throws {
         var store = ClipboardHistoryStore()
         let added = store.ingest(ClipboardSnapshotInput(
             content: .image(thumbnailPath: "/tmp/single.png", width: 120, height: 80, byteSize: 2048),
             contentHash: "single",
             copiedAt: Date()
         ))
-        let id = added.affectedEntry!.id
+        let id = try XCTUnwrap(added.affectedEntry?.id)
 
         let deleted = store.delete(id: id)
         XCTAssertTrue(deleted.didMutate)
@@ -152,6 +152,40 @@ final class ClipboardHistoryTests: XCTestCase {
         XCTAssertEqual(store.filtered(query: "clipboard").count, 1)
         XCTAssertEqual(store.filtered(query: "notion").first?.sourceAppName, "Notion")
         XCTAssertTrue(store.filtered(query: "nonexistent").isEmpty)
+    }
+
+    func testStoreRejectsTextOverByteLimitButAcceptsAtLimit() {
+        var store = ClipboardHistoryStore()
+        let atLimit = String(repeating: "a", count: ClipboardHistoryStore.maxTextByteCount)
+        let accepted = store.ingest(ClipboardSnapshotInput(content: .text(atLimit), copiedAt: Date()))
+        XCTAssertTrue(accepted.didMutate)
+
+        let overLimit = String(repeating: "b", count: ClipboardHistoryStore.maxTextByteCount + 1)
+        let rejected = store.ingest(ClipboardSnapshotInput(content: .text(overLimit), copiedAt: Date()))
+        XCTAssertFalse(rejected.didMutate)
+        XCTAssertEqual(store.entries.count, 1)
+    }
+
+    func testCorruptHistoryFileIsMovedAsideWithContentsPreserved() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DeckBarClipboardTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileURL = directory.appendingPathComponent("clipboard-history.json")
+        let corruptBytes = Data("not json {{".utf8)
+        try corruptBytes.write(to: fileURL)
+        XCTAssertThrowsError(try ClipboardHistoryPersistence.decodeEntries(from: corruptBytes))
+
+        let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let backupURL = try XCTUnwrap(
+            ClipboardHistoryPersistence.moveCorruptHistoryAside(at: fileURL, now: fixedDate)
+        )
+        XCTAssertTrue(backupURL.lastPathComponent.contains(".corrupt."), backupURL.lastPathComponent)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertEqual(try Data(contentsOf: backupURL), corruptBytes)
+
+        // Moving again is a no-op rather than an error.
+        XCTAssertNil(ClipboardHistoryPersistence.moveCorruptHistoryAside(at: fileURL, now: fixedDate))
     }
 
     func testIgnoresWhitespaceOnlyTextAndSensitiveInputs() {

@@ -96,6 +96,11 @@ public enum AirPodsHighStereoState: Equatable, Sendable {
 }
 
 public enum AirPodsHighStereoPolicy {
+    /// Minimum nominal sample rate (Hz) that counts as high stereo.
+    /// Single source of truth shared with the HAL engine's keeper gating.
+    public static let highStereoMinSampleRate: Double = 47_950
+    public static let monoMaxSampleRate: Double = 16_050
+
     public struct Headset: Sendable {
         public var formatAllowed: Bool
         public var isPlaying: Bool
@@ -165,8 +170,8 @@ public enum AirPodsHighStereoPolicy {
 
     private static func handsFreeState(_ headset: Headset, micReady: Bool) -> AirPodsHighStereoState? {
         guard headset.isInHandsFreeProfile, headset.sampleRate.isFinite, headset.sampleRate > 0 else { return nil }
-        if headset.sampleRate >= 47_950 { return .highStereo(micReady: micReady) }
-        if headset.sampleRate <= 16_050 { return .mono }
+        if headset.sampleRate >= highStereoMinSampleRate { return .highStereo(micReady: micReady) }
+        if headset.sampleRate <= monoMaxSampleRate { return .mono }
         return .lowStereo
     }
 

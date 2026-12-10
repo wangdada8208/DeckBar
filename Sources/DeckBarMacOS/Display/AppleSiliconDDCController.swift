@@ -11,12 +11,6 @@ private typealias IOAVServiceCreateWithServiceFn = @convention(c) (CFAllocator?,
 private typealias IOAVServiceWriteI2CFn = @convention(c) (IOAVServiceRef, UInt32, UInt32, UnsafeMutableRawPointer, UInt32) -> IOReturn
 private typealias IOAVServiceReadI2CFn = @convention(c) (IOAVServiceRef, UInt32, UInt32, UnsafeMutableRawPointer, UInt32) -> IOReturn
 
-private func ioKitSymbol<T>(_ name: String) -> T? {
-    guard let handle = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY),
-          let pointer = dlsym(handle, name) else { return nil }
-    return unsafeBitCast(pointer, to: T.self)
-}
-
 struct DDCDisplayIdentity: Equatable, Sendable {
     let vendor: UInt32
     let product: UInt32
@@ -28,9 +22,24 @@ final class AppleSiliconDDCController: @unchecked Sendable {
     private var cachedServices: [CGDirectDisplayID: IOAVServiceRef] = [:]
     private var didEnumerateServices = false
 
-    private let createService: IOAVServiceCreateWithServiceFn? = ioKitSymbol("IOAVServiceCreateWithService")
-    private let writeI2C: IOAVServiceWriteI2CFn? = ioKitSymbol("IOAVServiceWriteI2C")
-    private let readI2C: IOAVServiceReadI2CFn? = ioKitSymbol("IOAVServiceReadI2C")
+    private let createService: IOAVServiceCreateWithServiceFn?
+    private let writeI2C: IOAVServiceWriteI2CFn?
+    private let readI2C: IOAVServiceReadI2CFn?
+
+    // I2C slave address 0x37 is the DDC display write address (0x6E) >> 1;
+    // data address 0x51 is the host source address.
+    private static let i2cSlaveAddress: UInt32 = UInt32(DDCCICodec.displayWriteAddress >> 1)
+    private static let i2cDataAddress: UInt32 = UInt32(DDCCICodec.hostSourceAddress)
+    private static let i2cAlternateDataAddress: UInt32 = 0
+
+    init() {
+        let ioKitHandle = PrivateFramework.openOnce([
+            "/System/Library/Frameworks/IOKit.framework/IOKit"
+        ])
+        createService = PrivateFramework.symbol("IOAVServiceCreateWithService", from: ioKitHandle)
+        writeI2C = PrivateFramework.symbol("IOAVServiceWriteI2C", from: ioKitHandle)
+        readI2C = PrivateFramework.symbol("IOAVServiceReadI2C", from: ioKitHandle)
+    }
 
     func hasService(for displayID: CGDirectDisplayID) async -> Bool {
         await withCheckedContinuation { continuation in
@@ -80,7 +89,7 @@ final class AppleSiliconDDCController: @unchecked Sendable {
     }
 
     private func writeVCPOnQueue(displayID: CGDirectDisplayID, code: UInt8, value: UInt16) throws {
-        guard createService != nil, writeI2C != nil, readI2C != nil else {
+        guard createService != nil, writeI2C != nil else {
             throw DeckBarError.unsupported("IOAVService is not available on this Mac")
         }
         guard let service = service(for: displayID) else {
@@ -88,7 +97,12 @@ final class AppleSiliconDDCController: @unchecked Sendable {
         }
         let packet = DDCCICodec.encodeSetVCP(code: code, value: value)
         let payload = try DDCCICodec.ioavPayload(fromPacket: packet)
-        try writePayload(payload, service: service)
+        do {
+            try writePayload(payload, service: service)
+        } catch {
+            dropCachedService(for: displayID)
+            throw error
+        }
     }
 
     private func readVCPOnQueue(displayID: CGDirectDisplayID, code: UInt8) throws -> DDCVCPFeatureReply {
@@ -100,10 +114,36 @@ final class AppleSiliconDDCController: @unchecked Sendable {
         }
         let packet = DDCCICodec.encodeGetVCP(code: code)
         let payload = try DDCCICodec.ioavPayload(fromPacket: packet)
-        try writePayload(payload, service: service)
-        usleep(45_000)
-        let replyBytes = try readReply(service: service)
-        return try DDCCICodec.decodeGetVCPReply(replyBytes)
+        // Slow displays may need longer than a single 45ms wait; retry the
+        // whole Get with increasing waits, then drop the cached channel.
+        let waits: [useconds_t] = [45_000, 80_000, 120_000]
+        var lastError: Error = DeckBarError.operationFailed("DDC read failed")
+        for wait in waits {
+            do {
+                try writePayload(payload, service: service)
+            } catch {
+                dropCachedService(for: displayID)
+                throw error
+            }
+            usleep(wait)
+            do {
+                let replyBytes = try readReply(service: service)
+                return try DDCCICodec.decodeGetVCPReply(replyBytes)
+            } catch {
+                lastError = error
+            }
+        }
+        dropCachedService(for: displayID)
+        throw lastError
+    }
+
+    /// Must be called on ioQueue. Forces re-enumeration on next use so a
+    /// dead channel (e.g. after deep sleep) can heal without a replug.
+    private func dropCachedService(for displayID: CGDirectDisplayID) {
+        if let service = cachedServices.removeValue(forKey: displayID) {
+            Self.release(service)
+        }
+        didEnumerateServices = false
     }
 
     private func writePayload(_ payload: [UInt8], service: IOAVServiceRef) throws {
@@ -111,7 +151,7 @@ final class AppleSiliconDDCController: @unchecked Sendable {
         var payloadCopy = payload
         let result: IOReturn = payloadCopy.withUnsafeMutableBytes { buffer in
             guard let baseAddress = buffer.baseAddress else { return kIOReturnBadArgument }
-            return writeI2C(service, 0x37, 0x51, baseAddress, UInt32(buffer.count))
+            return writeI2C(service, Self.i2cSlaveAddress, Self.i2cDataAddress, baseAddress, UInt32(buffer.count))
         }
         guard result == kIOReturnSuccess else {
             throw DeckBarError.operationFailed("DDC write failed with IOReturn \(result)")
@@ -120,7 +160,7 @@ final class AppleSiliconDDCController: @unchecked Sendable {
 
     private func readReply(service: IOAVServiceRef) throws -> [UInt8] {
         guard let readI2C else { throw DeckBarError.unsupported("IOAVServiceReadI2C unavailable") }
-        for dataAddress in [UInt32(0x51), UInt32(0)] {
+        for dataAddress in [Self.i2cDataAddress, Self.i2cAlternateDataAddress] {
             var reply = [UInt8](repeating: 0, count: 11)
             let result: IOReturn = reply.withUnsafeMutableBytes { buffer in
                 guard let baseAddress = buffer.baseAddress else { return kIOReturnBadArgument }
@@ -141,7 +181,6 @@ final class AppleSiliconDDCController: @unchecked Sendable {
 
         var orderedServices: [IOAVServiceRef] = []
         var identities: [DDCDisplayIdentity?] = []
-        var lastIdentity: DDCDisplayIdentity?
 
         let root = IORegistryGetRootEntry(kIOMainPortDefault)
         guard root != IO_OBJECT_NULL else { return [:] }
@@ -158,12 +197,6 @@ final class AppleSiliconDDCController: @unchecked Sendable {
 
         var entry = IOIteratorNext(iterator)
         while entry != IO_OBJECT_NULL {
-            if let displayAttributes = IORegistryEntryCreateCFProperty(entry, "DisplayAttributes" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any],
-               let productAttributes = displayAttributes["ProductAttributes"] as? [String: Any],
-               let identity = Self.identity(from: productAttributes) {
-                lastIdentity = identity
-            }
-
             if Self.ioClassName(entry) == "DCPAVServiceProxy",
                let createService,
                let readI2C {
@@ -173,11 +206,11 @@ final class AppleSiliconDDCController: @unchecked Sendable {
                     var probe = [UInt8](repeating: 0, count: 32)
                     let probeResult = probe.withUnsafeMutableBytes { buffer in
                         guard let baseAddress = buffer.baseAddress else { return kIOReturnBadArgument }
-                        return readI2C(service, 0x37, 0x51, baseAddress, UInt32(buffer.count))
+                        return readI2C(service, Self.i2cSlaveAddress, Self.i2cDataAddress, baseAddress, UInt32(buffer.count))
                     }
                     if probeResult == kIOReturnSuccess {
                         orderedServices.append(service)
-                        identities.append(lastIdentity)
+                        identities.append(Self.identity(for: entry))
                     } else {
                         Self.release(service)
                     }
@@ -229,29 +262,56 @@ final class AppleSiliconDDCController: @unchecked Sendable {
         var result: [CGDirectDisplayID: Int] = [:]
         var availableServices = Set(identities.indices)
 
+        // Only pair when the candidate is unique: with several identical
+        // displays/services any positional pairing can control the wrong
+        // monitor. Unpaired displays simply fall back to software dimming.
         for display in displays {
-            if let index = availableServices.first(where: { identities[$0] == display.identity }) {
+            let candidates = availableServices.filter { identities[$0] == display.identity }
+            if candidates.count == 1, let index = candidates.first {
                 result[display.id] = index
                 availableServices.remove(index)
             }
         }
 
         for display in displays where result[display.id] == nil {
-            if let index = availableServices.first(where: {
+            let candidates = availableServices.filter {
                 guard let identity = identities[$0] else { return false }
                 return identity.vendor == display.identity.vendor && identity.product == display.identity.product
-            }) {
+            }
+            if candidates.count == 1, let index = candidates.first {
                 result[display.id] = index
                 availableServices.remove(index)
             }
         }
 
-        let unmatchedDisplays = displays.filter { result[$0.id] == nil }
-        let remainingServices = availableServices.sorted()
-        for (display, serviceIndex) in zip(unmatchedDisplays, remainingServices) {
-            result[display.id] = serviceIndex
-        }
         return result
+    }
+
+    /// Walks the AVService entry's ancestor chain looking for the
+    /// DisplayAttributes of its own display. Registry iteration order does
+    /// not guarantee a DisplayAttributes entry sits next to its AVService,
+    /// so "most recently seen identity" heuristics mis-pair multi-display
+    /// setups; ancestry does not.
+    private static func identity(for serviceEntry: io_service_t) -> DDCDisplayIdentity? {
+        var entryToCheck = serviceEntry
+        var ownedEntry: io_service_t = IO_OBJECT_NULL
+        defer {
+            if ownedEntry != IO_OBJECT_NULL { IOObjectRelease(ownedEntry) }
+        }
+        for _ in 0..<16 {
+            if let displayAttributes = IORegistryEntryCreateCFProperty(entryToCheck, "DisplayAttributes" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any],
+               let productAttributes = displayAttributes["ProductAttributes"] as? [String: Any],
+               let identity = identity(from: productAttributes) {
+                return identity
+            }
+            var parent: io_service_t = IO_OBJECT_NULL
+            guard IORegistryEntryGetParentEntry(entryToCheck, kIOServicePlane, &parent) == KERN_SUCCESS,
+                  parent != IO_OBJECT_NULL else { return nil }
+            if ownedEntry != IO_OBJECT_NULL { IOObjectRelease(ownedEntry) }
+            ownedEntry = parent
+            entryToCheck = parent
+        }
+        return nil
     }
 
     private static func identity(from productAttributes: [String: Any]) -> DDCDisplayIdentity? {

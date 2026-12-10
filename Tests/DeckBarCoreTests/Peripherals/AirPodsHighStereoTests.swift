@@ -143,6 +143,37 @@ final class AirPodsHighStereoTests: XCTestCase {
                                                         reconnectRequiresManualStart: true).state, .awaitingReconnect)
     }
 
+    func testUnnormalizedIdleMinutesCannotTrapOrSkewPolicy() {
+        var settings = enabled()
+        settings.idlePauseMinutes = Int.max
+        // Normalized to the 10-minute default: 0s idle still engages...
+        XCTAssertEqual(
+            AirPodsHighStereoPolicy.evaluate(preferences: settings, headset: headset(), idleSeconds: 0).action,
+            .engage
+        )
+        // ...and 600s idle pauses (no Int.max * 60 trap).
+        settings.keepActiveWhilePlaying = false
+        XCTAssertEqual(
+            AirPodsHighStereoPolicy.evaluate(preferences: settings, headset: headset(), idleSeconds: 600).state,
+            .pausedForIdle
+        )
+    }
+
+    func testHighStereoThresholdBoundaryAndZeroRate() {
+        let atThreshold = AirPodsHighStereoPolicy.evaluate(
+            preferences: enabled(),
+            headset: headset(handsFree: true, rate: AirPodsHighStereoPolicy.highStereoMinSampleRate),
+            requestedHighStereo: true, micReady: true
+        )
+        XCTAssertEqual(atThreshold.state, .highStereo(micReady: true))
+        let zeroRate = AirPodsHighStereoPolicy.evaluate(
+            preferences: enabled(), headset: headset(handsFree: true, rate: 0),
+            requestedHighStereo: true
+        )
+        XCTAssertEqual(zeroRate.state, .preparing)
+        XCTAssertEqual(zeroRate.action, .wait)
+    }
+
     func testVolumeSnapshotsPreserveStereoBalanceAndClampInvalidLevels() {
         let original = AirPodsStereoVolume(left: 0.42, right: 0.35)
         XCTAssertEqual(original.left, 0.42)
