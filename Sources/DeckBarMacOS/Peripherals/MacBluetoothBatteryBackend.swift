@@ -59,7 +59,6 @@ public actor MacBluetoothBatteryBackend: BluetoothBatteryBackend {
 
         return BluetoothBatteryParser.merge(
             ioKitDevices: ioKitDevices,
-            connectedRecords: [],
             profilerDevices: profilerDevices
         )
     }

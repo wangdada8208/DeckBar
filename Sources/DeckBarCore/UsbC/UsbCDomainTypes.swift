@@ -21,35 +21,20 @@ public enum UsbCDeviceKind: String, Codable, Equatable, Sendable, CaseIterable {
     public static func infer(fromDeviceName name: String?) -> UsbCDeviceKind {
         guard let name else { return .unknown }
         let value = name.lowercased()
-        func hasWord(_ word: String) -> Bool {
-            value.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains(String.SubSequence(word))
-        }
-        func hasAnyWord(_ words: [String]) -> Bool { words.contains(where: hasWord) }
-        func hasAny(_ needles: [String]) -> Bool { needles.contains { value.contains($0) } }
-
-        let isDockLike = hasAny(["dock", "docking", "caldigit", "belkin dock", "owc dock"]) || hasWord("station")
-        if isDockLike { return .dock }
-        if hasAny(["usb2.0 hub", "usb3.0 hub", "usb 2.0 hub", "usb 3.0 hub"]) || hasWord("hub") {
-            return .hub
-        }
-        if hasAny(["nvme", "ssd", "solid state", "portable disk", "external disk", "hard drive", "hdd", "storage", "flash drive", "sandisk extreme", "samsung t7", "samsung t9", "wd my passport", "disk drive"])
-            || hasWord("disk") {
-            return .externalStorage
-        }
-        if hasAny(["display", "monitor", "thunderbolt display", "studio display", "ultrafine", "hdmi", "displayport", "dp alt"]) {
-            return .display
-        }
-        if hasAny(["ethernet", "network adapter", "lan adapter", "rj45", "thunderbolt bridge", "10gbe", "2.5gbe"]) {
-            return .networkAdapter
-        }
-        if hasAny(["charger", "power adapter", "power supply", "pd adapter"]) {
-            return .charger
-        }
-        if hasAnyWord(["mouse", "keyboard", "trackpad", "hid", "receiver"]) {
-            return .humanInterface
-        }
-        if hasAnyWord(["headphone", "headphones", "headset", "speaker", "microphone", "audio", "dac"]) {
-            return .audio
+        let words = value.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        // Ordered rules: first match wins; substrings match anywhere, words match whole tokens.
+        let rules: [(kind: UsbCDeviceKind, substrings: [String], words: [String])] = [
+            (.dock, ["dock", "docking", "caldigit", "belkin dock", "owc dock"], ["station"]),
+            (.hub, ["usb2.0 hub", "usb3.0 hub", "usb 2.0 hub", "usb 3.0 hub"], ["hub"]),
+            (.externalStorage, ["nvme", "ssd", "solid state", "portable disk", "external disk", "hard drive", "hdd", "storage", "flash drive", "sandisk extreme", "samsung t7", "samsung t9", "wd my passport", "disk drive"], ["disk"]),
+            (.display, ["display", "monitor", "thunderbolt display", "studio display", "ultrafine", "hdmi", "displayport", "dp alt"], []),
+            (.networkAdapter, ["ethernet", "network adapter", "lan adapter", "rj45", "thunderbolt bridge", "10gbe", "2.5gbe"], []),
+            (.charger, ["charger", "power adapter", "power supply", "pd adapter"], []),
+            (.humanInterface, [], ["mouse", "keyboard", "trackpad", "hid", "receiver"]),
+            (.audio, [], ["headphone", "headphones", "headset", "speaker", "microphone", "audio", "dac"]),
+        ]
+        for rule in rules where rule.substrings.contains(where: value.contains) || rule.words.contains(where: words.contains) {
+            return rule.kind
         }
         return .other
     }

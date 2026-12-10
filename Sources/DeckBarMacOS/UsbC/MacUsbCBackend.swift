@@ -6,11 +6,6 @@ import IOKit
 import os
 import DeckBarCore
 
-public enum MacUsbCCollectionError: Error, Equatable, Sendable {
-    case processFailed(terminationStatus: Int32)
-    case collectionTimedOut
-}
-
 public final class MacUsbCBackend: UsbCBackend, BackendHotplugObserving, @unchecked Sendable {
     public let hardwareEvents: AsyncStream<UsbCHardwareEvent>
 

@@ -48,20 +48,6 @@ public enum MenuBarSummaryFormatter {
         MenuBarMetric.allCases.lazy.filter(enabledMetrics.contains).map(referenceSegment(for:)).joined(separator: separator)
     }
 
-    public static func fixedCharacterWidth(enabledMetrics: Set<MenuBarMetric>) -> Int {
-        referenceText(enabledMetrics: enabledMetrics).count
-    }
-
-    public static func fixedPointWidth(
-        enabledMetrics: Set<MenuBarMetric>,
-        characterWidth: Double = 7.2,
-        accessoryWidth: Double = 34
-    ) -> Double {
-        let characterCount = fixedCharacterWidth(enabledMetrics: enabledMetrics)
-        guard characterCount > 0 else { return accessoryWidth.rounded(.up) }
-        return (accessoryWidth + Double(characterCount) * characterWidth).rounded(.up)
-    }
-
     public static func compactNetworkRate(_ bytesPerSecond: UInt64) -> String {
         NetworkRate(bytesPerSecond).description
     }
@@ -116,15 +102,6 @@ public enum MenuBarSummaryFormatter {
                 self.init(unit: unitIndex, whole: 999)
             }
         }
-    }
-
-    public static func fixedWidthNetworkRate(_ bytesPerSecond: UInt64) -> String {
-        let compact = compactNetworkRate(bytesPerSecond)
-        let bounded = compact.count > 4 ? String(compact.suffix(4)) : compact
-        if bounded.count >= 4 {
-            return bounded
-        }
-        return String(repeating: " ", count: 4 - bounded.count) + bounded
     }
 
     private static func segment(for metric: MenuBarMetric, input: MenuBarSummaryInput) -> String? {

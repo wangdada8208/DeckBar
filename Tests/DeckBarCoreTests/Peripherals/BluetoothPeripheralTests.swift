@@ -174,7 +174,7 @@ final class BluetoothPeripheralTests: XCTestCase {
             )
         ]
 
-        let merged = BluetoothBatteryParser.merge(ioKitDevices: ioKit, connectedRecords: [], profilerDevices: profiler)
+        let merged = BluetoothBatteryParser.merge(ioKitDevices: ioKit, profilerDevices: profiler)
         XCTAssertEqual(merged.count, 2)
         XCTAssertEqual(merged.map(\.id), ["aabbccddeeff", "112233445566"])
     }
@@ -262,7 +262,7 @@ final class BluetoothPeripheralTests: XCTestCase {
             batteryPercent: 12, isCharging: false
         )
         let merged = BluetoothBatteryParser.merge(
-            ioKitDevices: [staleHID], connectedRecords: [], profilerDevices: [freshProfiler]
+            ioKitDevices: [staleHID], profilerDevices: [freshProfiler]
         )
         XCTAssertEqual(merged.count, 1)
         XCTAssertEqual(merged.first?.batteryPercent, 12)
@@ -281,7 +281,7 @@ final class BluetoothPeripheralTests: XCTestCase {
             id: "222222222222", name: "MX Master 3", category: .mouse, batteryPercent: 30
         )
         let withAddresses = BluetoothBatteryParser.merge(
-            ioKitDevices: [first, second], connectedRecords: [], profilerDevices: []
+            ioKitDevices: [first, second], profilerDevices: []
         )
         XCTAssertEqual(withAddresses.count, 2)
         XCTAssertEqual(Set(withAddresses.map(\.id)), ["111111111111", "222222222222"])
@@ -293,7 +293,7 @@ final class BluetoothPeripheralTests: XCTestCase {
             id: "hid-mx master 3", name: "MX Master 3", category: .mouse, batteryPercent: 30
         )
         let withoutAddresses = BluetoothBatteryParser.merge(
-            ioKitDevices: [namelessFirst, namelessSecond], connectedRecords: [], profilerDevices: []
+            ioKitDevices: [namelessFirst, namelessSecond], profilerDevices: []
         )
         XCTAssertEqual(withoutAddresses.count, 2)
         XCTAssertEqual(Set(withoutAddresses.map(\.batteryPercent)), [90, 30])

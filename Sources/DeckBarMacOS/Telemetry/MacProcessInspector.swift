@@ -55,7 +55,11 @@ actor MacProcessInspector: ProcessInspecting {
     private let timebase: MachTimebase
     private let logicalCPUCount: Int
     private let currentUID: uid_t
-    private let activeNettop = ActiveNettopProcessBox()
+    /// In-flight network sampling, kept so `cancelInFlightWork` /
+    /// `resetBaseline` can cancel the underlying nettop subprocess
+    /// (via MacCommandRunner's cancellation handler) instead of a
+    /// private process box.
+    private var inFlightNetworkTask: Task<Void, Never>?
 
     private var previousProcessSamples: [RawProcessSample]?
     private var previousProcessSampleTime: UInt64?
@@ -78,7 +82,8 @@ actor MacProcessInspector: ProcessInspecting {
     }
 
     func resetBaseline() {
-        activeNettop.terminateIfRunning()
+        inFlightNetworkTask?.cancel()
+        inFlightNetworkTask = nil
         previousProcessSamples = nil
         previousProcessSampleTime = nil
         previousNetworkSnapshot = nil
@@ -90,7 +95,7 @@ actor MacProcessInspector: ProcessInspecting {
     }
 
     func cancelInFlightWork() {
-        activeNettop.terminateIfRunning()
+        inFlightNetworkTask?.cancel()
     }
 
     func sample(includeNetwork: Bool) async -> ProcessResourceSnapshot {
@@ -106,7 +111,10 @@ actor MacProcessInspector: ProcessInspecting {
         let hasRateBaseline = previousProcessSamples != nil && processElapsed > 0
 
         if includeNetwork {
-            await sampleNetwork()
+            let networkTask = Task { await self.sampleNetwork() }
+            inFlightNetworkTask = networkTask
+            await networkTask.value
+            inFlightNetworkTask = nil
         }
 
         let entries = ProcessMetricsCalculator.calculateUsageEntries(
@@ -175,29 +183,44 @@ actor MacProcessInspector: ProcessInspecting {
         expected: ProcessUsageEntry,
         currentUID: uid_t
     ) -> ProcessIdentityCheck {
-        var usage = rusage_info_v4()
-        let rusageResult = withUnsafeMutablePointer(to: &usage) { pointer in
-            pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { rusagePtr in
-                proc_pid_rusage(pid, RUSAGE_INFO_V4, rusagePtr)
-            }
-        }
-        guard rusageResult == 0 else {
-            if errno == EPERM || errno == EACCES { return .permissionDenied }
+        let (fetchedUsage, rusageError) = Self.rusageInfo(pid: pid)
+        guard let usage = fetchedUsage else {
+            if rusageError == EPERM || rusageError == EACCES { return .permissionDenied }
             return .notFound
         }
         if let expectedStart = expected.startAbsTime,
            expectedStart != usage.ri_proc_start_abstime {
             return .identityChanged
         }
-        var bsdInfo = proc_bsdinfo()
-        let bsdSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
-        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsdInfo, bsdSize) == bsdSize else {
+        guard let bsdInfo = Self.bsdInfo(pid: pid) else {
             return .notFound
         }
         guard bsdInfo.pbi_uid == currentUID else { return .identityChanged }
         let executablePath = Self.executablePath(pid: pid)
         let currentName = executablePath.map(Self.lastPathComponent(of:)) ?? Self.resolveProcessName(pid: pid)
         return .verified(executablePath: executablePath, name: currentName)
+    }
+
+    /// Shared rusage fetch (was duplicated in revalidate/readAll).
+    /// `errorNumber` is captured immediately after the failing call,
+    /// before any other libc call can clobber errno.
+    private static func rusageInfo(pid: pid_t) -> (info: rusage_info_v4?, errorNumber: Int32) {
+        var usage = rusage_info_v4()
+        let result = withUnsafeMutablePointer(to: &usage) { pointer in
+            pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { rusagePtr in
+                proc_pid_rusage(pid, RUSAGE_INFO_V4, rusagePtr)
+            }
+        }
+        guard result == 0 else { return (nil, errno) }
+        return (usage, 0)
+    }
+
+    /// Shared BSD info fetch (was duplicated in revalidate/ownership).
+    private static func bsdInfo(pid: pid_t) -> proc_bsdinfo? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return info
     }
 
     private static func executablePath(pid: pid_t) -> String? {
@@ -296,13 +319,20 @@ actor MacProcessInspector: ProcessInspecting {
     }
 
     private func runNettopSnapshot() async throws -> String {
-        let data = try await NettopCommandRunner.run(
+        // Shared subprocess pipeline (MacCommandRunner): timeout and
+        // task cancellation both reclaim the child via its SIGTERM ->
+        // SIGKILL ladder; `cancelInFlightWork` cancels the wrapper task
+        // in `sample(includeNetwork:)`. Non-zero exit is a failure the
+        // caller counts toward degradation (not a cancellation).
+        let result = try await MacCommandRunner.run(
             executablePath: "/usr/bin/nettop",
             arguments: ["-P", "-L", "1", "-n", "-x", "-J", "bytes_in,bytes_out"],
-            timeoutSeconds: 3.0,
-            activeBox: activeNettop
+            timeout: .seconds(3)
         )
-        return String(decoding: data, as: UTF8.self)
+        guard result.terminationStatus == 0 else {
+            throw URLError(.badServerResponse)
+        }
+        return String(decoding: result.stdout, as: UTF8.self)
     }
 
     private static func readAllProcesses(currentUID: uid_t) -> (samples: [RawProcessSample], permissionDeniedCount: Int) {
@@ -335,14 +365,9 @@ actor MacProcessInspector: ProcessInspecting {
             let pid = pids[index]
             guard pid > 0, seenPIDs.insert(pid).inserted else { continue }
 
-            var usage = rusage_info_v4()
-            let rusageResult = withUnsafeMutablePointer(to: &usage) { pointer in
-                pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { rusagePtr in
-                    proc_pid_rusage(pid, RUSAGE_INFO_V4, rusagePtr)
-                }
-            }
-            guard rusageResult == 0 else {
-                if errno == EPERM || errno == EACCES {
+            let (fetchedUsage, rusageError) = Self.rusageInfo(pid: pid)
+            guard let usage = fetchedUsage else {
+                if rusageError == EPERM || rusageError == EACCES {
                     permissionDeniedCount += 1
                 }
                 continue
@@ -384,23 +409,13 @@ actor MacProcessInspector: ProcessInspecting {
     }
 
     private static func checkOwnership(pid: pid_t, currentUID: uid_t) -> Bool {
-        var bsdInfo = proc_bsdinfo()
-        let bsdSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
-        let result = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsdInfo, bsdSize)
-        guard result == bsdSize else { return false }
+        guard let bsdInfo = Self.bsdInfo(pid: pid) else { return false }
         return bsdInfo.pbi_uid == currentUID
     }
 
     private static func resolveProcessName(pid: pid_t) -> String {
-        var pathBuffer = [UInt8](repeating: 0, count: 4096)
-        let pathLength = pathBuffer.withUnsafeMutableBytes { rawBuffer in
-            proc_pidpath(pid, rawBuffer.baseAddress, UInt32(rawBuffer.count))
-        }
-        if pathLength > 0 {
-            let validCount = min(Int(pathLength), pathBuffer.count)
-            let utf8Bytes = pathBuffer[..<validCount].prefix(while: { $0 != 0 })
-            let path = String(decoding: utf8Bytes, as: UTF8.self)
-            let lastComponent = URL(fileURLWithPath: path).lastPathComponent
+        if let path = executablePath(pid: pid) {
+            let lastComponent = lastPathComponent(of: path)
             if !lastComponent.isEmpty {
                 return lastComponent
             }
@@ -420,218 +435,6 @@ actor MacProcessInspector: ProcessInspecting {
         }
 
         return "pid \(pid)"
-    }
-}
-
-private final class ActiveNettopProcessBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var current: MonitoredNettopProcess?
-
-    func register(_ process: MonitoredNettopProcess) {
-        let previous: MonitoredNettopProcess?
-        lock.lock()
-        previous = current
-        current = process
-        lock.unlock()
-        previous?.terminateAndScheduleKill()
-    }
-
-    func unregister(_ process: MonitoredNettopProcess) {
-        lock.lock()
-        if current === process {
-            current = nil
-        }
-        lock.unlock()
-    }
-
-    func terminateIfRunning() {
-        let active: MonitoredNettopProcess?
-        lock.lock()
-        active = current
-        current = nil
-        lock.unlock()
-        active?.terminateAndScheduleKill()
-    }
-}
-
-private enum NettopCommandError: Error {
-    case launchFailed
-    case nonZeroExit(Int32)
-    case timedOut
-}
-
-private final class MonitoredNettopProcess: @unchecked Sendable {
-    private let process = Process()
-    private let outputPipe = Pipe()
-    private let stateLock = NSLock()
-    private var timedOut = false
-    private var cancelled = false
-
-    init(executablePath: String, arguments: [String]) {
-        process.executableURL = URL(fileURLWithPath: executablePath)
-        process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = outputPipe
-        process.standardError = FileHandle.nullDevice
-    }
-
-    func runAndCollectOutput() throws -> Data {
-        do {
-            try launchIfNotCancelled()
-        } catch let error as NettopCommandError {
-            throw error
-        } catch let error as CancellationError {
-            throw error
-        } catch {
-            throw NettopCommandError.launchFailed
-        }
-        try? outputPipe.fileHandleForWriting.close()
-        let data = outputPipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-
-        let status = readControlState()
-        if status.cancelled {
-            throw CancellationError()
-        }
-        if status.timedOut {
-            throw NettopCommandError.timedOut
-        }
-        guard process.terminationStatus == 0 else {
-            throw NettopCommandError.nonZeroExit(process.terminationStatus)
-        }
-        return data
-    }
-
-    private func launchIfNotCancelled() throws {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        if cancelled {
-            throw CancellationError()
-        }
-        if timedOut {
-            throw NettopCommandError.timedOut
-        }
-        try process.run()
-    }
-
-    func markTimedOutAndTerminate() {
-        stateLock.lock()
-        timedOut = true
-        let running = process.isRunning
-        let pid = process.processIdentifier
-        stateLock.unlock()
-        terminateProcessTree(isRunning: running, pid: pid)
-    }
-
-    func terminateAndScheduleKill() {
-        stateLock.lock()
-        if !timedOut {
-            cancelled = true
-        }
-        let running = process.isRunning
-        let pid = process.processIdentifier
-        stateLock.unlock()
-        terminateProcessTree(isRunning: running, pid: pid)
-    }
-
-    private func terminateProcessTree(isRunning: Bool, pid: Int32) {
-        guard isRunning else { return }
-        process.terminate()
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .milliseconds(150)) { [weak self] in
-            guard let self, self.process.isRunning, pid > 0 else { return }
-            Darwin.kill(pid, SIGKILL)
-        }
-    }
-
-    private func readControlState() -> (timedOut: Bool, cancelled: Bool) {
-        stateLock.lock()
-        let result = (timedOut, cancelled)
-        stateLock.unlock()
-        return result
-    }
-}
-
-private final class NettopRunCoordinator: @unchecked Sendable {
-    private let lock = NSLock()
-    private var finished = false
-    private let monitored: MonitoredNettopProcess
-    private let activeBox: ActiveNettopProcessBox
-    private let continuation: CheckedContinuation<Data, Error>
-
-    init(
-        monitored: MonitoredNettopProcess,
-        activeBox: ActiveNettopProcessBox,
-        continuation: CheckedContinuation<Data, Error>
-    ) {
-        self.monitored = monitored
-        self.activeBox = activeBox
-        self.continuation = continuation
-    }
-
-    func complete(_ result: Result<Data, Error>) {
-        lock.lock()
-        guard !finished else {
-            lock.unlock()
-            return
-        }
-        finished = true
-        lock.unlock()
-        activeBox.unregister(monitored)
-        continuation.resume(with: result)
-    }
-
-    func timeout() {
-        lock.lock()
-        guard !finished else {
-            lock.unlock()
-            return
-        }
-        finished = true
-        lock.unlock()
-        monitored.markTimedOutAndTerminate()
-        activeBox.unregister(monitored)
-        continuation.resume(throwing: NettopCommandError.timedOut)
-    }
-}
-
-private enum NettopCommandRunner {
-    static func run(
-        executablePath: String,
-        arguments: [String],
-        timeoutSeconds: Double,
-        activeBox: ActiveNettopProcessBox
-    ) async throws -> Data {
-        try Task.checkCancellation()
-        let monitored = MonitoredNettopProcess(executablePath: executablePath, arguments: arguments)
-        activeBox.register(monitored)
-
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                let coordinator = NettopRunCoordinator(
-                    monitored: monitored,
-                    activeBox: activeBox,
-                    continuation: continuation
-                )
-
-                DispatchQueue.global(qos: .utility).asyncAfter(
-                    deadline: .now() + .milliseconds(max(100, Int(timeoutSeconds * 1000)))
-                ) { [weak coordinator] in
-                    coordinator?.timeout()
-                }
-
-                DispatchQueue.global(qos: .utility).async {
-                    do {
-                        let output = try monitored.runAndCollectOutput()
-                        coordinator.complete(.success(output))
-                    } catch {
-                        coordinator.complete(.failure(error))
-                    }
-                }
-            }
-        } onCancel: {
-            monitored.terminateAndScheduleKill()
-            activeBox.unregister(monitored)
-        }
     }
 }
 

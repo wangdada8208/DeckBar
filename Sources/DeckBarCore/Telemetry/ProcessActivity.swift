@@ -8,68 +8,29 @@ public enum SystemMetricCategory: String, CaseIterable, Equatable, Hashable, Sen
 
     public var id: String { rawValue }
 
-    public var title: String {
+    // Single lookup table for every per-category display string (the
+    // seven parallel switches this replaces were kept in sync by hand).
+    // `title` was deleted with this consolidation: it had no production
+    // callers and duplicated `detailTitle`/`shortTitle` values.
+    private var text: (shortTitle: String, detailTitle: String, symbolName: String, samplingMessage: String, emptyStateTitle: String, emptyStateMessage: String) {
         switch self {
-        case .cpu: "CPU"
-        case .network: "实时网速"
-        case .memory: "内存"
-        case .disk: "磁盘"
+        case .cpu:
+            ("CPU", "CPU 占用", "cpu", "正在采样 CPU 占用…", "暂无明显 CPU 占用", "目前各可读取进程的 CPU 占用率均接近 0%。")
+        case .network:
+            ("网速", "实时网速", "network", "正在采样实时网速…", "当前暂无网络流量", "目前未检测到活跃的进程上传或下载流量。")
+        case .memory:
+            ("内存", "内存占用", "memorychip", "正在读取进程内存…", "暂无可读取的进程内存", "当前没有可读取到物理内存占用的进程。")
+        case .disk:
+            ("磁盘", "磁盘读写", "internaldrive", "正在采样磁盘读写…", "当前暂无磁盘读写", "目前未检测到活跃的进程磁盘读写。")
         }
     }
 
-    public var shortTitle: String {
-        switch self {
-        case .cpu: "CPU"
-        case .network: "网速"
-        case .memory: "内存"
-        case .disk: "磁盘"
-        }
-    }
-
-    public var detailTitle: String {
-        switch self {
-        case .cpu: "CPU 占用"
-        case .network: "实时网速"
-        case .memory: "内存占用"
-        case .disk: "磁盘读写"
-        }
-    }
-
-    public var symbolName: String {
-        switch self {
-        case .cpu: "cpu"
-        case .network: "network"
-        case .memory: "memorychip"
-        case .disk: "internaldrive"
-        }
-    }
-
-    public var samplingMessage: String {
-        switch self {
-        case .cpu: "正在采样 CPU 占用…"
-        case .network: "正在采样实时网速…"
-        case .memory: "正在读取进程内存…"
-        case .disk: "正在采样磁盘读写…"
-        }
-    }
-
-    public var emptyStateTitle: String {
-        switch self {
-        case .cpu: "暂无明显 CPU 占用"
-        case .network: "当前暂无网络流量"
-        case .memory: "暂无可读取的进程内存"
-        case .disk: "当前暂无磁盘读写"
-        }
-    }
-
-    public var emptyStateMessage: String {
-        switch self {
-        case .cpu: "目前各可读取进程的 CPU 占用率均接近 0%。"
-        case .network: "目前未检测到活跃的进程上传或下载流量。"
-        case .memory: "当前没有可读取到物理内存占用的进程。"
-        case .disk: "目前未检测到活跃的进程磁盘读写。"
-        }
-    }
+    public var shortTitle: String { text.shortTitle }
+    public var detailTitle: String { text.detailTitle }
+    public var symbolName: String { text.symbolName }
+    public var samplingMessage: String { text.samplingMessage }
+    public var emptyStateTitle: String { text.emptyStateTitle }
+    public var emptyStateMessage: String { text.emptyStateMessage }
 }
 
 public struct ProcessUsageEntry: Identifiable, Equatable, Sendable, Codable {
@@ -129,28 +90,17 @@ public struct ProcessUsageEntry: Identifiable, Equatable, Sendable, Codable {
         return true
     }
 
-    public var diskTotalBytesPerSec: Double {
-        let read = diskReadBytesPerSec.isFinite ? max(0, diskReadBytesPerSec) : 0
-        let write = diskWriteBytesPerSec.isFinite ? max(0, diskWriteBytesPerSec) : 0
-        return read + write
-    }
-
-    public var networkTotalBytesPerSec: Double {
-        let down = networkDownBytesPerSec.isFinite ? max(0, networkDownBytesPerSec) : 0
-        let up = networkUpBytesPerSec.isFinite ? max(0, networkUpBytesPerSec) : 0
-        return down + up
-    }
-
     public func primaryValue(for category: SystemMetricCategory) -> Double {
-        switch category {
+        func sanitized(_ value: Double) -> Double { value.isFinite ? max(0, value) : 0 }
+        return switch category {
         case .cpu:
-            cpuPercent.isFinite ? max(0, cpuPercent) : 0
+            sanitized(cpuPercent)
         case .network:
-            networkTotalBytesPerSec
+            sanitized(networkDownBytesPerSec) + sanitized(networkUpBytesPerSec)
         case .memory:
             Double(memoryBytes)
         case .disk:
-            diskTotalBytesPerSec
+            sanitized(diskReadBytesPerSec) + sanitized(diskWriteBytesPerSec)
         }
     }
 
@@ -512,21 +462,8 @@ public enum ProcessMetricsCalculator {
                     }
                 }
 
-                if sample.diskReadBytes >= prev.diskReadBytes {
-                    let deltaRead = sample.diskReadBytes - prev.diskReadBytes
-                    let rate = Double(deltaRead) / dt
-                    if rate.isFinite, rate > 0 {
-                        diskReadRate = rate
-                    }
-                }
-
-                if sample.diskWriteBytes >= prev.diskWriteBytes {
-                    let deltaWrite = sample.diskWriteBytes - prev.diskWriteBytes
-                    let rate = Double(deltaWrite) / dt
-                    if rate.isFinite, rate > 0 {
-                        diskWriteRate = rate
-                    }
-                }
+                diskReadRate = counterRate(current: sample.diskReadBytes, previous: prev.diskReadBytes, dt: dt)
+                diskWriteRate = counterRate(current: sample.diskWriteBytes, previous: prev.diskWriteBytes, dt: dt)
             }
 
             let netRate = networkRates[sample.pid] ?? .zero
@@ -590,19 +527,8 @@ public enum ProcessMetricsCalculator {
                 continue
             }
 
-            let downRate: Double
-            if cur.bytesIn >= prev.bytesIn {
-                downRate = sanitizedRate(Double(cur.bytesIn - prev.bytesIn) / dt)
-            } else {
-                downRate = 0
-            }
-
-            let upRate: Double
-            if cur.bytesOut >= prev.bytesOut {
-                upRate = sanitizedRate(Double(cur.bytesOut - prev.bytesOut) / dt)
-            } else {
-                upRate = 0
-            }
+            let downRate = counterRate(current: cur.bytesIn, previous: prev.bytesIn, dt: dt)
+            let upRate = counterRate(current: cur.bytesOut, previous: prev.bytesOut, dt: dt)
 
             if downRate > 0 || upRate > 0 {
                 rates[pid] = ProcessNetworkRate(downBytesPerSec: downRate, upBytesPerSec: upRate)
@@ -652,14 +578,6 @@ public enum ProcessMetricsCalculator {
 
     public static func relativeBarFraction(
         for entry: ProcessUsageEntry,
-        in rankedEntries: [ProcessUsageEntry],
-        category: SystemMetricCategory
-    ) -> Double {
-        relativeBarFraction(for: entry, maxValue: maxPrimaryValue(in: rankedEntries, category: category), category: category)
-    }
-
-    public static func relativeBarFraction(
-        for entry: ProcessUsageEntry,
         maxValue: Double,
         category: SystemMetricCategory
     ) -> Double {
@@ -671,6 +589,14 @@ public enum ProcessMetricsCalculator {
     private static func sanitizedRate(_ value: Double) -> Double {
         guard value.isFinite, value > 0 else { return 0 }
         return value
+    }
+
+    /// Monotonic-counter rate: counter resets (current < previous) read
+    /// as 0 rather than a wrapped/huge delta. Callers guarantee dt > 0
+    /// finite (validElapsed / explicit dt checks at both call sites).
+    private static func counterRate(current: UInt64, previous: UInt64, dt: Double) -> Double {
+        guard current >= previous else { return 0 }
+        return sanitizedRate(Double(current - previous) / dt)
     }
 }
 

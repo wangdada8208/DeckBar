@@ -71,6 +71,8 @@ private final class MonitoredProcess: @unchecked Sendable {
         let errorPipe = captureStandardError ? Pipe() : nil
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
+        // Children never inherit our stdin (nettop merges here rely on it).
+        process.standardInput = FileHandle.nullDevice
         process.standardOutput = outputPipe
         process.standardError = errorPipe.map { $0 as Any } ?? FileHandle.nullDevice
         self.process = process

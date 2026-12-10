@@ -51,10 +51,6 @@ final class MacClipboardMonitor {
         onHistoryChanged(store.entries)
     }
 
-    var entries: [ClipboardEntry] {
-        store.entries
-    }
-
     func setRecordingEnabled(_ enabled: Bool) {
         if enabled && store.isRecordingPaused {
             lastObservedChangeCount = NSPasteboard.general.changeCount

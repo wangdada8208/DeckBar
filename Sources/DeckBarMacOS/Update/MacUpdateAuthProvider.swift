@@ -252,12 +252,6 @@ private final class GhTokenCache: @unchecked Sendable {
         return hasCachedValue ? cached : nil
     }
 
-    var hasValue: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return hasCachedValue
-    }
-
     func store(_ token: String?) {
         lock.lock()
         cached = token

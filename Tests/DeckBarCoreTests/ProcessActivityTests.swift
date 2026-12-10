@@ -11,7 +11,7 @@ final class ProcessActivityTests: XCTestCase {
         XCTAssertEqual(SystemMetricCategory.disk.symbolName, "internaldrive")
 
         for category in SystemMetricCategory.allCases {
-            XCTAssertFalse(category.title.isEmpty)
+            XCTAssertFalse(category.detailTitle.isEmpty)
             XCTAssertFalse(category.shortTitle.isEmpty)
             XCTAssertFalse(category.detailTitle.isEmpty)
             XCTAssertFalse(category.samplingMessage.isEmpty)
@@ -596,8 +596,9 @@ final class ProcessActivityTests: XCTestCase {
                 for pair in zip(ranked, ranked.dropFirst()) {
                     XCTAssertGreaterThanOrEqual(pair.0.primaryValue(for: category), pair.1.primaryValue(for: category))
                 }
+                let maxValue = ProcessMetricsCalculator.maxPrimaryValue(in: ranked, category: category)
                 for item in ranked {
-                    let fraction = ProcessMetricsCalculator.relativeBarFraction(for: item, in: ranked, category: category)
+                    let fraction = ProcessMetricsCalculator.relativeBarFraction(for: item, maxValue: maxValue, category: category)
                     XCTAssertTrue(fraction.isFinite && fraction >= 0 && fraction <= 1)
                 }
             }

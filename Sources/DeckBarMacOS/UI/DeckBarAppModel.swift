@@ -488,18 +488,26 @@ final class DeckBarAppModel {
         UserDefaults.standard.set(value, forKey: key)
     }
 
+    /// Shared bool-setter core: no-op when unchanged, otherwise assign,
+    /// persist under `key`, then run `apply`.
+    private func applyBool(
+        _ enabled: Bool,
+        keyPath: WritableKeyPath<DeckBarAppModel, Bool>,
+        key: String,
+        apply: () -> Void = {}
+    ) {
+        guard self[keyPath: keyPath] != enabled else { return }
+        self[keyPath: keyPath] = enabled
+        persistBool(enabled, key: key)
+        apply()
+    }
+
     func setReverseExternalMouseScroll(_ enabled: Bool) {
-        guard mouseScrollSettings.reverseExternalMouseScroll != enabled else { return }
-        mouseScrollSettings.reverseExternalMouseScroll = enabled
-        persistBool(enabled, key: "mouseScroll.reverseExternal")
-        applyMouseScrollConfiguration()
+        applyBool(enabled, keyPath: \.mouseScrollSettings.reverseExternalMouseScroll, key: "mouseScroll.reverseExternal") { self.applyMouseScrollConfiguration() }
     }
 
     func setSmoothMouseScrollEnabled(_ enabled: Bool) {
-        guard mouseScrollSettings.smoothMouseScrollEnabled != enabled else { return }
-        mouseScrollSettings.smoothMouseScrollEnabled = enabled
-        persistBool(enabled, key: "mouseScroll.smoothEnabled")
-        applyMouseScrollConfiguration()
+        applyBool(enabled, keyPath: \.mouseScrollSettings.smoothMouseScrollEnabled, key: "mouseScroll.smoothEnabled") { self.applyMouseScrollConfiguration() }
     }
 
     func setSmoothScrollStrength(_ strength: Double) {
@@ -524,25 +532,16 @@ final class DeckBarAppModel {
     }
 
     func setClipboardRecordingEnabled(_ enabled: Bool) {
-        guard clipboardSettings.isRecordingEnabled != enabled else { return }
-        clipboardSettings.isRecordingEnabled = enabled
-        persistBool(enabled, key: "clipboard.recordingEnabled")
-        clipboardMonitor?.setRecordingEnabled(enabled)
+        applyBool(enabled, keyPath: \.clipboardSettings.isRecordingEnabled, key: "clipboard.recordingEnabled") { self.clipboardMonitor?.setRecordingEnabled(enabled) }
     }
 
     func setClipboardHotKeyEnabled(_ enabled: Bool) {
-        guard clipboardSettings.hotKeyEnabled != enabled else { return }
-        clipboardSettings.hotKeyEnabled = enabled
-        persistBool(enabled, key: "clipboard.hotKeyEnabled")
-        hotKeyManager?.setEnabled(enabled)
+        applyBool(enabled, keyPath: \.clipboardSettings.hotKeyEnabled, key: "clipboard.hotKeyEnabled") { self.hotKeyManager?.setEnabled(enabled) }
     }
 
     func setClipboardPasteOnSelectEnabled(_ enabled: Bool) {
-        guard clipboardSettings.pasteOnSelectEnabled != enabled else { return }
-        clipboardSettings.pasteOnSelectEnabled = enabled
-        persistBool(enabled, key: "clipboard.pasteOnSelectEnabled")
-        if enabled {
-            refreshAccessibilityStatus()
+        applyBool(enabled, keyPath: \.clipboardSettings.pasteOnSelectEnabled, key: "clipboard.pasteOnSelectEnabled") {
+            if enabled { self.refreshAccessibilityStatus() }
         }
     }
 
@@ -614,18 +613,14 @@ final class DeckBarAppModel {
     }
 
     func setShowsMenuBarSummary(_ enabled: Bool) {
-        guard showsMenuBarSummary != enabled else { return }
-        showsMenuBarSummary = enabled
-        persistBool(enabled, key: "menuBar.showsSummary")
-        onMenuBarChange?()
-        refreshSchedules()
+        applyBool(enabled, keyPath: \.showsMenuBarSummary, key: "menuBar.showsSummary") {
+            self.onMenuBarChange?()
+            self.refreshSchedules()
+        }
     }
 
     func setMenuBarShowsIcon(_ enabled: Bool) {
-        guard menuBarShowsIcon != enabled else { return }
-        menuBarShowsIcon = enabled
-        persistBool(enabled, key: "menuBar.showsIcon")
-        onMenuBarChange?()
+        applyBool(enabled, keyPath: \.menuBarShowsIcon, key: "menuBar.showsIcon") { self.onMenuBarChange?() }
     }
 
     func setMenuBarItem(_ item: MenuBarMetric, enabled: Bool) {
@@ -671,11 +666,10 @@ final class DeckBarAppModel {
     }
 
     func setAutoCheckUpdates(_ enabled: Bool) {
-        guard autoCheckUpdates != enabled else { return }
-        autoCheckUpdates = enabled
-        persistBool(enabled, key: "updates.autoCheckEnabled")
-        updateAutoCheckSchedule()
-        spawn { await updateService.setAutoCheckEnabled(enabled) }
+        applyBool(enabled, keyPath: \.autoCheckUpdates, key: "updates.autoCheckEnabled") {
+            self.updateAutoCheckSchedule()
+            self.spawn { await self.updateService.setAutoCheckEnabled(enabled) }
+        }
     }
 
     func saveGitHubToken(_ token: String) {

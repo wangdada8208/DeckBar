@@ -26,11 +26,13 @@ final class MenuBarSummaryFormatterTests: XCTestCase {
         XCTAssertLessThanOrEqual(MenuBarSummaryFormatter.compactNetworkRate(999_999).count, 4)
     }
 
-    func testFixedWidthNetworkRatePadsOnlyForLegacyCallers() {
-        XCTAssertEqual(MenuBarSummaryFormatter.fixedWidthNetworkRate(0), "  0B")
-        XCTAssertEqual(MenuBarSummaryFormatter.fixedWidthNetworkRate(12_000), " 12K")
-        XCTAssertEqual(MenuBarSummaryFormatter.fixedWidthNetworkRate(1_200_000), "1.2M")
-        XCTAssertEqual(MenuBarSummaryFormatter.fixedWidthNetworkRate(999_999).count, 4)
+    // The legacy fixed-width variant had zero production callers (the
+    // menu bar renders `compactNetworkRate`); the bounded-width
+    // invariant it padded for is restated directly on the live API.
+    func testCompactNetworkRateStaysBoundedToFourCharacters() {
+        for bytes: UInt64 in [0, 12_000, 1_200_000, 999_999, .max] {
+            XCTAssertLessThanOrEqual(MenuBarSummaryFormatter.compactNetworkRate(bytes).count, 4, "\(bytes)")
+        }
     }
 
     func testReferenceTextCoversTheWidestAllMetricsTemplate() {
@@ -39,7 +41,7 @@ final class MenuBarSummaryFormatterTests: XCTestCase {
             MenuBarSummaryFormatter.referenceText(enabledMetrics: metrics),
             "CPU 100% ↓999M MEM 100% 999° AI 100%"
         )
-        XCTAssertEqual(MenuBarSummaryFormatter.fixedCharacterWidth(enabledMetrics: metrics), 36)
+        XCTAssertEqual(MenuBarSummaryFormatter.referenceText(enabledMetrics: metrics).count, 36)
     }
 
     func testMetricOrderIsStableRegardlessOfSetInsertionOrder() {
@@ -60,8 +62,8 @@ final class MenuBarSummaryFormatterTests: XCTestCase {
         )
     }
 
-    func testFixedPointWidthIsZeroMetricsSafeAndPositiveForMetrics() {
-        XCTAssertEqual(MenuBarSummaryFormatter.fixedPointWidth(enabledMetrics: []), 34)
-        XCTAssertGreaterThan(MenuBarSummaryFormatter.fixedPointWidth(enabledMetrics: [.cpu]), 34)
+    func testReferenceTextIsEmptyForZeroMetricsAndNonEmptyOtherwise() {
+        XCTAssertEqual(MenuBarSummaryFormatter.referenceText(enabledMetrics: []), "")
+        XCTAssertFalse(MenuBarSummaryFormatter.referenceText(enabledMetrics: [.cpu]).isEmpty)
     }
 }

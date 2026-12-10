@@ -7,14 +7,12 @@ public enum BluetoothBatteryParserError: Error, Equatable, Sendable {
 
 public enum BluetoothBatteryParser {
     // B-01/B-02 merge priority: later sources are fresher and override
-    // earlier ones for the headline percent and charging state. The
-    // connected-records pass never supplies a percent; it only enriches
-    // category. Sentinel percents (< 0 or > 100, e.g. -1 = unknown or
+    // earlier ones for the headline percent and charging state.
+    // Sentinel percents (< 0 or > 100, e.g. -1 = unknown or
     // 255 = full-scale) are rejected, never clamped (B-03).
     private enum MergeSource {
         case hid
         case profiler
-        case records
     }
 
     private struct MergeEntry {
@@ -131,16 +129,14 @@ public enum BluetoothBatteryParser {
 
     public static func merge(
         ioKitDevices: [BluetoothPeripheralBattery],
-        connectedRecords: [BluetoothConnectedDeviceRecord],
         profilerDevices: [BluetoothPeripheralBattery]
     ) -> [BluetoothPeripheralBattery] {
         var entries: [MergeEntry] = []
 
         // B-01: the profiler snapshot is applied last so its (fresher,
         // audio-capable) readings override possibly stale HID values,
-        // including an explicit not-charging state. The connected-records
-        // pass below then only enriches category for entries that remain
-        // unmatched; see findMatchIndex for the B-02 identity rules.
+        // including an explicit not-charging state. See
+        // findMatchIndex for the B-02 identity rules.
         for device in ioKitDevices {
             let entry = MergeEntry(
                 addressKey: extractAddressKey(from: device.id),
@@ -159,46 +155,6 @@ public enum BluetoothBatteryParser {
                 source: .profiler
             )
             upsert(entry, into: &entries)
-        }
-
-        for record in connectedRecords where record.isConnected {
-            let addressKey = normalizeAddress(record.address)
-            let nameKey = normalizeName(record.name)
-            let inferredCategory = BluetoothPeripheralClassifier.classify(
-                name: record.name,
-                minorClass: record.minorClass
-            )
-
-            let probeDevice = BluetoothPeripheralBattery(
-                id: record.id, name: record.name, category: inferredCategory, batteryPercent: nil
-            )
-            let probe = MergeEntry(addressKey: addressKey, nameKey: nameKey, device: probeDevice, source: .records)
-            if let index = findMatchIndex(for: probe, in: entries) {
-                let current = entries[index].device
-                if current.category == .other, inferredCategory != .other {
-                    entries[index].device = BluetoothPeripheralBattery(
-                        id: current.id,
-                        name: current.name,
-                        category: inferredCategory,
-                        batteryPercent: current.batteryPercent,
-                        subBatteries: current.subBatteries,
-                        isCharging: current.isCharging,
-                        isConnected: true
-                    )
-                }
-            } else if inferredCategory != .other {
-                let id = addressKey ?? record.id
-                let device = BluetoothPeripheralBattery(
-                    id: id,
-                    name: record.name,
-                    category: inferredCategory,
-                    batteryPercent: nil,
-                    subBatteries: [],
-                    isCharging: false,
-                    isConnected: true
-                )
-                upsert(MergeEntry(addressKey: addressKey, nameKey: nameKey, device: device, source: .records), into: &entries)
-            }
         }
 
         return BluetoothPeripheralClassifier.sort(entries.map(\.device))

@@ -113,11 +113,11 @@ final class DisplayPresentationPropertyTests: XCTestCase, @unchecked Sendable {
                 "AI \(percent(values[3], scale: 1))%"
             ]
             return text == singles.joined(separator: " ")
-                && text.count <= MenuBarSummaryFormatter.fixedCharacterWidth(enabledMetrics: metrics)
+                && text.count <= MenuBarSummaryFormatter.referenceText(enabledMetrics: metrics).count
                 && zip(MenuBarMetric.allCases, expected).allSatisfy { metric, expected in
                     MenuBarSummaryFormatter.text(input: input, enabledMetrics: [metric]) == expected
                 }
-                && MenuBarSummaryFormatter.fixedWidthNetworkRate(bytes).count == 4
+                && MenuBarSummaryFormatter.compactNetworkRate(bytes).count <= 4
                 && MenuBarSummaryFormatter.compactNetworkRate(.max) == "999T"
         }
     }
