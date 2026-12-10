@@ -188,25 +188,52 @@ final class MacClipboardMonitor {
             return
         }
 
-        if let text = pasteboard.string(forType: .string), ClipboardPrivacyFilter.isMeaningfulText(text) {
-            let input = ClipboardSnapshotInput(
-                content: .text(text),
-                pasteboardTypes: typeStrings,
-                sourceAppName: sourceAppName,
-                sourceBundleID: sourceBundleID,
-                copiedAt: Date()
-            )
-            applyIngestion(input)
-            return
+        // Read as Data first so an oversized text payload is rejected
+        // before a full String is built on the main actor, and re-verify
+        // changeCount so a concurrent rewrite cannot slip a different
+        // (possibly concealed) payload past the privacy check above.
+        if let textData = pasteboard.data(forType: .utf8PlainText) ?? pasteboard.data(forType: .string) {
+            guard pasteboard.changeCount == currentCount else { return }
+            if textData.count <= ClipboardHistoryStore.maxTextByteCount,
+               let text = String(data: textData, encoding: .utf8),
+               ClipboardPrivacyFilter.isMeaningfulText(text) {
+                let input = ClipboardSnapshotInput(
+                    content: .text(text),
+                    pasteboardTypes: typeStrings,
+                    sourceAppName: sourceAppName,
+                    sourceBundleID: sourceBundleID,
+                    copiedAt: Date()
+                )
+                applyIngestion(input)
+                return
+            }
         }
 
-        guard let imageData = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff),
+        // Prefer the representation the pasteboard already carries:
+        // asking for PNG when only TIFF exists makes AppKit synthesize a
+        // PNG synchronously on this (main) actor.
+        let availableTypes = pasteboard.types ?? []
+        let imageData: Data?
+        if availableTypes.contains(.png) {
+            imageData = pasteboard.data(forType: .png)
+        } else if availableTypes.contains(.tiff) {
+            imageData = pasteboard.data(forType: .tiff)
+        } else {
+            imageData = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff)
+        }
+        guard let imageData,
               !imageData.isEmpty,
-              imageData.count <= Self.maxImageInputBytes else {
+              imageData.count <= Self.maxImageInputBytes,
+              pasteboard.changeCount == currentCount else {
             return
         }
 
-        let imageHash = ClipboardHash.fnv1aHex(imageData)
+        // Full-payload FNV runs off the main actor; up to 25 MB of
+        // byte-at-a-time hashing must not freeze the UI.
+        let imageHash = await Task.detached(priority: .utility) {
+            ClipboardHash.fnv1aHex(imageData)
+        }.value
+        guard pasteboard.changeCount == currentCount else { return }
         if let existing = store.entry(withContentHash: imageHash) {
             let input = ClipboardSnapshotInput(
                 content: existing.content,
@@ -259,17 +286,30 @@ final class MacClipboardMonitor {
 
     private func loadPersistedHistory() {
         let fileURL = historyFileURL
-        guard let data = try? Data(contentsOf: fileURL),
-              let decoded = try? JSONDecoder().decode([ClipboardEntry].self, from: data) else {
-            return
-        }
-        let valid = decoded.filter { entry in
-            if let path = entry.content.thumbnailPath {
-                return FileManager.default.fileExists(atPath: path)
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
+        guard let data = try? Data(contentsOf: fileURL) else { return }
+        do {
+            let decoded = try ClipboardHistoryPersistence.decodeEntries(from: data)
+            let valid = decoded.filter { entry in
+                if let text = entry.content.textValue {
+                    return text.utf8.count <= ClipboardHistoryStore.maxTextByteCount
+                }
+                if let path = entry.content.thumbnailPath {
+                    return FileManager.default.fileExists(atPath: path)
+                }
+                return true
             }
-            return true
+            store = ClipboardHistoryStore(entries: valid, isRecordingPaused: store.isRecordingPaused)
+        } catch {
+            // Never let the next publish silently overwrite a corrupt file:
+            // quarantine it as *.corrupt.<timestamp> and start empty.
+            if let backupURL = ClipboardHistoryPersistence.moveCorruptHistoryAside(at: fileURL) {
+                NSLog("DeckBar backed up unreadable clipboard history to %@", backupURL.path)
+            } else {
+                NSLog("DeckBar could not read clipboard history: %@", error.localizedDescription)
+            }
+            store = ClipboardHistoryStore(isRecordingPaused: store.isRecordingPaused)
         }
-        store = ClipboardHistoryStore(entries: valid, isRecordingPaused: store.isRecordingPaused)
     }
 
     private func publishHistory() {

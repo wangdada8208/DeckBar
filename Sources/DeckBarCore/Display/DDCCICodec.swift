@@ -75,6 +75,12 @@ public enum DDCCICodec {
         guard bytes[0] == replySourceAddress else { throw DDCCodecError.malformedPacket }
 
         let payloadLength = Int(bytes[1] & 0x7F)
+        // A Get VCP reply always carries an 8-byte payload (11 bytes total).
+        // Reject any other declared length before indexing bytes[5] (the
+        // feature type) so a short crafted packet cannot trap.
+        guard payloadLength == 8 else {
+            throw DDCCodecError.unexpectedLength(expected: 11, actual: bytes.count)
+        }
         let expectedByteCount = payloadLength + 3
         guard bytes.count == expectedByteCount else {
             throw DDCCodecError.unexpectedLength(expected: expectedByteCount, actual: bytes.count)
@@ -97,9 +103,6 @@ public enum DDCCICodec {
         }
         guard let featureType = DDCVCPFeatureType(rawValue: bytes[5]) else {
             throw DDCCodecError.unknownFeatureType(bytes[5])
-        }
-        guard payloadLength == 8 else {
-            throw DDCCodecError.unexpectedLength(expected: 11, actual: bytes.count)
         }
 
         return DDCVCPFeatureReply(

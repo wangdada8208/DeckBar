@@ -29,6 +29,11 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
         let requestedAt: TimeInterval
         var enteredAt: TimeInterval?
         var keeperAttempted = false
+        /// Latest volume observed during the session (user adjustments
+        /// included). This is the restore target on release.
+        var lastObservedVolume: AirPodsStereoVolume?
+        /// Whether the one-shot post-engage volume correction has run.
+        var volumeRestoreApplied = false
     }
 
     private let queue = DispatchQueue(label: "com.wangdada8208.deckbar.airpods", qos: .userInitiated)
@@ -60,26 +65,24 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
     }
 
     func configure(_ value: AirPodsHighStereoPreferences, micAuthorized: Bool) {
-        if !value.isEnabled {
-            queue.sync { apply(value, micAuthorized: micAuthorized) }
-            return
-        }
+        // Always async: apply() can reach release(), whose waits would
+        // otherwise freeze the calling (main) thread for ~1s via queue.sync.
+        // The serial queue preserves ordering of rapid toggles.
         queue.async { self.apply(value, micAuthorized: micAuthorized) }
     }
 
     func setSleeping(_ value: Bool) {
-        if value {
-            // Finish releasing before the sleep notification returns.
-            queue.sync {
-                sleeping = true
-                refresh()
-            }
-        } else {
-            queue.async {
-                self.sleeping = false
+        // Async even for sleep: the sync form ran release()'s sleeps on the
+        // main thread inside the will-sleep notification. The release still
+        // runs on the audio queue before any wake-side work (serial order);
+        // if the system suspends first, pendingFormatReleases/retry on the
+        // next refresh finishes the cleanup.
+        queue.async {
+            self.sleeping = value
+            if !value {
                 self.wakeUntil = self.preferences.pauseOnSleep ? ProcessInfo.processInfo.systemUptime + 1.5 : nil
-                self.refresh()
             }
+            self.refresh()
         }
     }
 
@@ -91,9 +94,13 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
     }
 
     func shutdown() {
-        queue.sync {
-            preferences.isEnabled = false
-            tearDown()
+        // Async teardown: blocking the main thread on queue.sync while
+        // release() waits out profile transitions froze app exit. Teardown
+        // still runs on the audio queue; unresolved format releases are
+        // retried on the next refresh after a restart of the engine.
+        queue.async {
+            self.preferences.isEnabled = false
+            self.tearDown()
         }
     }
 
@@ -158,11 +165,13 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
             selectedUID: selected?.uid
         )
         let wantsKeeper = preferences.instantMicEnabled && micAuthorized
-        if !wantsKeeper || selected?.profile != HAL.handsFree || (selected?.rate ?? 0) < 47_950 {
+        if !wantsKeeper || selected?.profile != HAL.handsFree || (selected?.rate ?? 0) < AirPodsHighStereoPolicy.highStereoMinSampleRate {
             keeper.stop()
         }
 
-        let idleSeconds = selected != nil && preferences.idlePauseMinutes > 0 ? Self.userIdleSeconds() : 0
+        // Normalize before arithmetic: a stray huge value would trap on `* 60`.
+        let idleMinutes = AirPodsHighStereoPreferences.normalizedIdleMinutes(preferences.idlePauseMinutes)
+        let idleSeconds = selected != nil && idleMinutes > 0 ? Self.userIdleSeconds() : 0
         let decision = AirPodsHighStereoPolicy.evaluate(
             preferences: preferences, headset: selected?.policyInput,
             bluetoothHIDNames: selected?.formatAllowed == false ? HAL.hidNames() : [],
@@ -171,8 +180,8 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
         )
         next.state = decision.state
         var delay: TimeInterval?
-        if selected != nil, preferences.idlePauseMinutes > 0, !screenLocked || !preferences.pauseOnScreenLock {
-            let remaining = Double(preferences.idlePauseMinutes * 60) - idleSeconds
+        if selected != nil, idleMinutes > 0, !screenLocked || !preferences.pauseOnScreenLock {
+            let remaining = Double(idleMinutes * 60) - idleSeconds
             delay = remaining > 0 ? min(remaining, 15) : 15
         }
 
@@ -211,7 +220,7 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
             if let selected, let pending = session {
                 if selected.profile == HAL.handsFree {
                     updateVolume(selected, at: now)
-                    if selected.rate >= 47_950 {
+                    if selected.rate >= AirPodsHighStereoPolicy.highStereoMinSampleRate {
                         let elapsed = now - (session?.enteredAt ?? now)
                         if wantsKeeper, let input = selected.input, !keeper.isHolding,
                            session?.keeperAttempted == false {
@@ -225,7 +234,7 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
                         next.state = .highStereo(micReady: keeper.isHolding)
                         next.micWarmupFailed = wantsKeeper
                             && (selected.input == nil || (session?.keeperAttempted == true && !keeper.isHolding))
-                        if elapsed < 0.95 { delay = min(delay ?? .infinity, 0.15) }
+
                     } else {
                         let settled = now - (session?.enteredAt ?? now) >= 0.4
                         let inputBusy = selected.input.map(HAL.running) ?? false
@@ -236,6 +245,10 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
                             delay = 0.12
                         } else if !settled {
                             delay = 0.15
+                        } else {
+                            // e.g. rate reads 0 during a transition: keep
+                            // polling instead of hanging until the next event.
+                            delay = min(delay ?? .infinity, 0.3)
                         }
                     }
                 } else if now - pending.requestedAt < 1.5 {
@@ -267,25 +280,33 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
         // Recheck playback on the audio queue immediately before writing btfo.
         guard !HAL.running(headset.output), HAL.setHighStereo(headset.output, enabled: true) else { return false }
         session = Session(output: headset.output, input: headset.input, savedVolume: savedVolume, requestedAt: now)
-        volumeListeners = [kAudioDevicePropertyVolumeScalar, kAudioHardwareServiceDeviceProperty_VirtualMainVolume]
-            .flatMap { selector in
-                (0...2).compactMap { channel in
-                    listen(headset.output, selector, scope: kAudioDevicePropertyScopeOutput, element: UInt32(channel))
-                }
-            }
+        // Per-channel scalar listeners (1/2) plus the virtual main volume.
+        // The scalar main element (0) duplicates 1/2 on most HAL devices.
+        volumeListeners = (1...2).compactMap { channel in
+            listen(headset.output, kAudioDevicePropertyVolumeScalar,
+                   scope: kAudioDevicePropertyScopeOutput, element: UInt32(channel))
+        } + [listen(headset.output, kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+                    scope: kAudioDevicePropertyScopeOutput, element: 0)].compactMap { $0 }
         return true
     }
 
     private func updateVolume(_ headset: HAL.Headset, at now: TimeInterval) {
         guard let current = session else { return }
-        let entered = current.enteredAt ?? now
-        session?.enteredAt = entered
-        if now - entered <= 0.4, let saved = current.savedVolume,
-           let observed = HAL.volume(headset.output),
+        if current.enteredAt == nil { session?.enteredAt = now }
+        guard let observed = HAL.volume(headset.output) else { return }
+        session?.lastObservedVolume = observed
+        // One-shot correction for profile-switch residue: only the first
+        // hands-free observation may rewrite the saved (pre-engage) volume.
+        // Later changes are the user's and are tracked, never rolled back.
+        // Listeners stay installed for the whole session so release() can
+        // restore the user's last volume instead of a stale snapshot.
+        guard !current.volumeRestoreApplied else { return }
+        session?.volumeRestoreApplied = true
+        if let saved = current.savedVolume,
            abs(observed.left - saved.left) > 0.01 || abs(observed.right - saved.right) > 0.01 {
             HAL.setVolume(saved, on: headset.output, expecting: HAL.handsFree)
+            session?.lastObservedVolume = saved
         }
-        if now - entered >= 0.95 { volumeListeners.removeAll() }
     }
 
     private func release() {
@@ -301,14 +322,11 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
             Thread.sleep(forTimeInterval: 0.06)
         }
         let recorded = current.savedVolume
-        let target: AirPodsStereoVolume?
-        if let enteredAt = current.enteredAt,
-           ProcessInfo.processInfo.systemUptime - enteredAt >= 0.95,
-           HAL.uint(current.output, HAL.profile) == HAL.handsFree {
-            target = HAL.volume(current.output) ?? recorded
-        } else {
-            target = recorded
-        }
+        // Restore the user's last observed volume (tracked for the whole
+        // session); fall back to the pre-engage snapshot only when hands-free
+        // was never reached. This preserves adjustments made at any point
+        // in the session, including right before a disconnect.
+        let target: AirPodsStereoVolume? = current.lastObservedVolume ?? recorded
 
         if target != nil, HAL.running(current.output),
            HAL.uint(current.output, HAL.profile) == HAL.handsFree,
@@ -343,7 +361,7 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
     private func wait(upTo interval: TimeInterval, until condition: () -> Bool) {
         let end = ProcessInfo.processInfo.systemUptime + interval
         while !condition(), ProcessInfo.processInfo.systemUptime < end {
-            Thread.sleep(forTimeInterval: 0.02)
+            Thread.sleep(forTimeInterval: 0.05)
         }
     }
 
