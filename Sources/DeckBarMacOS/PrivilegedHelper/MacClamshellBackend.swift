@@ -141,7 +141,7 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
     /// keep the safety evaluation chain blocked behind it.
     private func performXPC<Value: Sendable>(
         _ request: (_ proxy: ClamshellHelperProtocol, _ resumer: XPCResumer<Value>, _ connection: NSXPCConnection) -> Void,
-        makeFallback: @Sendable (_ timedOut: Bool, _ error: Error?) -> Value
+        makeFallback: @escaping @Sendable (_ timedOut: Bool, _ error: Error?) -> Value
     ) async -> Value {
         await withCheckedContinuation { (continuation: CheckedContinuation<Value, Never>) in
             let resumer = XPCResumer<Value>(continuation: continuation)
