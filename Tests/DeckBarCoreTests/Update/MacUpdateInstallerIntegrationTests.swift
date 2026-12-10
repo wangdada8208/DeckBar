@@ -70,10 +70,28 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
 
         let replacementSucceeded = try await waitForMarker("new-version", in: targetAppURL)
         XCTAssertTrue(replacementSucceeded)
-        XCTAssertFalse(fileManager.fileExists(atPath: installDirectoryURL.appendingPathComponent(".DeckBar.app.backup.999999").path))
-        XCTAssertFalse(fileManager.fileExists(atPath: installDirectoryURL.appendingPathComponent(".DeckBar.app.incoming.999999").path))
-        XCTAssertFalse(fileManager.fileExists(atPath: staged.stagingDirectoryURL.path))
-        XCTAssertFalse(fileManager.fileExists(atPath: archiveURL.path))
+        // The replacement script deliberately waits (sleep 3 + sleep 2)
+        // after the swap so the new instance can start before the old app
+        // leftovers, staging dir and archive are removed. Poll briefly
+        // for that cleanup instead of asserting it has already happened.
+        let leftoverPaths = [
+            installDirectoryURL.appendingPathComponent(".DeckBar.app.backup.999999").path,
+            installDirectoryURL.appendingPathComponent(".DeckBar.app.incoming.999999").path,
+            staged.stagingDirectoryURL.path,
+            archiveURL.path,
+        ]
+        var cleanedUp = false
+        for _ in 0..<100 {
+            if leftoverPaths.allSatisfy({ !fileManager.fileExists(atPath: $0) }) {
+                cleanedUp = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTAssertTrue(cleanedUp, "replacement script should remove backup/incoming/staging/archive after its settle window: \(leftoverPaths)")
+        for leftoverPath in leftoverPaths where fileManager.fileExists(atPath: leftoverPath) {
+            XCTFail("leftover not cleaned up: \(leftoverPath)")
+        }
 
         let rollbackDirectoryURL = rootURL.appendingPathComponent("rollback", isDirectory: true)
         try fileManager.createDirectory(at: rollbackDirectoryURL, withIntermediateDirectories: true)
