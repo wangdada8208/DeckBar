@@ -39,15 +39,15 @@ protocol ProcessInspecting: Sendable {
     func sample(includeNetwork: Bool) async -> ProcessResourceSnapshot
     func resetBaseline() async
     func cancelInFlightWork() async
-    func terminateProcess(pid: Int32, name: String) async -> ProcessTerminationResult
+    func terminateProcess(entry: ProcessUsageEntry) async -> ProcessTerminationResult
 }
 
 struct NoopProcessInspector: ProcessInspecting {
     func sample(includeNetwork: Bool) async -> ProcessResourceSnapshot { .empty }
     func resetBaseline() async {}
     func cancelInFlightWork() async {}
-    func terminateProcess(pid: Int32, name: String) async -> ProcessTerminationResult {
-        .protected(processName: name)
+    func terminateProcess(entry: ProcessUsageEntry) async -> ProcessTerminationResult {
+        .protected(processName: entry.name)
     }
 }
 
@@ -64,6 +64,7 @@ actor MacProcessInspector: ProcessInspecting {
     private var latestNetworkRates: [Int32: ProcessNetworkRate] = [:]
     private var latestNetworkNames: [Int32: String] = [:]
     private var lastNetworkStatus: ProcessNetworkSamplingStatus = .idle
+    private var consecutiveNetworkFailures = 0
 
     init() {
         var info = mach_timebase_info_data_t()
@@ -85,6 +86,7 @@ actor MacProcessInspector: ProcessInspecting {
         latestNetworkRates = [:]
         latestNetworkNames = [:]
         lastNetworkStatus = .idle
+        consecutiveNetworkFailures = 0
     }
 
     func cancelInFlightWork() {
@@ -132,11 +134,89 @@ actor MacProcessInspector: ProcessInspecting {
         )
     }
 
-    func terminateProcess(pid: Int32, name: String) async -> ProcessTerminationResult {
+    func terminateProcess(entry: ProcessUsageEntry) async -> ProcessTerminationResult {
+        let pid = entry.pid
+        let name = entry.name
         guard ProcessSafetyPolicy.canTerminate(pid: pid, name: name, selfPID: getpid()) else {
             return .protected(processName: name)
         }
 
+        // Re-read identity immediately before signalling. The entry the
+        // user pointed at may be seconds stale; if the PID was reused,
+        // signalling would hit an unrelated process.
+        switch Self.revalidateProcessInstance(pid: pid, expected: entry, currentUID: currentUID) {
+        case .notFound:
+            return .notFound(processName: name)
+        case .identityChanged:
+            return .failed(processName: name, message: "进程身份已变化，已取消结束")
+        case .permissionDenied:
+            return .permissionDenied(processName: name)
+        case .verified(let executablePath, let verifiedName):
+            let policyEntry = entry.replacingMetadata(name: verifiedName, bundleIdentifier: entry.bundleIdentifier)
+            guard ProcessSafetyPolicy.canTerminate(policyEntry, executablePath: executablePath, selfPID: getpid()) else {
+                return .protected(processName: name)
+            }
+            return await terminateVerifiedProcess(pid: pid, name: name)
+        }
+    }
+
+    private enum ProcessIdentityCheck {
+        case verified(executablePath: String?, name: String)
+        case notFound
+        case identityChanged
+        case permissionDenied
+    }
+
+    /// Re-reads rusage/bsdinfo/path for `pid` and confirms it is still
+    /// the instance the user selected: same `startAbsTime` (when the
+    /// entry carries one), same owner UID, still current-user owned.
+    private static func revalidateProcessInstance(
+        pid: pid_t,
+        expected: ProcessUsageEntry,
+        currentUID: uid_t
+    ) -> ProcessIdentityCheck {
+        var usage = rusage_info_v4()
+        let rusageResult = withUnsafeMutablePointer(to: &usage) { pointer in
+            pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { rusagePtr in
+                proc_pid_rusage(pid, RUSAGE_INFO_V4, rusagePtr)
+            }
+        }
+        guard rusageResult == 0 else {
+            if errno == EPERM || errno == EACCES { return .permissionDenied }
+            return .notFound
+        }
+        if let expectedStart = expected.startAbsTime,
+           expectedStart != usage.ri_proc_start_abstime {
+            return .identityChanged
+        }
+        var bsdInfo = proc_bsdinfo()
+        let bsdSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsdInfo, bsdSize) == bsdSize else {
+            return .notFound
+        }
+        guard bsdInfo.pbi_uid == currentUID else { return .identityChanged }
+        let executablePath = Self.executablePath(pid: pid)
+        let currentName = executablePath.map(Self.lastPathComponent(of:)) ?? Self.resolveProcessName(pid: pid)
+        return .verified(executablePath: executablePath, name: currentName)
+    }
+
+    private static func executablePath(pid: pid_t) -> String? {
+        var pathBuffer = [UInt8](repeating: 0, count: 4096)
+        let pathLength = pathBuffer.withUnsafeMutableBytes { rawBuffer in
+            proc_pidpath(pid, rawBuffer.baseAddress, UInt32(rawBuffer.count))
+        }
+        guard pathLength > 0 else { return nil }
+        let validCount = min(Int(pathLength), pathBuffer.count)
+        let utf8Bytes = pathBuffer[..<validCount].prefix(while: { $0 != 0 })
+        let path = String(decoding: utf8Bytes, as: UTF8.self)
+        return path.isEmpty ? nil : path
+    }
+
+    private static func lastPathComponent(of path: String) -> String {
+        path.split(separator: "/", omittingEmptySubsequences: true).last.map(String.init) ?? path
+    }
+
+    private func terminateVerifiedProcess(pid: pid_t, name: String) async -> ProcessTerminationResult {
         let appCheck: (isProtected: Bool, terminatedViaAppKit: Bool) = await MainActor.run {
             guard let app = NSRunningApplication(processIdentifier: pid) else {
                 return (false, false)
@@ -177,6 +257,7 @@ actor MacProcessInspector: ProcessInspecting {
         do {
             let output = try await runNettopSnapshot()
             try Task.checkCancellation()
+            consecutiveNetworkFailures = 0
             let captureTime = DispatchTime.now().uptimeNanoseconds
             let parsed = NettopOutputParser.parseLatestSnapshot(from: output)
 
@@ -201,8 +282,15 @@ actor MacProcessInspector: ProcessInspecting {
         } catch is CancellationError {
             return
         } catch {
-            if previousNetworkSnapshot == nil {
+            // Count consecutive failures: a single transient error keeps
+            // the last rates briefly, but two in a row must degrade to
+            // unavailable and clear the rates instead of replaying a
+            // frozen snapshot forever under a `.ready` badge.
+            consecutiveNetworkFailures += 1
+            if previousNetworkSnapshot == nil || consecutiveNetworkFailures >= 2 {
                 lastNetworkStatus = .unavailable("无法读取实时进程网速，请稍后重试")
+                latestNetworkRates = [:]
+                latestNetworkNames = [:]
             }
         }
     }
@@ -218,13 +306,21 @@ actor MacProcessInspector: ProcessInspecting {
     }
 
     private static func readAllProcesses(currentUID: uid_t) -> (samples: [RawProcessSample], permissionDeniedCount: Int) {
-        let estimated = max(Int(proc_listallpids(nil, 0)), 256)
-        var pids = [pid_t](repeating: 0, count: estimated + 128)
-        var actualCount = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.stride)))
-        if actualCount >= pids.count {
-            pids = [pid_t](repeating: 0, count: pids.count * 2)
-            actualCount = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.stride)))
+        // `proc_listallpids` returns a byte count. Convert explicitly so
+        // the buffer is sized in PIDs, retry with growth while the list
+        // keeps filling the buffer (bounded), and never treat pid 0
+        // (kernel_task aggregate) as a user process sample.
+        var capacity = max(Int(proc_listallpids(nil, 0)) / MemoryLayout<pid_t>.stride, 256)
+        var pids = [pid_t](repeating: 0, count: capacity + 128)
+        var pidByteCount = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.stride)))
+        var attempts = 0
+        while pidByteCount >= pids.count * MemoryLayout<pid_t>.stride && attempts < 3 {
+            attempts += 1
+            capacity = pids.count * 2
+            pids = [pid_t](repeating: 0, count: capacity)
+            pidByteCount = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.stride)))
         }
+        let actualCount = pidByteCount / MemoryLayout<pid_t>.stride
         guard actualCount > 0 else { return ([], 0) }
 
         let limit = min(actualCount, pids.count)
@@ -237,7 +333,7 @@ actor MacProcessInspector: ProcessInspecting {
 
         for index in 0..<limit {
             let pid = pids[index]
-            guard pid >= 0, seenPIDs.insert(pid).inserted else { continue }
+            guard pid > 0, seenPIDs.insert(pid).inserted else { continue }
 
             var usage = rusage_info_v4()
             let rusageResult = withUnsafeMutablePointer(to: &usage) { pointer in
@@ -643,11 +739,9 @@ final class SystemProcessDrilldownController {
             showFeedback(ProcessTerminationResult.protected(processName: entry.name).message, isError: true)
             return
         }
-        let targetName = entry.name
-        let targetPID = entry.pid
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let result = await self.inspector.terminateProcess(pid: targetPID, name: targetName)
+            let result = await self.inspector.terminateProcess(entry: entry)
             self.showFeedback(result.message, isError: result.isError)
             if !result.isError {
                 try? await Task.sleep(for: .milliseconds(350))
@@ -761,7 +855,7 @@ final class SystemProcessDrilldownController {
                 metadata = newMeta
             }
 
-            let displayName = (metadata.localizedName?.isEmpty == false) ? metadata.localizedName! : entry.name
+            let displayName = metadata.localizedName.flatMap { $0.isEmpty ? nil : $0 } ?? entry.name
             let bundleID = metadata.bundleIdentifier ?? entry.bundleIdentifier
             if displayName != entry.name || bundleID != entry.bundleIdentifier {
                 enrichedEntries.append(entry.replacingMetadata(name: displayName, bundleIdentifier: bundleID))
@@ -771,7 +865,10 @@ final class SystemProcessDrilldownController {
         }
 
         rawNamesByPID = nextRawNames
-        for cachedPID in metadataCache.keys where !activePIDs.contains(cachedPID) {
+        // Collect first, then delete: mutating while iterating keys
+        // relies on copy-on-write subtleties.
+        let stalePIDs = metadataCache.keys.filter { !activePIDs.contains($0) }
+        for cachedPID in stalePIDs {
             metadataCache.removeValue(forKey: cachedPID)
         }
 

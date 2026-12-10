@@ -164,6 +164,7 @@ private actor MockProcessInspector: ProcessInspecting {
     private(set) var cancelCount = 0
     private(set) var resetCount = 0
     private(set) var terminatedPIDs: [Int32] = []
+    private(set) var terminatedEntries: [ProcessUsageEntry] = []
 
     func sample(includeNetwork: Bool) async -> ProcessResourceSnapshot {
         sampleCount += 1
@@ -200,9 +201,10 @@ private actor MockProcessInspector: ProcessInspecting {
         cancelCount += 1
     }
 
-    func terminateProcess(pid: Int32, name: String) async -> ProcessTerminationResult {
-        terminatedPIDs.append(pid)
-        return .terminated(processName: name)
+    func terminateProcess(entry: ProcessUsageEntry) async -> ProcessTerminationResult {
+        terminatedPIDs.append(entry.pid)
+        terminatedEntries.append(entry)
+        return .terminated(processName: entry.name)
     }
 }
 #endif
