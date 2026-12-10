@@ -4,11 +4,19 @@ public protocol UsbCBackend: Sendable {
     /// 生产代码零订阅；仅在显式调用 `observe()` 时才应真正注册硬件通知。默认空流避免冷启动空转。
     var hardwareEvents: AsyncStream<UsbCHardwareEvent> { get }
     func collectSnapshot() async throws -> UsbCInspectionInput
+    /// `force == true` (manual refresh / hotplug event) must bypass any
+    /// backend-side snapshot cache so the user sees post-change state
+    /// immediately; in-flight coalescing may still apply.
+    func collectSnapshot(force: Bool) async throws -> UsbCInspectionInput
 }
 
 extension UsbCBackend {
     public var hardwareEvents: AsyncStream<UsbCHardwareEvent> {
         AsyncStream { continuation in continuation.finish() }
+    }
+
+    public func collectSnapshot(force: Bool) async throws -> UsbCInspectionInput {
+        try await collectSnapshot()
     }
 }
 
@@ -23,7 +31,7 @@ public enum UsbCInspectionError: Error, Equatable, Sendable, CustomStringConvert
 }
 
 /// 后端可选地在真正被订阅时才启动热插拔通知；未实现时 observe() 只产出初始快照。
-protocol BackendHotplugObserving: AnyObject, Sendable {
+public protocol BackendHotplugObserving: AnyObject, Sendable {
     func startHotplugObserving()
 }
 
@@ -36,13 +44,13 @@ public struct UsbCInspectorService: Sendable {
         self.backend = backend
     }
 
-    public func inspect(timeout: TimeInterval = defaultInspectionTimeout) async throws -> [UsbCPortStatus] {
+    public func inspect(timeout: TimeInterval = defaultInspectionTimeout, force: Bool = false) async throws -> [UsbCPortStatus] {
         let backend = self.backend
         let result: Result<UsbCInspectionInput, any Error> = await raceWithTimeout(
             timeout: timeout,
             operation: {
                 do {
-                    return .success(try await backend.collectSnapshot())
+                    return .success(try await backend.collectSnapshot(force: force))
                 } catch {
                     return .failure(error)
                 }
@@ -65,7 +73,9 @@ public struct UsbCInspectorService: Sendable {
                     continuation.yield(try await self.inspect())
                     for await _ in backend.hardwareEvents {
                         try Task.checkCancellation()
-                        continuation.yield(try await self.inspect())
+                        // Hotplug events are explicit change signals: bypass
+                        // any backend snapshot cache for the re-inspection.
+                        continuation.yield(try await self.inspect(force: true))
                     }
                     continuation.finish()
                 } catch is CancellationError {

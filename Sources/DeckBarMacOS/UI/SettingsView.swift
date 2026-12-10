@@ -336,6 +336,8 @@ struct SettingsView: View {
             return "已自动检测到本机 gh 登录"
         case .keychainToken:
             return "已使用钥匙串令牌"
+        case .fileToken:
+            return "已使用本地文件令牌"
         case .environmentToken:
             return "已使用环境令牌"
         case .none:
@@ -345,7 +347,7 @@ struct SettingsView: View {
 
     private var updateAuthBadgeColor: Color {
         switch model.updateAuthSource {
-        case .ghCLI, .keychainToken, .environmentToken:
+        case .ghCLI, .keychainToken, .fileToken, .environmentToken:
             return DeckBarTheme.green
         case .none:
             return .secondary

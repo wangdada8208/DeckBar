@@ -14,12 +14,26 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
     /// coordinator's single-flight clamshell safety evaluation.
     static let xpcTimeoutSeconds: TimeInterval = 5
 
+    // P0-1: ONE persistent connection reused by every round-trip.
+    // The previous one-connection-per-request model invalidated the
+    // connection right after each reply; combined with the helper's
+    // former invalidation-disarm handler that tore down a just-armed
+    // `disablesleep` lease within seconds (clamshell mode self-disarmed
+    // at the first 10s heartbeat). The connection is now invalidated
+    // only on timeout/error (wedged helper) and rebuilt lazily.
+    private let connectionLock = NSLock()
+    private var sharedConnection: NSXPCConnection?
+
     public init(
         plistName: String = "com.deckbar.power-helper.plist",
         machServiceName: String = "com.deckbar.power-helper"
     ) {
         self.plistName = plistName
         self.machServiceName = machServiceName
+    }
+
+    deinit {
+        sharedConnection?.invalidate()
     }
 
     public func helperStatus() -> ClamshellHelperStatus {
@@ -49,10 +63,9 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
     }
 
     public func setDisableSleep(_ enabled: Bool, leaseSeconds: Int = 30) async -> (success: Bool, errorMessage: String?) {
-        await performXPC { proxy, resumer, connectionBox in
+        await performXPC { proxy, resumer, _ in
             proxy.setDisableSleep(enabled, leaseSeconds: leaseSeconds) { success, errorMessage in
                 resumer.resume((success, errorMessage))
-                connectionBox.connection.invalidate()
             }
         } makeFallback: { timedOut, error in
             if timedOut {
@@ -63,10 +76,9 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
     }
 
     public func heartbeatClamshellLease(leaseSeconds: Int = 30) async -> Bool {
-        await performXPC { proxy, resumer, connectionBox in
+        await performXPC { proxy, resumer, _ in
             proxy.heartbeat(leaseSeconds: leaseSeconds) { success in
                 resumer.resume(success)
-                connectionBox.connection.invalidate()
             }
         } makeFallback: { _, _ in
             false
@@ -74,14 +86,13 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
     }
 
     public func queryHelperStatus() async -> [String: NSNumber]? {
-        await performXPC { proxy, resumer, connectionBox in
+        await performXPC { proxy, resumer, _ in
             proxy.queryStatus { status in
                 // Tolerate bridged value types without dropping the reply.
-                let bridged = (status as NSDictionary).compactMapValues { value in
-                    value as? NSNumber
-                } as [String: NSNumber]
+                // B7: `compactMapValues` is a Swift Dictionary method;
+                // NSDictionary has no such member — bridge first.
+                let bridged = (status as? [String: Any] ?? [:]).compactMapValues { $0 as? NSNumber }
                 resumer.resume(bridged)
-                connectionBox.connection.invalidate()
             }
         } makeFallback: { _, _ in
             nil
@@ -97,51 +108,61 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
         return result.success
     }
 
-    private func makeConnection() -> NSXPCConnection {
-        let connection = NSXPCConnection(machServiceName: machServiceName, options: .privileged)
-        connection.remoteObjectInterface = NSXPCInterface(with: ClamshellHelperProtocol.self)
-        connection.resume()
-        return connection
+    /// The reused persistent connection, created lazily on first use.
+    private func connection() -> NSXPCConnection {
+        connectionLock.lock()
+        defer { connectionLock.unlock() }
+        if let sharedConnection { return sharedConnection }
+        let newConnection = NSXPCConnection(machServiceName: machServiceName, options: .privileged)
+        newConnection.remoteObjectInterface = NSXPCInterface(with: ClamshellHelperProtocol.self)
+        newConnection.resume()
+        sharedConnection = newConnection
+        return newConnection
     }
 
-    /// One helper round-trip with a hard timeout.
+    /// Drops the shared connection (timeout/error only) so the next
+    /// round-trip rebuilds it. Identity-checked: a stale timeout from a
+    /// replaced connection must not tear down its successor.
+    private func invalidateSharedConnection(_ suspect: NSXPCConnection) {
+        connectionLock.lock()
+        let shouldInvalidate = sharedConnection === suspect
+        if shouldInvalidate { sharedConnection = nil }
+        connectionLock.unlock()
+        if shouldInvalidate { suspect.invalidate() }
+    }
+
+    /// One helper round-trip with a hard timeout over the persistent
+    /// connection.
     ///
     /// Exactly one of {reply, error handler, timeout} resumes the
-    /// continuation (atomic claim in `XPCResumer`); the timeout also
-    /// invalidates the connection so a wedged helper cannot keep the
-    /// safety evaluation chain blocked behind it.
+    /// continuation (atomic claim in `XPCResumer`). Replies keep the
+    /// connection alive for reuse; only timeout/error invalidate it
+    /// (and the next round-trip rebuilds), so a wedged helper cannot
+    /// keep the safety evaluation chain blocked behind it.
     private func performXPC<Value: Sendable>(
-        _ request: (_ proxy: ClamshellHelperProtocol, _ resumer: XPCResumer<Value>, _ connectionBox: XPCConnectionBox) -> Void,
+        _ request: (_ proxy: ClamshellHelperProtocol, _ resumer: XPCResumer<Value>, _ connection: NSXPCConnection) -> Void,
         makeFallback: @Sendable (_ timedOut: Bool, _ error: Error?) -> Value
     ) async -> Value {
         await withCheckedContinuation { (continuation: CheckedContinuation<Value, Never>) in
             let resumer = XPCResumer<Value>(continuation: continuation)
-            let connectionBox = XPCConnectionBox(connection: makeConnection())
+            let connection = self.connection()
 
-            resumer.scheduleTimeout(after: Self.xpcTimeoutSeconds) {
+            resumer.scheduleTimeout(after: Self.xpcTimeoutSeconds) { [weak self] in
                 resumer.resume(makeFallback(true, nil))
-                connectionBox.connection.invalidate()
+                self?.invalidateSharedConnection(connection)
             }
 
-            guard let proxy = connectionBox.connection.remoteObjectProxyWithErrorHandler({ error in
+            guard let proxy = connection.remoteObjectProxyWithErrorHandler({ [weak self] error in
                 resumer.resume(makeFallback(false, error))
-                connectionBox.connection.invalidate()
+                self?.invalidateSharedConnection(connection)
             }) as? ClamshellHelperProtocol else {
                 resumer.resume(makeFallback(false, nil))
-                connectionBox.connection.invalidate()
+                invalidateSharedConnection(connection)
                 return
             }
 
-            request(proxy, resumer, connectionBox)
+            request(proxy, resumer, connection)
         }
-    }
-}
-
-private final class XPCConnectionBox: @unchecked Sendable {
-    let connection: NSXPCConnection
-
-    init(connection: NSXPCConnection) {
-        self.connection = connection
     }
 }
 

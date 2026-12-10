@@ -35,7 +35,10 @@ final class DeckBarAppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
             await model.prepareForTermination()
-            model.airPodsHighStereo.stop()
+            // P2-5: await AirPods teardown completion before replying
+            // `true`; a fire-and-forget stop() raced process exit and
+            // could drop volume rollback / HAL format releases.
+            await model.airPodsHighStereo.stopAndWait()
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

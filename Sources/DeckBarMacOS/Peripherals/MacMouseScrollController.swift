@@ -34,14 +34,31 @@ final class MacMouseScrollController: @unchecked Sendable {
     private var smoothGeneration = 0
     private let timerQueue = DispatchQueue(label: "DeckBar.MouseScroll.SmoothTimer", qos: .userInteractive)
 
-    /// Set once tearing down has begun. Read from the tap callback
-    /// (arbitrary install-time thread) without the lock: it is only ever
-    /// written on the main actor before the tap is removed, and Swift
-    /// `Bool` reads/writes are atomic at this granularity.
+    /// Set once tearing down has begun. Written on the main actor, read
+    /// from the tap callback (arbitrary install-time thread): every access
+    /// goes through `stateLock` (W1) — unsynchronized cross-thread Bool
+    /// access is a data race under the Swift memory model.
     private var tornDown = false
 
-    @MainActor private var eventTapPort: CFMachPort?
-    @MainActor private var runLoopSource: CFRunLoopSource?
+    private func setTornDown(_ value: Bool) {
+        stateLock.lock()
+        tornDown = value
+        stateLock.unlock()
+    }
+
+    private func isTornDown() -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return tornDown
+    }
+
+    // B1: these two are written only on the main actor
+    // (`installTapOnMain`/`teardownTapOnMain`) and read in `deinit` /
+    // the tap callback, which cannot assume main-actor isolation.
+    // `nonisolated(unsafe)` documents that single-writer invariant;
+    // `@MainActor` here made `deinit` fail to compile under Swift 6.
+    nonisolated(unsafe) private var eventTapPort: CFMachPort?
+    nonisolated(unsafe) private var runLoopSource: CFRunLoopSource?
 
     deinit {
         // M-02: the tap callback receives a `passUnretained` pointer, so
@@ -50,7 +67,7 @@ final class MacMouseScrollController: @unchecked Sendable {
         // and cannot await; do the minimal thread-safe teardown here:
         // flag the callback off, cancel the timer, then disable and
         // invalidate the tap port so it can never fire again.
-        tornDown = true
+        setTornDown(true)
         stateLock.lock()
         engine.reset()
         stopTimerLocked()
@@ -112,7 +129,7 @@ final class MacMouseScrollController: @unchecked Sendable {
     @MainActor
     private func installTapOnMain() {
         guard eventTapPort == nil else { return }
-        tornDown = false
+        setTornDown(false)
         let mask = CGEventMask(1) << CGEventMask(CGEventType.scrollWheel.rawValue)
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
         guard let tap = CGEvent.tapCreate(
@@ -159,7 +176,7 @@ final class MacMouseScrollController: @unchecked Sendable {
     /// callable from the callback thread; synchronous re-enable also
     /// deduplicates repeated timeout notifications for free.
     fileprivate func reenableTap(_ tap: CFMachPort) {
-        guard !tornDown else { return }
+        guard !isTornDown() else { return }
         CGEvent.tapEnable(tap: tap, enable: true)
     }
 

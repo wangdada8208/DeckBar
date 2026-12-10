@@ -17,8 +17,15 @@ actor MacDisplayBackend: DisplayBackend {
     private var savedBuiltInBrightness: NormalizedLevel?
     private var suppressedBuiltInDisplayID: CGDirectDisplayID?
     private var isBuiltInPanelSuppressed = false
+    /// Startup blackout self-heal runs once per backend instance (P1-2);
+    /// on failure the persisted state remains for the next launch.
+    private var didAttemptPersistedSuppressionRestore = false
 
     func listDisplays() async throws -> [DisplayItem] {
+        // P1-2: self-heal must not depend on the seed-only
+        // `loadBuiltInDisplays()` entry: a crash during blackout followed
+        // by a plain refresh would otherwise leave the panel at 0 forever.
+        await restorePersistedSuppressionIfNeeded()
         if let displayRefresh { return await displayRefresh.value }
         let refresh = Task { await self.collectDisplays() }
         displayRefresh = refresh
@@ -30,7 +37,7 @@ actor MacDisplayBackend: DisplayBackend {
     func loadBuiltInDisplays() async -> [DisplayItem] {
         // Self-heal a crash/kill during blackout: hardware brightness is
         // persisted by the system, so restore it before reading any values.
-        restorePersistedSuppressionIfNeeded()
+        await restorePersistedSuppressionIfNeeded()
         let names = await screenNamesByDisplayID()
         return onlineDisplayIDs().filter { CGDisplayIsBuiltin($0) != 0 }.map { rawID in
             let item = builtInDisplay(rawID, name: names[rawID] ?? "Built-in Display")
@@ -332,20 +339,33 @@ actor MacDisplayBackend: DisplayBackend {
     }
 
     /// Startup self-heal for a process killed/crashed while suppressed.
-    /// Synchronous with short retries; only runs when persisted state exists.
-    private func restorePersistedSuppressionIfNeeded() {
+    /// Runs once per instance, at either display-listing entry (P1-2),
+    /// in actor-async form (W5: no blocking `usleep` on the actor).
+    /// Only runs when persisted state exists.
+    private func restorePersistedSuppressionIfNeeded() async {
+        guard !didAttemptPersistedSuppressionRestore else { return }
+        didAttemptPersistedSuppressionRestore = true
         guard let persisted = persistedSuppression() else { return }
-        guard let targetID = persisted.displayID ?? firstBuiltInDisplayID() else { return }
+        // P1-2: prefer the *current* built-in display. A persisted
+        // displayID can have been reused by a different physical screen
+        // (CGDirectDisplayIDs are not stable identities) — writing
+        // brightness there would light the wrong panel. Fall back to the
+        // persisted ID only if it is still a built-in display.
+        let targetID = firstBuiltInDisplayID()
+            ?? persisted.displayID.filter { CGDisplayIsBuiltin($0) != 0 }
+        guard let targetID else { return }
         let target = BuiltInPanelBrightnessPolicy.restoreBrightness(
             saved: persisted.savedBrightness ?? savedBuiltInBrightness
         )
         for attempt in 0..<3 {
             if nativeBrightness.setBrightness(displayID: targetID, level: target.value) {
                 clearPersistedSuppression()
+                NSLog("DeckBar restored built-in panel brightness after suppressed-state crash (level %@)", NSNumber(value: target.value))
                 return
             }
-            if attempt < 2 { usleep(120_000) }
+            if attempt < 2 { try? await Task.sleep(for: .milliseconds(120)) }
         }
+        NSLog("DeckBar could not restore built-in panel brightness on startup; persisted suppression kept for next launch")
     }
 
     private func applyOverlay(alpha: NormalizedLevel, displayID: CGDirectDisplayID) async {

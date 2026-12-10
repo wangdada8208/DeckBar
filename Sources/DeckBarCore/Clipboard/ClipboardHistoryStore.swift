@@ -223,10 +223,18 @@ public enum ClipboardHistoryPersistence {
     @discardableResult
     public static func moveCorruptHistoryAside(at fileURL: URL, now: Date = Date()) -> URL? {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
-        let backupURL = quarantinedURL(for: fileURL, now: now)
+        // Same-second repeat corruption must not lose the backup: if the
+        // timestamped target already exists (a backup from an earlier
+        // corruption in the same second), suffix -2, -3, ... until free.
+        var candidate = quarantinedURL(for: fileURL, now: now)
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = URL(fileURLWithPath: quarantinedURL(for: fileURL, now: now).path + "-\(suffix)")
+            suffix += 1
+        }
         do {
-            try FileManager.default.moveItem(at: fileURL, to: backupURL)
-            return backupURL
+            try FileManager.default.moveItem(at: fileURL, to: candidate)
+            return candidate
         } catch {
             return nil
         }

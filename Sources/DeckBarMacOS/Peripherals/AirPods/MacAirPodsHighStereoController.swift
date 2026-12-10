@@ -67,6 +67,22 @@ final class MacAirPodsHighStereoController {
         engine.shutdown()
     }
 
+    /// Termination path (P2-5): stop accepting work, then *await* the
+    /// engine teardown (bounded by the audio queue's own transition
+    /// waits) so volume rollback / HAL release cannot be lost to a
+    /// process-exit race. Even if `stop()` already ran, the engine
+    /// queue is serial, so this waits for that earlier teardown too.
+    func stopAndWait() async {
+        if started {
+            started = false
+            permissionRequest?.cancel()
+            permissionRequest = nil
+            for (center, token) in observers { center.removeObserver(token) }
+            observers.removeAll()
+        }
+        await engine.shutdownAndWait()
+    }
+
     func set<Value: Equatable>(_ preference: WritableKeyPath<AirPodsHighStereoPreferences, Value>, to value: Value) {
         guard preferences[keyPath: preference] != value else { return }
         let wasEnabled = preferences.isEnabled

@@ -19,6 +19,7 @@ struct DDCDisplayIdentity: Equatable, Sendable {
 
 final class AppleSiliconDDCController: @unchecked Sendable {
     private let ioQueue = DispatchQueue(label: "DeckBar.display.ddc", qos: .userInitiated)
+    private let ioQueueSpecificKey = DispatchSpecificKey<Void>()
     private var cachedServices: [CGDirectDisplayID: IOAVServiceRef] = [:]
     private var didEnumerateServices = false
 
@@ -33,6 +34,7 @@ final class AppleSiliconDDCController: @unchecked Sendable {
     private static let i2cAlternateDataAddress: UInt32 = 0
 
     init() {
+        ioQueue.setSpecific(key: ioQueueSpecificKey, value: ())
         let ioKitHandle = PrivateFramework.openOnce([
             "/System/Library/Frameworks/IOKit.framework/IOKit"
         ])
@@ -59,15 +61,27 @@ final class AppleSiliconDDCController: @unchecked Sendable {
         await withCheckedContinuation { continuation in
             ioQueue.async {
                 self.didEnumerateServices = false
-                for service in self.cachedServices.values { Self.release(service) }
-                self.cachedServices.removeAll()
+                self.releaseCachedServicesOnQueue()
                 continuation.resume()
             }
         }
     }
 
     deinit {
+        // W4: `cachedServices` is ioQueue-owned; releasing from an
+        // arbitrary deinit thread races `invalidate()` and can double-
+        // release. Hop onto ioQueue (or run inline if deinit already
+        // happens on it) so release+clear are atomic vs queue work.
+        if DispatchQueue.getSpecific(key: ioQueueSpecificKey) != nil {
+            releaseCachedServicesOnQueue()
+        } else {
+            ioQueue.sync { self.releaseCachedServicesOnQueue() }
+        }
+    }
+
+    private func releaseCachedServicesOnQueue() {
         for service in cachedServices.values { Self.release(service) }
+        cachedServices.removeAll()
     }
 
     private static func release(_ service: IOAVServiceRef) {

@@ -91,7 +91,9 @@ final class MacPollingScheduler {
                     // Cancelled before it started: clear the slot and
                     // re-arm, otherwise the `task == nil` filters in
                     // `arm`/`runDueJobs` exclude this job forever.
-                    if let self, self.entries[job] === entry {
+                    // `entry` here is still Entry? (guard failed); rebind
+                    // before touching members (B5 Swift 6 optional access).
+                    if let self, let entry, self.entries[job] === entry {
                         entry.task = nil
                         self.arm()
                     }

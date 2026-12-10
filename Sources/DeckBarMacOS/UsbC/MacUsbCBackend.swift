@@ -50,8 +50,12 @@ public final class MacUsbCBackend: UsbCBackend, BackendHotplugObserving, @unchec
     }
 
     public func collectSnapshot() async throws -> UsbCInspectionInput {
+        try await collectSnapshot(force: false)
+    }
+
+    public func collectSnapshot(force: Bool) async throws -> UsbCInspectionInput {
         cacheLock.lock()
-        if let cachedSnapshot, let cachedAt, Date().timeIntervalSince(cachedAt) < Self.cacheTTL {
+        if !force, let cachedSnapshot, let cachedAt, Date().timeIntervalSince(cachedAt) < Self.cacheTTL {
             cacheLock.unlock()
             return cachedSnapshot
         }
@@ -124,6 +128,7 @@ private final class IOHotplugObserver: @unchecked Sendable {
 
     private let handler: @Sendable (UsbCHardwareEvent) -> Void
     private let queue = DispatchQueue(label: "DeckBar.UsbC.IOHotplugObserver", qos: .utility)
+    private let queueSpecificKey = DispatchSpecificKey<Void>()
     private let lock = NSLock()
     private var notificationPort: IONotificationPortRef?
     private var notificationIterators: [io_iterator_t] = []
@@ -132,6 +137,7 @@ private final class IOHotplugObserver: @unchecked Sendable {
 
     init(handler: @escaping @Sendable (UsbCHardwareEvent) -> Void) {
         self.handler = handler
+        queue.setSpecific(key: queueSpecificKey, value: ())
     }
 
     func start() {
@@ -149,26 +155,36 @@ private final class IOHotplugObserver: @unchecked Sendable {
     }
 
     func stop() {
-        // 先在 queue 上排空在途回调，再释放 contexts/iterators/port，消除 UAF 竞态。
-        // queue.sync 必须在清空 contexts 之前执行；在途回调经 passUnretained 指向的 context 此时仍存活。
-        queue.sync { [self] in
-            lock.lock()
-            let port = notificationPort
-            notificationPort = nil
-            let iterators = notificationIterators
-            notificationIterators.removeAll()
-            let contexts = callbackContexts
-            callbackContexts.removeAll()
-            isStarted = false
-            lock.unlock()
-            for iterator in iterators {
-                IOObjectRelease(iterator)
-            }
-            if let port {
-                IONotificationPortDestroy(port)
-            }
-            _ = contexts // 屏障内释放，确保在途回调全部完成后再回收。
+        // W3: `queue.sync` from `deinit` deadlocks when the last release
+        // happens on `queue` itself (callback dropping the final ref).
+        // If already on the queue, the serial queue guarantees this is
+        // the only in-flight block, so tear down inline; otherwise sync
+        // onto the queue to drain in-flight callbacks first (UAF guard:
+        // contexts must outlive any passUnretained callback in flight).
+        if DispatchQueue.getSpecific(key: queueSpecificKey) != nil {
+            teardownOnQueue()
+        } else {
+            queue.sync { [self] in teardownOnQueue() }
         }
+    }
+
+    private func teardownOnQueue() {
+        lock.lock()
+        let port = notificationPort
+        notificationPort = nil
+        let iterators = notificationIterators
+        notificationIterators.removeAll()
+        let contexts = callbackContexts
+        callbackContexts.removeAll()
+        isStarted = false
+        lock.unlock()
+        for iterator in iterators {
+            IOObjectRelease(iterator)
+        }
+        if let port {
+            IONotificationPortDestroy(port)
+        }
+        _ = contexts // 屏障内释放，确保在途回调全部完成后再回收。
     }
 
     fileprivate func emit(_ event: UsbCHardwareEvent) {

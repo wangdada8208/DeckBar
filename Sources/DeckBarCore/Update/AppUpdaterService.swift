@@ -153,6 +153,9 @@ public actor AppUpdaterService {
         operationGeneration &+= 1
         let generation = operationGeneration
         var authentication = UpdateAuthentication.none
+        // Hoisted so generation-invalidated / failed installs can clean up
+        // the downloaded archive instead of leaking it in tmp (P2-7).
+        var downloadedArchiveURL: URL?
 
         do {
             authentication = await refreshAuthentication()
@@ -182,7 +185,12 @@ public actor AppUpdaterService {
                 authentication: authentication,
                 progress: progressHandler
             )
+            downloadedArchiveURL = archiveURL
             guard generation == operationGeneration else {
+                if let archiveToRemove = downloadedArchiveURL {
+                    try? FileManager.default.removeItem(at: archiveToRemove)
+                    downloadedArchiveURL = nil
+                }
                 isInstalling = false
                 return false
             }
@@ -201,6 +209,10 @@ public actor AppUpdaterService {
             return true
         } catch {
             isInstalling = false
+            if let archiveToRemove = downloadedArchiveURL {
+                try? FileManager.default.removeItem(at: archiveToRemove)
+                downloadedArchiveURL = nil
+            }
             guard generation == operationGeneration else { return false }
             let secrets = authentication.token.map { [$0] } ?? []
             transition(to: .failed(message: UpdateUserMessage.message(for: error, secrets: secrets)))
