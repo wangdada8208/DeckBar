@@ -22,7 +22,19 @@ final class MacUpdatePropertyTests: XCTestCase, @unchecked Sendable {
         try MacUpdateInstallerBackend.replacementShellScript(openCommand: "/usr/bin/true", simulateIncomingRemovalForRollbackTest: true)
             .write(to: rollback, atomically: true, encoding: .utf8)
 
-        await assertAsyncProperty(iterations: 200, parallelism: 32, generator: { rng -> (String, String, Bool) in
+        // Compile a tiny valid Mach-O executable once so 200 property iterations
+        // do not fork clang 400 times while still exercising real strict codesign.
+        let dummySource = root.appendingPathComponent("dummy.c")
+        let dummyBinary = root.appendingPathComponent("DeckBarDummy")
+        try "int main(void) { return 0; }\n".write(to: dummySource, atomically: true, encoding: .utf8)
+        let compile = try await MacCommandRunner.run(
+            executablePath: "/usr/bin/clang",
+            arguments: [dummySource.path, "-o", dummyBinary.path],
+            timeout: .seconds(30)
+        )
+        XCTAssertEqual(compile.terminationStatus, 0)
+
+        await assertAsyncProperty(iterations: 200, parallelism: 16, generator: { rng -> (String, String, Bool) in
             (rng.string(), rng.string(), rng.bool())
         }, shrink: { input in
             PropertyShrink.string(input.0).map { ($0, input.1, input.2) }
@@ -35,8 +47,7 @@ final class MacUpdatePropertyTests: XCTestCase, @unchecked Sendable {
             // runSwapCommand's path-shape gate (U-P1-01) requires the
             // planner's incoming naming pattern, a valid Info.plist with
             // our bundle id on both bundles, and a codesign-valid incoming
-            // bundle - build the fakes to that bar (mirrors
-            // MacUpdateInstallerIntegrationTests.makeFakeApp).
+            // bundle (no unsealed top-level files outside Contents/).
             let incoming = directory.appendingPathComponent(".DeckBar.app.incoming.2147483647", isDirectory: true)
             let backup = directory.appendingPathComponent(".backup", isDirectory: true)
             let archive = directory.appendingPathComponent("update.zip")
@@ -47,8 +58,6 @@ final class MacUpdatePropertyTests: XCTestCase, @unchecked Sendable {
             for folder in [target, incoming, staging] {
                 try fm.createDirectory(at: folder, withIntermediateDirectories: true)
             }
-            try oldContent.write(to: target.appendingPathComponent("marker"), atomically: false, encoding: .utf8)
-            try newContent.write(to: incoming.appendingPathComponent("marker"), atomically: false, encoding: .utf8)
             try Data().write(to: archive)
             let plist = """
             <?xml version="1.0" encoding="UTF-8"?>
@@ -64,12 +73,14 @@ final class MacUpdatePropertyTests: XCTestCase, @unchecked Sendable {
             </dict>
             </plist>
             """
-            for bundle in [target, incoming] {
-                try fm.createDirectory(at: bundle.appendingPathComponent("Contents/MacOS", isDirectory: true), withIntermediateDirectories: true)
+            for (bundle, content) in [(target, oldContent), (incoming, newContent)] {
+                let macOSDir = bundle.appendingPathComponent("Contents/MacOS", isDirectory: true)
+                let resourcesDir = bundle.appendingPathComponent("Contents/Resources", isDirectory: true)
+                try fm.createDirectory(at: macOSDir, withIntermediateDirectories: true)
+                try fm.createDirectory(at: resourcesDir, withIntermediateDirectories: true)
                 try plist.write(to: bundle.appendingPathComponent("Contents/Info.plist"), atomically: true, encoding: .utf8)
-                try "int main() { return 0; }\n".write(to: bundle.appendingPathComponent("Contents/MacOS/main.c"), atomically: true, encoding: .utf8)
-                let build = try await MacCommandRunner.run(executablePath: "/usr/bin/clang", arguments: [bundle.appendingPathComponent("Contents/MacOS/main.c").path, "-o", bundle.appendingPathComponent("Contents/MacOS/DeckBar").path], timeout: .seconds(30))
-                guard build.terminationStatus == 0 else { return false }
+                try content.write(to: resourcesDir.appendingPathComponent("marker"), atomically: false, encoding: .utf8)
+                try fm.copyItem(at: dummyBinary, to: macOSDir.appendingPathComponent("DeckBar"))
                 let sign = try await MacCommandRunner.run(executablePath: "/usr/bin/codesign", arguments: ["--force", "--deep", "--sign", "-", "--timestamp=none", bundle.path], timeout: .seconds(30))
                 guard sign.terminationStatus == 0 else { return false }
             }
@@ -85,12 +96,12 @@ final class MacUpdatePropertyTests: XCTestCase, @unchecked Sendable {
                 do { try process.run() }
                 catch { continuation.resume(throwing: error) }
             }
-            let content = try String(contentsOf: target.appendingPathComponent("marker"), encoding: .utf8)
+            let content = try String(contentsOf: target.appendingPathComponent("Contents/Resources/marker"), encoding: .utf8)
             return status == (forceRollback ? 1 : 0)
                 && content == (forceRollback ? oldContent : newContent)
                 && !fm.fileExists(atPath: backup.path) && !fm.fileExists(atPath: incoming.path)
-                && fm.fileExists(atPath: archive.path) == forceRollback
-                && fm.fileExists(atPath: staging.path) == forceRollback
+                && !fm.fileExists(atPath: archive.path)
+                && !fm.fileExists(atPath: staging.path)
         }
     }
 }
