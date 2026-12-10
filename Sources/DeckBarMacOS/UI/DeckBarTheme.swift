@@ -20,26 +20,22 @@ enum DeckBarTheme {
     static let red = Color(red: 1.0, green: 0.36, blue: 0.34)
 
     static let cardFill = Color.primary.opacity(0.048)
-    static let cardStroke = Color.primary.opacity(0.10)
-    static let quietFill = Color.primary.opacity(0.075)
 
     static let spring = Animation.spring(response: 0.34, dampingFraction: 0.72)
     static let quickSpring = Animation.spring(response: 0.28, dampingFraction: 0.76)
 }
 
 struct VisualEffectBackground: NSViewRepresentable {
-    var material: NSVisualEffectView.Material = .popover
-
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
-        view.material = material
+        view.material = .popover
         view.state = .active
         view.blendingMode = .behindWindow
         return view
     }
 
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
+        nsView.material = .popover
         nsView.state = .active
     }
 }
@@ -184,18 +180,24 @@ struct DeckBarSettingToggle: View {
     let title: String
     let detail: String
     let isOn: Binding<Bool>
-    var spacing: CGFloat? = 10
+    /// Compact rows use the smaller caption pair + tighter spacing
+    /// (formerly `DeckBarCompactToggle`, used by the peripherals tab).
+    var compact = false
 
     var body: some View {
-        HStack(spacing: spacing) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        HStack(spacing: compact ? 8 : 10) {
+            if compact {
+                DeckBarTextPair(title: title, detail: detail)
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
-            Spacer()
+            Spacer(minLength: compact ? 4 : 0)
             DeckBarSwitch(isOn: isOn)
         }
     }
@@ -212,18 +214,19 @@ struct DeckBarTextPair: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(prominent ? .subheadline.weight(.semibold) : .caption.weight(.semibold))
-            Group {
-                if monospacedDetail {
-                    Text(detail)
-                        .font(prominent ? .caption : .caption2)
-                        .monospacedDigit()
-                } else {
-                    Text(detail)
-                        .font(prominent ? .caption : .caption2)
-                }
-            }
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+            detailText
+                .font(prominent ? .caption : .caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private var detailText: some View {
+        if monospacedDetail {
+            Text(detail).monospacedDigit()
+        } else {
+            Text(detail)
         }
     }
 }
@@ -254,20 +257,6 @@ struct DeckBarSectionTitle: View {
             Text(title)
                 .font(.caption.weight(.bold))
                 .foregroundStyle(.secondary)
-        }
-    }
-}
-
-struct DeckBarCompactToggle: View {
-    let title: String
-    let detail: String
-    let isOn: Binding<Bool>
-
-    var body: some View {
-        HStack(spacing: 8) {
-            DeckBarTextPair(title: title, detail: detail)
-            Spacer(minLength: 4)
-            DeckBarSwitch(isOn: isOn)
         }
     }
 }
@@ -368,9 +357,11 @@ struct DeckBarPill: View {
     }
 }
 
-@MainActor
-enum DeckBarBrandIcon {
-    static let bundledImage: NSImage? = {
+struct DeckBarMiniBadge: View {
+    var size: CGFloat = 27
+
+    @MainActor
+    private static let bundledImage: NSImage? = {
         if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
            let image = NSImage(contentsOf: icnsURL) {
             return image
@@ -380,14 +371,10 @@ enum DeckBarBrandIcon {
         }
         return nil
     }()
-}
-
-struct DeckBarMiniBadge: View {
-    var size: CGFloat = 27
 
     var body: some View {
         Group {
-            if let image = DeckBarBrandIcon.bundledImage {
+            if let image = Self.bundledImage {
                 Image(nsImage: image)
                     .resizable()
                     .interpolation(.high)
@@ -454,13 +441,6 @@ struct DeckBarIconButton: View {
     let helpText: String
     let action: () -> Void
 
-    init(systemImage: String, nativeGlass: Bool = false, helpText: String, action: @escaping () -> Void) {
-        self.systemImage = systemImage
-        self.nativeGlass = nativeGlass
-        self.helpText = helpText
-        self.action = action
-    }
-
     var body: some View {
         Button(action: action) {
             let icon = Image(systemName: systemImage)
@@ -483,12 +463,6 @@ struct DeckBarSmallActionButton: View {
     let title: String
     let systemImage: String
     let action: () -> Void
-
-    init(title: String, systemImage: String, action: @escaping () -> Void) {
-        self.title = title
-        self.systemImage = systemImage
-        self.action = action
-    }
 
     var body: some View {
         Button(action: action) {
@@ -516,22 +490,6 @@ struct ControlCenterSlider: View {
     let onCommit: (Double) -> Void
 
     @State private var dragValue: Double?
-
-    init(
-        systemImage: String,
-        level: Double,
-        tint: Color = .white,
-        minimumLabel: String? = nil,
-        onLiveChange: @escaping (Double) -> Void,
-        onCommit: @escaping (Double) -> Void
-    ) {
-        self.systemImage = systemImage
-        self.level = level
-        self.tint = tint
-        self.minimumLabel = minimumLabel
-        self.onLiveChange = onLiveChange
-        self.onCommit = onCommit
-    }
 
     private var shownLevel: Double {
         min(1, max(0, dragValue ?? level))
@@ -619,6 +577,14 @@ struct ControlCenterSlider: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(systemImage.contains("speaker") ? "音量" : "亮度")
         .accessibilityValue(Text("\(Int((shownLevel * 100).rounded()))%"))
+        .accessibilityAdjustableAction { direction in
+            let step = 0.05
+            let next = min(1, max(0, shownLevel + (direction == .increment ? step : -step)))
+            dragValue = next
+            onLiveChange(next)
+            onCommit(next)
+            dragValue = nil
+        }
     }
 }
 
@@ -770,11 +736,6 @@ extension View {
 
     func deckBarSecondaryCaption2() -> some View {
         font(.caption2)
-            .foregroundStyle(.secondary)
-    }
-
-    func deckBarSecondaryDigitCaption() -> some View {
-        font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
     }
 

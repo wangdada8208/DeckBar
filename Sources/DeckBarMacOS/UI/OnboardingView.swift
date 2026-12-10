@@ -54,28 +54,32 @@ struct OnboardingView: View {
     }
 
     private var welcomeStep: some View {
-        VStack(spacing: 15) {
-            Spacer(minLength: 2)
-            MenuBarHint()
-            OnboardingAppIcon()
+        ScrollView {
+            VStack(spacing: 15) {
+                Spacer(minLength: 2)
+                MenuBarHint()
+                OnboardingAppIcon()
 
-            VStack(spacing: 6) {
-                Text("欢迎使用 DeckBar")
-                    .font(.system(size: 24, weight: .bold, design: .rounded))
-                Text("显示器、外设、剪贴板、系统状态和 Agent 额度，都收进一个清爽的菜单栏控制中心。")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                ForEach(CapabilityTile.defaults, id: \.title) { tile in
-                    tile
+                VStack(spacing: 6) {
+                    Text("欢迎使用 DeckBar")
+                        .font(.system(size: 24, weight: .bold, design: .rounded))
+                    Text("显示器、外设、剪贴板、系统状态和 Agent 额度，都收进一个清爽的菜单栏控制中心。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(CapabilityTile.defaults, id: \.title) { tile in
+                        tile
+                    }
+                }
+                Spacer(minLength: 2)
             }
-            Spacer(minLength: 2)
+            .frame(maxWidth: .infinity)
         }
+        .scrollIndicators(.hidden)
     }
 
     private var customizationStep: some View {
@@ -121,26 +125,30 @@ struct OnboardingView: View {
     }
 
     private var permissionStep: some View {
-        VStack(spacing: 13) {
-            Spacer(minLength: 5)
-            VStack(spacing: 6) {
-                Image(systemName: DeckBarSymbols.verified)
-                    .font(.system(size: 34, weight: .semibold))
-                    .foregroundStyle(DeckBarTheme.green)
-                Text("权限与小贴士")
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
-                Text("DeckBar 默认只做必要的事，并把敏感操作说清楚。")
-                    .deckBarSecondaryCaption()
-                    .multilineTextAlignment(.center)
-            }
-
-            VStack(spacing: 8) {
-                ForEach(PermissionRow.defaults, id: \.title) { row in
-                    row
+        ScrollView {
+            VStack(spacing: 13) {
+                Spacer(minLength: 5)
+                VStack(spacing: 6) {
+                    Image(systemName: DeckBarSymbols.verified)
+                        .font(.system(size: 34, weight: .semibold))
+                        .foregroundStyle(DeckBarTheme.green)
+                    Text("权限与小贴士")
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                    Text("DeckBar 默认只做必要的事，并把敏感操作说清楚。")
+                        .deckBarSecondaryCaption()
+                        .multilineTextAlignment(.center)
                 }
+
+                VStack(spacing: 8) {
+                    ForEach(PermissionRow.defaults, id: \.title) { row in
+                        row
+                    }
+                }
+                Spacer(minLength: 5)
             }
-            Spacer(minLength: 5)
+            .frame(maxWidth: .infinity)
         }
+        .scrollIndicators(.hidden)
     }
 
     private var bottomBar: some View {

@@ -84,6 +84,49 @@ final class SFSymbolValidationTests: XCTestCase {
     }
 }
 
+final class AppModelLifecycleTests: XCTestCase {
+    @MainActor
+    func testPublishStateAppliesNewRevisionAndTracksIt() async throws {
+        let model = makeUIModel()
+        model.start()
+        defer { model.stop() }
+        let display = DisplayItem(id: DisplayID(7), name: "Built-in", isBuiltIn: true, isOnline: true,
+                                  controlMode: .appleNative, brightness: NormalizedLevel(0.3), volume: nil)
+        _ = display
+        await model.publishState()
+        let applied = model.lastAppliedRevision
+        XCTAssertGreaterThan(applied, 0)
+        // Publishing again without an intervening mutation is a no-op for the
+        // revision counter (still monotonic, never rolls back).
+        await model.publishState()
+        XCTAssertGreaterThanOrEqual(model.lastAppliedRevision, applied)
+    }
+
+    @MainActor
+    func testStartStopIsIdempotentAndPublishIsGuardedAfterStop() async {
+        let model = makeUIModel()
+        model.start()
+        model.start()
+        model.stop()
+        model.stop()
+        let applied = model.lastAppliedRevision
+        await model.publishState()
+        XCTAssertEqual(model.lastAppliedRevision, applied)
+    }
+
+    @MainActor
+    func testPrepareForTerminationCompletesCleanup() async {
+        let model = makeUIModel()
+        model.start()
+        let cleaned = await model.prepareForTermination()
+        XCTAssertTrue(cleaned)
+        // After termination prep the model is stopped: publishes are no-ops.
+        let applied = model.lastAppliedRevision
+        await model.publishState()
+        XCTAssertEqual(model.lastAppliedRevision, applied)
+    }
+}
+
 final class MacAppVersionInfoTests: XCTestCase {
     func testSwiftPackageVersionFallbackMatchesRelease() {
         XCTAssertEqual(MacAppVersionInfo.shortVersion, "0.10.0")
@@ -146,6 +189,14 @@ final class MenuBarStatusViewTests: XCTestCase {
         let shown = Notification(name: NSPopover.willShowNotification)
         let closed = Notification(name: NSPopover.didCloseNotification)
         let originalLength = item.length
+        // Regression: pinning happens before `show`, so a metric change in
+        // the same click dispatch (before willShow) must not resize the item.
+        controller.pinModulesBeforeShow()
+        model.setMenuBarItem(.cpu, enabled: false)
+        XCTAssertEqual(item.length, originalLength)
+        // Restore the metric, then exercise the delegate path as before.
+        model.setMenuBarItem(.cpu, enabled: true)
+        XCTAssertEqual(item.length, originalLength)
         controller.popoverWillShow(shown)
         model.setMenuBarItem(.cpu, enabled: false)
         try await Task.sleep(for: .milliseconds(100))
