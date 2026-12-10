@@ -186,6 +186,17 @@ final class ClipboardHistoryTests: XCTestCase {
 
         // Moving again is a no-op rather than an error.
         XCTAssertNil(ClipboardHistoryPersistence.moveCorruptHistoryAside(at: fileURL, now: fixedDate))
+
+        // P2-4: a second corruption in the same second must not collide
+        // with the first backup (which would lose it / fail the move).
+        let corruptAgain = Data("second corruption {{".utf8)
+        try corruptAgain.write(to: fileURL)
+        let secondBackupURL = try XCTUnwrap(
+            ClipboardHistoryPersistence.moveCorruptHistoryAside(at: fileURL, now: fixedDate)
+        )
+        XCTAssertNotEqual(secondBackupURL, backupURL)
+        XCTAssertEqual(try Data(contentsOf: secondBackupURL), corruptAgain)
+        XCTAssertEqual(try Data(contentsOf: backupURL), corruptBytes)
     }
 
     func testIgnoresWhitespaceOnlyTextAndSensitiveInputs() {

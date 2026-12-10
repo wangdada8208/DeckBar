@@ -484,6 +484,25 @@ final class ProcessActivityTests: XCTestCase {
             executablePath: "/System/Library/Frameworks/WebKit.framework/.../Safari",
             selfPID: selfPID
         ))
+
+        // P2-6: ordinary system applications and app-bundle binaries are
+        // user-quittable even on system volumes; firmlink aliases of
+        // /System/Library agents stay refused.
+        XCTAssertTrue(ProcessSafetyPolicy.canTerminate(
+            systemLibraryAgent,
+            executablePath: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+            selfPID: selfPID
+        ))
+        XCTAssertTrue(ProcessSafetyPolicy.canTerminate(
+            systemLibraryAgent,
+            executablePath: "/System/Library/CoreServices/SomeUserApp.app/Contents/MacOS/SomeUserApp",
+            selfPID: selfPID
+        ))
+        XCTAssertFalse(ProcessSafetyPolicy.canTerminate(
+            systemLibraryAgent,
+            executablePath: "/System/Volumes/Data/System/Library/PrivateFrameworks/SomeAgent.framework/SomeAgent",
+            selfPID: selfPID
+        ))
     }
 
     func testPropertyInvariantsAcrossRandomizedSamples() {

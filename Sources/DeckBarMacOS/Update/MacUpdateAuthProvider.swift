@@ -44,7 +44,7 @@ public struct MacUpdateAuthProvider: UpdateAuthProvider {
 
     public func authentication() async -> UpdateAuthentication {
         if let fileToken = readTokenFile() {
-            return UpdateAuthentication(token: fileToken, source: .keychainToken)
+            return UpdateAuthentication(token: fileToken, source: .fileToken)
         }
 
         if let keychainToken = readKeychainToken() {

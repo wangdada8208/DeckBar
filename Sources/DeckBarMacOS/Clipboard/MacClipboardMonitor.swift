@@ -287,7 +287,21 @@ final class MacClipboardMonitor {
     private func loadPersistedHistory() {
         let fileURL = historyFileURL
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
-        guard let data = try? Data(contentsOf: fileURL) else { return }
+        // P2-4: a read failure (permissions/IO) must not silently keep an
+        // empty store that the next publish then overwrites onto the
+        // unreadable file. Quarantine it exactly like corrupt content.
+        let data: Data
+        do {
+            data = try Data(contentsOf: fileURL)
+        } catch {
+            if let backupURL = ClipboardHistoryPersistence.moveCorruptHistoryAside(at: fileURL) {
+                NSLog("DeckBar backed up unreadable clipboard history to %@", backupURL.path)
+            } else {
+                NSLog("DeckBar could not read clipboard history: %@", error.localizedDescription)
+            }
+            store = ClipboardHistoryStore(isRecordingPaused: store.isRecordingPaused)
+            return
+        }
         do {
             let decoded = try ClipboardHistoryPersistence.decodeEntries(from: data)
             let valid = decoded.filter { entry in

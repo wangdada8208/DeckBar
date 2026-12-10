@@ -178,7 +178,7 @@ public actor DeckBarCoordinator {
     }
 
     @discardableResult
-    public func refreshUsbCPorts() async -> [UsbCPortStatus] {
+    public func refreshUsbCPorts(force: Bool = false) async -> [UsbCPortStatus] {
         if let task = usbCRefreshTask { await task.value }
         guard let usbCInspector else {
             state.usbCError = "USB-C backend is not configured"
@@ -186,7 +186,7 @@ public actor DeckBarCoordinator {
         }
         let task = Task { [usbCInspector] in
             do {
-                state.usbCPorts = try await usbCInspector.inspect()
+                state.usbCPorts = try await usbCInspector.inspect(force: force)
                 state.usbCError = nil
             } catch {
                 state.usbCError = String(describing: error)

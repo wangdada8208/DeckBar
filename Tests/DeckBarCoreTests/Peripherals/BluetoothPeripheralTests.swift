@@ -232,6 +232,23 @@ final class BluetoothPeripheralTests: XCTestCase {
         XCTAssertNotNil(parsed.first?.id.hasPrefix("aabbccddeeff"))
     }
 
+    // P1-1: a third-party Bluetooth HID device with no `Transport` key and
+    // a non-BD_ADDR serial must not silently vanish when it reports a
+    // battery level and its HID usage identifies it as a mouse-class
+    // peripheral. Wired USB markers (transport/name) still reject, and a
+    // generic unidentifiable device stays rejected.
+    func testHIDParserAcceptsTransportlessBluetoothMouseButRejectsGenericDevice() {
+        let dictionaries: [[String: Any]] = [
+            ["Product": "TrackBall", "SerialNumber": "SN-9X2-QP11", "BatteryPercent": 71,
+             "PrimaryUsagePage": 1, "PrimaryUsage": 2],
+            ["Product": "Mystery Gadget", "SerialNumber": "SN-77-ZZ", "BatteryPercent": 55]
+        ]
+        let parsed = BluetoothBatteryParser.parseIOKitHIDDevices(dictionaries)
+        XCTAssertEqual(parsed.map(\.name), ["TrackBall"])
+        XCTAssertEqual(parsed.first?.category, .mouse)
+        XCTAssertEqual(parsed.first?.batteryPercent, 71)
+    }
+
     // B-01: the profiler snapshot is fresher than the HID reading, so it
     // must win for percent and charging state. A stale HID percent (85%)
     // or a sticky isCharging=true must never mask the newer 12%.

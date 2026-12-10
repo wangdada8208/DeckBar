@@ -882,8 +882,21 @@ public enum ProcessSafetyPolicy {
             return false
         }
         if let executablePath {
-            let normalizedPath = executablePath.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if normalizedPath.hasPrefix("/system/library/") {
+            var normalizedPath = executablePath.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            // Firmlink alias: kernel paths may surface as
+            // /System/Volumes/Data/System/... for the same system volume.
+            if normalizedPath.hasPrefix("/system/volumes/data/") {
+                normalizedPath = String(normalizedPath.dropFirst("/system/volumes/data".count))
+            }
+            // Ordinary system applications (/System/Applications/*.app) are
+            // user-quittable apps, not agents: never caught by the rule below.
+            let isSystemApplication = normalizedPath.hasPrefix("/system/applications/")
+            // An app-bundle binary (…/*.app/Contents/MacOS/…) under a
+            // system-library framework path is an application executable
+            // (e.g. WebKit-spawned Safari helpers), not a daemon agent.
+            // Protected bundles/names are still refused above/below.
+            let isAppBundleBinary = normalizedPath.contains(".app/contents/macos/")
+            if normalizedPath.hasPrefix("/system/library/"), !isSystemApplication, !isAppBundleBinary {
                 let isAllowlisted = bundleID.map { terminatableSystemBundleIdentifiers.contains($0) } ?? false
                 if !isAllowlisted {
                     return false

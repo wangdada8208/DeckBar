@@ -682,7 +682,8 @@ final class DeckBarAppModel {
         spawn {
             do {
                 try await updateService.saveToken(token)
-                updateAuthSource = .keychainToken
+                // saveToken persists into the stable file store (W6).
+                updateAuthSource = .fileToken
             } catch {
                 errorMessage = UpdateUserMessage.message(for: error)
             }
@@ -839,12 +840,15 @@ final class DeckBarAppModel {
         return item
     }
 
+    // Nested types do not inherit the outer @MainActor isolation (B6):
+    // members below touch @MainActor-isolated model properties.
+    @MainActor
     private enum RefreshKind {
         case usbC
         case volumes
         case bluetooth(allowAudioFallback: Bool)
 
-        var isActive: (DeckBarAppModel) -> Bool {
+        var isActive: @MainActor (DeckBarAppModel) -> Bool {
             switch self {
             case .usbC: { !$0.isRefreshingUsbC }
             case .volumes: { !$0.isRefreshingVolumes }
@@ -870,7 +874,7 @@ final class DeckBarAppModel {
 
         func perform(_ coordinator: DeckBarCoordinator) async {
             switch self {
-            case .usbC: _ = await coordinator.refreshUsbCPorts()
+            case .usbC: _ = await coordinator.refreshUsbCPorts(force: true)
             case .volumes: _ = await coordinator.refreshExternalVolumes()
             case .bluetooth(let allowAudioFallback):
                 _ = await coordinator.refreshBluetoothPeripherals(allowAudioFallback: allowAudioFallback)

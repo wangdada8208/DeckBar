@@ -47,6 +47,11 @@ public enum UpdateAuthSource: String, Equatable, Sendable, Codable {
     case none
     case ghCLI
     case keychainToken
+    /// Token persisted in the 0600 local file store (the stable
+    /// cross-rebuild store; keychainToken now only marks values read
+    /// from / migrated out of the Keychain). W6: file reads must not be
+    /// mislabelled as keychain tokens.
+    case fileToken
     case environmentToken
 }
 

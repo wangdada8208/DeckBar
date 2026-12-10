@@ -31,26 +31,6 @@ public enum BluetoothBatteryParser {
         for dict in dictionaries {
             let transport = UsbCValueExtractor.string(dict, keys: ["Transport", "transport"])
             let address = UsbCValueExtractor.string(dict, keys: ["DeviceAddress", "BD_ADDR", "SerialNumber", "Address"])
-            // B-07: a `SerialNumber` containing "-" was previously accepted
-            // as Bluetooth, mistagging wired/virtual devices as Bluetooth.
-            // Require an explicit Bluetooth transport/flag, or a strict
-            // BD_ADDR-shaped address (12 hex digits, optionally coloned).
-            let isBluetooth = (transport?.lowercased().contains("bluetooth") == true)
-                || (UsbCValueExtractor.bool(dict, keys: ["BluetoothDevice"]) == true)
-                || isBluetoothAddress(address)
-            guard isBluetooth else { continue }
-
-            let batteryPercent = UsbCValueExtractor.int(dict, keys: ["BatteryPercent", "BatteryLevel", "battery_percent"])
-            let statusFlags = UsbCValueExtractor.int(dict, keys: ["BatteryStatusFlags", "battery_status_flags"])
-            let explicitCharging = UsbCValueExtractor.bool(dict, keys: ["Charging", "IsCharging", "is_charging"])
-            let isCharging = explicitCharging ?? (statusFlags.map { ($0 & 0x01) != 0 } ?? false)
-
-            // B-03: reject sentinel percents instead of clamping them
-            // into a fake 0% / 100% reading.
-            guard let batteryPercent, let validPercent = validPercent(batteryPercent) else {
-                continue
-            }
-
             let name = UsbCValueExtractor.string(dict, keys: ["Product", "DeviceName", "IORegistryEntryName", "Name"])
                 ?? "蓝牙外设"
             let usagePage = UsbCValueExtractor.int(dict, keys: ["PrimaryUsagePage", "DeviceUsagePage"])
@@ -61,6 +41,35 @@ public enum BluetoothBatteryParser {
                 hidUsagePage: usagePage,
                 hidUsage: usage
             )
+            let batteryPercent = UsbCValueExtractor.int(dict, keys: ["BatteryPercent", "BatteryLevel", "battery_percent"])
+            let statusFlags = UsbCValueExtractor.int(dict, keys: ["BatteryStatusFlags", "battery_status_flags"])
+            let explicitCharging = UsbCValueExtractor.bool(dict, keys: ["Charging", "IsCharging", "is_charging"])
+            let isCharging = explicitCharging ?? (statusFlags.map { ($0 & 0x01) != 0 } ?? false)
+
+            // B-07: a `SerialNumber` containing "-" was previously accepted
+            // as Bluetooth, mistagging wired/virtual devices as Bluetooth.
+            // Require an explicit Bluetooth transport/flag, or a strict
+            // BD_ADDR-shaped address (12 hex digits, optionally coloned).
+            // P1-1 fallback: third-party Bluetooth HID devices may carry no
+            // `Transport` key and a non-BD_ADDR serial, yet still be real
+            // Bluetooth peripherals. Accept those only when the HID usage
+            // page/name identifies a键鼠/触控板/手柄-class device, a battery
+            // reading exists, and nothing marks the device as wired USB
+            // (transport or product name). Wired USB HID dictionaries carry
+            // `Transport = USB`, so they stay rejected here.
+            let hasWiredUSBMarker = (transport?.lowercased().contains("usb") == true)
+                || name.lowercased().contains("usb")
+            let isBluetooth = (transport?.lowercased().contains("bluetooth") == true)
+                || (UsbCValueExtractor.bool(dict, keys: ["BluetoothDevice"]) == true)
+                || isBluetoothAddress(address)
+                || (transport == nil && !hasWiredUSBMarker && batteryPercent != nil && category != .other)
+            guard isBluetooth else { continue }
+
+            // B-03: reject sentinel percents instead of clamping them
+            // into a fake 0% / 100% reading.
+            guard let batteryPercent, let validPercent = validPercent(batteryPercent) else {
+                continue
+            }
 
             let addressKey = normalizeAddress(address)
             let nameKey = normalizeName(name)

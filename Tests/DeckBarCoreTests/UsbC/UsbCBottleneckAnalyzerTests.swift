@@ -44,6 +44,21 @@ final class UsbCBottleneckAnalyzerTests: XCTestCase {
         XCTAssertTrue(result.bottleneckWarning?.contains("外接硬盘") == true)
     }
 
+    // P2-2: negotiatedSpeed == 0 is the "not reported" sentinel, not a
+    // negotiated 480 Mbps link — it must never raise a critical warning
+    // that contradicts the "速率未报告" protocol label.
+    func testZeroNegotiatedSpeedProducesNoWarning() {
+        let result = analyze(
+            deviceKind: .externalStorage,
+            capability: 40_000,
+            speed: 0,
+            hasUSB4: true
+        )
+        XCTAssertNil(result.bottleneckWarning)
+        XCTAssertEqual(result.bottleneckSeverity, .none)
+        XCTAssertTrue(result.linkProtocol.contains("速率未报告"))
+    }
+
     func testUSB2MouseDoesNotProduceFalseCableWarning() {
         let result = analyze(
             deviceKind: .humanInterface,

@@ -55,14 +55,14 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
     }
 
     deinit {
-        // `watchdogTimer` is only touched on `watchdogQueue`; cancel there
-        // instead of racing the queue from an arbitrary deinit thread.
-        // (Deinit cannot use `sync` on a queue that may be mid-teardown
-        // in theory, but `watchdogQueue` is a stored property released
-        // after deinit, and queue blocks hold `self` strongly, so no
-        // block can still be running against a deinit-ing instance.)
-        watchdogQueue.sync { [watchdogTimer] in
-            watchdogTimer?.cancel()
+        // W2: never `queue.sync` from deinit — if the last strong
+        // reference happens to drop on `watchdogQueue` itself, sync would
+        // self-deadlock. Cancel asynchronously instead: GCD keeps the
+        // queue alive until the queued block runs, and the captured
+        // timer is retained by the block until then.
+        let timer = watchdogTimer
+        watchdogQueue.async {
+            timer?.cancel()
         }
     }
 
@@ -94,26 +94,10 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
         reply(renewed)
     }
 
-    /// Disarms immediately. Called when the accepted XPC connection is
-    /// invalidated/interrupted (app quit, crash, replaced build) so the
-    /// system returns to normal closed-lid sleep without waiting for the
-    /// lease watchdog.
-    public func disarmForConnectionInvalidation() {
-        watchdogQueue.sync {
-            guard leaseExpiresAt != nil else { return }
-            do {
-                try pmsetRunner(PmsetCommandPolicy.command(enabled: false))
-                leaseExpiresAt = nil
-                watchdogRetryCount = 0
-                scheduleWatchdog(at: nil)
-            } catch {
-                // Keep the (already due) lease so `watchdogDidExpire`
-                // retries the disarm with backoff instead of losing it.
-                watchdogRetryCount += 1
-                scheduleWatchdog(at: Date().addingTimeInterval(Self.watchdogRetryIntervalSeconds))
-            }
-        }
-    }
+    // NOTE (P0-1): there is intentionally no disarm-on-connection-
+    // invalidation path. Connections are client-reused and per-request;
+    // only explicit `setDisableSleep(false)` or watchdog lease expiry
+    // may clear an armed lease.
 
     public func queryStatus(reply: @escaping (NSDictionary) -> Void) {
         let status = watchdogQueue.sync {

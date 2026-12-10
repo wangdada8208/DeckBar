@@ -120,7 +120,7 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
         try await provider.saveToken("file-token-value")
         let auth = await provider.authentication()
         XCTAssertEqual(auth.token, "file-token-value")
-        XCTAssertEqual(auth.source, .keychainToken)
+        XCTAssertEqual(auth.source, .fileToken)
 
         try await provider.clearToken()
         // After clear, file is gone; environment fallback applies.

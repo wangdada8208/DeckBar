@@ -99,7 +99,10 @@ public enum UsbCBottleneckAnalyzer {
 
     public static func bottleneckWarning(for input: UsbCAnalysisInput) -> (message: String, severity: UsbCBottleneckSeverity)? {
         guard input.isConnected else { return nil }
-        guard let negotiatedSpeed = input.negotiatedSpeedMbps else { return nil }
+        // 0 is the "speed not reported" sentinel (see protocolLabel), never a
+        // negotiated 0/480 Mbps link: warning here would show a critical
+        // alert contradicting the "速率未报告" label.
+        guard let negotiatedSpeed = input.negotiatedSpeedMbps, negotiatedSpeed > 0 else { return nil }
         let effectiveKind = effectiveDeviceKind(primary: input.deviceKind, downstreamDeviceNames: input.downstreamDeviceNames)
         guard isBandwidthSensitive(effectiveKind) else { return nil }
 

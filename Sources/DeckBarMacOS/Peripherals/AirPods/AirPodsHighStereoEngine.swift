@@ -104,6 +104,21 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
         }
     }
 
+    /// P2-5: bounded-awaitable teardown for app termination. The serial
+    /// queue guarantees this block runs after any previously enqueued
+    /// fire-and-forget `shutdown()`, so awaiting it also awaits that
+    /// teardown (volume rollback + HAL format release) instead of racing
+    /// process exit. Safe to call when nothing was ever started.
+    func shutdownAndWait() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            queue.async {
+                self.preferences.isEnabled = false
+                self.tearDown()
+                continuation.resume()
+            }
+        }
+    }
+
     private func apply(_ value: AirPodsHighStereoPreferences, micAuthorized: Bool) {
         if preferences.isEnabled != value.isEnabled || preferences.selectedHeadsetUID != value.selectedHeadsetUID {
             manualStartNeeded = false
