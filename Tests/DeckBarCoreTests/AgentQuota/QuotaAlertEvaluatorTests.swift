@@ -43,9 +43,34 @@ final class QuotaAlertEvaluatorTests: XCTestCase {
     func testNewResetCycleReenablesSameLevelAlert() {
         var evaluator = QuotaAlertEvaluator()
         let firstReset = TestClock.date(secondsFromNow: 3600)
-        let secondReset = TestClock.date(secondsFromNow: 7200)
+        let secondReset = TestClock.date(secondsFromNow: 7 * 3600)
         XCTAssertNotNil(evaluator.evaluate(snapshot(percent: 18, resetsAt: firstReset), now: TestClock.now))
         XCTAssertNotNil(evaluator.evaluate(snapshot(percent: 18, resetsAt: secondReset), now: TestClock.now))
+    }
+
+    func testRelativeResetDriftWithinSixHourBucketDoesNotRealert() {
+        var evaluator = QuotaAlertEvaluator()
+        let first = evaluator.evaluate(snapshot(percent: 4, resetsAt: TestClock.date(secondsFromNow: 3600)), now: TestClock.now)
+        let drifted = evaluator.evaluate(snapshot(percent: 4, resetsAt: TestClock.date(secondsFromNow: 3900)), now: TestClock.date(secondsFromNow: 300))
+        XCTAssertNotNil(first)
+        XCTAssertNil(drifted)
+    }
+
+    func testHealthyRecoveryRearmsNilResetAlert() {
+        var evaluator = QuotaAlertEvaluator()
+        XCTAssertNotNil(evaluator.evaluate(snapshot(percent: 18, resetsAt: nil), now: TestClock.now))
+        XCTAssertNil(evaluator.evaluate(snapshot(percent: 18, resetsAt: nil), now: TestClock.now))
+        _ = evaluator.evaluate(snapshot(percent: 80, resetsAt: nil), now: TestClock.now)
+        XCTAssertNotNil(evaluator.evaluate(snapshot(percent: 18, resetsAt: nil), now: TestClock.date(secondsFromNow: 86_400)))
+    }
+
+    func testNonFinitePercentNeverAlerts() {
+        var evaluator = QuotaAlertEvaluator()
+        let reset = TestClock.date(secondsFromNow: 3600)
+        for value in [Double.nan, Double.infinity, -Double.infinity] {
+            let snap = makeSnapshot(id: "nan", status: .warning, remainingPercent: value, resetsAt: reset)
+            XCTAssertNil(evaluator.evaluate(snap, now: TestClock.now))
+        }
     }
 
     func testNilResetCycleStillDeduplicatesRepeatedAlerts() {

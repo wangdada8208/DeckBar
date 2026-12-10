@@ -26,7 +26,7 @@ public actor AgentQuotaHub {
         providers: [any AgentQuotaProvider],
         showUninstalled: Bool = false,
         refreshInterval: TimeInterval = AgentQuotaHub.defaultRefreshInterval,
-        providerTimeout: TimeInterval = 8,
+        providerTimeout: TimeInterval = 12,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.providers = providers
@@ -134,11 +134,8 @@ public actor AgentQuotaHub {
                     await fetchOneWithTimeout(provider: provider, timeout: timeout, now: now)
                 }
             }
-
             var snapshots: [AgentQuotaSnapshot] = []
-            for await snapshot in group {
-                snapshots.append(snapshot)
-            }
+            for await snapshot in group { snapshots.append(snapshot) }
             return sorted(snapshots)
         }
     }
@@ -148,23 +145,11 @@ public actor AgentQuotaHub {
         timeout: TimeInterval,
         now: @escaping @Sendable () -> Date
     ) async -> AgentQuotaSnapshot {
-        await raceWithTimeout(
-            timeout: timeout,
-            operation: {
-                await provider.fetchQuota()
-            },
-            timeoutValue: {
-                AgentQuotaSnapshot(
-                    id: provider.providerID,
-                    displayName: provider.displayName,
-                    status: .unavailable,
-                    remainingPercent: nil,
-                    usageSummary: "查询超时，暂未获取到额度",
-                    resetsAt: nil,
-                    updatedAt: now()
-                )
-            }
+        let timeoutSnapshot = AgentQuotaSnapshot(
+            id: provider.providerID, displayName: provider.displayName, status: .unavailable,
+            remainingPercent: nil, usageSummary: "查询超时，暂未获取到额度", resetsAt: nil, updatedAt: now()
         )
+        return await raceWithTimeout(timeout: timeout, operation: { await provider.fetchQuota() }, timeoutValue: { timeoutSnapshot })
     }
 }
 
@@ -207,27 +192,16 @@ func raceWithTimeout<Value: Sendable>(
     timeoutValue: @escaping @Sendable () -> Value
 ) async -> Value {
     let state = QuotaRaceState()
-    let boundedTimeout = max(0.05, timeout)
-    let nanoseconds = UInt64(boundedTimeout * 1_000_000_000)
-
+    let nanoseconds = UInt64(max(0.05, timeout) * 1_000_000_000)
     return await withCheckedContinuation { continuation in
         let operationTask = Task {
             let value = await operation()
-            if state.claim() {
-                continuation.resume(returning: value)
-            }
+            if state.claim() { continuation.resume(returning: value) }
         }
         state.register(operationTask)
-
         let timeoutTask = Task {
-            do {
-                try await Task.sleep(nanoseconds: nanoseconds)
-            } catch {
-                return
-            }
-            if state.claim() {
-                continuation.resume(returning: timeoutValue())
-            }
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            if state.claim() { continuation.resume(returning: timeoutValue()) }
         }
         state.register(timeoutTask)
     }

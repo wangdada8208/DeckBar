@@ -8,7 +8,7 @@ public struct MacQuotaHTTPClient: QuotaHTTPClient {
     private let session: URLSession
     private let defaultTimeout: TimeInterval
 
-    public init(timeout: TimeInterval = 8) {
+    public init(timeout: TimeInterval = QuotaHTTPTimeout.request) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout
