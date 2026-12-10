@@ -64,6 +64,14 @@ final class DDCCICodecTests: XCTestCase {
         }
     }
 
+    func testDecodeRejectsShortPacketWithSmallPayloadLengthInsteadOfCrashing() {
+        // payloadLength=2 with a matching total length (5) used to reach
+        // bytes[5] before the payloadLength==8 check and trap.
+        XCTAssertThrowsError(try DDCCICodec.decodeGetVCPReply([0x6E, 0x82, 0x02, 0x00, 0x10])) { error in
+            XCTAssertEqual(error as? DDCCodecError, .unexpectedLength(expected: 11, actual: 5))
+        }
+    }
+
     func testDecodeRejectsTruncatedPacket() {
         XCTAssertThrowsError(try DDCCICodec.decodeGetVCPReply([0x6E, 0x88, 0x02])) { error in
             XCTAssertEqual(error as? DDCCodecError, .truncatedPacket)

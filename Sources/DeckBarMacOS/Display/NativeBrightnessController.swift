@@ -10,37 +10,44 @@ final class NativeBrightnessController: @unchecked Sendable {
     private typealias CoreDisplayGet = @convention(c) (CGDirectDisplayID) -> Double
     private typealias CoreDisplaySet = @convention(c) (CGDirectDisplayID, Double) -> Void
 
-    private let displayServicesHandle: UnsafeMutableRawPointer?
-    private let coreDisplayHandle: UnsafeMutableRawPointer?
+    private let displayServicesGet: DisplayServicesGet?
+    private let displayServicesSet: DisplayServicesSet?
+    private let displayServicesCanChange: DisplayServicesCanChange?
+    private let coreDisplayGet: CoreDisplayGet?
+    private let coreDisplaySet: CoreDisplaySet?
 
     init() {
-        displayServicesHandle = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY)
-        coreDisplayHandle = [
+        let displayServicesHandle = PrivateFramework.openOnce([
+            "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices"
+        ])
+        let coreDisplayHandle = PrivateFramework.openOnce([
             "/System/Library/PrivateFrameworks/CoreDisplay.framework/CoreDisplay",
             "/System/Library/Frameworks/CoreDisplay.framework/CoreDisplay"
-        ].lazy.compactMap { path in
-            path.withCString { dlopen($0, RTLD_LAZY) }
-        }.first
+        ])
+        displayServicesGet = PrivateFramework.symbol("DisplayServicesGetBrightness", from: displayServicesHandle)
+        displayServicesSet = PrivateFramework.symbol("DisplayServicesSetBrightness", from: displayServicesHandle)
+        displayServicesCanChange = PrivateFramework.symbol("DisplayServicesCanChangeBrightness", from: displayServicesHandle)
+        coreDisplayGet = PrivateFramework.symbol("CoreDisplay_Display_GetUserBrightness", from: coreDisplayHandle)
+        coreDisplaySet = PrivateFramework.symbol("CoreDisplay_Display_SetUserBrightness", from: coreDisplayHandle)
     }
 
     func canChangeBrightness(displayID: CGDirectDisplayID) -> Bool {
-        if let canChange: DisplayServicesCanChange = symbol("DisplayServicesCanChangeBrightness", from: displayServicesHandle),
-           canChange(displayID) {
+        if let displayServicesCanChange, displayServicesCanChange(displayID) {
             return true
         }
         return brightness(displayID: displayID) != nil
     }
 
     func brightness(displayID: CGDirectDisplayID) -> Double? {
-        if let getBrightness: DisplayServicesGet = symbol("DisplayServicesGetBrightness", from: displayServicesHandle) {
+        if let displayServicesGet {
             var value: Float = 0
-            if getBrightness(displayID, &value) == 0, value.isFinite, value >= 0, value <= 1 {
+            if displayServicesGet(displayID, &value) == 0, value.isFinite, value >= 0, value <= 1 {
                 return Double(value)
             }
         }
 
-        if let getBrightness: CoreDisplayGet = symbol("CoreDisplay_Display_GetUserBrightness", from: coreDisplayHandle) {
-            let value = getBrightness(displayID)
+        if let coreDisplayGet {
+            let value = coreDisplayGet(displayID)
             if value.isFinite, value >= 0, value <= 1 {
                 return value
             }
@@ -50,21 +57,21 @@ final class NativeBrightnessController: @unchecked Sendable {
 
     @discardableResult
     func setBrightness(displayID: CGDirectDisplayID, level: Double) -> Bool {
+        guard level.isFinite else { return false }
         let bounded = min(1, max(0, level))
-        if let setBrightness: DisplayServicesSet = symbol("DisplayServicesSetBrightness", from: displayServicesHandle),
-           setBrightness(displayID, Float(bounded)) == 0 {
+        if let displayServicesSet, displayServicesSet(displayID, Float(bounded)) == 0 {
             return true
         }
-        if let setBrightness: CoreDisplaySet = symbol("CoreDisplay_Display_SetUserBrightness", from: coreDisplayHandle) {
-            setBrightness(displayID, bounded)
+        if let coreDisplaySet {
+            coreDisplaySet(displayID, bounded)
+            // CoreDisplay's setter returns Void; verify by reading back so a
+            // silent failure is not reported as success.
+            if let readback = brightness(displayID: displayID) {
+                return abs(readback - bounded) <= 0.02
+            }
             return true
         }
         return false
-    }
-
-    private func symbol<T>(_ name: String, from handle: UnsafeMutableRawPointer?) -> T? {
-        guard let handle, let pointer = dlsym(handle, name) else { return nil }
-        return unsafeBitCast(pointer, to: T.self)
     }
 }
 #endif
