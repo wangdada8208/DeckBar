@@ -1,48 +1,211 @@
 import Foundation
 
+public enum UsbCNumberScanner {
+    /// 所有文本数值扫描的唯一入口。超长数字串可能得到 inf，因此必须同时校验有限性。
+    public static func firstDecimalNumber(in value: String, allowLeadingMinus: Bool = false) -> Double? {
+        var token = ""
+        var seenDigit = false
+        var seenDot = false
+        var seenMinus = false
+
+        for character in value {
+            if allowLeadingMinus, character == "-", token.isEmpty, !seenMinus {
+                token.append(character)
+                seenMinus = true
+            } else if character.isNumber {
+                token.append(character)
+                seenDigit = true
+            } else if character == ".", seenDigit, !seenDot {
+                token.append(character)
+                seenDot = true
+            } else if seenDigit {
+                break
+            } else {
+                token.removeAll(keepingCapacity: true)
+                seenDot = false
+                seenMinus = false
+            }
+        }
+
+        guard seenDigit, let number = Double(token), number.isFinite else { return nil }
+        return number
+    }
+}
+
 public enum UsbCSpeedParser {
+    /// USB-C 协商速率的合法安全上限。更高值只可能是畸形或污染数据，必须拒绝而非钳成假速率。
+    public static let maximumPlausibleMbps = 120_000
+
     public static func parseSpeedMbps(_ rawValue: String?) -> Int? {
         guard let rawValue else { return nil }
         let original = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !original.isEmpty else { return nil }
         let value = original.lowercased().replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: "-", with: " ")
+            .replacingOccurrences(of: ",", with: "")
 
-        if value.contains("low speed") || value.contains("lowspeed") {
+        if wordTokens(value).contains("lowspeed") || containsWholePhrase(value, "low speed") {
             return 2
         }
-        if value.contains("full speed") || value.contains("fullspeed") {
+        if wordTokens(value).contains("fullspeed") || containsWholePhrase(value, "full speed") {
             return 12
         }
-        if value.contains("high speed") || value.contains("highspeed") || value.contains("480 mb") {
+        if wordTokens(value).contains("highspeed") || containsWholePhrase(value, "high speed") {
             return 480
         }
-        if value.contains("superspeedplus") || value.contains("super speed plus") {
-            if value.contains("20") { return 20_000 }
-            return 10_000
-        }
-        if value.contains("superspeed") || value.contains("super speed") {
-            return 5_000
+
+        let hasGigaUnit = hasUnit(value, giga: true)
+        let hasMegaUnit = hasUnit(value, giga: false)
+
+        if hasGigaUnit || hasMegaUnit, let number = speedNumberBeforeUnit(in: value, giga: hasGigaUnit) {
+            return clampedMbps(number * (hasGigaUnit ? 1_000 : 1) * Double(laneMultiplier(in: value, gigaUnit: hasGigaUnit)))
         }
 
-        guard let number = firstDecimalNumber(in: value) else { return nil }
-        if value.contains("gb/s") || value.contains("gbps") || value.contains("gb/sec") || value.contains("gbit") || value.contains("gb") {
-            let laneMultiplier: Int
-            if value.contains("x4") {
-                laneMultiplier = 4
-            } else if value.contains("x2") {
-                laneMultiplier = 2
-            } else {
-                laneMultiplier = 1
+        if wordTokens(value).contains("superspeedplus") || containsWholePhrase(value, "super speed plus") {
+            return numericTokens(value).contains("20") ? 20_000 : 10_000
+        }
+        if wordTokens(value).contains("superspeed") || containsWholePhrase(value, "super speed") {
+            return 5_000
+        }
+        if hasUnit(value, name: "mb") || value.contains("480 mb") {
+            if let number = speedNumberBeforeUnit(in: value, giga: false) {
+                return clampedMbps(number)
             }
-            return Int((number * 1_000 * Double(laneMultiplier)).rounded())
-        }
-        if value.contains("mb/s") || value.contains("mbps") || value.contains("mb/sec") || value.contains("mbit") || value.contains("mb") {
-            return Int(number.rounded())
-        }
-        if value.contains("gigabit") {
-            return Int((number * 1_000).rounded())
         }
         return nil
+    }
+
+    static func clampedMbps(_ value: Double) -> Int? {
+        guard value.isFinite, value >= 0, value <= Double(maximumPlausibleMbps) else { return nil }
+        return Int(value.rounded())
+    }
+
+    static func wordTokens(_ value: String) -> Set<String> {
+        var tokens: Set<String> = []
+        var current = ""
+        for character in value {
+            if character.isLetter {
+                current.append(character)
+            } else {
+                if !current.isEmpty { tokens.insert(current) }
+                current.removeAll(keepingCapacity: true)
+            }
+        }
+        if !current.isEmpty { tokens.insert(current) }
+        return tokens
+    }
+
+    static func numericTokens(_ value: String) -> [String] {
+        var tokens: [String] = []
+        var current = ""
+        for character in value {
+            if character.isNumber {
+                current.append(character)
+            } else {
+                if !current.isEmpty { tokens.append(current) }
+                current.removeAll(keepingCapacity: true)
+            }
+        }
+        if !current.isEmpty { tokens.append(current) }
+        return tokens
+    }
+
+    static func containsWholePhrase(_ value: String, _ phrase: String) -> Bool {
+        value.split(whereSeparator: { !$0.isLetter }).map(String.init).joined(separator: " ").contains(phrase)
+            || value.contains(phrase)
+    }
+
+    static func hasUnit(_ value: String, giga: Bool) -> Bool {
+        let units = giga
+            ? ["gb/s", "gbps", "gb/sec", "gbit/s", "gbitps", "gbit/sec", "gigabit"]
+            : ["mb/s", "mbps", "mb/sec", "mbit/s", "mbitps", "mbit/sec"]
+        if units.contains(where: { value.contains($0) }) { return true }
+        return hasShortUnit(value, prefix: giga ? "gb" : "mb")
+    }
+
+    static func hasUnit(_ value: String, name: String) -> Bool {
+        hasShortUnit(value, prefix: name)
+    }
+
+    private static func hasShortUnit(_ value: String, prefix: String) -> Bool {
+        let characters = Array(value)
+        for index in characters.indices {
+            guard String(characters[index...]).hasPrefix(prefix) else { continue }
+            // 裸 gb/mb 必须紧跟数字（如 "5gb"/"480mb"），避免无关字母串误判。
+            guard index > characters.startIndex, characters[characters.index(before: index)].isNumber else { continue }
+            let after = characters.index(after: index + prefix.count - 1)
+            if after == characters.endIndex { return true }
+            let next = characters[after]
+            if !next.isLetter, !next.isNumber { return true }
+            if next.isLetter {
+                let rest = String(characters[after...])
+                if rest.hasPrefix("/s") || rest.hasPrefix("ps") || rest.hasPrefix("/sec") { return true }
+            }
+        }
+        return false
+    }
+
+    private static func speedNumberBeforeUnit(in value: String, giga: Bool) -> Double? {
+        let unitNames = giga
+            ? ["gb/s", "gbps", "gb/sec", "gbit/s", "gbitps", "gbit/sec", "gigabit", "gb", "gbit"]
+            : ["mb/s", "mbps", "mb/sec", "mbit/s", "mbitps", "mbit/sec", "mb", "mbit"]
+        var bestStart: String.Index?
+        var bestUnit: String = ""
+        for unit in unitNames {
+            if let range = value.range(of: unit) {
+                if bestStart == nil || range.lowerBound < bestStart! || (range.lowerBound == bestStart && unit.count > bestUnit.count) {
+                    bestStart = range.lowerBound
+                    bestUnit = unit
+                }
+            }
+        }
+        guard let bestStart else { return nil }
+        let beforeUnit = String(value[..<bestStart])
+        return lastDecimalNumber(in: beforeUnit)
+    }
+
+    static func lastDecimalNumber(in value: String) -> Double? {
+        var result: Double?
+        var token = ""
+        var seenDigit = false
+        var seenDot = false
+        func finish() {
+            if seenDigit, let number = Double(token), number.isFinite { result = number }
+            token.removeAll(keepingCapacity: true)
+            seenDigit = false
+            seenDot = false
+        }
+        for character in value {
+            if character.isNumber {
+                token.append(character)
+                seenDigit = true
+            } else if character == ".", seenDigit, !seenDot {
+                token.append(character)
+                seenDot = true
+            } else {
+                finish()
+            }
+        }
+        finish()
+        return result
+    }
+
+    static func laneMultiplier(in value: String, gigaUnit: Bool) -> Int {
+        guard gigaUnit else { return 1 }
+        let characters = Array(value)
+        // 倍率 token 必须出现在速率数字之后（如 "10 Gb/s x2"），前缀 "x2 10Gb/s" 不是通道倍率。
+        guard let unitStart = value.range(of: "gb/s")?.lowerBound ?? value.range(of: "gbps")?.lowerBound ?? value.range(of: "gb")?.lowerBound else { return 1 }
+        var multiplier: Int?
+        for index in characters.indices where characters[index] == "x" {
+            guard value.index(value.startIndex, offsetBy: index) >= unitStart else { continue }
+            let afterX = characters.index(after: index)
+            guard afterX < characters.endIndex, let lane = Int(String(characters[afterX])), [1, 2, 4].contains(lane) else { continue }
+            let beforeOK = index == characters.startIndex || characters[characters.index(before: index)].isWhitespace
+            let afterLaneIndex = characters.index(after: afterX)
+            let afterOK = afterLaneIndex == characters.endIndex || !characters[afterLaneIndex].isNumber
+            if beforeOK, afterOK { multiplier = lane }
+        }
+        return multiplier ?? 1
     }
 
     public static func displaySpeed(_ mbps: Int?) -> String? {
@@ -72,40 +235,22 @@ public enum UsbCSpeedParser {
         return formatted
     }
 
-    private static func firstDecimalNumber(in value: String) -> Double? {
-        var token = ""
-        var seenDigit = false
-        var seenDot = false
-
-        for character in value {
-            if character.isNumber {
-                token.append(character)
-                seenDigit = true
-            } else if character == ".", seenDigit, !seenDot {
-                token.append(character)
-                seenDot = true
-            } else if seenDigit {
-                break
-            } else {
-                token.removeAll(keepingCapacity: true)
-                seenDot = false
-            }
-        }
-
-        guard seenDigit else { return nil }
-        return Double(token)
+    static func firstDecimalNumber(in value: String) -> Double? {
+        UsbCNumberScanner.firstDecimalNumber(in: value)
     }
 }
 
 public enum UsbCPhysicalPortKey {
     public static func make(fromReceptacleID receptacleID: String) -> String {
-        if let numeric = parseInteger(receptacleID) {
+        let firstComponent = receptacleID.split(separator: "/").first.map(String.init) ?? receptacleID
+        if let numeric = parseInteger(firstComponent) {
             return "port-\(numeric)"
         }
         if let portNumber = trailingPortNumber(in: receptacleID) {
             return "port-\(portNumber)"
         }
         let cleaned = receptacleID.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "-" }
+        if cleaned.isEmpty { return "tb-unknown" }
         return cleaned.hasPrefix("port-") ? cleaned : "tb-\(cleaned)"
     }
 
@@ -198,35 +343,26 @@ enum UsbCValueExtractor {
         key.lowercased().filter { $0.isLetter || $0.isNumber }
     }
 
-    static func string(_ dictionary: [String: Any], keys: [String]) -> String? {
+    private static func matchedValue(_ dictionary: [String: Any], keys: [String]) -> Any? {
         for key in keys {
-            if let value = dictionary[key] as? String, !value.isEmpty {
-                return value
-            }
-        }
-        let wanted = Set(keys.map(normalizedKey))
-        for (key, value) in dictionary where wanted.contains(normalizedKey(key)) {
-            if let string = value as? String, !string.isEmpty {
-                return string
-            }
-            if let number = value as? NSNumber {
-                return number.stringValue
-            }
-        }
-        return nil
-    }
-
-    static func value(_ dictionary: [String: Any], keys: [String]) -> Any? {
-        for key in keys {
-            if let value = dictionary[key] {
-                return value
-            }
+            if let value = dictionary[key] { return value }
         }
         let wanted = Set(keys.map(normalizedKey))
         for (key, value) in dictionary where wanted.contains(normalizedKey(key)) {
             return value
         }
         return nil
+    }
+
+    static func string(_ dictionary: [String: Any], keys: [String]) -> String? {
+        guard let value = matchedValue(dictionary, keys: keys) else { return nil }
+        if let string = value as? String, !string.isEmpty { return string }
+        if let number = value as? NSNumber { return number.stringValue }
+        return nil
+    }
+
+    static func value(_ dictionary: [String: Any], keys: [String]) -> Any? {
+        matchedValue(dictionary, keys: keys)
     }
 
     static func int(_ dictionary: [String: Any], keys: [String]) -> Int? {
@@ -255,16 +391,17 @@ enum UsbCValueExtractor {
                 return hex
             }
             if let int = Int(cleaned) { return int }
-            if let double = firstNumericToken(in: cleaned) { return Int(double.rounded()) }
+            if let double = firstNumericToken(in: cleaned) { return Int(exactly: double.rounded()) }
         }
         return nil
     }
 
     static func double(from value: Any?) -> Double? {
-        if let double = value as? Double { return double }
+        if let double = value as? Double { return double.isFinite ? double : nil }
         if let int = value as? Int { return Double(int) }
         if let number = value as? NSNumber {
-            return number.doubleValue
+            let result = number.doubleValue
+            return result.isFinite ? result : nil
         }
         if let string = value as? String {
             return firstNumericToken(in: string.lowercased())
@@ -279,8 +416,8 @@ enum UsbCValueExtractor {
         }
         if let string = value as? String {
             let normalized = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if ["yes", "true", "1", "connected", "active", "enabled"].contains(normalized) { return true }
-            if ["no", "false", "0", "disconnected", "inactive", "disabled"].contains(normalized) { return false }
+            if ["yes", "true", "1", "connected", "active", "enabled", "up", "link up", "linkup", "on"].contains(normalized) { return true }
+            if ["no", "false", "0", "disconnected", "inactive", "disabled", "off", "down", "link down", "linkdown"].contains(normalized) { return false }
         }
         return nil
     }
@@ -320,55 +457,41 @@ enum UsbCValueExtractor {
     }
 
     static func inferThunderboltGeneration(strings: [String]) -> Int? {
+        var best: Int?
         for raw in strings {
-            let compact = raw.lowercased().filter { $0.isLetter || $0.isNumber }
-            for generation in [5, 4, 3] {
-                if compact.contains("thunderbolt\(generation)") || compact.contains("tbt\(generation)") || compact.contains("tb\(generation)") {
-                    return generation
+            let tokens = raw.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+            for (index, token) in tokens.enumerated() {
+                var candidate: Int?
+                if ["thunderbolt", "tb", "tbt"].contains(token), index + 1 < tokens.count, let next = Int(tokens[index + 1]), [3, 4, 5].contains(next) {
+                    candidate = next
+                } else if token.hasPrefix("thunderbolt"), let next = Int(token.dropFirst("thunderbolt".count)), [3, 4, 5].contains(next) {
+                    candidate = next
+                } else if token.hasPrefix("tbt"), token.count == 4, let next = Int(token.dropFirst(3)), [3, 4, 5].contains(next) {
+                    candidate = next
+                } else if token.hasPrefix("tb"), token.count == 3, let next = Int(token.dropFirst(2)), [3, 4, 5].contains(next) {
+                    candidate = next
                 }
+                if let candidate { best = max(best ?? candidate, candidate) }
             }
         }
-        return nil
+        return best
     }
 
     static func normalizeVoltageVolts(_ raw: Double?) -> Double? {
-        guard let raw else { return nil }
-        if raw > 1_000 { return raw / 1_000 }
-        return raw
+        guard let raw, raw.isFinite, raw > 0 else { return nil }
+        let volts = raw >= 1_000 ? raw / 1_000 : raw
+        guard volts <= 60 else { return nil }
+        return volts
     }
 
     static func normalizeCurrentAmps(_ raw: Double?) -> Double? {
-        guard let raw else { return nil }
-        if raw > 100 { return raw / 1_000 }
-        return raw
+        guard let raw, raw.isFinite, raw > 0 else { return nil }
+        let amps = raw >= 100 ? raw / 1_000 : raw
+        guard amps <= 10 else { return nil }
+        return amps
     }
 
     static func firstNumericToken(in value: String) -> Double? {
-        var token = ""
-        var seenDigit = false
-        var seenDot = false
-        var seenMinus = false
-
-        for character in value {
-            if character == "-", token.isEmpty, !seenMinus {
-                token.append(character)
-                seenMinus = true
-            } else if character.isNumber {
-                token.append(character)
-                seenDigit = true
-            } else if character == ".", seenDigit, !seenDot {
-                token.append(character)
-                seenDot = true
-            } else if seenDigit {
-                break
-            } else if character != "-" {
-                token.removeAll(keepingCapacity: true)
-                seenDot = false
-                seenMinus = false
-            }
-        }
-
-        guard seenDigit else { return nil }
-        return Double(token)
+        UsbCNumberScanner.firstDecimalNumber(in: value, allowLeadingMinus: true)
     }
 }

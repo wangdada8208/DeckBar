@@ -21,36 +21,37 @@ public enum UsbCDeviceKind: String, Codable, Equatable, Sendable, CaseIterable {
     public static func infer(fromDeviceName name: String?) -> UsbCDeviceKind {
         guard let name else { return .unknown }
         let value = name.lowercased()
+        func hasWord(_ word: String) -> Bool {
+            value.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains(String.SubSequence(word))
+        }
+        func hasAnyWord(_ words: [String]) -> Bool { words.contains(where: hasWord) }
+        func hasAny(_ needles: [String]) -> Bool { needles.contains { value.contains($0) } }
 
-        if containsAny(value, ["nvme", "ssd", "solid state", "portable disk", "external disk", "hard drive", "hdd", "storage", "flash drive", "sandisk extreme", "samsung t7", "samsung t9", "wd my passport", "disk drive"]) {
-            return .externalStorage
-        }
-        if containsAny(value, ["display", "monitor", "thunderbolt display", "studio display", "ultrafine", "hdmi", "displayport", "dp alt"]) {
-            return .display
-        }
-        if containsAny(value, ["dock", "docking", "expansion dock", "thunderbolt dock", "station", "caldigit", "anker 777", "belkin dock", "owc dock"]) {
-            return .dock
-        }
-        if containsAny(value, ["ethernet", "network adapter", "lan adapter", "rj45", "thunderbolt bridge", "10gbe", "2.5gbe"]) {
-            return .networkAdapter
-        }
-        if containsAny(value, ["charger", "power adapter", "power supply", "pd adapter"]) {
-            return .charger
-        }
-        if containsAny(value, ["mouse", "keyboard", "trackpad", "hid", "receiver"]) {
-            return .humanInterface
-        }
-        if containsAny(value, ["headphone", "headset", "speaker", "microphone", "audio", "dac"]) {
-            return .audio
-        }
-        if containsAny(value, ["hub", "usb2.0 hub", "usb3.0 hub", "usb 2.0 hub", "usb 3.0 hub"]) {
+        let isDockLike = hasAny(["dock", "docking", "caldigit", "belkin dock", "owc dock"]) || hasWord("station")
+        if isDockLike { return .dock }
+        if hasAny(["usb2.0 hub", "usb3.0 hub", "usb 2.0 hub", "usb 3.0 hub"]) || hasWord("hub") {
             return .hub
         }
+        if hasAny(["nvme", "ssd", "solid state", "portable disk", "external disk", "hard drive", "hdd", "storage", "flash drive", "sandisk extreme", "samsung t7", "samsung t9", "wd my passport", "disk drive"])
+            || hasWord("disk") {
+            return .externalStorage
+        }
+        if hasAny(["display", "monitor", "thunderbolt display", "studio display", "ultrafine", "hdmi", "displayport", "dp alt"]) {
+            return .display
+        }
+        if hasAny(["ethernet", "network adapter", "lan adapter", "rj45", "thunderbolt bridge", "10gbe", "2.5gbe"]) {
+            return .networkAdapter
+        }
+        if hasAny(["charger", "power adapter", "power supply", "pd adapter"]) {
+            return .charger
+        }
+        if hasAnyWord(["mouse", "keyboard", "trackpad", "hid", "receiver"]) {
+            return .humanInterface
+        }
+        if hasAnyWord(["headphone", "headphones", "headset", "speaker", "microphone", "audio", "dac"]) {
+            return .audio
+        }
         return .other
-    }
-
-    private static func containsAny(_ value: String, _ needles: [String]) -> Bool {
-        needles.contains { value.contains($0) }
     }
 }
 
@@ -135,15 +136,28 @@ public struct UsbCThunderboltPortRecord: Equatable, Sendable, Codable {
 
     public static func inferConnected(linkStatus: String?, deviceName: String?) -> Bool {
         if let linkStatus {
-            let normalized = linkStatus.lowercased().replacingOccurrences(of: "_", with: " ")
-            if normalized.contains("disconnect") || normalized.contains("not connected") || normalized == "off" || normalized == "0" {
+            let normalized = linkStatus.lowercased()
+                .replacingOccurrences(of: "_", with: " ")
+                .replacingOccurrences(of: "-", with: " ")
+                .split(whereSeparator: \.isWhitespace)
+                .map(String.init)
+                .joined(separator: " ")
+            let compact = normalized.replacingOccurrences(of: " ", with: "")
+            if ["disconnected", "not connected", "inactive", "disabled", "off", "down", "link down", "0", "false", "no"].contains(normalized)
+                || ["disconnected", "linkdown"].contains(compact)
+                || normalized.contains("not connected")
+                || normalized.hasPrefix("disconnected") {
                 return false
             }
-            if normalized.contains("connect") || normalized.contains("active") || normalized.contains("up") || normalized == "1" {
+            if ["connected", "active", "enabled", "up", "link up", "1", "true", "yes", "on"].contains(normalized)
+                || ["connected", "linkup", "receptacleconnected"].contains(compact) {
                 return true
             }
+            if compact == "0x1" || compact == "0x2" { return true }
+            if compact == "0x0" || compact == "0x7" { return false }
             if normalized.hasPrefix("0x"), let value = Int(normalized.dropFirst(2), radix: 16) {
-                return value == 1 || value == 2
+                // 已知 Thunderbolt link_status 语义中 0x2 表示已连接；其余值不猜测。
+                return value == 2
             }
         }
         return deviceName?.isEmpty == false
