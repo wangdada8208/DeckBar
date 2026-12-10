@@ -47,13 +47,12 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
 
     public func fetchQuota() async -> AgentQuotaSnapshot {
         let currentTime = now()
-        guard isInstalledLocally() else {
-            return snapshot(status: .unavailable, summary: "未检测到 Cursor 本地安装", updatedAt: currentTime)
-        }
+        guard isInstalledLocally() else { return QuotaProviderSupport.unavailableSnapshot(for: self, now: currentTime) }
 
         var onlineProblem: String?
         var credentialProblem = false
-        if let credentials = loadCredentials() {
+        let credentials = loadCredentials()
+        if let credentials {
             if credentials.isExpired(now: currentTime) {
                 credentialProblem = true
                 onlineProblem = "Cursor 登录凭证已过期"
@@ -62,27 +61,17 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
                     url: usageEndpoint,
                     headers: ["Authorization": "Bearer \(credentials.accessToken)", "Accept": "application/json"]
                 )
-                switch await httpClient.send(request) {
-                case let .success(response):
-                    if response.statusCode == 401 {
-                        return snapshot(status: .signedOut, summary: "Cursor 登录状态已过期，请重新登录", updatedAt: now())
-                    }
-                    if (200..<300).contains(response.statusCode) {
-                        let windows = Self.parseUsageWindows(from: response.data)
-                        if let live = QuotaProviderSupport.snapshot(for: self, windows: windows, now: now(), secrets: credentials.secrets, updatedAt: now()) {
-                            return live
-                        }
-                        onlineProblem = "Cursor 用量接口返回格式无法识别"
-                    } else if response.statusCode == 403 {
-                        onlineProblem = "当前 Cursor 账号无权访问用量接口"
-                    } else if response.statusCode == 429 {
-                        onlineProblem = "Cursor 用量接口暂时限流"
-                    } else {
-                        onlineProblem = "Cursor 用量接口暂时不可用（HTTP \(response.statusCode)）"
-                    }
-                case let .failure(error):
-                    onlineProblem = QuotaProviderSupport.failureSummary(error, providerName: displayName, timeoutSuffix: "")
+                let result = await httpClient.send(request)
+                if case .success(let response) = result, response.statusCode == 401 {
+                    return snapshot(status: .signedOut, summary: "Cursor 登录状态已过期，请重新登录", updatedAt: now())
                 }
+                let online = QuotaProviderSupport.onlineProblem(result: result, providerName: displayName) {
+                    Self.parseUsageWindows(from: $0)
+                }
+                if let live = QuotaProviderSupport.snapshot(for: self, windows: online.windows, now: now(), secrets: credentials.secrets, updatedAt: now()) {
+                    return live
+                }
+                onlineProblem = online.problem
             } else {
                 onlineProblem = "当前未配置只读网络查询"
             }
@@ -101,47 +90,27 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
            ) {
             return cached
         }
-        if cache.sawUnreadable {
-            return snapshot(status: .unavailable, summary: "Cursor 本地额度缓存无法识别", updatedAt: now())
-        }
         if credentialProblem {
             return snapshot(status: .signedOut, summary: "Cursor 登录凭证已过期，请重新登录", updatedAt: now())
         }
-        if loadCredentials() == nil {
+        if credentials == nil {
             return snapshot(status: .signedOut, summary: "未找到 Cursor 登录凭证，请先登录", updatedAt: currentTime)
         }
 
         let summary = (onlineProblem ?? "Cursor 暂时无法查询额度") + "，且本地没有可用额度快照"
+            + (cache.windows == nil && cache.sawUnreadable ? "，且本地额度缓存损坏" : "")
         return snapshot(status: .unavailable, summary: summary, updatedAt: now())
     }
 
     static func parseUsageWindows(from data: Data) -> [AgentQuotaWindow] {
         guard let root = QuotaJSON.object(from: data) else { return [] }
         var windows: [AgentQuotaWindow] = []
-        collectWindows(from: root, keyHint: nil, inheritedReset: resetDate(from: root), depth: 0, into: &windows)
-        return QuotaProviderSupport.deduplicated(windows)
-    }
-
-    private static func collectWindows(
-        from value: Any,
-        keyHint: String?,
-        inheritedReset: Date?,
-        depth: Int,
-        into windows: inout [AgentQuotaWindow]
-    ) {
-        guard depth <= 6 else { return }
-        if let object = QuotaJSON.dictionary(value) {
+        QuotaProviderSupport.walkObjects(in: root, maximumDepth: 6, inheritedReset: resetDate(from: root)) { object, keyHint, inheritedReset, _ in
             if let window = window(from: object, keyHint: keyHint, inheritedReset: inheritedReset) {
                 windows.append(window)
             }
-            for (key, nested) in object {
-                collectWindows(from: nested, keyHint: key, inheritedReset: inheritedReset, depth: depth + 1, into: &windows)
-            }
-        } else if let array = QuotaJSON.array(value) {
-            for nested in array {
-                collectWindows(from: nested, keyHint: keyHint, inheritedReset: inheritedReset, depth: depth + 1, into: &windows)
-            }
         }
+        return QuotaProviderSupport.deduplicated(windows)
     }
 
     private static func window(from object: [String: Any], keyHint: String?, inheritedReset: Date?) -> AgentQuotaWindow? {
@@ -152,14 +121,11 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
             remainingPercent = 100 - clampPercent(mostUsedPercent)
         }
         if remainingPercent == nil {
-            let used = QuotaJSON.firstNumber(in: object, keys: CursorUsageKeys.usedAmount)
-            let remaining = QuotaJSON.firstNumber(in: object, keys: CursorUsageKeys.remainingAmount)
-            let limit = QuotaJSON.firstNumber(in: object, keys: CursorUsageKeys.limitAmount)
-            if let limit, limit > 0, let used {
-                remainingPercent = clampPercent((limit - used) / limit * 100)
-            } else if let limit, limit > 0, let remaining {
-                remainingPercent = clampPercent(remaining / limit * 100)
-            }
+            remainingPercent = QuotaProviderSupport.remainingPercent(
+                used: QuotaJSON.firstNumber(in: object, keys: CursorUsageKeys.usedAmount),
+                remaining: QuotaJSON.firstNumber(in: object, keys: CursorUsageKeys.remainingAmount),
+                limit: QuotaJSON.firstNumber(in: object, keys: CursorUsageKeys.limitAmount)
+            )
         }
         guard let remainingPercent else { return nil }
         return AgentQuotaWindow(

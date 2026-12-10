@@ -75,6 +75,22 @@ final class ClaudeCodeQuotaProviderTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(requests.isEmpty)
     }
 
+    func testNonFiniteUtilizationIsIgnoredInsteadOfFabricatingExhaustion() async {
+        for payload in ["nan", "inf", "-inf", "1e400"] {
+            let body = "{\"five_hour\":{\"utilization\":\"\(payload)\",\"resets_at\":\"\(iso8601String(TestClock.now.addingTimeInterval(3600)))\"},\"seven_day\":{\"utilization\":30}}"
+            let http = MockQuotaHTTPClient(result: .success(QuotaHTTPResponse(statusCode: 200, data: Data(body.utf8))))
+            let snapshot = await makeProvider(http: http).fetchQuota()
+            XCTAssertEqual(snapshot.remainingPercent ?? -1, 70, accuracy: 0.001, "payload \(payload)")
+            XCTAssertEqual(snapshot.windows.count, 1, "payload \(payload)")
+        }
+        // Raw JSON 1e400 must not fabricate 0% exhaustion either.
+        let raw = Data("{\"five_hour\":{\"utilization\":1e400},\"seven_day\":{\"utilization\":30}}".utf8)
+        let http = MockQuotaHTTPClient(result: .success(QuotaHTTPResponse(statusCode: 200, data: raw)))
+        let snapshot = await makeProvider(http: http).fetchQuota()
+        XCTAssertNotEqual(snapshot.remainingPercent ?? -1, 0, accuracy: 0.001)
+        XCTAssertNotEqual(snapshot.status, .exhausted)
+    }
+
     func testUnauthorizedResponseReturnsSignedOut() async {
         let http = MockQuotaHTTPClient(result: .success(QuotaHTTPResponse(statusCode: 401, data: Data("{}".utf8))))
         let snapshot = await makeProvider(http: http).fetchQuota()

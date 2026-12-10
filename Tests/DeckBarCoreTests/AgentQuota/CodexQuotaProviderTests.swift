@@ -105,6 +105,28 @@ final class CodexQuotaProviderTests: XCTestCase, @unchecked Sendable {
         ])
     }
 
+    func testStaleLocalSnapshotBeyond24HoursIsIgnored() async {
+        let observedAt = TestClock.now.addingTimeInterval(-49 * 3600)
+        let sessionPath = "/home/tester/.codex/sessions/2026/stale.jsonl"
+        var files = authFiles()
+        files[sessionPath] = sessionLine(used: 99, observedAt: observedAt)
+        let fs = FakeQuotaFileSystem(files: files, modificationDates: [sessionPath: observedAt])
+        let http = MockQuotaHTTPClient(result: .failure(.unreachable))
+        let snapshot = await CodexQuotaProvider(fileSystem: fs, httpClient: http, now: { TestClock.now }).fetchQuota()
+        XCTAssertEqual(snapshot.status, .unavailable)
+        XCTAssertNil(snapshot.remainingPercent)
+    }
+
+    func testRelativeResetAlignsToFiveMinuteGrid() {
+        let lineA = "{\"timestamp\":\"\(iso8601String(TestClock.now))\",\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":99,\"window_minutes\":300,\"reset_after_seconds\":3600}}}}"
+        let lineB = "{\"timestamp\":\"\(iso8601String(TestClock.date(secondsFromNow: 300)))\",\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":99,\"window_minutes\":300,\"reset_after_seconds\":3300}}}}"
+        let a = CodexQuotaProvider.parseSessionEvent(lineA, now: TestClock.now)
+        let b = CodexQuotaProvider.parseSessionEvent(lineB, now: TestClock.date(secondsFromNow: 300))
+        XCTAssertEqual(a?.windows.first?.resetsAt, TestClock.date(secondsFromNow: 3600))
+        XCTAssertEqual(b?.windows.first?.resetsAt, TestClock.date(secondsFromNow: 3600))
+        XCTAssertEqual(a?.windows.first?.resetsAt, b?.windows.first?.resetsAt)
+    }
+
     func testNetworkFailureWithoutLocalSnapshotReturnsUnavailable() async {
         let http = MockQuotaHTTPClient(result: .failure(.unreachable))
         let snapshot = await makeProvider(http: http).fetchQuota()

@@ -35,9 +35,7 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
 
     public func fetchQuota() async -> AgentQuotaSnapshot {
         let currentTime = now()
-        guard isInstalledLocally() else {
-            return snapshot(status: .unavailable, summary: "未检测到 Antigravity / Gemini 本地安装", updatedAt: currentTime)
-        }
+        guard isInstalledLocally() else { return QuotaProviderSupport.unavailableSnapshot(for: self, now: currentTime) }
 
         let cache = QuotaProviderSupport.scanWindowCaches(fileSystem: fileSystem, paths: cacheCandidatePaths) {
             Self.parseUsageWindows(from: $0)
@@ -52,21 +50,16 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
            ) {
             return cached
         }
-        if cache.sawUnreadable {
-            return snapshot(status: .unavailable, summary: "Antigravity / Gemini 本地额度缓存无法识别", updatedAt: now())
-        }
+        let cacheDiagnostic = cache.windows == nil && cache.sawUnreadable ? "，且本地额度缓存损坏" : ""
 
-        guard let credentials = loadCredentials() else {
-            return snapshot(status: .signedOut, summary: "未找到 Antigravity / Gemini 登录凭证，请先登录", updatedAt: currentTime)
+        let loaded = loadCredentials()
+        if loaded?.isExpired(now: currentTime) == true, loaded?.refreshTokenPresent == true {
+            return snapshot(status: .unavailable, summary: "Antigravity / Gemini 访问令牌已过期，等待客户端自行刷新", updatedAt: currentTime)
         }
-        if credentials.isExpired(now: currentTime) {
-            if credentials.refreshTokenPresent {
-                return snapshot(status: .unavailable, summary: "Antigravity / Gemini 访问令牌已过期，等待客户端自行刷新", updatedAt: currentTime)
-            }
-            return snapshot(status: .signedOut, summary: "Antigravity / Gemini 登录凭证已过期，请重新登录", updatedAt: currentTime)
-        }
+        if let blocked = QuotaProviderSupport.guardSnapshot(for: self, credentials: loaded, now: currentTime) { return blocked }
+        let credentials = loaded!
         guard let httpClient else {
-            return snapshot(status: .unavailable, summary: "当前未配置只读网络查询，且本地没有可用额度缓存", updatedAt: currentTime)
+            return snapshot(status: .unavailable, summary: "当前未配置只读网络查询，且本地没有可用额度缓存" + cacheDiagnostic, updatedAt: currentTime)
         }
 
         let body = loadProjectID().flatMap { try? JSONSerialization.data(withJSONObject: ["project": $0]) } ?? Data("{}".utf8)
@@ -83,43 +76,25 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
             body: body
         )
 
-        switch await httpClient.send(request) {
-        case let .success(response):
-            if let problem = QuotaProviderSupport.responseProblem(statusCode: response.statusCode, providerName: displayName) {
-                return snapshot(status: problem.status, summary: problem.summary, updatedAt: now())
-            }
-            let windows = Self.parseUsageWindows(from: response.data)
-            if let live = QuotaProviderSupport.snapshot(for: self, windows: windows, now: now(), secrets: credentials.secrets, updatedAt: now()) {
-                return live
-            }
-            return snapshot(status: .unavailable, summary: "Antigravity / Gemini 用量接口返回格式无法识别", updatedAt: now())
-        case let .failure(error):
-            let summary = QuotaProviderSupport.failureSummary(error, providerName: displayName)
-            return snapshot(status: .unavailable, summary: summary, updatedAt: now())
-        }
+        return QuotaProviderSupport.onlineSnapshot(
+            for: self,
+            result: await httpClient.send(request),
+            now: now(),
+            secrets: credentials.secrets,
+            suffix: cacheDiagnostic,
+            parseWindows: Self.parseUsageWindows
+        )
     }
 
     static func parseUsageWindows(from data: Data) -> [AgentQuotaWindow] {
         guard let root = QuotaJSON.object(from: data) else { return [] }
         var windows: [AgentQuotaWindow] = []
-        collectWindows(from: root, depth: 0, quotaContext: false, into: &windows)
-        return QuotaProviderSupport.deduplicated(windows)
-    }
-
-    private static func collectWindows(from value: Any, depth: Int, quotaContext: Bool, into windows: inout [AgentQuotaWindow]) {
-        guard depth <= 8 else { return }
-        if let object = QuotaJSON.dictionary(value) {
-            if let window = window(from: object, quotaContext: quotaContext) {
+        QuotaProviderSupport.walkObjects(in: root, maximumDepth: 8, childContext: { $0 || ($1.map(isQuotaContainerKey) ?? false) }) { object, _, _, context in
+            if let window = window(from: object, quotaContext: context) {
                 windows.append(window)
             }
-            for (key, nested) in object {
-                collectWindows(from: nested, depth: depth + 1, quotaContext: quotaContext || isQuotaContainerKey(key), into: &windows)
-            }
-        } else if let array = QuotaJSON.array(value) {
-            for nested in array {
-                collectWindows(from: nested, depth: depth + 1, quotaContext: quotaContext, into: &windows)
-            }
         }
+        return QuotaProviderSupport.deduplicated(windows)
     }
 
     private static func isQuotaContainerKey(_ key: String) -> Bool {
@@ -129,43 +104,33 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
     }
 
     private static func window(from object: [String: Any], quotaContext: Bool) -> AgentQuotaWindow? {
-        let remainingPercent: Double?
-        if let fraction = QuotaJSON.firstNumber(in: object, keys: ["remainingFraction", "remaining_fraction"]) {
-            remainingPercent = fraction <= 1 ? clampPercent(fraction * 100) : clampPercent(fraction)
-        } else if let usageLeft = QuotaJSON.firstNumber(in: object, keys: ["usageLeft", "quotaLeft"]) {
-            remainingPercent = clampPercent(usageLeft)
-        } else if quotaContext, let direct = QuotaJSON.firstNumber(in: object, keys: ["remaining_percent", "remainingPercent", "percentRemaining", "remainingPercentRemaining"]) {
-            remainingPercent = clampPercent(direct)
-        } else if quotaContext, let used = QuotaJSON.firstNumber(in: object, keys: ["percentUsed", "used_percent", "usedPercent", "utilization"]) {
-            remainingPercent = 100 - clampPercent(used)
-        } else {
-            remainingPercent = nil
-        }
-        guard let remainingPercent else { return nil }
-        let resetsAt = QuotaDateParser.parse(
-            object["resetsAt"] ?? object["resets_at"] ?? object["resetAt"] ?? object["reset_at"] ?? object["resetTime"] ?? object["reset_time"]
+        // Outer keys (fraction/usageLeft) are recognised anywhere; direct/used only inside quota containers.
+        let outer = QuotaProviderSupport.percentageWindow(
+            from: object, fallbackLabel: label(for: object),
+            directKeys: ["usageLeft", "quotaLeft"],
+            fractionKeys: ["remainingFraction", "remaining_fraction"],
+            usedPercentKeys: [], labelKeys: []
         )
-        return AgentQuotaWindow(label: label(for: object), remainingPercent: remainingPercent, resetsAt: resetsAt)
+        let inner = quotaContext ? QuotaProviderSupport.percentageWindow(
+            from: object, fallbackLabel: label(for: object),
+            directKeys: ["remaining_percent", "remainingPercent", "percentRemaining", "remainingPercentRemaining"],
+            fractionKeys: [], usedPercentKeys: ["percentUsed", "used_percent", "usedPercent", "utilization"],
+            labelKeys: []
+        ) : nil
+        return outer ?? inner
     }
 
     private static func label(for object: [String: Any]) -> String {
-        if let explicit = QuotaJSON.firstString(in: object, keys: ["label", "title", "displayName"]) {
-            return explicit
-        }
+        if let explicit = QuotaJSON.firstString(in: object, keys: ["label", "title", "displayName"]) { return explicit }
         let subject = QuotaJSON.firstString(in: object, keys: ["group", "model", "modelId", "model_id", "tier"])
         let kind = QuotaJSON.firstString(in: object, keys: ["type", "cycle", "window", "limitType"])
-        let localizedKind: String?
-        switch kind?.lowercased() {
-        case "five_hour", "fivehour", "session", "5h": localizedKind = "5 小时窗口"
-        case "weekly", "week", "7d": localizedKind = "周窗口"
-        default: localizedKind = kind
+        let localized: String? = switch kind?.lowercased() {
+        case "five_hour", "fivehour", "session", "5h": "5 小时窗口"
+        case "weekly", "week", "7d": "周窗口"
+        default: kind
         }
-        switch (subject, localizedKind) {
-        case let (subject?, kind?): return "\(subject) \(kind)"
-        case let (subject?, nil): return subject
-        case let (nil, kind?): return kind
-        case (nil, nil): return "模型组窗口"
-        }
+        let joined = [subject, localized].compactMap { $0 }.joined(separator: " ")
+        return joined.isEmpty ? "模型组窗口" : joined
     }
 
     private var geminiDirectoryPath: String {
