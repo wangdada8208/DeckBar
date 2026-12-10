@@ -16,11 +16,26 @@ public struct CPUCoreTicks: Equatable, Sendable, Codable {
     }
 
     public var total: UInt64 {
-        user + system + idle + nice
+        // Saturating addition: this public value type must never trap on
+        // adversarial near-`UInt64.max` components (the production Mach
+        // counters are 32-bit and cannot overflow in practice).
+        var result = user
+        result = saturatingAdd(result, system)
+        result = saturatingAdd(result, idle)
+        result = saturatingAdd(result, nice)
+        return result
     }
 
     public var busy: UInt64 {
-        user + system + nice
+        var result = user
+        result = saturatingAdd(result, system)
+        result = saturatingAdd(result, nice)
+        return result
+    }
+
+    private func saturatingAdd(_ lhs: UInt64, _ rhs: UInt64) -> UInt64 {
+        let sum = lhs.addingReportingOverflow(rhs)
+        return sum.overflow ? UInt64.max : sum.partialValue
     }
 }
 
@@ -54,10 +69,11 @@ public enum CPUUsageCalculator {
                 func delta(_ current: UInt64, _ previous: UInt64) -> UInt64 {
                     UInt64(UInt32(truncatingIfNeeded: current) &- UInt32(truncatingIfNeeded: previous))
                 }
-                deltaBusy = delta(currentCore.user, previousCore.user)
-                    + delta(currentCore.system, previousCore.system)
-                    + delta(currentCore.nice, previousCore.nice)
-                deltaTotal = deltaBusy + delta(currentCore.idle, previousCore.idle)
+                let busyDelta = delta(currentCore.user, previousCore.user)
+                    &+ delta(currentCore.system, previousCore.system)
+                    &+ delta(currentCore.nice, previousCore.nice)
+                deltaBusy = busyDelta
+                deltaTotal = busyDelta &+ delta(currentCore.idle, previousCore.idle)
             } else {
                 guard currentCore.total >= previousCore.total, currentCore.busy >= previousCore.busy else { continue }
                 deltaTotal = currentCore.total - previousCore.total
@@ -66,16 +82,16 @@ public enum CPUUsageCalculator {
             guard deltaTotal > 0 else { continue }
 
             perCore[currentCore.coreID] = min(1, max(0, Double(deltaBusy) / Double(deltaTotal)))
-            totalBusyDelta += deltaBusy
-            totalDelta += deltaTotal
+            totalBusyDelta &+= deltaBusy
+            totalDelta &+= deltaTotal
 
             switch currentCore.cluster {
             case .performance:
-                performanceBusyDelta += deltaBusy
-                performanceDelta += deltaTotal
+                performanceBusyDelta &+= deltaBusy
+                performanceDelta &+= deltaTotal
             case .efficiency:
-                efficiencyBusyDelta += deltaBusy
-                efficiencyDelta += deltaTotal
+                efficiencyBusyDelta &+= deltaBusy
+                efficiencyDelta &+= deltaTotal
             case .unknown:
                 break
             }
@@ -135,8 +151,11 @@ public enum NetworkRateCalculator {
         var seen = Set<String>()
 
         for currentInterface in current where currentInterface.isActive && !currentInterface.isLoopback {
+            // Only the current end's activity gates the rate: an interface
+            // that flapped DOWN between samples must not drop a whole
+            // interval of traffic (Wi-Fi roam / sleep-wake).
             guard seen.insert(currentInterface.name).inserted,
-                  let previousInterface = previous.first(where: { $0.name == currentInterface.name && $0.isActive && !$0.isLoopback }) else { continue }
+                  let previousInterface = previous.first(where: { $0.name == currentInterface.name && !$0.isLoopback }) else { continue }
             if currentInterface.bytesReceived >= previousInterface.bytesReceived {
                 down.add(currentInterface.bytesReceived - previousInterface.bytesReceived)
             }
@@ -148,19 +167,6 @@ public enum NetworkRateCalculator {
         return NetworkRates(downBytesPerSec: down.rate(over: elapsedNanoseconds), upBytesPerSec: up.rate(over: elapsedNanoseconds))
     }
 
-    public static func smoothed(previous: NetworkRates?, new: NetworkRates, alpha: Double = 0.35) -> NetworkRates {
-        guard let previous else { return new }
-        guard alpha.isFinite else { return new }
-        let boundedAlpha = min(1, max(0, alpha))
-        func smooth(_ old: UInt64, _ newValue: UInt64) -> UInt64 {
-            let value = (Double(old) * (1 - boundedAlpha) + Double(newValue) * boundedAlpha).rounded()
-            return UInt64(exactly: value) ?? .max
-        }
-        return NetworkRates(
-            downBytesPerSec: smooth(previous.downBytesPerSec, new.downBytesPerSec),
-            upBytesPerSec: smooth(previous.upBytesPerSec, new.upBytesPerSec)
-        )
-    }
 }
 
 public struct DiskIOCounters: Equatable, Sendable, Codable {
@@ -187,12 +193,15 @@ public enum DiskRateCalculator {
     }
 
     public static func rates(previous: DiskIOCounters, current: DiskIOCounters, elapsedNanoseconds: UInt64) -> DiskIORates? {
-        guard elapsedNanoseconds > 0,
-              current.bytesRead >= previous.bytesRead,
-              current.bytesWritten >= previous.bytesWritten else { return nil }
+        guard elapsedNanoseconds > 0 else { return nil }
+        // A single counter moving backwards (e.g. a removable volume was
+        // ejected between samples) must not zero out the whole interval:
+        // that direction contributes nothing, the other still reports.
+        let readDelta = current.bytesRead >= previous.bytesRead ? current.bytesRead - previous.bytesRead : 0
+        let writeDelta = current.bytesWritten >= previous.bytesWritten ? current.bytesWritten - previous.bytesWritten : 0
         return DiskIORates(
-            readBytesPerSec: ByteDelta(low: current.bytesRead - previous.bytesRead).rate(over: elapsedNanoseconds),
-            writeBytesPerSec: ByteDelta(low: current.bytesWritten - previous.bytesWritten).rate(over: elapsedNanoseconds)
+            readBytesPerSec: ByteDelta(low: readDelta).rate(over: elapsedNanoseconds),
+            writeBytesPerSec: ByteDelta(low: writeDelta).rate(over: elapsedNanoseconds)
         )
     }
 }
@@ -214,7 +223,7 @@ private struct ByteDelta {
     mutating func add(_ bytes: UInt64) {
         let sum = low.addingReportingOverflow(bytes)
         low = sum.partialValue
-        if sum.overflow { high += 1 }
+        if sum.overflow { high &+= 1 }
     }
 
     func rate(over nanoseconds: UInt64) -> UInt64 {
