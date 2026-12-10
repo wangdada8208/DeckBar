@@ -3,27 +3,40 @@ import Foundation
 import CoreFoundation
 import Darwin
 import IOKit
+import os
 import DeckBarCore
 
-public enum MacUsbCCollectionError: Error, Equatable, Sendable {
-    case processFailed(terminationStatus: Int32)
-    case collectionTimedOut
-}
-
-public final class MacUsbCBackend: UsbCBackend, @unchecked Sendable {
+public final class MacUsbCBackend: UsbCBackend, BackendHotplugObserving, @unchecked Sendable {
     public let hardwareEvents: AsyncStream<UsbCHardwareEvent>
+
+    /// IOKit 热插拔类名清单（含 M1 Pro/Max T6000 与 M3 Pro/Max T6030；不存在的类名匹配为空结果，无副作用，需真机 10 型号矩阵复核）。
+    public static let typeCPhyServiceClasses: [String] = [
+        "AppleT8103TypeCPhy", "AppleT8112TypeCPhy", "AppleT8122TypeCPhy", "AppleT8132TypeCPhy",
+        "AppleT6000TypeCPhy", "AppleT6020TypeCPhy", "AppleT6030TypeCPhy"
+    ]
 
     private let eventContinuation: AsyncStream<UsbCHardwareEvent>.Continuation
     private let hotplugObserver: IOHotplugObserver
+    private let cacheLock = NSLock()
+    private var cachedSnapshot: UsbCInspectionInput?
+    private var cachedAt: Date?
+    private var inFlightTask: Task<UsbCInspectionInput, Error>?
+    /// 短 TTL 合并窗口：连点刷新在窗口内直接复用结果，避免 system_profiler 子进程风暴。
+    public static let cacheTTL: TimeInterval = 10
+    private static let logger = Logger(subsystem: "DeckBar.UsbC", category: "MacUsbCBackend")
 
     public init() {
-        let streamPair = AsyncStream<UsbCHardwareEvent>.makeStream()
+        let streamPair = AsyncStream<UsbCHardwareEvent>.makeStream(bufferingPolicy: .bufferingNewest(64))
         self.hardwareEvents = streamPair.stream
         self.eventContinuation = streamPair.continuation
         self.hotplugObserver = IOHotplugObserver { [continuation = streamPair.continuation] event in
             continuation.yield(event)
         }
-        self.hotplugObserver.start()
+        // 延迟注册：仅当 UsbCInspectorService.observe() 真正被订阅时才启动 6 个 IOKit 通知，冷启动零空转。
+    }
+
+    public func startHotplugObserving() {
+        hotplugObserver.start()
     }
 
     deinit {
@@ -32,9 +45,54 @@ public final class MacUsbCBackend: UsbCBackend, @unchecked Sendable {
     }
 
     public func collectSnapshot() async throws -> UsbCInspectionInput {
+        try await collectSnapshot(force: false)
+    }
+
+    public func collectSnapshot(force: Bool) async throws -> UsbCInspectionInput {
+        enum Action {
+            case cached(UsbCInspectionInput)
+            case existing(Task<UsbCInspectionInput, Error>)
+            case started(Task<UsbCInspectionInput, Error>)
+        }
+        let action: Action = cacheLock.withLock {
+            if !force, let cachedSnapshot, let cachedAt, Date().timeIntervalSince(cachedAt) < Self.cacheTTL {
+                return .cached(cachedSnapshot)
+            }
+            if let inFlightTask {
+                return .existing(inFlightTask)
+            }
+            let task = Task { [self] in try await collectSnapshotUncached() }
+            inFlightTask = task
+            return .started(task)
+        }
+        switch action {
+        case let .cached(snapshot):
+            return snapshot
+        case let .existing(task):
+            return try await task.value
+        case let .started(task):
+            do {
+                let result = try await task.value
+                cacheLock.withLock {
+                    cachedSnapshot = result
+                    cachedAt = Date()
+                    inFlightTask = nil
+                }
+                return result
+            } catch {
+                cacheLock.withLock { inFlightTask = nil }
+                throw error
+            }
+        }
+    }
+
+    private func collectSnapshotUncached() async throws -> UsbCInspectionInput {
         async let profilerInput = collectSystemProfilerInputOrNil()
         let ioRegistryInput = collectIORegistryInput()
         let systemProfilerInput = await profilerInput
+        if systemProfilerInput == nil {
+            Self.logger.fault("system_profiler USB-C collection failed; falling back to IORegistry only")
+        }
         return (systemProfilerInput ?? UsbCInspectionInput()) + ioRegistryInput
     }
 
@@ -49,16 +107,7 @@ public final class MacUsbCBackend: UsbCBackend, @unchecked Sendable {
     }
 
     private func collectIORegistryInput() -> UsbCInspectionInput {
-        let serviceClasses = [
-            "AppleARMPMUCharger",
-            "IOUSBHostDevice",
-            "AppleT8103TypeCPhy",
-            "AppleT8112TypeCPhy",
-            "AppleT8122TypeCPhy",
-            "AppleT8132TypeCPhy",
-            "AppleT6020TypeCPhy",
-            "IOThunderboltPort"
-        ]
+        let serviceClasses = ["AppleARMPMUCharger", "IOUSBHostDevice"] + Self.typeCPhyServiceClasses + ["IOThunderboltPort"]
         let properties = serviceClasses.flatMap { registryProperties(matchingServiceClass: $0) }
         return UsbCIORegistryParser.parseProperties(properties)
     }
@@ -83,6 +132,7 @@ private final class IOHotplugObserver: @unchecked Sendable {
 
     private let handler: @Sendable (UsbCHardwareEvent) -> Void
     private let queue = DispatchQueue(label: "DeckBar.UsbC.IOHotplugObserver", qos: .utility)
+    private let queueSpecificKey = DispatchSpecificKey<Void>()
     private let lock = NSLock()
     private var notificationPort: IONotificationPortRef?
     private var notificationIterators: [io_iterator_t] = []
@@ -91,6 +141,7 @@ private final class IOHotplugObserver: @unchecked Sendable {
 
     init(handler: @escaping @Sendable (UsbCHardwareEvent) -> Void) {
         self.handler = handler
+        queue.setSpecific(key: queueSpecificKey, value: ())
     }
 
     func start() {
@@ -108,21 +159,36 @@ private final class IOHotplugObserver: @unchecked Sendable {
     }
 
     func stop() {
+        // W3: `queue.sync` from `deinit` deadlocks when the last release
+        // happens on `queue` itself (callback dropping the final ref).
+        // If already on the queue, the serial queue guarantees this is
+        // the only in-flight block, so tear down inline; otherwise sync
+        // onto the queue to drain in-flight callbacks first (UAF guard:
+        // contexts must outlive any passUnretained callback in flight).
+        if DispatchQueue.getSpecific(key: queueSpecificKey) != nil {
+            teardownOnQueue()
+        } else {
+            queue.sync { [self] in teardownOnQueue() }
+        }
+    }
+
+    private func teardownOnQueue() {
         lock.lock()
         let port = notificationPort
         notificationPort = nil
         let iterators = notificationIterators
         notificationIterators.removeAll()
+        let contexts = callbackContexts
         callbackContexts.removeAll()
         isStarted = false
         lock.unlock()
-
         for iterator in iterators {
             IOObjectRelease(iterator)
         }
         if let port {
             IONotificationPortDestroy(port)
         }
+        _ = contexts // 屏障内释放，确保在途回调全部完成后再回收。
     }
 
     fileprivate func emit(_ event: UsbCHardwareEvent) {

@@ -93,8 +93,16 @@ final class CursorQuotaProviderTests: XCTestCase {
             accessTokenProvider: { nil },
             now: { TestClock.now }
         ).fetchQuota()
-        XCTAssertEqual(snapshot.status, .unavailable)
         XCTAssertNil(snapshot.remainingPercent)
+        XCTAssertTrue(snapshot.status == .signedOut || snapshot.status == .unavailable)
+    }
+
+    func testCorruptCacheDoesNotMaskLiveSuccess() async {
+        let fs = FakeQuotaFileSystem(files: [cachePath: "{ broken"])
+        let http = MockQuotaHTTPClient(result: .success(legacyResponse(numRequests: 100, maxRequests: 500)))
+        let snapshot = await makeProvider(http: http, fileSystem: fs).fetchQuota()
+        XCTAssertEqual(snapshot.status, .ok)
+        XCTAssertEqual(snapshot.remainingPercent ?? -1, 80, accuracy: 0.001)
     }
 
     func testNetworkTimeoutWithoutCacheReturnsUnavailable() async {

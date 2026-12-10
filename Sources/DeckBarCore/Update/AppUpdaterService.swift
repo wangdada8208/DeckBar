@@ -37,6 +37,7 @@ public actor AppUpdaterService {
     private var lastAutomaticCheckAt: Date?
     private var isChecking = false
     private var isInstalling = false
+    private var operationGeneration: UInt64 = 0
 
     public init(
         config: AppUpdateConfig = .default,
@@ -80,7 +81,7 @@ public actor AppUpdaterService {
 
     public func saveToken(_ token: String) async throws {
         try await authProvider.saveToken(token)
-        authenticationSource = .keychainToken
+        _ = await refreshAuthentication()
     }
 
     public func clearToken() async throws {
@@ -101,12 +102,22 @@ public actor AppUpdaterService {
         }
 
         isChecking = true
+        operationGeneration &+= 1
+        let generation = operationGeneration
         transition(to: .checking)
         var authentication = UpdateAuthentication.none
 
         do {
             authentication = await refreshAuthentication()
+            guard generation == operationGeneration else {
+                isChecking = false
+                return false
+            }
             let response = try await networkBackend.fetchLatestRelease(config: config, authentication: authentication)
+            guard generation == operationGeneration else {
+                isChecking = false
+                return false
+            }
             if let failure = GitHubReleaseParser.failure(forHTTPStatus: response.statusCode, responseBody: response.data) {
                 throw failure
             }
@@ -114,6 +125,7 @@ public actor AppUpdaterService {
             let checkedAt = clock.now()
             lastAutomaticCheckAt = checkedAt
             isChecking = false
+            guard generation == operationGeneration else { return false }
 
             if update.version > currentVersion {
                 transition(to: .available(update))
@@ -123,6 +135,11 @@ public actor AppUpdaterService {
             return false
         } catch {
             isChecking = false
+            // A failed attempt still counts for throttling, otherwise a
+            // private repo without a token (401) or a rate-limited client
+            // would retry on every launch / scheduler tick.
+            lastAutomaticCheckAt = clock.now()
+            guard generation == operationGeneration else { return false }
             let secrets = authentication.token.map { [$0] } ?? []
             transition(to: .failed(message: UpdateUserMessage.message(for: error, secrets: secrets)))
             return false
@@ -131,16 +148,29 @@ public actor AppUpdaterService {
 
     @discardableResult
     public func installAvailableUpdate() async -> Bool {
-        guard !isInstalling, case .available(let update) = state else { return false }
+        guard !isInstalling, !isChecking, case .available(let update) = state else { return false }
         isInstalling = true
+        operationGeneration &+= 1
+        let generation = operationGeneration
         var authentication = UpdateAuthentication.none
+        // Hoisted so generation-invalidated / failed installs can clean up
+        // the downloaded archive instead of leaking it in tmp (P2-7).
+        var downloadedArchiveURL: URL?
 
         do {
             authentication = await refreshAuthentication()
+            guard generation == operationGeneration else {
+                isInstalling = false
+                return false
+            }
             guard let checksumAsset = update.checksumAsset else {
                 throw UpdateFailure.checksumManifestMissing
             }
             let checksumData = try await networkBackend.downloadAssetData(checksumAsset, authentication: authentication)
+            guard generation == operationGeneration else {
+                isInstalling = false
+                return false
+            }
             guard let checksumText = String(data: checksumData, encoding: .utf8) else {
                 throw UpdateFailure.invalidChecksumManifest
             }
@@ -148,13 +178,22 @@ public actor AppUpdaterService {
 
             transition(to: .downloading(version: update.version, progress: 0))
             let progressHandler: @Sendable (Double) async -> Void = { [weak self] progress in
-                await self?.updateDownloadProgress(version: update.version, progress: progress)
+                await self?.updateDownloadProgress(version: update.version, progress: progress, generation: generation)
             }
             let archiveURL = try await networkBackend.downloadAssetToFile(
                 update.zipAsset,
                 authentication: authentication,
                 progress: progressHandler
             )
+            downloadedArchiveURL = archiveURL
+            guard generation == operationGeneration else {
+                if let archiveToRemove = downloadedArchiveURL {
+                    try? FileManager.default.removeItem(at: archiveToRemove)
+                    downloadedArchiveURL = nil
+                }
+                isInstalling = false
+                return false
+            }
 
             transition(to: .verifying(version: update.version))
             let stagedInstallation = try await installerBackend.verifyAndStage(
@@ -170,13 +209,19 @@ public actor AppUpdaterService {
             return true
         } catch {
             isInstalling = false
+            if let archiveToRemove = downloadedArchiveURL {
+                try? FileManager.default.removeItem(at: archiveToRemove)
+                downloadedArchiveURL = nil
+            }
+            guard generation == operationGeneration else { return false }
             let secrets = authentication.token.map { [$0] } ?? []
             transition(to: .failed(message: UpdateUserMessage.message(for: error, secrets: secrets)))
             return false
         }
     }
 
-    private func updateDownloadProgress(version: SemanticVersion, progress: Double) {
+    private func updateDownloadProgress(version: SemanticVersion, progress: Double, generation: UInt64) {
+        guard generation == operationGeneration else { return }
         guard case .downloading(let currentVersion, _) = state, currentVersion == version else { return }
         transition(to: .downloading(version: version, progress: min(1, max(0, progress))))
     }

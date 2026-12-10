@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import CoreGraphics
+import Darwin
 import DeckBarCore
 import Foundation
 
@@ -16,8 +17,15 @@ actor MacDisplayBackend: DisplayBackend {
     private var savedBuiltInBrightness: NormalizedLevel?
     private var suppressedBuiltInDisplayID: CGDirectDisplayID?
     private var isBuiltInPanelSuppressed = false
+    /// Startup blackout self-heal runs once per backend instance (P1-2);
+    /// on failure the persisted state remains for the next launch.
+    private var didAttemptPersistedSuppressionRestore = false
 
     func listDisplays() async throws -> [DisplayItem] {
+        // P1-2: self-heal must not depend on the seed-only
+        // `loadBuiltInDisplays()` entry: a crash during blackout followed
+        // by a plain refresh would otherwise leave the panel at 0 forever.
+        await restorePersistedSuppressionIfNeeded()
         if let displayRefresh { return await displayRefresh.value }
         let refresh = Task { await self.collectDisplays() }
         displayRefresh = refresh
@@ -27,6 +35,9 @@ actor MacDisplayBackend: DisplayBackend {
     }
 
     func loadBuiltInDisplays() async -> [DisplayItem] {
+        // Self-heal a crash/kill during blackout: hardware brightness is
+        // persisted by the system, so restore it before reading any values.
+        await restorePersistedSuppressionIfNeeded()
         let names = await screenNamesByDisplayID()
         return onlineDisplayIDs().filter { CGDisplayIsBuiltin($0) != 0 }.map { rawID in
             let item = builtInDisplay(rawID, name: names[rawID] ?? "Built-in Display")
@@ -42,6 +53,9 @@ actor MacDisplayBackend: DisplayBackend {
         if previousRawIDs != Set(displayIDs) {
             await ddcController.invalidate()
         }
+        // CGDirectDisplayIDs can be reused by a different physical display;
+        // stale VCP maximums would mis-scale its brightness.
+        vcpMaximums = vcpMaximums.filter { displayIDs.contains($0.key.rawValue) }
         let names = await screenNamesByDisplayID()
         let audioOutputDevices = audioOutputDetector.outputDevices()
         let externalDisplayCount = displayIDs.filter { CGDisplayIsBuiltin($0) == 0 }.count
@@ -202,16 +216,31 @@ actor MacDisplayBackend: DisplayBackend {
             return
         }
         let overlayController = await overlayController()
-        await overlayController.setBuiltInBlackout(enabled: false)
+        // Hardware first, software overlay second: never reveal a panel
+        // whose backlight is still at zero. Keep the overlay and saved
+        // state if the hardware write keeps failing, so retries can heal.
         if let builtInID = firstBuiltInDisplayID() ?? suppressedBuiltInDisplayID {
-            let target = BuiltInPanelBrightnessPolicy.restoreBrightness(saved: savedBuiltInBrightness)
-            guard nativeBrightness.setBrightness(displayID: builtInID, level: target.value) else {
+            let persistedSaved = persistedSuppression()?.savedBrightness
+            let target = BuiltInPanelBrightnessPolicy.restoreBrightness(
+                saved: savedBuiltInBrightness ?? persistedSaved
+            )
+            var restored = false
+            for attempt in 0..<3 {
+                if nativeBrightness.setBrightness(displayID: builtInID, level: target.value) {
+                    restored = true
+                    break
+                }
+                if attempt < 2 { try? await Task.sleep(for: .milliseconds(150)) }
+            }
+            guard restored else {
                 throw DeckBarError.operationFailed("Built-in backlight could not be restored")
             }
         }
+        await overlayController.setBuiltInBlackout(enabled: false)
         savedBuiltInBrightness = nil
         suppressedBuiltInDisplayID = nil
         isBuiltInPanelSuppressed = false
+        clearPersistedSuppression()
     }
 
     func suppressBuiltInPanel(whileRequested isStillRequested: @Sendable () -> Bool) async throws {
@@ -224,17 +253,24 @@ actor MacDisplayBackend: DisplayBackend {
         }
         let currentBrightness = nativeBrightness.brightness(displayID: builtInID).map(NormalizedLevel.init)
             ?? cachedDisplays.values.first(where: { $0.isBuiltIn })?.brightness
-        savedBuiltInBrightness = BuiltInPanelBrightnessPolicy.brightnessToSave(
+        let brightnessToPersist = BuiltInPanelBrightnessPolicy.brightnessToSave(
             current: currentBrightness,
             alreadySaved: savedBuiltInBrightness
         )
+        savedBuiltInBrightness = brightnessToPersist
+        // Persist before zeroing the hardware backlight: if the process is
+        // killed or crashes while suppressed, next launch restores from
+        // this instead of leaving the panel dark.
+        persistSuppression(displayID: builtInID, savedBrightness: brightnessToPersist)
         let hardwareSucceeded = nativeBrightness.setBrightness(
             displayID: builtInID,
             level: BuiltInPanelBrightnessPolicy.suppressionHardwareBrightness.value
         )
         guard hardwareSucceeded else {
+            savedBuiltInBrightness = nil
             suppressedBuiltInDisplayID = nil
             isBuiltInPanelSuppressed = false
+            clearPersistedSuppression()
             throw DeckBarError.operationFailed("Built-in backlight could not be set to zero")
         }
         suppressedBuiltInDisplayID = builtInID
@@ -248,26 +284,96 @@ actor MacDisplayBackend: DisplayBackend {
     }
 
     func restoreSafetyState() async {
+        // Hardware first (with retries), overlay second. If the hardware
+        // write still fails the persisted suppression is kept so the next
+        // launch can finish the restore.
+        var hardwareRestored = true
+        if let builtInID = firstBuiltInDisplayID() ?? suppressedBuiltInDisplayID {
+            let current = nativeBrightness.brightness(displayID: builtInID)
+            let persistedSaved = persistedSuppression()?.savedBrightness
+            if isBuiltInPanelSuppressed || persistedSaved != nil || (current ?? 1) <= 0.001 {
+                let target = BuiltInPanelBrightnessPolicy.restoreBrightness(
+                    saved: savedBuiltInBrightness ?? persistedSaved
+                )
+                var restored = false
+                for attempt in 0..<3 {
+                    if nativeBrightness.setBrightness(displayID: builtInID, level: target.value) {
+                        restored = true
+                        break
+                    }
+                    if attempt < 2 { try? await Task.sleep(for: .milliseconds(150)) }
+                }
+                hardwareRestored = restored
+            }
+        }
         if let overlayControllerStorage {
             await overlayControllerStorage.removeAll()
         }
         overlayActiveDisplayIDs.removeAll()
-
-        if let builtInID = firstBuiltInDisplayID() ?? suppressedBuiltInDisplayID {
-            let current = nativeBrightness.brightness(displayID: builtInID)
-            if isBuiltInPanelSuppressed || (current ?? 1) <= 0.001 {
-                let target = BuiltInPanelBrightnessPolicy.restoreBrightness(saved: savedBuiltInBrightness)
-                _ = nativeBrightness.setBrightness(displayID: builtInID, level: target.value)
-            }
-        }
+        if hardwareRestored { clearPersistedSuppression() }
         savedBuiltInBrightness = nil
         suppressedBuiltInDisplayID = nil
         isBuiltInPanelSuppressed = false
     }
 
+    private static let persistedSavedBrightnessKey = "DeckBar.display.savedBuiltInBrightness"
+    private static let persistedSuppressedDisplayIDKey = "DeckBar.display.suppressedBuiltInDisplayID"
+
+    private func persistSuppression(displayID: CGDirectDisplayID, savedBrightness: NormalizedLevel) {
+        UserDefaults.standard.set(savedBrightness.value, forKey: Self.persistedSavedBrightnessKey)
+        UserDefaults.standard.set(Int(displayID), forKey: Self.persistedSuppressedDisplayIDKey)
+    }
+
+    private func clearPersistedSuppression() {
+        UserDefaults.standard.removeObject(forKey: Self.persistedSavedBrightnessKey)
+        UserDefaults.standard.removeObject(forKey: Self.persistedSuppressedDisplayIDKey)
+    }
+
+    private func persistedSuppression() -> (displayID: CGDirectDisplayID?, savedBrightness: NormalizedLevel?)? {
+        let savedObject = UserDefaults.standard.object(forKey: Self.persistedSavedBrightnessKey)
+        let idObject = UserDefaults.standard.object(forKey: Self.persistedSuppressedDisplayIDKey)
+        guard savedObject != nil || idObject != nil else { return nil }
+        let saved = (savedObject as? NSNumber).map { NormalizedLevel($0.doubleValue) }
+        let displayID = (idObject as? NSNumber).map { CGDirectDisplayID($0.uint32Value) }
+        return (displayID: displayID, savedBrightness: saved)
+    }
+
+    /// Startup self-heal for a process killed/crashed while suppressed.
+    /// Runs once per instance, at either display-listing entry (P1-2),
+    /// in actor-async form (W5: no blocking `usleep` on the actor).
+    /// Only runs when persisted state exists.
+    private func restorePersistedSuppressionIfNeeded() async {
+        guard !didAttemptPersistedSuppressionRestore else { return }
+        didAttemptPersistedSuppressionRestore = true
+        guard let persisted = persistedSuppression() else { return }
+        // P1-2: prefer the *current* built-in display. A persisted
+        // displayID can have been reused by a different physical screen
+        // (CGDirectDisplayIDs are not stable identities) — writing
+        // brightness there would light the wrong panel. Fall back to the
+        // persisted ID only if it is still a built-in display.
+        let targetID = firstBuiltInDisplayID()
+            ?? persisted.displayID.flatMap { CGDisplayIsBuiltin($0) != 0 ? $0 : nil }
+        guard let targetID else { return }
+        let target = BuiltInPanelBrightnessPolicy.restoreBrightness(
+            saved: persisted.savedBrightness ?? savedBuiltInBrightness
+        )
+        for attempt in 0..<3 {
+            if nativeBrightness.setBrightness(displayID: targetID, level: target.value) {
+                clearPersistedSuppression()
+                NSLog("DeckBar restored built-in panel brightness after suppressed-state crash (level %@)", NSNumber(value: target.value))
+                return
+            }
+            if attempt < 2 { try? await Task.sleep(for: .milliseconds(120)) }
+        }
+        NSLog("DeckBar could not restore built-in panel brightness on startup; persisted suppression kept for next launch")
+    }
+
     private func applyOverlay(alpha: NormalizedLevel, displayID: CGDirectDisplayID) async {
         let overlayController = await overlayController()
-        await overlayController.setDimming(alpha: alpha, displayID: displayID)
+        // The controller stores the desired alpha even when no screen is
+        // available yet; reconcileDimmingWindows replays it later, so mark
+        // the display retained here even if this call could not show a window.
+        _ = await overlayController.setDimming(alpha: alpha, displayID: displayID)
         if alpha.value > 0.001 {
             overlayActiveDisplayIDs.insert(displayID)
         } else {

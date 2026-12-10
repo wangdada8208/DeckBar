@@ -11,7 +11,7 @@ final class ProcessActivityTests: XCTestCase {
         XCTAssertEqual(SystemMetricCategory.disk.symbolName, "internaldrive")
 
         for category in SystemMetricCategory.allCases {
-            XCTAssertFalse(category.title.isEmpty)
+            XCTAssertFalse(category.detailTitle.isEmpty)
             XCTAssertFalse(category.shortTitle.isEmpty)
             XCTAssertFalse(category.detailTitle.isEmpty)
             XCTAssertFalse(category.samplingMessage.isEmpty)
@@ -130,6 +130,49 @@ final class ProcessActivityTests: XCTestCase {
             logicalCPUCount: 1
         )
         XCTAssertEqual(clamped[0].cpuPercent, 100.0, accuracy: 0.001)
+    }
+
+    func testCalculateUsageEntriesPropagatesStartAbsTimeIdentity() {
+        let sample = RawProcessSample(
+            pid: 640,
+            name: "Worker",
+            startAbsTime: 987_654,
+            cpuUserTicks: 0,
+            cpuSystemTicks: 0,
+            memoryBytes: 123_456,
+            diskReadBytes: 0,
+            diskWriteBytes: 0,
+            isCurrentUserOwned: true
+        )
+        let entries = ProcessMetricsCalculator.calculateUsageEntries(
+            previous: nil,
+            current: [sample],
+            elapsedSeconds: 1.0,
+            timebase: .nanoseconds
+        )
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries[0].startAbsTime, 987_654)
+
+        // Enrichment must preserve the identity, and a reused PID
+        // (different startAbsTime) must not match the old instance.
+        let enriched = entries[0].replacingMetadata(name: "Worker Localized", bundleIdentifier: "com.example.worker")
+        XCTAssertEqual(enriched.startAbsTime, 987_654)
+        XCTAssertTrue(enriched.hasSameInstanceIdentity(as: entries[0]))
+
+        let reused = ProcessUsageEntry(
+            pid: 640,
+            name: "Worker",
+            startAbsTime: 111_222,
+            memoryBytes: 123_456,
+            isCurrentUserOwned: true
+        )
+        XCTAssertFalse(reused.hasSameInstanceIdentity(as: entries[0]))
+        XCTAssertFalse(entries[0].hasSameInstanceIdentity(as: reused))
+
+        // No sampled identity on either side: PID equality alone decides.
+        let unidentified = ProcessUsageEntry(pid: 640, name: "Worker", isCurrentUserOwned: true)
+        XCTAssertNil(unidentified.startAbsTime)
+        XCTAssertTrue(unidentified.hasSameInstanceIdentity(as: entries[0]))
     }
 
     func testPIDReuseCounterRegressionAndInvalidElapsedTimeNeverProduceNegativeOrNaN() {
@@ -348,7 +391,9 @@ final class ProcessActivityTests: XCTestCase {
         let protectedNames = [
             "DeckBar", "DeckBarPowerHelper", "kernel_task", "launchd", "WindowServer",
             "loginwindow", "Finder", "访达", "Dock", "程序坞", "SystemUIServer",
-            "bluetoothd", "coreaudiod", "ControlCenter", "NotificationCenter", "mds_stores"
+            "bluetoothd", "coreaudiod", "ControlCenter", "NotificationCenter", "mds_stores",
+            "WindowManager", "UserNotificationCenter", "pboard", "talagentd", "suggestd",
+            "sharingd", "bird", "FileProviderd", "mdworker", "mdworker_shared", "tccd"
         ]
         for name in protectedNames {
             XCTAssertFalse(
@@ -384,6 +429,80 @@ final class ProcessActivityTests: XCTestCase {
             isCurrentUserOwned: true
         )
         XCTAssertTrue(ProcessSafetyPolicy.canTerminate(normalUserApp, selfPID: selfPID))
+    }
+
+    func testSafetyPolicyProtectsNewSessionAgentsByNameBundleAndPath() {
+        let selfPID: Int32 = 4242
+        for name in ["WindowManager", "pboard", "UserNotificationCenter", "suggestd", "sharingd", "bird"] {
+            XCTAssertFalse(
+                ProcessSafetyPolicy.canTerminate(pid: 701, name: name, selfPID: selfPID),
+                "Expected \(name) to be protected by name"
+            )
+        }
+
+        let windowManagerBundle = ProcessUsageEntry(
+            pid: 702,
+            name: "Renamed Helper",
+            bundleIdentifier: "com.apple.windowmanager",
+            isCurrentUserOwned: true
+        )
+        XCTAssertFalse(ProcessSafetyPolicy.canTerminate(windowManagerBundle, selfPID: selfPID))
+
+        // Structural fallback: an unknown name/bundle living under
+        // /System/Library/ is refused even though no list matches.
+        let systemLibraryAgent = ProcessUsageEntry(
+            pid: 703,
+            name: "SomeAgent",
+            bundleIdentifier: nil,
+            isCurrentUserOwned: true
+        )
+        XCTAssertFalse(ProcessSafetyPolicy.canTerminate(
+            systemLibraryAgent,
+            executablePath: "/System/Library/PrivateFrameworks/SomeAgent.framework/SomeAgent",
+            selfPID: selfPID
+        ))
+        XCTAssertTrue(ProcessSafetyPolicy.canTerminate(
+            systemLibraryAgent,
+            executablePath: "/Applications/SomeAgent.app/Contents/MacOS/SomeAgent",
+            selfPID: selfPID
+        ))
+        XCTAssertTrue(ProcessSafetyPolicy.canTerminate(
+            systemLibraryAgent,
+            executablePath: nil,
+            selfPID: selfPID
+        ))
+
+        // The allowlist keeps genuinely user-quittable system apps viable.
+        let safari = ProcessUsageEntry(
+            pid: 704,
+            name: "Safari",
+            bundleIdentifier: "com.apple.Safari",
+            isCurrentUserOwned: true
+        )
+        XCTAssertTrue(ProcessSafetyPolicy.canTerminate(
+            safari,
+            executablePath: "/System/Library/Frameworks/WebKit.framework/.../Safari",
+            selfPID: selfPID
+        ))
+
+        // P2-6: ordinary system applications and app-bundle binaries are
+        // user-quittable even on system volumes; firmlink aliases of
+        // /System/Library agents stay refused.
+        XCTAssertTrue(ProcessSafetyPolicy.canTerminate(
+            systemLibraryAgent,
+            executablePath: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+            selfPID: selfPID
+        ))
+        XCTAssertTrue(ProcessSafetyPolicy.canTerminate(
+            systemLibraryAgent,
+            executablePath: "/System/Library/CoreServices/SomeUserApp.app/Contents/MacOS/SomeUserApp",
+            selfPID: selfPID
+        ))
+        XCTAssertFalse(ProcessSafetyPolicy.canTerminate(
+            systemLibraryAgent,
+            executablePath: "/System/Volumes/Data/System/Library/PrivateFrameworks/SomeAgent.framework/SomeAgent",
+            selfPID: selfPID
+        ))
     }
 
     func testPropertyInvariantsAcrossRandomizedSamples() {
@@ -477,8 +596,9 @@ final class ProcessActivityTests: XCTestCase {
                 for pair in zip(ranked, ranked.dropFirst()) {
                     XCTAssertGreaterThanOrEqual(pair.0.primaryValue(for: category), pair.1.primaryValue(for: category))
                 }
+                let maxValue = ProcessMetricsCalculator.maxPrimaryValue(in: ranked, category: category)
                 for item in ranked {
-                    let fraction = ProcessMetricsCalculator.relativeBarFraction(for: item, in: ranked, category: category)
+                    let fraction = ProcessMetricsCalculator.relativeBarFraction(for: item, maxValue: maxValue, category: category)
                     XCTAssertTrue(fraction.isFinite && fraction >= 0 && fraction <= 1)
                 }
             }

@@ -71,7 +71,11 @@ public enum UsbCBottleneckAnalyzer {
         }
 
         switch speed {
-        case ..<480:
+        case ..<0:
+            return "速率异常"
+        case 0:
+            return "USB-C（速率未报告）"
+        case 1..<480:
             return "USB 2.0 Low/Full Speed"
         case 480..<5_000:
             return "USB 2.0"
@@ -86,29 +90,45 @@ public enum UsbCBottleneckAnalyzer {
             return "USB 3.2 Gen 2×2（20 Gb/s）"
         case 40_000..<80_000:
             return input.hasUSB4Capability ? "USB4（40 Gb/s）" : "USB4 / Thunderbolt（40 Gb/s）"
+        case 80_000..<120_001:
+            return input.hasUSB4Capability ? "USB4 v2（80 Gb/s）" : "Thunderbolt（80 Gb/s）"
         default:
-            return input.hasUSB4Capability ? "USB4 v2（80 Gb/s）" : "USB4 / Thunderbolt（80 Gb/s）"
+            return "速率异常"
         }
     }
 
     public static func bottleneckWarning(for input: UsbCAnalysisInput) -> (message: String, severity: UsbCBottleneckSeverity)? {
         guard input.isConnected else { return nil }
-        guard let negotiatedSpeed = input.negotiatedSpeedMbps else { return nil }
+        // 0 is the "speed not reported" sentinel (see protocolLabel), never a
+        // negotiated 0/480 Mbps link: warning here would show a critical
+        // alert contradicting the "速率未报告" label.
+        guard let negotiatedSpeed = input.negotiatedSpeedMbps, negotiatedSpeed > 0 else { return nil }
         let effectiveKind = effectiveDeviceKind(primary: input.deviceKind, downstreamDeviceNames: input.downstreamDeviceNames)
         guard isBandwidthSensitive(effectiveKind) else { return nil }
 
         let capability = input.physicalCapabilityMbps ?? inferredMinimumCapability(input: input)
-        guard let capability, capability >= 10_000 else { return nil }
+        let hasCapabilityEvidence = capability != nil && capability! >= 10_000
+        // 无端口能力证据时，480Mbps 本身对带宽敏感设备已是足够证据；5Gbps 档无证据则不猜测。
+        guard hasCapabilityEvidence || negotiatedSpeed <= 480 else {
+            if negotiatedSpeed <= 5_000, capability != nil, capability! >= 20_000, (effectiveKind == .externalStorage || effectiveKind == .dock) {
+                return (
+                    "高速接口当前仅协商 \(UsbCSpeedParser.displaySpeed(negotiatedSpeed) ?? "\(negotiatedSpeed) Mbps")。这可能是设备本身上限，也可能是线材、硬盘盒或扩展坞链路限制；仅表示当前协商规格。",
+                    .warning
+                )
+            }
+            return nil
+        }
 
         let deviceLabel = deviceKindLabel(effectiveKind)
         if negotiatedSpeed <= 480 {
+            let evidenceNote = hasCapabilityEvidence ? "" : "（未取得端口能力证据）"
             return (
-                "高速接口当前仅协商 480 Mbps（USB 2.0）。外接\(deviceLabel)通常需要更高带宽，疑似充电线或 USB 2.0 低速线；这是当前协商规格，不代表线材标称上限。",
+                "高速接口当前仅协商 480 Mbps（USB 2.0）。外接\(deviceLabel)通常需要更高带宽，疑似充电线或 USB 2.0 低速线\(evidenceNote)；这是当前协商规格，不代表线材标称上限。",
                 .critical
             )
         }
 
-        if negotiatedSpeed <= 5_000, capability >= 20_000, (effectiveKind == .externalStorage || effectiveKind == .dock) {
+        if negotiatedSpeed <= 5_000, let capability, capability >= 20_000, (effectiveKind == .externalStorage || effectiveKind == .dock) {
             return (
                 "高速接口当前仅协商 \(UsbCSpeedParser.displaySpeed(negotiatedSpeed) ?? "\(negotiatedSpeed) Mbps")。这可能是设备本身上限，也可能是线材、硬盘盒或扩展坞链路限制；仅表示当前协商规格。",
                 .warning
@@ -124,9 +144,9 @@ public enum UsbCBottleneckAnalyzer {
         let voltageText = voltageVolts.map { "\(UsbCSpeedParser.formatNumber($0))V" } ?? "电压未报告"
         let currentText = currentAmps.map { "\(UsbCSpeedParser.formatNumber($0))A" } ?? "电流未报告"
         let computedWatts: Double?
-        if let watts {
+        if let watts, watts > 0, watts.isFinite {
             computedWatts = watts
-        } else if let voltageVolts, let currentAmps {
+        } else if let voltageVolts, let currentAmps, voltageVolts > 0, currentAmps > 0 {
             computedWatts = voltageVolts * currentAmps
         } else {
             computedWatts = nil
@@ -134,10 +154,10 @@ public enum UsbCBottleneckAnalyzer {
         let wattsText = computedWatts.map { "\(UsbCSpeedParser.formatNumber($0))W" } ?? "功率未报告"
 
         var annotations: [String] = []
-        if let voltageVolts, voltageVolts >= 28 {
+        if let voltageVolts, voltageVolts >= 28, (computedWatts ?? 0) > 100 {
             annotations.append("PD 3.1 EPR")
         }
-        if let currentAmps, currentAmps > 3.0 {
+        if let currentAmps, currentAmps >= 4.5, (computedWatts ?? 0) > 60 {
             annotations.append("已协商 5A E-Marker 线材")
         }
         if let computedWatts, computedWatts < 20, voltageVolts != nil, currentAmps != nil {

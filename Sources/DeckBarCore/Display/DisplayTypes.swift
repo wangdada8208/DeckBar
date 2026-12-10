@@ -50,7 +50,6 @@ public enum DisplayControlMode: String, Hashable, Sendable, Codable {
 public enum BuiltInPanelSuppression: String, Hashable, Sendable, Codable {
     case none
     case softwareBlackout
-    case minimumBrightness
 }
 
 public struct DisplayItem: Identifiable, Hashable, Sendable, Codable {

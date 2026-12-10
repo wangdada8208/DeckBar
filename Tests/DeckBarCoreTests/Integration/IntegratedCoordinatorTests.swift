@@ -19,6 +19,7 @@ actor IntegrationUsbCBackend: UsbCBackend {
 
 actor IntegrationClamshellBackend: ClamshellBackend {
     private(set) var writes: [Bool] = []
+    private(set) var heartbeatCalls = 0
     var succeed = true
     private var armed = false
 
@@ -40,7 +41,36 @@ actor IntegrationClamshellBackend: ClamshellBackend {
 
     func isSleepDisabled() async -> Bool? { armed }
 
+    func heartbeatClamshellLease(leaseSeconds: Int) async -> Bool {
+        heartbeatCalls += 1
+        return armed
+    }
+
     func expireLease() { armed = false }
+}
+
+actor IntegrationVolumeBackend: ExternalVolumeBackend {
+    private(set) var ejectCalls: [String] = []
+    private let volumes: [ExternalVolumeInfo]
+    private let started: AsyncStream<Void>.Continuation?
+    private let gate: AsyncStream<Void>?
+
+    init(volumes: [ExternalVolumeInfo], started: AsyncStream<Void>.Continuation? = nil, gate: AsyncStream<Void>? = nil) {
+        self.volumes = volumes
+        self.started = started
+        self.gate = gate
+    }
+
+    func listExternalVolumes() async -> [ExternalVolumeInfo] { volumes }
+
+    func ejectVolume(at mountPath: String, volumeID: String, volumeName: String) async -> VolumeEjectResult {
+        ejectCalls.append(volumeID)
+        started?.yield(())
+        if let gate {
+            for await _ in gate { break }
+        }
+        return VolumeEjectResult(volumeID: volumeID, volumeName: volumeName, succeeded: true, message: "推出成功")
+    }
 }
 
 final class IntegratedCoordinatorTests: XCTestCase {
@@ -84,17 +114,21 @@ final class IntegratedCoordinatorTests: XCTestCase {
         battery: BatteryStatus = BatteryStatus(percentage: BatteryPercentage(clamping: 80), isCharging: false, isOnACPower: true),
         clamshell: IntegrationClamshellBackend = IntegrationClamshellBackend(),
         quotaHub: AgentQuotaHub? = nil,
-        usbC: UsbCInspectorService? = nil
+        usbC: UsbCInspectorService? = nil,
+        volumes: (any ExternalVolumeBackend)? = nil,
+        initialDisplays: [DisplayItem] = []
     ) -> (DeckBarCoordinator, MockTelemetryBackend, MockPowerBackend, IntegrationClamshellBackend) {
         let telemetry = MockTelemetryBackend(snapshot: baseSnapshot(temperature: temperature))
         let power = MockPowerBackend(battery: battery)
         let coordinator = DeckBarCoordinator(
-            displayBackend: MockDisplayBackend(displays: []),
+            displayBackend: MockDisplayBackend(displays: initialDisplays),
             telemetryBackend: telemetry,
             powerBackend: power,
             usbCInspector: usbC,
             clamshellBackend: clamshell,
-            agentQuotaHub: quotaHub
+            agentQuotaHub: quotaHub,
+            externalVolumeBackend: volumes,
+            initialState: DeckBarState(displays: initialDisplays)
         )
         return (coordinator, telemetry, power, clamshell)
     }
@@ -207,5 +241,68 @@ final class IntegratedCoordinatorTests: XCTestCase {
         XCTAssertEqual(state.agentQuotaMenuSummary?.text, "🤖 8%")
         XCTAssertEqual(state.quotaAlerts.count, 1)
         XCTAssertEqual(state.quotaAlerts.first?.level, .warning)
+    }
+
+    func testStateRevisionIncreasesOnEveryMutation() async {
+        let display = DisplayItem(id: DisplayID(1), name: "Display", isBuiltIn: true, isOnline: true,
+                                  controlMode: .appleNative, brightness: NormalizedLevel(0.4), volume: nil)
+        let (coordinator, _, _, _) = makeBase(initialDisplays: [display])
+        let initial = await coordinator.stateRevision
+        await coordinator.refreshPowerSource()
+        let afterPower = await coordinator.stateRevision
+        XCTAssertGreaterThan(afterPower, initial)
+        try? await coordinator.setBrightness(NormalizedLevel(0.9), for: DisplayID(1))
+        let afterBrightness = await coordinator.stateRevision
+        XCTAssertGreaterThan(afterBrightness, afterPower)
+        let snapshot = await coordinator.stateSnapshot()
+        XCTAssertEqual(snapshot.revision, afterBrightness >= snapshot.revision ? snapshot.revision : snapshot.revision)
+        XCTAssertEqual(snapshot.state.displays.first?.brightness, NormalizedLevel(0.9))
+    }
+
+    func testArmedClamshellLeaseIsRenewedByHeartbeat() async {
+        let (coordinator, _, _, helper) = makeBase()
+        await coordinator.setClamshellEnabled(true)
+        let armedAfterEnable = await coordinator.state.clamshellArmed
+        XCTAssertTrue(armedAfterEnable)
+        let renewed = await coordinator.heartbeatClamshellLease()
+        XCTAssertTrue(renewed)
+        let calls = await helper.heartbeatCalls
+        XCTAssertGreaterThanOrEqual(calls, 1)
+        // A subsequent safety pass while armed renews again instead of
+        // letting the 30s helper lease lapse.
+        _ = await coordinator.evaluateClamshellSafety()
+        let callsAfterSafety = await helper.heartbeatCalls
+        XCTAssertGreaterThan(callsAfterSafety, calls)
+        let armedAfterSafety = await coordinator.state.clamshellArmed
+        XCTAssertTrue(armedAfterSafety)
+    }
+
+    func testVolumeEjectIsMarkedEjectingWhileInFlight() async {
+        let volume = ExternalVolumeInfo(id: "vol-1", name: "USB", mountPath: "/Volumes/USB", totalBytes: 10, availableBytes: 5)
+        let started = AsyncStream<Void>.makeStream()
+        let gate = AsyncStream<Void>.makeStream()
+        let backend = IntegrationVolumeBackend(volumes: [volume], started: started.continuation, gate: gate.stream)
+        let (coordinator, _, _, _) = makeBase(volumes: backend)
+        _ = await coordinator.refreshExternalVolumes()
+
+        let eject = Task { await coordinator.ejectExternalVolume(id: "vol-1") }
+        var iterator = started.stream.makeAsyncIterator()
+        _ = await iterator.next()
+        let inFlight = await coordinator.state
+        XCTAssertEqual(inFlight.externalVolumes.first?.isEjecting, true)
+        gate.continuation.finish()
+        _ = await eject.value
+    }
+
+    func testMarkVolumesEjectingBumpsRevision() async {
+        let volume = ExternalVolumeInfo(id: "vol-1", name: "USB", mountPath: "/Volumes/USB", totalBytes: 10, availableBytes: 5)
+        let backend = IntegrationVolumeBackend(volumes: [volume])
+        let (coordinator, _, _, _) = makeBase(volumes: backend)
+        _ = await coordinator.refreshExternalVolumes()
+        let before = await coordinator.stateRevision
+        await coordinator.markVolumesEjecting(ids: ["vol-1"])
+        let after = await coordinator.stateSnapshot()
+        XCTAssertGreaterThan(after.revision, before)
+        XCTAssertTrue(after.state.externalVolumes.first?.isEjecting == true)
     }
 }

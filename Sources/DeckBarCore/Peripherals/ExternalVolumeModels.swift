@@ -199,6 +199,30 @@ public enum ExternalVolumePolicy {
         "/Volumes/Update"
     ]
 
+    // E-02 (TOCTOU guard): the volume currently mounted at a path must be
+    // the same physical volume the user picked from the list. Comparing
+    // BSD names (preferred) or volume UUIDs catches the case where the
+    // original device was unplugged and a same-named replacement mounted
+    // at the identical path in between. When the listed side has neither
+    // identifier there is nothing to compare against, so ejection falls
+    // back to the mount path alone (legacy rows).
+    public static func ejectIdentityMatches(
+        listedBSDName: String?,
+        listedVolumeUUID: String?,
+        currentBSDName: String?,
+        currentVolumeUUID: String?
+    ) -> Bool {
+        if let listedBSDName, let currentBSDName {
+            return listedBSDName == currentBSDName
+        }
+        if let listedVolumeUUID, let currentVolumeUUID {
+            return listedVolumeUUID.caseInsensitiveCompare(currentVolumeUUID) == .orderedSame
+        }
+        return listedBSDName == nil && listedVolumeUUID == nil
+    }
+
+    public static let ejectIdentityChangedMessage = "卷已变更，已取消推出：该挂载点已对应另一块卷，请刷新列表后重试"
+
     public static func isDiskImage(deviceProtocol: String?, deviceModel: String?, mediaName: String?) -> Bool {
         if deviceProtocol?.caseInsensitiveCompare("Disk Image") == .orderedSame { return true }
         func namesDiskImage(_ name: String?) -> Bool {
@@ -265,9 +289,18 @@ public enum ExternalVolumePolicy {
             return false
         }
 
-        for prefix in excludedSystemVolumePrefixes {
-            if trimmed == prefix || trimmed.hasPrefix(prefix + "/") {
-                return false
+        // E-04: the internal system volumes under /Volumes (Recovery,
+        // Preboot, VM, Update) are already excluded by `isInternal` above.
+        // Applying the name prefixes unconditionally also hid a genuinely
+        // external drive the user happened to name "/Volumes/Update", so
+        // the prefix check now only excludes non-removable, non-ejectable
+        // volumes. A removable/ejectable device is never hidden by name.
+        let isRemovableOrEjectable = isRemovable == true || isEjectable == true
+        if !isRemovableOrEjectable {
+            for prefix in excludedSystemVolumePrefixes {
+                if trimmed == prefix || trimmed.hasPrefix(prefix + "/") {
+                    return false
+                }
             }
         }
 
@@ -396,5 +429,13 @@ public enum ExternalVolumePolicy {
 
 public protocol ExternalVolumeBackend: Sendable {
     func listExternalVolumes() async -> [ExternalVolumeInfo]
+    // E-02 (TOCTOU guard): the volume behind `mountPath` may differ from
+    // the row the user picked (unplug + same-named replacement mounting
+    // at the identical path). Implementations should remember the BSD
+    // name captured at listing time and re-verify it against the device
+    // currently mounted at `mountPath` before ejecting; on mismatch,
+    // refuse with `ExternalVolumePolicy.ejectIdentityChangedMessage`
+    // instead of ejecting the wrong volume. The signature stays
+    // path-based so existing callers (Coordinator) need no changes.
     func ejectVolume(at mountPath: String, volumeID: String, volumeName: String) async -> VolumeEjectResult
 }

@@ -76,8 +76,7 @@ struct SettingsView: View {
                 DeckBarSettingToggle(
                     title: "显示实时摘要",
                     detail: "关闭后只保留 DeckBar 图标。",
-                    isOn: Binding(get: { model.showsMenuBarSummary }, set: { model.setShowsMenuBarSummary($0) }),
-                    spacing: nil
+                    isOn: Binding(get: { model.showsMenuBarSummary }, set: { model.setShowsMenuBarSummary($0) })
                 )
 
                 Divider()
@@ -238,18 +237,16 @@ struct SettingsView: View {
                             SecureField("粘贴个人访问令牌", text: $gitHubTokenInput)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.caption)
+                                .onSubmit(saveGitHubToken)
                             HStack(spacing: 8) {
-                                Button("保存到钥匙串") {
-                                    model.saveGitHubToken(gitHubTokenInput)
-                                    gitHubTokenInput = ""
-                                    showsTokenEditor = false
-                                }
+                                Button("保存到钥匙串", action: saveGitHubToken)
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
                                 .disabled(gitHubTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                                 Button("清除已存令牌") {
                                     model.clearGitHubToken()
+                                    gitHubTokenInput = ""
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
@@ -265,6 +262,14 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    private func saveGitHubToken() {
+        let token = gitHubTokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        model.saveGitHubToken(token)
+        gitHubTokenInput = ""
+        showsTokenEditor = false
     }
 
     private var isCheckingForUpdates: Bool {
@@ -331,6 +336,8 @@ struct SettingsView: View {
             return "已自动检测到本机 gh 登录"
         case .keychainToken:
             return "已使用钥匙串令牌"
+        case .fileToken:
+            return "已使用本地文件令牌"
         case .environmentToken:
             return "已使用环境令牌"
         case .none:
@@ -340,7 +347,7 @@ struct SettingsView: View {
 
     private var updateAuthBadgeColor: Color {
         switch model.updateAuthSource {
-        case .ghCLI, .keychainToken, .environmentToken:
+        case .ghCLI, .keychainToken, .fileToken, .environmentToken:
             return DeckBarTheme.green
         case .none:
             return .secondary

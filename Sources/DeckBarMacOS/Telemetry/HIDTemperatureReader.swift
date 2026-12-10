@@ -27,7 +27,11 @@ final class HIDTemperatureReader: @unchecked Sendable {
 
     deinit {
         if let client { releaseOpaqueObject(client) }
-        if let ioKitHandle { dlclose(ioKitHandle) }
+        // Deliberately no `dlclose`: function pointers taken from this
+        // handle stay callable for the life of the process. Unloading
+        // IOKit here would make any later use of those pointers UB, so
+        // the handle is retained for the process lifetime instead.
+        _ = ioKitHandle
     }
 
     func cpuTemperatureCelsius() -> Double? {
@@ -56,7 +60,10 @@ final class HIDTemperatureReader: @unchecked Sendable {
             }
         }
 
-        return cpuLikeTemperatures.max() ?? allTemperatures.max()
+        // No fallback to arbitrary sensors: a battery/SSD probe must
+        // never be presented as CPU temperature. Returning nil here
+        // correctly falls through to the SMC path in the caller.
+        return cpuLikeTemperatures.max()
     }
 
     private func symbol<T>(_ name: String) -> T? {

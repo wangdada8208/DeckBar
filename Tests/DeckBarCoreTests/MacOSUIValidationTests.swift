@@ -84,11 +84,72 @@ final class SFSymbolValidationTests: XCTestCase {
     }
 }
 
+final class AppModelLifecycleTests: XCTestCase {
+    @MainActor
+    func testPublishStateAppliesNewRevisionAndTracksIt() async throws {
+        // B8: `stateRevision` only advances on `state.didSet`; a fresh
+        // coordinator with empty initial state sits at revision 0 and
+        // the async `start()` display load races publishState, making
+        // the >0 assertion flaky-by-construction. Seed deterministically
+        // BEFORE start (seedDisplays assigns state -> didSet -> rev 1).
+        // `model.coordinator` is private, so build the coordinator here.
+        let quotaHub = AgentQuotaHub(providers: [])
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            agentQuotaHub: quotaHub
+        )
+        await coordinator.seedDisplays([
+            DisplayItem(id: DisplayID(7), name: "Built-in", isBuiltIn: true, isOnline: true,
+                        controlMode: .appleNative, brightness: NormalizedLevel(0.3), volume: nil)
+        ])
+        let model = DeckBarAppModel(
+            coordinator: coordinator,
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier()
+        )
+        model.start()
+        defer { model.stop() }
+        await model.publishState()
+        let applied = model.lastAppliedRevision
+        XCTAssertGreaterThan(applied, 0)
+        // Publishing again without an intervening mutation is a no-op for the
+        // revision counter (still monotonic, never rolls back).
+        await model.publishState()
+        XCTAssertGreaterThanOrEqual(model.lastAppliedRevision, applied)
+    }
+
+    @MainActor
+    func testStartStopIsIdempotentAndPublishIsGuardedAfterStop() async {
+        let model = makeUIModel()
+        model.start()
+        model.start()
+        model.stop()
+        model.stop()
+        let applied = model.lastAppliedRevision
+        await model.publishState()
+        XCTAssertEqual(model.lastAppliedRevision, applied)
+    }
+
+    @MainActor
+    func testPrepareForTerminationCompletesCleanup() async {
+        let model = makeUIModel()
+        model.start()
+        let cleaned = await model.prepareForTermination()
+        XCTAssertTrue(cleaned)
+        // After termination prep the model is stopped: publishes are no-ops.
+        let applied = model.lastAppliedRevision
+        await model.publishState()
+        XCTAssertEqual(model.lastAppliedRevision, applied)
+    }
+}
+
 final class MacAppVersionInfoTests: XCTestCase {
     func testSwiftPackageVersionFallbackMatchesRelease() {
-        XCTAssertEqual(MacAppVersionInfo.shortVersion, "0.10.0")
-        XCTAssertEqual(MacAppVersionInfo.buildNumber, "11")
-        XCTAssertEqual(MacAppVersionInfo.semanticVersion, SemanticVersion(major: 0, minor: 10, patch: 0))
+        XCTAssertEqual(MacAppVersionInfo.shortVersion, "0.11.0")
+        XCTAssertEqual(MacAppVersionInfo.buildNumber, "12")
+        XCTAssertEqual(MacAppVersionInfo.semanticVersion, SemanticVersion(major: 0, minor: 11, patch: 0))
     }
 }
 
@@ -146,6 +207,14 @@ final class MenuBarStatusViewTests: XCTestCase {
         let shown = Notification(name: NSPopover.willShowNotification)
         let closed = Notification(name: NSPopover.didCloseNotification)
         let originalLength = item.length
+        // Regression: pinning happens before `show`, so a metric change in
+        // the same click dispatch (before willShow) must not resize the item.
+        controller.pinModulesBeforeShow()
+        model.setMenuBarItem(.cpu, enabled: false)
+        XCTAssertEqual(item.length, originalLength)
+        // Restore the metric, then exercise the delegate path as before.
+        model.setMenuBarItem(.cpu, enabled: true)
+        XCTAssertEqual(item.length, originalLength)
         controller.popoverWillShow(shown)
         model.setMenuBarItem(.cpu, enabled: false)
         try await Task.sleep(for: .milliseconds(100))

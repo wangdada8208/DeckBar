@@ -4,9 +4,10 @@ public enum DisplaySyncPlanner {
         target: NormalizedLevel
     ) -> [DisplayID: NormalizedLevel] {
         Dictionary(
-            uniqueKeysWithValues: displays
+            displays
                 .filter { $0.isOnline }
-                .map { ($0.id, target) }
+                .map { ($0.id, target) },
+            uniquingKeysWith: { _, latest in latest }
         )
     }
 

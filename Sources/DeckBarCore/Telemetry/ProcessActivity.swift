@@ -8,74 +8,40 @@ public enum SystemMetricCategory: String, CaseIterable, Equatable, Hashable, Sen
 
     public var id: String { rawValue }
 
-    public var title: String {
+    // Single lookup table for every per-category display string (the
+    // seven parallel switches this replaces were kept in sync by hand).
+    // `title` was deleted with this consolidation: it had no production
+    // callers and duplicated `detailTitle`/`shortTitle` values.
+    private var text: (shortTitle: String, detailTitle: String, symbolName: String, samplingMessage: String, emptyStateTitle: String, emptyStateMessage: String) {
         switch self {
-        case .cpu: "CPU"
-        case .network: "实时网速"
-        case .memory: "内存"
-        case .disk: "磁盘"
+        case .cpu:
+            ("CPU", "CPU 占用", "cpu", "正在采样 CPU 占用…", "暂无明显 CPU 占用", "目前各可读取进程的 CPU 占用率均接近 0%。")
+        case .network:
+            ("网速", "实时网速", "network", "正在采样实时网速…", "当前暂无网络流量", "目前未检测到活跃的进程上传或下载流量。")
+        case .memory:
+            ("内存", "内存占用", "memorychip", "正在读取进程内存…", "暂无可读取的进程内存", "当前没有可读取到物理内存占用的进程。")
+        case .disk:
+            ("磁盘", "磁盘读写", "internaldrive", "正在采样磁盘读写…", "当前暂无磁盘读写", "目前未检测到活跃的进程磁盘读写。")
         }
     }
 
-    public var shortTitle: String {
-        switch self {
-        case .cpu: "CPU"
-        case .network: "网速"
-        case .memory: "内存"
-        case .disk: "磁盘"
-        }
-    }
-
-    public var detailTitle: String {
-        switch self {
-        case .cpu: "CPU 占用"
-        case .network: "实时网速"
-        case .memory: "内存占用"
-        case .disk: "磁盘读写"
-        }
-    }
-
-    public var symbolName: String {
-        switch self {
-        case .cpu: "cpu"
-        case .network: "network"
-        case .memory: "memorychip"
-        case .disk: "internaldrive"
-        }
-    }
-
-    public var samplingMessage: String {
-        switch self {
-        case .cpu: "正在采样 CPU 占用…"
-        case .network: "正在采样实时网速…"
-        case .memory: "正在读取进程内存…"
-        case .disk: "正在采样磁盘读写…"
-        }
-    }
-
-    public var emptyStateTitle: String {
-        switch self {
-        case .cpu: "暂无明显 CPU 占用"
-        case .network: "当前暂无网络流量"
-        case .memory: "暂无可读取的进程内存"
-        case .disk: "当前暂无磁盘读写"
-        }
-    }
-
-    public var emptyStateMessage: String {
-        switch self {
-        case .cpu: "目前各可读取进程的 CPU 占用率均接近 0%。"
-        case .network: "目前未检测到活跃的进程上传或下载流量。"
-        case .memory: "当前没有可读取到物理内存占用的进程。"
-        case .disk: "目前未检测到活跃的进程磁盘读写。"
-        }
-    }
+    public var shortTitle: String { text.shortTitle }
+    public var detailTitle: String { text.detailTitle }
+    public var symbolName: String { text.symbolName }
+    public var samplingMessage: String { text.samplingMessage }
+    public var emptyStateTitle: String { text.emptyStateTitle }
+    public var emptyStateMessage: String { text.emptyStateMessage }
 }
 
 public struct ProcessUsageEntry: Identifiable, Equatable, Sendable, Codable {
     public let pid: Int32
     public let name: String
     public let bundleIdentifier: String?
+    /// Mach absolute start time of this process instance. Carried through
+    /// so termination can re-verify identity before signalling (a reused
+    /// PID has a different start time). `nil` for entries composed
+    /// without sampling (e.g. nettop-only fallbacks) and test fixtures.
+    public let startAbsTime: UInt64?
     public let cpuPercent: Double
     public let memoryBytes: UInt64
     public let diskReadBytesPerSec: Double
@@ -88,6 +54,7 @@ public struct ProcessUsageEntry: Identifiable, Equatable, Sendable, Codable {
         pid: Int32,
         name: String,
         bundleIdentifier: String? = nil,
+        startAbsTime: UInt64? = nil,
         cpuPercent: Double = 0,
         memoryBytes: UInt64 = 0,
         diskReadBytesPerSec: Double = 0,
@@ -99,6 +66,7 @@ public struct ProcessUsageEntry: Identifiable, Equatable, Sendable, Codable {
         self.pid = pid
         self.name = name
         self.bundleIdentifier = bundleIdentifier
+        self.startAbsTime = startAbsTime
         self.cpuPercent = cpuPercent
         self.memoryBytes = memoryBytes
         self.diskReadBytesPerSec = diskReadBytesPerSec
@@ -110,28 +78,29 @@ public struct ProcessUsageEntry: Identifiable, Equatable, Sendable, Codable {
 
     public var id: Int32 { pid }
 
-    public var diskTotalBytesPerSec: Double {
-        let read = diskReadBytesPerSec.isFinite ? max(0, diskReadBytesPerSec) : 0
-        let write = diskWriteBytesPerSec.isFinite ? max(0, diskWriteBytesPerSec) : 0
-        return read + write
-    }
-
-    public var networkTotalBytesPerSec: Double {
-        let down = networkDownBytesPerSec.isFinite ? max(0, networkDownBytesPerSec) : 0
-        let up = networkUpBytesPerSec.isFinite ? max(0, networkUpBytesPerSec) : 0
-        return down + up
+    /// Mach absolute start time sampled with the entry. This is the
+    /// process-instance identity: a reused PID carries a different
+    /// value, which is how termination arming and re-verification
+    /// distinguish instances.
+    public func hasSameInstanceIdentity(as other: ProcessUsageEntry) -> Bool {
+        guard pid == other.pid else { return false }
+        if let ownStart = startAbsTime, let otherStart = other.startAbsTime {
+            return ownStart == otherStart
+        }
+        return true
     }
 
     public func primaryValue(for category: SystemMetricCategory) -> Double {
-        switch category {
+        func sanitized(_ value: Double) -> Double { value.isFinite ? max(0, value) : 0 }
+        return switch category {
         case .cpu:
-            cpuPercent.isFinite ? max(0, cpuPercent) : 0
+            sanitized(cpuPercent)
         case .network:
-            networkTotalBytesPerSec
+            sanitized(networkDownBytesPerSec) + sanitized(networkUpBytesPerSec)
         case .memory:
             Double(memoryBytes)
         case .disk:
-            diskTotalBytesPerSec
+            sanitized(diskReadBytesPerSec) + sanitized(diskWriteBytesPerSec)
         }
     }
 
@@ -140,6 +109,7 @@ public struct ProcessUsageEntry: Identifiable, Equatable, Sendable, Codable {
             pid: pid,
             name: name,
             bundleIdentifier: bundleIdentifier,
+            startAbsTime: startAbsTime,
             cpuPercent: cpuPercent,
             memoryBytes: memoryBytes,
             diskReadBytesPerSec: diskReadBytesPerSec,
@@ -252,11 +222,6 @@ public struct RawProcessSample: Equatable, Sendable, Codable {
         self.diskReadBytes = diskReadBytes
         self.diskWriteBytes = diskWriteBytes
         self.isCurrentUserOwned = isCurrentUserOwned
-    }
-
-    public var totalCPUTicks: UInt64 {
-        let (sum, overflow) = cpuUserTicks.addingReportingOverflow(cpuSystemTicks)
-        return overflow ? UInt64.max : sum
     }
 }
 
@@ -497,21 +462,8 @@ public enum ProcessMetricsCalculator {
                     }
                 }
 
-                if sample.diskReadBytes >= prev.diskReadBytes {
-                    let deltaRead = sample.diskReadBytes - prev.diskReadBytes
-                    let rate = Double(deltaRead) / dt
-                    if rate.isFinite, rate > 0 {
-                        diskReadRate = rate
-                    }
-                }
-
-                if sample.diskWriteBytes >= prev.diskWriteBytes {
-                    let deltaWrite = sample.diskWriteBytes - prev.diskWriteBytes
-                    let rate = Double(deltaWrite) / dt
-                    if rate.isFinite, rate > 0 {
-                        diskWriteRate = rate
-                    }
-                }
+                diskReadRate = counterRate(current: sample.diskReadBytes, previous: prev.diskReadBytes, dt: dt)
+                diskWriteRate = counterRate(current: sample.diskWriteBytes, previous: prev.diskWriteBytes, dt: dt)
             }
 
             let netRate = networkRates[sample.pid] ?? .zero
@@ -520,6 +472,7 @@ public enum ProcessMetricsCalculator {
                     pid: sample.pid,
                     name: sample.name,
                     bundleIdentifier: sample.bundleIdentifier,
+                    startAbsTime: sample.startAbsTime,
                     cpuPercent: cpuPercent,
                     memoryBytes: sample.memoryBytes,
                     diskReadBytesPerSec: diskReadRate,
@@ -574,19 +527,8 @@ public enum ProcessMetricsCalculator {
                 continue
             }
 
-            let downRate: Double
-            if cur.bytesIn >= prev.bytesIn {
-                downRate = sanitizedRate(Double(cur.bytesIn - prev.bytesIn) / dt)
-            } else {
-                downRate = 0
-            }
-
-            let upRate: Double
-            if cur.bytesOut >= prev.bytesOut {
-                upRate = sanitizedRate(Double(cur.bytesOut - prev.bytesOut) / dt)
-            } else {
-                upRate = 0
-            }
+            let downRate = counterRate(current: cur.bytesIn, previous: prev.bytesIn, dt: dt)
+            let upRate = counterRate(current: cur.bytesOut, previous: prev.bytesOut, dt: dt)
 
             if downRate > 0 || upRate > 0 {
                 rates[pid] = ProcessNetworkRate(downBytesPerSec: downRate, upBytesPerSec: upRate)
@@ -627,21 +569,34 @@ public enum ProcessMetricsCalculator {
         return Array(sorted.prefix(limit))
     }
 
+    public static func maxPrimaryValue(in entries: [ProcessUsageEntry], category: SystemMetricCategory) -> Double {
+        entries.reduce(0) { currentMax, entry in
+            let value = entry.primaryValue(for: category)
+            return value.isFinite ? max(currentMax, value) : currentMax
+        }
+    }
+
     public static func relativeBarFraction(
         for entry: ProcessUsageEntry,
-        in rankedEntries: [ProcessUsageEntry],
+        maxValue: Double,
         category: SystemMetricCategory
     ) -> Double {
         let value = entry.primaryValue(for: category)
-        guard value.isFinite, value > 0 else { return 0 }
-        let maxValue = rankedEntries.map { $0.primaryValue(for: category) }.filter(\.isFinite).max() ?? 0
-        guard maxValue > 0 else { return 0 }
+        guard value.isFinite, value > 0, maxValue.isFinite, maxValue > 0 else { return 0 }
         return min(1, max(0, value / maxValue))
     }
 
     private static func sanitizedRate(_ value: Double) -> Double {
         guard value.isFinite, value > 0 else { return 0 }
         return value
+    }
+
+    /// Monotonic-counter rate: counter resets (current < previous) read
+    /// as 0 rather than a wrapped/huge delta. Callers guarantee dt > 0
+    /// finite (validElapsed / explicit dt checks at both call sites).
+    private static func counterRate(current: UInt64, previous: UInt64, dt: Double) -> Double {
+        guard current >= previous else { return 0 }
+        return sanitizedRate(Double(current - previous) / dt)
     }
 }
 
@@ -793,7 +748,18 @@ public enum ProcessSafetyPolicy {
         "kernelmanagerd",
         "endpointsecurityd",
         "sandboxd",
-        "syspolicyd"
+        "syspolicyd",
+        "windowmanager",
+        "usernotificationcenter",
+        "pboard",
+        "talagentd",
+        "suggestd",
+        "sharingd",
+        "bird",
+        "fileproviderd",
+        "mdworker",
+        "mdworker_shared",
+        "tccd"
     ]
 
     public static let protectedBundleIdentifiers: Set<String> = [
@@ -804,7 +770,15 @@ public enum ProcessSafetyPolicy {
         "com.apple.controlcenter",
         "com.apple.notificationcenterui",
         "com.apple.windowmanager",
+        "com.apple.usernotificationcenter",
+        "com.apple.suggestd",
         "com.deckbar.app"
+    ]
+
+    /// Bundles that may run from a system-library path yet are ordinary
+    /// user applications the user is allowed to quit from here.
+    public static let terminatableSystemBundleIdentifiers: Set<String> = [
+        "com.apple.safari"
     ]
 
     public static func canTerminate(pid: Int32, name: String, selfPID: Int32) -> Bool {
@@ -818,10 +792,42 @@ public enum ProcessSafetyPolicy {
     }
 
     public static func canTerminate(_ entry: ProcessUsageEntry, selfPID: Int32) -> Bool {
+        canTerminate(entry, executablePath: nil, selfPID: selfPID)
+    }
+
+    /// Full entry check used at termination time. `executablePath` is the
+    /// kernel-reported path (`proc_pidpath`) re-read immediately before
+    /// signalling: anything living under `/System/Library/` is treated
+    /// as a system agent/helper and refused unless its bundle is on the
+    /// explicit terminatable allowlist. This structural fallback stops
+    /// protection depending on an exhaustive name/bundle list.
+    public static func canTerminate(_ entry: ProcessUsageEntry, executablePath: String?, selfPID: Int32) -> Bool {
         guard entry.isCurrentUserOwned else { return false }
-        if let bundleID = entry.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-           protectedBundleIdentifiers.contains(bundleID) {
+        let bundleID = entry.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let bundleID, protectedBundleIdentifiers.contains(bundleID) {
             return false
+        }
+        if let executablePath {
+            var normalizedPath = executablePath.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            // Firmlink alias: kernel paths may surface as
+            // /System/Volumes/Data/System/... for the same system volume.
+            if normalizedPath.hasPrefix("/system/volumes/data/") {
+                normalizedPath = String(normalizedPath.dropFirst("/system/volumes/data".count))
+            }
+            // Ordinary system applications (/System/Applications/*.app) are
+            // user-quittable apps, not agents: never caught by the rule below.
+            let isSystemApplication = normalizedPath.hasPrefix("/system/applications/")
+            // An app-bundle binary (…/*.app/Contents/MacOS/…) under a
+            // system-library framework path is an application executable
+            // (e.g. WebKit-spawned Safari helpers), not a daemon agent.
+            // Protected bundles/names are still refused above/below.
+            let isAppBundleBinary = normalizedPath.contains(".app/contents/macos/")
+            if normalizedPath.hasPrefix("/system/library/"), !isSystemApplication, !isAppBundleBinary {
+                let isAllowlisted = bundleID.map { terminatableSystemBundleIdentifiers.contains($0) } ?? false
+                if !isAllowlisted {
+                    return false
+                }
+            }
         }
         return canTerminate(pid: entry.pid, name: entry.name, selfPID: selfPID)
     }

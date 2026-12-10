@@ -21,10 +21,6 @@ public enum TelemetryFormatting {
         "\(byteCount(bytes))/s"
     }
 
-    public static func diskFree(_ bytes: UInt64) -> String {
-        "\(byteCount(bytes)) free"
-    }
-
     public static func temperature(_ celsius: Double?) -> String {
         guard let celsius, celsius.isFinite else { return "--" }
         return String(format: "%.0f°C", celsius)

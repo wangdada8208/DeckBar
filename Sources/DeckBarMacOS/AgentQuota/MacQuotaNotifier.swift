@@ -15,16 +15,29 @@ public actor MacQuotaNotifier: QuotaAlertSending {
         self.center = center
     }
 
+    /// Explicit, user-initiated authorization only (e.g. enabling alerts in Settings).
+    /// The background poll path must never call this.
     public func requestAuthorizationIfNeeded() async -> Bool {
-        do {
-            return try await center.requestAuthorization(options: [.alert, .sound])
-        } catch {
+        let status = await center.notificationSettings().authorizationStatus
+        switch status {
+        case .authorized, .provisional:
+            return true
+        case .notDetermined:
+            do {
+                return try await center.requestAuthorization(options: [.alert, .sound])
+            } catch {
+                return false
+            }
+        default:
             return false
         }
     }
 
     public func send(_ alert: QuotaAlert) async -> Bool {
-        guard await requestAuthorizationIfNeeded() else { return false }
+        // Check status first: only post when already authorized. Never prompt
+        // from the background quota poll.
+        let status = await center.notificationSettings().authorizationStatus
+        guard status == .authorized || status == .provisional else { return false }
 
         let content = UNMutableNotificationContent()
         content.title = alert.title
