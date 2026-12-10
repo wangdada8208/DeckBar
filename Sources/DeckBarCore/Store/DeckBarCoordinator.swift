@@ -27,9 +27,7 @@ public actor DeckBarCoordinator {
     private var panelPolicyTask: Task<Void, Error>?
     private var panelSuppressionRequest: PanelSuppressionRequest?
     private var quotaAlertEvaluator = QuotaAlertEvaluator()
-    private var usbCRefreshTask: Task<Void, Never>?
-    private var externalVolumesRefreshTask: Task<Void, Never>?
-    private var bluetoothRefreshTask: Task<Void, Never>?
+    private var refreshTasks: [String: Task<Void, Never>] = [:]
 
     public init(
         displayBackend: any DisplayBackend,
@@ -177,37 +175,42 @@ public actor DeckBarCoordinator {
         await telemetryBackend.invalidateRateBaselines(for: demand)
     }
 
+
+    /// Single-flight refresh: a caller arriving while a refresh is running
+    /// awaits it, then runs its own pass (never returns the cached result).
+    private func runSingleFlightRefresh(key: String, work: @escaping () async -> Void) async {
+        if let task = refreshTasks[key] { await task.value }
+        let task = Task {
+            await work()
+            refreshTasks[key] = nil
+        }
+        refreshTasks[key] = task
+        await task.value
+    }
+
     @discardableResult
     public func refreshUsbCPorts(force: Bool = false) async -> [UsbCPortStatus] {
-        if let task = usbCRefreshTask { await task.value }
         guard let usbCInspector else {
             state.usbCError = "USB-C backend is not configured"
             return []
         }
-        let task = Task { [usbCInspector] in
+        await runSingleFlightRefresh(key: "usbC") { [usbCInspector] in
             do {
-                state.usbCPorts = try await usbCInspector.inspect(force: force)
-                state.usbCError = nil
+                self.state.usbCPorts = try await usbCInspector.inspect(force: force)
+                self.state.usbCError = nil
             } catch {
-                state.usbCError = String(describing: error)
+                self.state.usbCError = String(describing: error)
             }
-            usbCRefreshTask = nil
         }
-        usbCRefreshTask = task
-        await task.value
         return state.usbCPorts
     }
 
     @discardableResult
     public func refreshExternalVolumes() async -> [ExternalVolumeInfo] {
-        if let task = externalVolumesRefreshTask { await task.value }
         guard let externalVolumeBackend else { return state.externalVolumes }
-        let task = Task { [externalVolumeBackend] in
-            state.externalVolumes = await externalVolumeBackend.listExternalVolumes()
-            externalVolumesRefreshTask = nil
+        await runSingleFlightRefresh(key: "externalVolumes") { [externalVolumeBackend] in
+            self.state.externalVolumes = await externalVolumeBackend.listExternalVolumes()
         }
-        externalVolumesRefreshTask = task
-        await task.value
         return state.externalVolumes
     }
 
@@ -265,14 +268,10 @@ public actor DeckBarCoordinator {
 
     @discardableResult
     public func refreshBluetoothPeripherals(allowAudioFallback: Bool = true) async -> [BluetoothPeripheralBattery] {
-        if let task = bluetoothRefreshTask { await task.value }
         guard let bluetoothBatteryBackend else { return state.bluetoothPeripherals }
-        let task = Task { [bluetoothBatteryBackend] in
-            state.bluetoothPeripherals = await bluetoothBatteryBackend.collectConnectedBatteries(allowAudioFallback: allowAudioFallback)
-            bluetoothRefreshTask = nil
+        await runSingleFlightRefresh(key: "bluetooth") { [bluetoothBatteryBackend] in
+            self.state.bluetoothPeripherals = await bluetoothBatteryBackend.collectConnectedBatteries(allowAudioFallback: allowAudioFallback)
         }
-        bluetoothRefreshTask = task
-        await task.value
         return state.bluetoothPeripherals
     }
 
@@ -425,8 +424,6 @@ public actor DeckBarCoordinator {
             try await powerBackend.setSleepPrevention(.off)
             state.powerKeep.preventIdleSleep = .off
             state.powerError = nil
-        case .sleepDisplaysKeepingSystemAwake:
-            break
         }
     }
 

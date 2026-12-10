@@ -4,11 +4,6 @@ public enum ClipboardEntryContent: Equatable, Sendable, Codable {
     case text(String)
     case image(thumbnailPath: String, width: Int, height: Int, byteSize: Int)
 
-    public var isImage: Bool {
-        if case .image = self { return true }
-        return false
-    }
-
     public var textValue: String? {
         if case .text(let value) = self { return value }
         return nil

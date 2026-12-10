@@ -44,13 +44,14 @@ public enum UsbCSpeedParser {
             .replacingOccurrences(of: "-", with: " ")
             .replacingOccurrences(of: ",", with: "")
 
-        if wordTokens(value).contains("lowspeed") || containsWholePhrase(value, "low speed") {
+        let tokens = wordTokens(value)
+        if tokens.contains("lowspeed") || containsWholePhrase(value, "low speed") {
             return 2
         }
-        if wordTokens(value).contains("fullspeed") || containsWholePhrase(value, "full speed") {
+        if tokens.contains("fullspeed") || containsWholePhrase(value, "full speed") {
             return 12
         }
-        if wordTokens(value).contains("highspeed") || containsWholePhrase(value, "high speed") {
+        if tokens.contains("highspeed") || containsWholePhrase(value, "high speed") {
             return 480
         }
 
@@ -61,10 +62,10 @@ public enum UsbCSpeedParser {
             return clampedMbps(number * (hasGigaUnit ? 1_000 : 1) * Double(laneMultiplier(in: value, gigaUnit: hasGigaUnit)))
         }
 
-        if wordTokens(value).contains("superspeedplus") || containsWholePhrase(value, "super speed plus") {
+        if tokens.contains("superspeedplus") || containsWholePhrase(value, "super speed plus") {
             return numericTokens(value).contains("20") ? 20_000 : 10_000
         }
-        if wordTokens(value).contains("superspeed") || containsWholePhrase(value, "super speed") {
+        if tokens.contains("superspeed") || containsWholePhrase(value, "super speed") {
             return 5_000
         }
         if hasUnit(value, name: "mb") || value.contains("480 mb") {
@@ -235,9 +236,6 @@ public enum UsbCSpeedParser {
         return formatted
     }
 
-    static func firstDecimalNumber(in value: String) -> Double? {
-        UsbCNumberScanner.firstDecimalNumber(in: value)
-    }
 }
 
 public enum UsbCPhysicalPortKey {

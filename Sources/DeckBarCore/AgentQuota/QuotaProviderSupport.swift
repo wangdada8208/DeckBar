@@ -172,20 +172,15 @@ enum QuotaProviderSupport {
     ) -> (windows: [AgentQuotaWindow], problem: String?) {
         switch result {
         case let .success(response):
-            if response.statusCode == 401 {
-                return ([], "\(providerName) 登录状态已过期，请重新登录")
+            if let problem = responseProblem(
+                statusCode: response.statusCode,
+                providerName: providerName,
+                rateLimitedSummary: "\(providerName) 用量接口暂时限流"
+            ) {
+                return ([], problem.summary)
             }
-            if (200..<300).contains(response.statusCode) {
-                let windows = parseWindows(response.data)
-                return windows.isEmpty ? ([], "\(providerName) 用量接口返回格式无法识别") : (windows, nil)
-            }
-            if response.statusCode == 403 {
-                return ([], "当前 \(providerName) 账号无权访问用量接口")
-            }
-            if response.statusCode == 429 {
-                return ([], "\(providerName) 用量接口暂时限流")
-            }
-            return ([], "\(providerName) 用量接口暂时不可用（HTTP \(response.statusCode)）")
+            let windows = parseWindows(response.data)
+            return windows.isEmpty ? ([], "\(providerName) 用量接口返回格式无法识别") : (windows, nil)
         case let .failure(error):
             return ([], failureSummary(error, providerName: providerName, timeoutSuffix: ""))
         }

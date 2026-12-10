@@ -112,28 +112,6 @@ public struct BluetoothPeripheralBattery: Identifiable, Equatable, Sendable, Cod
     }
 }
 
-public struct BluetoothConnectedDeviceRecord: Equatable, Sendable {
-    public let id: String
-    public let name: String
-    public let address: String?
-    public let minorClass: String?
-    public let isConnected: Bool
-
-    public init(
-        id: String,
-        name: String,
-        address: String? = nil,
-        minorClass: String? = nil,
-        isConnected: Bool = true
-    ) {
-        self.id = id
-        self.name = name
-        self.address = address
-        self.minorClass = minorClass
-        self.isConnected = isConnected
-    }
-}
-
 public enum BluetoothPeripheralClassifier {
     public static func classify(
         name: String,

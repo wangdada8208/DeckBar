@@ -105,11 +105,9 @@ public enum PowerReleaseReason: String, Equatable, Sendable, Codable {
 public enum PowerAction: Equatable, Sendable {
     case acquireSleepPrevention(SleepKeepMode)
     case releaseSleepPrevention(reason: PowerReleaseReason)
-    // `PowerPolicy.transitionAction` never produces this case today;
-    // display sleep goes through `DeckBarCoordinator.sleepDisplaysKeepingSystemAwake()`
-    // directly. Kept (rather than deleted) because the coordinator's
-    // switch over this enum lives outside the power/clamshell scope.
-    case sleepDisplaysKeepingSystemAwake
+    // Display sleep goes through
+    // `DeckBarCoordinator.sleepDisplaysKeepingSystemAwake()` directly;
+    // `PowerPolicy` never produces such an action, so no case exists.
 }
 
 public enum PowerAutoDisableReason: String, Equatable, Sendable, Codable {
