@@ -32,7 +32,12 @@ final class MacUpdatePropertyTests: XCTestCase, @unchecked Sendable {
             let caseRoot = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
             let directory = caseRoot.appendingPathComponent("Some Apps \(label)", isDirectory: true)
             let target = directory.appendingPathComponent("DeckBar.app", isDirectory: true)
-            let incoming = directory.appendingPathComponent(".incoming", isDirectory: true)
+            // runSwapCommand's path-shape gate (U-P1-01) requires the
+            // planner's incoming naming pattern, a valid Info.plist with
+            // our bundle id on both bundles, and a codesign-valid incoming
+            // bundle - build the fakes to that bar (mirrors
+            // MacUpdateInstallerIntegrationTests.makeFakeApp).
+            let incoming = directory.appendingPathComponent(".DeckBar.app.incoming.2147483647", isDirectory: true)
             let backup = directory.appendingPathComponent(".backup", isDirectory: true)
             let archive = directory.appendingPathComponent("update.zip")
             let staging = directory.appendingPathComponent("staging", isDirectory: true)
@@ -45,6 +50,29 @@ final class MacUpdatePropertyTests: XCTestCase, @unchecked Sendable {
             try oldContent.write(to: target.appendingPathComponent("marker"), atomically: false, encoding: .utf8)
             try newContent.write(to: incoming.appendingPathComponent("marker"), atomically: false, encoding: .utf8)
             try Data().write(to: archive)
+            let plist = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+              <key>CFBundleIdentifier</key>
+              <string>com.wangdada8208.deckbar</string>
+              <key>CFBundleExecutable</key>
+              <string>DeckBar</string>
+              <key>CFBundlePackageType</key>
+              <string>APPL</string>
+            </dict>
+            </plist>
+            """
+            for bundle in [target, incoming] {
+                try fm.createDirectory(at: bundle.appendingPathComponent("Contents/MacOS", isDirectory: true), withIntermediateDirectories: true)
+                try plist.write(to: bundle.appendingPathComponent("Contents/Info.plist"), atomically: true, encoding: .utf8)
+                try "int main() { return 0; }\n".write(to: bundle.appendingPathComponent("Contents/MacOS/main.c"), atomically: true, encoding: .utf8)
+                let build = try await MacCommandRunner.run(executablePath: "/usr/bin/clang", arguments: [bundle.appendingPathComponent("Contents/MacOS/main.c").path, "-o", bundle.appendingPathComponent("Contents/MacOS/DeckBar").path], timeout: .seconds(30))
+                guard build.terminationStatus == 0 else { return false }
+                let sign = try await MacCommandRunner.run(executablePath: "/usr/bin/codesign", arguments: ["--force", "--deep", "--sign", "-", "--timestamp=none", bundle.path], timeout: .seconds(30))
+                guard sign.terminationStatus == 0 else { return false }
+            }
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             process.arguments = [(forceRollback ? rollback : install).path, String(Int32.max),
