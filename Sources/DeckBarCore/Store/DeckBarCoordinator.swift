@@ -1,7 +1,14 @@
 import Foundation
 
 public actor DeckBarCoordinator {
-    public private(set) var state: DeckBarState
+    public private(set) var state: DeckBarState {
+        didSet { stateRevision &+= 1 }
+    }
+
+    /// Monotonically increases on every state mutation. Publishers snapshot
+    /// (revision, state) atomically and drop anything older than what they
+    /// already applied, so a slow concurrent publish can never roll the UI back.
+    public private(set) var stateRevision: UInt64 = 0
 
     private let displayBackend: any DisplayBackend
     private let telemetryBackend: any TelemetryBackend
@@ -20,6 +27,7 @@ public actor DeckBarCoordinator {
     private var panelPolicyTask: Task<Void, Error>?
     private var panelSuppressionRequest: PanelSuppressionRequest?
     private var quotaAlertEvaluator = QuotaAlertEvaluator()
+    private var refreshTasks: [String: Task<Void, Never>] = [:]
 
     public init(
         displayBackend: any DisplayBackend,
@@ -167,18 +175,32 @@ public actor DeckBarCoordinator {
         await telemetryBackend.invalidateRateBaselines(for: demand)
     }
 
+
+    /// Single-flight refresh: a caller arriving while a refresh is running
+    /// awaits it, then runs its own pass (never returns the cached result).
+    private func runSingleFlightRefresh(key: String, work: @escaping () async -> Void) async {
+        if let task = refreshTasks[key] { await task.value }
+        let task = Task {
+            await work()
+            refreshTasks[key] = nil
+        }
+        refreshTasks[key] = task
+        await task.value
+    }
+
     @discardableResult
-    public func refreshUsbCPorts() async -> [UsbCPortStatus] {
+    public func refreshUsbCPorts(force: Bool = false) async -> [UsbCPortStatus] {
         guard let usbCInspector else {
             state.usbCError = "USB-C backend is not configured"
             return []
         }
-        do {
-            let ports = try await usbCInspector.inspect()
-            state.usbCPorts = ports
-            state.usbCError = nil
-        } catch {
-            state.usbCError = String(describing: error)
+        await runSingleFlightRefresh(key: "usbC") { [usbCInspector] in
+            do {
+                self.state.usbCPorts = try await usbCInspector.inspect(force: force)
+                self.state.usbCError = nil
+            } catch {
+                self.state.usbCError = String(describing: error)
+            }
         }
         return state.usbCPorts
     }
@@ -186,9 +208,10 @@ public actor DeckBarCoordinator {
     @discardableResult
     public func refreshExternalVolumes() async -> [ExternalVolumeInfo] {
         guard let externalVolumeBackend else { return state.externalVolumes }
-        let volumes = await externalVolumeBackend.listExternalVolumes()
-        state.externalVolumes = volumes
-        return volumes
+        await runSingleFlightRefresh(key: "externalVolumes") { [externalVolumeBackend] in
+            self.state.externalVolumes = await externalVolumeBackend.listExternalVolumes()
+        }
+        return state.externalVolumes
     }
 
     @discardableResult
@@ -206,6 +229,19 @@ public actor DeckBarCoordinator {
         )
         state.externalVolumes = await externalVolumeBackend.listExternalVolumes()
         return result
+    }
+
+    /// Marks volumes ejecting (idempotent) and bumps the revision via the
+    /// normal state mutation, so the view model can publish "推出中"
+    /// immediately instead of only after the blocking eject finishes.
+    /// The eject methods themselves also set the flag, keeping the
+    /// coordinator correct when called without this pre-mark.
+    public func markVolumesEjecting(ids: [String]) {
+        let targets = Set(ids)
+        guard !targets.isEmpty else { return }
+        for index in state.externalVolumes.indices where targets.contains(state.externalVolumes[index].id) {
+            state.externalVolumes[index].isEjecting = true
+        }
     }
 
     @discardableResult
@@ -233,9 +269,10 @@ public actor DeckBarCoordinator {
     @discardableResult
     public func refreshBluetoothPeripherals(allowAudioFallback: Bool = true) async -> [BluetoothPeripheralBattery] {
         guard let bluetoothBatteryBackend else { return state.bluetoothPeripherals }
-        let peripherals = await bluetoothBatteryBackend.collectConnectedBatteries(allowAudioFallback: allowAudioFallback)
-        state.bluetoothPeripherals = peripherals
-        return peripherals
+        await runSingleFlightRefresh(key: "bluetooth") { [bluetoothBatteryBackend] in
+            self.state.bluetoothPeripherals = await bluetoothBatteryBackend.collectConnectedBatteries(allowAudioFallback: allowAudioFallback)
+        }
+        return state.bluetoothPeripherals
     }
 
     public func setClamshellEnabled(_ enabled: Bool) async {
@@ -323,7 +360,13 @@ public actor DeckBarCoordinator {
 
         switch decision.action {
         case .none:
-            break
+            // Already armed with safety conditions normal: the helper lease
+            // (30s) would otherwise expire and disarm on its own. Renew it;
+            // if renewal fails, fall through to the safety loop next pass.
+            if state.clamshellArmed, state.clamshellRequested, !terminating,
+               await clamshellBackend.heartbeatClamshellLease(leaseSeconds: 30) {
+                state.clamshellError = nil
+            }
         case .arm:
             let result = await clamshellBackend.setDisableSleep(true, leaseSeconds: 30)
             state.clamshellArmed = result.success
@@ -381,8 +424,6 @@ public actor DeckBarCoordinator {
             try await powerBackend.setSleepPrevention(.off)
             state.powerKeep.preventIdleSleep = .off
             state.powerError = nil
-        case .sleepDisplaysKeepingSystemAwake:
-            break
         }
     }
 
@@ -421,6 +462,17 @@ public actor DeckBarCoordinator {
         try await powerBackend.sleepDisplaysKeepingSystemAwake()
     }
 
+    /// Renews the helper's sleep-disable lease while clamshell mode stays
+    /// armed, so the watchdog does not disarm it after ~30s. Called on the
+    /// periodic power-safety schedule; a failed renewal is recovered by the
+    /// next `evaluateClamshellSafety` pass (watchdog-expiry detection).
+    @discardableResult
+    public func heartbeatClamshellLease() async -> Bool {
+        guard state.clamshellArmed, state.clamshellRequested, !clamshellTerminating,
+              let clamshellBackend else { return false }
+        return await clamshellBackend.heartbeatClamshellLease(leaseSeconds: 30)
+    }
+
     public func refreshPowerSource() async {
         do {
             state.batteryStatus = try await powerBackend.batteryStatus()
@@ -428,6 +480,13 @@ public actor DeckBarCoordinator {
         } catch {
             state.powerError = String(describing: error)
         }
+    }
+
+    /// Atomically pairs the revision with the state it belongs to. Reading
+    /// `state` and `stateRevision` in two actor hops lets a newer mutation
+    /// slip between them and pair fresh state with a stale revision.
+    public func stateSnapshot() -> (revision: UInt64, state: DeckBarState) {
+        (stateRevision, state)
     }
 
     public func prepareForTermination() async {

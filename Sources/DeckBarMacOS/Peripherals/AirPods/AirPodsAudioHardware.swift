@@ -104,16 +104,20 @@ enum AirPodsAudioHardware {
         let left = address(kAudioDevicePropertyVolumeScalar, scope: kAudioDevicePropertyScopeOutput, element: 1)
         let right = address(kAudioDevicePropertyVolumeScalar, scope: kAudioDevicePropertyScopeOutput, element: 2)
         if settable(device, left), settable(device, right),
-           let priorLeft = level(device, kAudioDevicePropertyVolumeScalar, 1) {
+           let priorLeft = level(device, kAudioDevicePropertyVolumeScalar, 1),
+           let priorRight = level(device, kAudioDevicePropertyVolumeScalar, 2) {
             guard write(device, left, volume.left) else { return }
             guard uint(device, profile) == expectedProfile, write(device, right, volume.right) else {
-                if !write(device, left, priorLeft) {
-                    NSLog("DeckBar could not restore the left channel on audio device %u", device)
+                // Failure semantics: abandon the whole pair and restore
+                // both channels to their pre-write values.
+                if !write(device, left, priorLeft) || !write(device, right, priorRight) {
+                    NSLog("DeckBar could not restore stereo channels on audio device %u", device)
                 }
                 return
             }
             return
         }
+        NSLog("DeckBar falling back to main-channel volume on audio device %u", device)
         let main = address(kAudioDevicePropertyVolumeScalar, scope: kAudioDevicePropertyScopeOutput)
         if settable(device, main), write(device, main, volume.peak) { return }
         var virtual = address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: kAudioDevicePropertyScopeOutput)

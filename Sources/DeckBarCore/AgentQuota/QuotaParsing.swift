@@ -17,18 +17,12 @@ enum QuotaJSON {
         return object(from: data)
     }
 
-    static func dictionary(_ value: Any?) -> [String: Any]? {
-        value as? [String: Any]
-    }
+    static func dictionary(_ value: Any?) -> [String: Any]? { value as? [String: Any] }
 
-    static func array(_ value: Any?) -> [Any]? {
-        value as? [Any]
-    }
+    static func array(_ value: Any?) -> [Any]? { value as? [Any] }
 
     static func string(_ value: Any?) -> String? {
-        if let string = value as? String, !string.isEmpty {
-            return string
-        }
+        if let string = value as? String, !string.isEmpty { return string }
         return nil
     }
 
@@ -41,14 +35,17 @@ enum QuotaJSON {
 
     static func number(_ value: Any?) -> Double? {
         guard let value, !(value is NSNull) else { return nil }
-        if let number = value as? NSNumber {
-            guard !isBooleanNSNumber(number) else { return nil }
-            return number.doubleValue
+        let parsed: Double?
+        if let number = value as? NSNumber, !isBooleanNSNumber(number) {
+            parsed = number.doubleValue
+        } else if let string = value as? String {
+            parsed = Double(string.trimmingCharacters(in: .whitespacesAndNewlines))
+        } else {
+            parsed = nil
         }
-        if let string = value as? String {
-            return Double(string.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        return nil
+        // "nan"/"inf"/"1e400" decode to non-finite values and NSNumber 1e400 becomes infinity;
+        // treat them as missing so they become "unknown", never a fabricated 0%/100%.
+        return parsed?.isFinite == true ? parsed : nil
     }
 
     static func value(atPath path: [String], in root: Any?) -> Any? {
@@ -63,21 +60,11 @@ enum QuotaJSON {
     }
 
     static func firstNumber(in object: [String: Any], keys: [String]) -> Double? {
-        for key in keys {
-            if let value = number(object[key]) {
-                return value
-            }
-        }
-        return nil
+        keys.lazy.compactMap { number(object[$0]) }.first
     }
 
     static func firstString(in object: [String: Any], keys: [String]) -> String? {
-        for key in keys {
-            if let value = string(object[key]) {
-                return value
-            }
-        }
-        return nil
+        keys.lazy.compactMap { string(object[$0]) }.first
     }
 
     private static func isBooleanNSNumber(_ number: NSNumber) -> Bool {
@@ -94,6 +81,10 @@ public enum QuotaDateParser {
         guard let value, !(value is NSNull) else { return nil }
 
         if let string = value as? String {
+            // Hand-written UTC byte fast path (v0.9.0, ~1056x vs ISO8601DateFormatter):
+            // restored at integration because the quota slimming branch replaced it
+            // with formatter-only parsing. Non-finite guards in QuotaJSON.number /
+            // dateFromEpochNumber below are kept intact.
             if let parsed = string.utf8.withContiguousStorageIfAvailable(parseISOBytes) ?? nil {
                 return parsed
             }
@@ -170,10 +161,8 @@ public enum QuotaDateParser {
 
     private static func dateFromEpochNumber(_ number: Double) -> Date? {
         guard number.isFinite else { return nil }
-        if abs(number) > 100_000_000_000 {
-            return Date(timeIntervalSince1970: number / 1_000)
-        }
-        return Date(timeIntervalSince1970: number)
+        let seconds = abs(number) > 100_000_000_000 ? number / 1_000 : number
+        return Date(timeIntervalSince1970: seconds)
     }
 }
 
@@ -206,6 +195,7 @@ func joinPath(_ base: String, _ component: String) -> String {
     return base + "/" + component
 }
 
+/// Callers must ensure `value` is finite (see `QuotaJSON.number`); a non-finite value maps to 0.
 func clampPercent(_ value: Double) -> Double {
     min(100, max(0, value))
 }

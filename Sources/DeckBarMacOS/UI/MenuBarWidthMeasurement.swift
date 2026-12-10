@@ -3,9 +3,6 @@ import AppKit
 import Foundation
 
 enum MenuBarWidthMeasurement {
-    static let horizontalPadding: CGFloat = 20
-    static let imageTitleSpacing: CGFloat = 5
-    static let fallbackImageWidth: CGFloat = 18
 
     static var font: NSFont {
         NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
@@ -30,13 +27,5 @@ enum MenuBarWidthMeasurement {
         NSAttributedString(string: text, attributes: titleAttributes(font: font)).size().width
     }
 
-    static func statusItemLength(
-        referenceText: String,
-        font: NSFont = MenuBarWidthMeasurement.font,
-        imageWidth: CGFloat = fallbackImageWidth
-    ) -> CGFloat {
-        let textWidth = width(of: referenceText, font: font)
-        return (textWidth + max(imageWidth, fallbackImageWidth) + imageTitleSpacing + horizontalPadding).rounded(.up)
-    }
 }
 #endif

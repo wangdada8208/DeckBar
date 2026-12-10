@@ -34,10 +34,52 @@ final class MacMouseScrollController: @unchecked Sendable {
     private var smoothGeneration = 0
     private let timerQueue = DispatchQueue(label: "DeckBar.MouseScroll.SmoothTimer", qos: .userInteractive)
 
-    @MainActor private var eventTapPort: CFMachPort?
-    @MainActor private var runLoopSource: CFRunLoopSource?
+    /// Set once tearing down has begun. Written on the main actor, read
+    /// from the tap callback (arbitrary install-time thread): every access
+    /// goes through `stateLock` (W1) — unsynchronized cross-thread Bool
+    /// access is a data race under the Swift memory model.
+    private var tornDown = false
 
-    init() {}
+    private func setTornDown(_ value: Bool) {
+        stateLock.lock()
+        tornDown = value
+        stateLock.unlock()
+    }
+
+    private func isTornDown() -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return tornDown
+    }
+
+    // B1: these two are written only on the main actor
+    // (`installTapOnMain`/`teardownTapOnMain`) and read in `deinit` /
+    // the tap callback, which cannot assume main-actor isolation.
+    // `nonisolated(unsafe)` documents that single-writer invariant;
+    // `@MainActor` here made `deinit` fail to compile under Swift 6.
+    nonisolated(unsafe) private var eventTapPort: CFMachPort?
+    nonisolated(unsafe) private var runLoopSource: CFRunLoopSource?
+
+    deinit {
+        // M-02: the tap callback receives a `passUnretained` pointer, so
+        // the tap must be stopped before this instance can deallocate.
+        // `stop()` requires the main actor, but `deinit` may run anywhere
+        // and cannot await; do the minimal thread-safe teardown here:
+        // flag the callback off, cancel the timer, then disable and
+        // invalidate the tap port so it can never fire again.
+        setTornDown(true)
+        stateLock.lock()
+        engine.reset()
+        stopTimerLocked()
+        stateLock.unlock()
+        if let tap = eventTapPort {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+        }
+        if let source = runLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+        }
+    }
 
     @MainActor
     @discardableResult
@@ -87,6 +129,7 @@ final class MacMouseScrollController: @unchecked Sendable {
     @MainActor
     private func installTapOnMain() {
         guard eventTapPort == nil else { return }
+        setTornDown(false)
         let mask = CGEventMask(1) << CGEventMask(CGEventType.scrollWheel.rawValue)
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
         guard let tap = CGEvent.tapCreate(
@@ -100,7 +143,12 @@ final class MacMouseScrollController: @unchecked Sendable {
             return
         }
 
-        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        // M-04: never register a nil run-loop source.
+        guard let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+            return
+        }
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
 
@@ -121,11 +169,25 @@ final class MacMouseScrollController: @unchecked Sendable {
         runLoopSource = nil
     }
 
-    fileprivate func reenableTapIfPossible() {
-        Task { @MainActor [weak self] in
-            guard let self, let tap = self.eventTapPort else { return }
-            CGEvent.tapEnable(tap: tap, enable: true)
-        }
+    /// Synchronously re-enables the tap from inside the tap callback.
+    /// M-01: the old implementation dispatched an async `Task` here, so
+    /// every wheel event arriving before the task ran bypassed the tap
+    /// (lost smoothing/reversal, one large jump). `CGEvent.tapEnable` is
+    /// callable from the callback thread; synchronous re-enable also
+    /// deduplicates repeated timeout notifications for free.
+    fileprivate func reenableTap(_ tap: CFMachPort) {
+        guard !isTornDown() else { return }
+        CGEvent.tapEnable(tap: tap, enable: true)
+    }
+
+    /// The stored tap port, for synchronous re-enable inside the tap
+    /// callback. Deliberately not derived from the `CGEventTapProxy`
+    /// (that is a callback proxy, not the tap itself): `CGEvent.tapEnable`
+    /// operates on the `CFMachPort` created by `tapCreate`, which is
+    /// exactly the port `installTapOnMain` stores. Returning it here
+    /// avoids any main-actor hop from the callback thread.
+    fileprivate func tapPortForReenable() -> CFMachPort? {
+        eventTapPort
     }
 
     fileprivate func handleScrollEvent(_ event: CGEvent) -> Unmanaged<CGEvent>? {
@@ -259,7 +321,9 @@ private func deckBarScrollWheelTapCallback(
     let controller = Unmanaged<MacMouseScrollController>.fromOpaque(userInfo).takeUnretainedValue()
 
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-        controller.reenableTapIfPossible()
+        if let tap = controller.tapPortForReenable() {
+            controller.reenableTap(tap)
+        }
         return Unmanaged.passUnretained(event)
     }
 

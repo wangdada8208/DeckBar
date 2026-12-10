@@ -192,7 +192,8 @@ struct UsbCPortCardView: View {
     }
 
     private func warningBanner(_ warning: String) -> some View {
-        let isCritical = warning.contains("480 Mbps") || warning.contains("USB 2")
+        // 结构化严重度决定颜色，不再嗅探文案（避免改文案即变色失效）。
+        let isCritical = port.bottleneckSeverity == .critical
         return HStack(alignment: .top, spacing: 7) {
             Image(systemName: DeckBarSymbols.warningFill)
                 .font(.caption)

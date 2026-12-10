@@ -121,9 +121,17 @@ final class MenuBarController: NSObject {
         popover.performClose(nil)
     }
 
+    func pinModulesBeforeShow() {
+        // Pinning must happen before `show`: a metric publish landing in the
+        // same click dispatch would otherwise resize the status item for one
+        // frame before `popoverWillShow` gets a chance to pin.
+        pinnedModules = (configuredMetrics, model.menuBarShowsIcon)
+    }
+
     private func openPopover() {
         guard let button = statusItem.button else { return }
         if !popover.isShown {
+            pinModulesBeforeShow()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
         NSApp.activate(ignoringOtherApps: true)
@@ -134,6 +142,7 @@ final class MenuBarController: NSObject {
         if popover.isShown {
             popover.performClose(sender)
         } else {
+            pinModulesBeforeShow()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             NSApp.activate(ignoringOtherApps: true)
         }

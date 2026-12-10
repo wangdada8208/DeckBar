@@ -30,13 +30,14 @@ final class DeckBarAppModel {
     private(set) var clamshellRequested = false
     private(set) var clamshellHelperStatus: ClamshellHelperStatus?
     private(set) var clamshellSafetyExplanation: String?
+    private(set) var clamshellError: String?
+    private(set) var powerError: String?
     private(set) var usbCPorts: [UsbCPortStatus] = []
     private(set) var externalVolumes: [ExternalVolumeInfo] = []
     private(set) var isRefreshingVolumes = false
     private(set) var volumeFeedback: VolumeFeedbackBanner?
     private(set) var bluetoothPeripherals: [BluetoothPeripheralBattery] = []
     private(set) var isRefreshingBluetooth = false
-    private(set) var bluetoothLastUpdatedAt: Date?
     private(set) var mouseScrollSettings: MouseScrollSettings
     private(set) var mouseScrollTapStatus: MouseScrollTapStatus = .disabled
     private(set) var isAccessibilityTrusted = false
@@ -57,7 +58,6 @@ final class DeckBarAppModel {
     var enabledMenuBarMetrics: Set<MenuBarMetric>
     var errorMessage: String?
     private(set) var isRefreshingUsbC = false
-    private(set) var usbCLastUpdatedAt: Date?
     private(set) var usbCError: String?
     private(set) var updateState: UpdateState = .idle
     private(set) var updateAuthSource: UpdateAuthSource = .none
@@ -73,7 +73,7 @@ final class DeckBarAppModel {
     var onRequestOpenPopover: (() -> Void)?
 
     let agentQuotaHub: AgentQuotaHub
-    let quotaNotifier: any QuotaAlertSending
+    private let quotaNotifier: any QuotaAlertSending
     private let coordinator: DeckBarCoordinator
     private let startupDisplayBackend: MacDisplayBackend?
     private let updateService: AppUpdaterService
@@ -90,8 +90,7 @@ final class DeckBarAppModel {
         let process = ProcessInfo.processInfo
         return process.isLowPowerModeEnabled || process.thermalState == .serious || process.thermalState == .critical
     }
-    private var volumeFeedbackClearTask: Task<Void, Never>?
-    private var clipboardFeedbackClearTask: Task<Void, Never>?
+    private var feedbackTasks: [FeedbackChannel: Task<Void, Never>] = [:]
     private var nextUpdateCheck: ContinuousClock.Instant?
     private var networkMonitor: NWPathMonitor?
     private var updateConfigurationTask: Task<Void, Never>?
@@ -107,6 +106,12 @@ final class DeckBarAppModel {
     @ObservationIgnored private var needsForcedQuotaRefresh = false
     @ObservationIgnored private var initialLoadTask: Task<Void, Never>?
     @ObservationIgnored private var telemetrySchedule: TelemetrySchedule?
+    @ObservationIgnored private var backgroundTasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var publishInFlight = false
+    @ObservationIgnored private var publishPending = false
+    @ObservationIgnored private(set) var lastAppliedRevision: UInt64 = 0
+    @ObservationIgnored private var usbCLastUpdatedAt: Date?
+    @ObservationIgnored private var bluetoothLastUpdatedAt: Date?
 
     private struct TelemetrySchedule: Equatable {
         let profile: TelemetryRateProfile
@@ -183,44 +188,71 @@ final class DeckBarAppModel {
         autoCheckUpdates = defaults.object(forKey: "updates.autoCheckEnabled") as? Bool ?? true
         dismissedUpdateTagName = defaults.string(forKey: "updates.dismissedTagName")
 
-        let reverseScroll = defaults.object(forKey: "mouseScroll.reverseExternal") as? Bool ?? false
-        let smoothScroll = defaults.object(forKey: "mouseScroll.smoothEnabled") as? Bool ?? false
-        let smoothStrength = defaults.object(forKey: "mouseScroll.smoothStrength") as? Double ?? MouseScrollSettings.defaultStrength
         mouseScrollSettings = MouseScrollSettings(
-            reverseExternalMouseScroll: reverseScroll,
-            smoothMouseScrollEnabled: smoothScroll,
-            smoothScrollStrength: smoothStrength
+            reverseExternalMouseScroll: Self.boolDefault(defaults, "mouseScroll.reverseExternal", fallback: false),
+            smoothMouseScrollEnabled: Self.boolDefault(defaults, "mouseScroll.smoothEnabled", fallback: false),
+            smoothScrollStrength: defaults.object(forKey: "mouseScroll.smoothStrength") as? Double ?? MouseScrollSettings.defaultStrength
         )
-
-        let clipboardRecording = defaults.object(forKey: "clipboard.recordingEnabled") as? Bool ?? true
-        let clipboardHotKey = defaults.object(forKey: "clipboard.hotKeyEnabled") as? Bool ?? true
-        let pasteOnSelect = defaults.object(forKey: "clipboard.pasteOnSelectEnabled") as? Bool ?? false
         clipboardSettings = ClipboardSettings(
-            isRecordingEnabled: clipboardRecording,
-            hotKeyEnabled: clipboardHotKey,
-            pasteOnSelectEnabled: pasteOnSelect
+            isRecordingEnabled: Self.boolDefault(defaults, "clipboard.recordingEnabled", fallback: true),
+            hotKeyEnabled: Self.boolDefault(defaults, "clipboard.hotKeyEnabled", fallback: true),
+            pasteOnSelectEnabled: Self.boolDefault(defaults, "clipboard.pasteOnSelectEnabled", fallback: false)
         )
+    }
+
+    private static func boolDefault(_ defaults: UserDefaults, _ key: String, fallback: Bool) -> Bool {
+        defaults.object(forKey: key) as? Bool ?? fallback
     }
 
     func start() {
         guard !isRunning else { return }
+        trackBackgroundTask(initialLoadTask)
+        initialLoadTask = nil
         isRunning = true
         installLifecycleObservers()
         if enablesLiveHardwareMonitors {
             startLiveMonitors()
             airPodsHighStereo.start()
         }
+        // Update wiring is deferred off the cold-start path: configuring the
+        // service must not synchronously resolve keychain/gh authentication.
+        // `AppUpdaterService` re-authenticates lazily on first networking,
+        // and Settings re-checks on appear.
         updateConfigurationTask = Task { [weak self] in
             await self?.configureUpdateService()
         }
         updateAutoCheckSchedule()
         initialLoadTask = Task { [weak self] in
-            await self?.initialLoad()
+            await self?.loadDisplays()
         }
-        updateTelemetrySchedule()
-        updateQuotaSchedule()
-        updatePowerSchedule()
+        refreshSchedules()
         refreshPowerSafety()
+    }
+
+    /// Registers an unstructured background task so `stop()` can cancel it.
+    /// Tasks remove themselves from the registry when they finish.
+    @discardableResult
+    private func trackBackgroundTask(_ task: Task<Void, Never>?) -> Task<Void, Never>? {
+        guard let task else { return nil }
+        backgroundTasks.append(task)
+        return task
+    }
+
+    private func spawn(@_implicitSelfCapture _ body: @escaping @MainActor () async -> Void) {
+        // Two-step declaration: the closure removes its own task from the
+        // registry, but `let task = Task { ... task ... }` is rejected by
+        // the Swift 6 compiler (captures before declaration).
+        var task: Task<Void, Never>!
+        task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await body()
+            // The task being removed cannot have finished yet when body()
+            // returns to this line, but stay defensive against the IUO.
+            if let finishedTask = task {
+                backgroundTasks.removeAll { $0 == finishedTask }
+            }
+        }
+        trackBackgroundTask(task)
     }
 
     func stop() {
@@ -237,30 +269,42 @@ final class DeckBarAppModel {
         sessionInactive = false
         airPodsHighStereo.stop()
         processDrilldown.stop()
+        updateConfigurationTask?.cancel()
+        updateConfigurationTask = nil
         initialLoadTask?.cancel()
-        volumeFeedbackClearTask?.cancel()
-        clipboardFeedbackClearTask?.cancel()
+        initialLoadTask = nil
+        for task in backgroundTasks { task.cancel() }
+        backgroundTasks.removeAll()
+        for task in feedbackTasks.values { task.cancel() }
+        feedbackTasks.removeAll()
         telemetrySchedule = nil
-        volumeFeedbackClearTask = nil
-        clipboardFeedbackClearTask = nil
+        publishInFlight = false
+        publishPending = false
         volumeMonitor?.stop()
         mouseScrollController?.stop()
         clipboardMonitor?.stop()
         hotKeyManager?.stop()
     }
 
-    func prepareForTermination() async {
-        stop()
-        await displayWriter.waitUntilIdle()
+    @discardableResult
+    func prepareForTermination() async -> Bool {
+        // Stop accepting new publishes first, then drain in-flight writes
+        // (bounded) before asking the coordinator to disarm/restore.
+        isRunning = false
+        await displayWriter.waitUntilIdle(timeout: .seconds(2))
         await coordinator.prepareForTermination()
+        stop()
+        return true
     }
 
     func setPopoverVisible(_ visible: Bool) {
         isPopoverOpen = visible
+        // Opening the popover is user interaction with a running app, so the
+        // system cannot still be asleep: reconcile a missed didWake instead
+        // of leaving samplingSuspended stuck on.
+        if visible, systemSleeping { systemSleeping = false }
         processDrilldown.setPopoverVisible(visible && !samplingSuspended)
-        updateQuotaSchedule()
-        updateTelemetrySchedule()
-        updateBluetoothSchedule()
+        refreshSchedules()
         refreshVisibleTab()
     }
 
@@ -272,9 +316,7 @@ final class DeckBarAppModel {
     func setDisplayedTab(_ tab: DeckBarPopoverTabKind?) {
         guard displayedTab != tab else { return }
         displayedTab = tab
-        updateQuotaSchedule()
-        updateTelemetrySchedule()
-        updateBluetoothSchedule()
+        refreshSchedules()
         refreshVisibleTab()
     }
 
@@ -298,14 +340,14 @@ final class DeckBarAppModel {
                 refreshAccessibilityStatus()
             }
         case .quota where isQuotaStale:
-            Task { await performQuotaRefresh(force: false) }
+            spawn { await performQuotaRefresh(force: false) }
         default:
             break
         }
     }
 
-    private func runCoordinatorAction(_ action: @escaping () async throws -> Void) {
-        Task {
+    private func runCoordinatorAction(@_implicitSelfCapture _ action: @escaping () async throws -> Void) {
+        spawn {
             do {
                 try await action()
             } catch {
@@ -316,7 +358,7 @@ final class DeckBarAppModel {
     }
 
     func refreshDisplays() {
-        Task {
+        spawn {
             await coordinator.handleDisplayConfigurationChanged()
             await publishState()
         }
@@ -350,7 +392,7 @@ final class DeckBarAppModel {
 
     func sleepDisplaysKeepingSystemAwake() {
         onRequestClosePopover?()
-        Task {
+        spawn {
             try? await Task.sleep(nanoseconds: DisplaySleepSequencePlanner.pointerReleaseSettlingNanoseconds)
             do {
                 try await coordinator.sleepDisplaysKeepingSystemAwake()
@@ -378,21 +420,15 @@ final class DeckBarAppModel {
     }
 
     func toggleClamshell(enabled: Bool) {
-        Task {
-            await coordinator.setClamshellEnabled(enabled)
-            await publishState()
-        }
+        runCoordinatorAction { try await self.coordinator.setClamshellEnabled(enabled) }
     }
 
     func retryClamshellHelperDetection() {
-        Task {
-            _ = await coordinator.evaluateClamshellSafety()
-            await publishState()
-        }
+        runCoordinatorAction { _ = await self.coordinator.evaluateClamshellSafety() }
     }
 
     func installClamshellHelper() {
-        Task {
+        spawn {
             let result = await coordinator.installClamshellHelper()
             await publishState()
             if case .unavailable(let message) = result {
@@ -406,9 +442,7 @@ final class DeckBarAppModel {
     }
 
     func refreshUsbCPorts() {
-        Task {
-            await performUsbCRefresh()
-        }
+        spawn { await performRefresh(kind: .usbC) }
     }
 
     func refreshPeripheralsTab() {
@@ -419,13 +453,13 @@ final class DeckBarAppModel {
     }
 
     func refreshExternalVolumes() {
-        Task {
-            await performExternalVolumesRefresh()
-        }
+        spawn { await performRefresh(kind: .volumes) }
     }
 
     func ejectExternalVolume(id: String) {
-        Task {
+        spawn {
+            await coordinator.markVolumesEjecting(ids: [id])
+            await publishState()
             let result = await coordinator.ejectExternalVolume(id: id)
             await publishState()
             if let result {
@@ -435,7 +469,9 @@ final class DeckBarAppModel {
     }
 
     func ejectAllExternalVolumes() {
-        Task {
+        spawn {
+            await coordinator.markVolumesEjecting(ids: externalVolumes.map(\.id))
+            await publishState()
             let results = await coordinator.ejectAllExternalVolumes()
             await publishState()
             guard !results.isEmpty else { return }
@@ -449,29 +485,38 @@ final class DeckBarAppModel {
     }
 
     func clearVolumeFeedback() {
-        volumeFeedbackClearTask?.cancel()
-        volumeFeedbackClearTask = nil
-        volumeFeedback = nil
+        clearFeedback(.volume)
     }
 
     func refreshBluetoothPeripherals(allowAudioFallback: Bool = true) {
-        Task {
-            await performBluetoothRefresh(allowAudioFallback: allowAudioFallback)
-        }
+        spawn { await performRefresh(kind: .bluetooth(allowAudioFallback: allowAudioFallback)) }
+    }
+
+    private func persistBool(_ value: Bool, key: String) {
+        UserDefaults.standard.set(value, forKey: key)
+    }
+
+    /// Shared bool-setter core: no-op when unchanged, otherwise assign via
+    /// `set`, persist under `key`, then run `apply`.
+    private func applyBool(
+        _ enabled: Bool,
+        isEnabled: () -> Bool,
+        set: (Bool) -> Void,
+        key: String,
+        apply: () -> Void = {}
+    ) {
+        guard isEnabled() != enabled else { return }
+        set(enabled)
+        persistBool(enabled, key: key)
+        apply()
     }
 
     func setReverseExternalMouseScroll(_ enabled: Bool) {
-        guard mouseScrollSettings.reverseExternalMouseScroll != enabled else { return }
-        mouseScrollSettings.reverseExternalMouseScroll = enabled
-        UserDefaults.standard.set(enabled, forKey: "mouseScroll.reverseExternal")
-        applyMouseScrollConfiguration()
+        applyBool(enabled, isEnabled: { self.mouseScrollSettings.reverseExternalMouseScroll }, set: { self.mouseScrollSettings.reverseExternalMouseScroll = $0 }, key: "mouseScroll.reverseExternal") { self.applyMouseScrollConfiguration() }
     }
 
     func setSmoothMouseScrollEnabled(_ enabled: Bool) {
-        guard mouseScrollSettings.smoothMouseScrollEnabled != enabled else { return }
-        mouseScrollSettings.smoothMouseScrollEnabled = enabled
-        UserDefaults.standard.set(enabled, forKey: "mouseScroll.smoothEnabled")
-        applyMouseScrollConfiguration()
+        applyBool(enabled, isEnabled: { self.mouseScrollSettings.smoothMouseScrollEnabled }, set: { self.mouseScrollSettings.smoothMouseScrollEnabled = $0 }, key: "mouseScroll.smoothEnabled") { self.applyMouseScrollConfiguration() }
     }
 
     func setSmoothScrollStrength(_ strength: Double) {
@@ -496,25 +541,16 @@ final class DeckBarAppModel {
     }
 
     func setClipboardRecordingEnabled(_ enabled: Bool) {
-        guard clipboardSettings.isRecordingEnabled != enabled else { return }
-        clipboardSettings.isRecordingEnabled = enabled
-        UserDefaults.standard.set(enabled, forKey: "clipboard.recordingEnabled")
-        clipboardMonitor?.setRecordingEnabled(enabled)
+        applyBool(enabled, isEnabled: { self.clipboardSettings.isRecordingEnabled }, set: { self.clipboardSettings.isRecordingEnabled = $0 }, key: "clipboard.recordingEnabled") { self.clipboardMonitor?.setRecordingEnabled(enabled) }
     }
 
     func setClipboardHotKeyEnabled(_ enabled: Bool) {
-        guard clipboardSettings.hotKeyEnabled != enabled else { return }
-        clipboardSettings.hotKeyEnabled = enabled
-        UserDefaults.standard.set(enabled, forKey: "clipboard.hotKeyEnabled")
-        hotKeyManager?.setEnabled(enabled)
+        applyBool(enabled, isEnabled: { self.clipboardSettings.hotKeyEnabled }, set: { self.clipboardSettings.hotKeyEnabled = $0 }, key: "clipboard.hotKeyEnabled") { self.hotKeyManager?.setEnabled(enabled) }
     }
 
     func setClipboardPasteOnSelectEnabled(_ enabled: Bool) {
-        guard clipboardSettings.pasteOnSelectEnabled != enabled else { return }
-        clipboardSettings.pasteOnSelectEnabled = enabled
-        UserDefaults.standard.set(enabled, forKey: "clipboard.pasteOnSelectEnabled")
-        if enabled {
-            refreshAccessibilityStatus()
+        applyBool(enabled, isEnabled: { self.clipboardSettings.pasteOnSelectEnabled }, set: { self.clipboardSettings.pasteOnSelectEnabled = $0 }, key: "clipboard.pasteOnSelectEnabled") {
+            if enabled { self.refreshAccessibilityStatus() }
         }
     }
 
@@ -523,9 +559,9 @@ final class DeckBarAppModel {
         showClipboardCopiedFeedback("已复制")
         if clipboardSettings.pasteOnSelectEnabled, enablesLiveHardwareMonitors, MacAccessibilityPermission.isTrusted() {
             onRequestClosePopover?()
-            Task { @MainActor [weak self] in
+            spawn {
                 try? await Task.sleep(for: .milliseconds(100))
-                _ = self?.clipboardMonitor?.performDirectPasteIfTrusted()
+                _ = clipboardMonitor?.performDirectPasteIfTrusted()
             }
         }
     }
@@ -543,7 +579,7 @@ final class DeckBarAppModel {
     }
 
     func refreshAgentQuota() {
-        Task { await performQuotaRefresh(force: true) }
+        spawn { await performQuotaRefresh(force: true) }
     }
 
     private var isQuotaStale: Bool {
@@ -586,19 +622,14 @@ final class DeckBarAppModel {
     }
 
     func setShowsMenuBarSummary(_ enabled: Bool) {
-        guard showsMenuBarSummary != enabled else { return }
-        showsMenuBarSummary = enabled
-        updateQuotaSchedule()
-        UserDefaults.standard.set(enabled, forKey: "menuBar.showsSummary")
-        onMenuBarChange?()
-        updateTelemetrySchedule()
+        applyBool(enabled, isEnabled: { self.showsMenuBarSummary }, set: { self.showsMenuBarSummary = $0 }, key: "menuBar.showsSummary") {
+            self.onMenuBarChange?()
+            self.refreshSchedules()
+        }
     }
 
     func setMenuBarShowsIcon(_ enabled: Bool) {
-        guard menuBarShowsIcon != enabled else { return }
-        menuBarShowsIcon = enabled
-        UserDefaults.standard.set(enabled, forKey: "menuBar.showsIcon")
-        onMenuBarChange?()
+        applyBool(enabled, isEnabled: { self.menuBarShowsIcon }, set: { self.menuBarShowsIcon = $0 }, key: "menuBar.showsIcon") { self.onMenuBarChange?() }
     }
 
     func setMenuBarItem(_ item: MenuBarMetric, enabled: Bool) {
@@ -608,10 +639,9 @@ final class DeckBarAppModel {
         } else {
             enabledMenuBarMetrics.remove(item)
         }
-        UserDefaults.standard.set(enabled, forKey: item.defaultsKey)
-        updateQuotaSchedule()
+        persistBool(enabled, key: item.defaultsKey)
         onMenuBarChange?()
-        updateTelemetrySchedule()
+        refreshSchedules()
     }
 
     func completeOnboarding() {
@@ -627,39 +657,36 @@ final class DeckBarAppModel {
     }
 
     func checkForUpdates(manual: Bool) {
-        Task {
-            await performUpdateCheck(manual: manual)
-        }
+        spawn { await performUpdateCheck(manual: manual) }
     }
 
     func installAvailableUpdate() {
-        Task {
+        spawn {
             _ = await updateService.installAvailableUpdate()
             updateAuthSource = await updateService.authenticationSource
         }
     }
 
     func refreshUpdateAuthenticationStatus() {
-        Task {
+        spawn {
             let authentication = await updateService.refreshAuthentication()
             updateAuthSource = authentication.source
         }
     }
 
     func setAutoCheckUpdates(_ enabled: Bool) {
-        autoCheckUpdates = enabled
-        updateAutoCheckSchedule()
-        UserDefaults.standard.set(enabled, forKey: "updates.autoCheckEnabled")
-        Task {
-            await updateService.setAutoCheckEnabled(enabled)
+        applyBool(enabled, isEnabled: { self.autoCheckUpdates }, set: { self.autoCheckUpdates = $0 }, key: "updates.autoCheckEnabled") {
+            self.updateAutoCheckSchedule()
+            self.spawn { await self.updateService.setAutoCheckEnabled(enabled) }
         }
     }
 
     func saveGitHubToken(_ token: String) {
-        Task {
+        spawn {
             do {
                 try await updateService.saveToken(token)
-                updateAuthSource = .keychainToken
+                // saveToken persists into the stable file store (W6).
+                updateAuthSource = .fileToken
             } catch {
                 errorMessage = UpdateUserMessage.message(for: error)
             }
@@ -667,7 +694,7 @@ final class DeckBarAppModel {
     }
 
     func clearGitHubToken() {
-        Task {
+        spawn {
             do {
                 try await updateService.clearToken()
                 updateAuthSource = await updateService.authenticationSource
@@ -753,7 +780,8 @@ final class DeckBarAppModel {
         await updateService.setAutoCheckEnabled(autoCheckUpdates)
         await updateService.setStateObserver { [weak self] newState in
             Task { @MainActor in
-                self?.updateState = newState
+                guard let self, self.isRunning else { return }
+                self.updateState = newState
             }
         }
         await updateService.setFinishInstallationHandler { [weak self] in
@@ -763,8 +791,10 @@ final class DeckBarAppModel {
                 NSApp.terminate(nil)
             }
         }
-        let authentication = await updateService.refreshAuthentication()
-        updateAuthSource = authentication.source
+        // No eager refreshAuthentication() here: the service resolves the
+        // keychain/`gh` credential lazily on first networking (check/install),
+        // avoiding a cold-start keychain read + `gh` fork that the 5s auto
+        // check would immediately repeat. Settings refreshes on appear.
     }
 
     private func performUpdateCheck(manual: Bool) async {
@@ -773,14 +803,7 @@ final class DeckBarAppModel {
     }
 
     private func setSleepMode(_ mode: SleepKeepMode) {
-        Task {
-            do {
-                try await coordinator.setSleepKeepMode(mode)
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-            await publishState()
-        }
+        runCoordinatorAction { try await self.coordinator.setSleepKeepMode(mode) }
     }
 
     private func submitLevel(_ value: Double, for control: LiveControl) {
@@ -820,35 +843,55 @@ final class DeckBarAppModel {
         return item
     }
 
-    private func performUsbCRefresh() async {
-        guard !isRefreshingUsbC else { return }
-        isRefreshingUsbC = true
-        defer { isRefreshingUsbC = false }
-        _ = await coordinator.refreshUsbCPorts()
-        usbCLastUpdatedAt = Date()
-        await publishState()
+    // Nested types do not inherit the outer @MainActor isolation (B6):
+    // members below touch @MainActor-isolated model properties.
+    @MainActor
+    private enum RefreshKind {
+        case usbC
+        case volumes
+        case bluetooth(allowAudioFallback: Bool)
+
+        var isActive: @MainActor (DeckBarAppModel) -> Bool {
+            switch self {
+            case .usbC: { !$0.isRefreshingUsbC }
+            case .volumes: { !$0.isRefreshingVolumes }
+            case .bluetooth: { !$0.isRefreshingBluetooth }
+            }
+        }
+
+        func setActive(_ model: DeckBarAppModel, _ active: Bool) {
+            switch self {
+            case .usbC: model.isRefreshingUsbC = active
+            case .volumes: model.isRefreshingVolumes = active
+            case .bluetooth: model.isRefreshingBluetooth = active
+            }
+        }
+
+        func markCompleted(_ model: DeckBarAppModel) {
+            switch self {
+            case .usbC: model.usbCLastUpdatedAt = Date()
+            case .volumes: model.volumesHaveLoaded = true
+            case .bluetooth: model.bluetoothLastUpdatedAt = Date()
+            }
+        }
+
+        func perform(_ coordinator: DeckBarCoordinator) async {
+            switch self {
+            case .usbC: _ = await coordinator.refreshUsbCPorts(force: true)
+            case .volumes: _ = await coordinator.refreshExternalVolumes()
+            case .bluetooth(let allowAudioFallback):
+                _ = await coordinator.refreshBluetoothPeripherals(allowAudioFallback: allowAudioFallback)
+            }
+        }
     }
 
-    private func performExternalVolumesRefresh() async {
-        guard !isRefreshingVolumes else { return }
-        isRefreshingVolumes = true
-        defer { isRefreshingVolumes = false }
-        _ = await coordinator.refreshExternalVolumes()
-        volumesHaveLoaded = true
+    private func performRefresh(kind: RefreshKind) async {
+        guard kind.isActive(self) else { return }
+        kind.setActive(self, true)
+        defer { kind.setActive(self, false) }
+        await kind.perform(coordinator)
+        kind.markCompleted(self)
         await publishState()
-    }
-
-    private func performBluetoothRefresh(allowAudioFallback: Bool) async {
-        guard !isRefreshingBluetooth else { return }
-        isRefreshingBluetooth = true
-        defer { isRefreshingBluetooth = false }
-        _ = await coordinator.refreshBluetoothPeripherals(allowAudioFallback: allowAudioFallback)
-        bluetoothLastUpdatedAt = Date()
-        await publishState()
-    }
-
-    private func initialLoad() async {
-        await loadDisplays()
     }
 
     private func startLiveMonitors() {
@@ -867,7 +910,8 @@ final class DeckBarAppModel {
 
         if clipboardMonitor == nil {
             clipboardMonitor = MacClipboardMonitor { [weak self] entries in
-                self?.updateClipboardEntries(entries)
+                guard let self, self.clipboardEntries != entries else { return }
+                self.clipboardEntries = entries
             }
         }
         clipboardMonitor?.setRecordingEnabled(clipboardSettings.isRecordingEnabled)
@@ -900,12 +944,6 @@ final class DeckBarAppModel {
         }
     }
 
-    private func updateClipboardEntries(_ entries: [ClipboardEntry]) {
-        if clipboardEntries != entries {
-            clipboardEntries = entries
-        }
-    }
-
     private func handleClipboardHotKeyTriggered() {
         requestedTab = .clipboard
         navigationRequestID &+= 1
@@ -913,24 +951,47 @@ final class DeckBarAppModel {
         onRequestOpenPopover?()
     }
 
-    private func showVolumeFeedback(message: String, isError: Bool) {
-        volumeFeedbackClearTask?.cancel()
-        volumeFeedback = VolumeFeedbackBanner(message: message, isError: isError)
-        volumeFeedbackClearTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+    private enum FeedbackChannel: Hashable {
+        case volume, clipboard
+    }
+
+    private func showFeedback(channel: FeedbackChannel, duration: Duration, apply: () -> Void) {
+        feedbackTasks[channel]?.cancel()
+        apply()
+        let task = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: duration)
             guard !Task.isCancelled else { return }
-            self?.volumeFeedback = nil
+            self?.clearFeedback(channel)
+        }
+        feedbackTasks[channel] = task
+    }
+
+    private func clearFeedback(_ channel: FeedbackChannel) {
+        feedbackTasks[channel]?.cancel()
+        feedbackTasks[channel] = nil
+        switch channel {
+        case .volume: volumeFeedback = nil
+        case .clipboard: clipboardCopiedFeedback = nil
+        }
+    }
+
+    private func showVolumeFeedback(message: String, isError: Bool) {
+        showFeedback(channel: .volume, duration: .seconds(5)) {
+            volumeFeedback = VolumeFeedbackBanner(message: message, isError: isError)
         }
     }
 
     private func showClipboardCopiedFeedback(_ message: String) {
-        clipboardFeedbackClearTask?.cancel()
-        clipboardCopiedFeedback = message
-        clipboardFeedbackClearTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
-            self?.clipboardCopiedFeedback = nil
+        showFeedback(channel: .clipboard, duration: .seconds(2)) {
+            clipboardCopiedFeedback = message
         }
+    }
+
+    private func refreshSchedules() {
+        updateTelemetrySchedule()
+        updateQuotaSchedule()
+        updatePowerSchedule()
+        updateBluetoothSchedule()
     }
 
     private func updateBluetoothSchedule() {
@@ -939,7 +1000,7 @@ final class DeckBarAppModel {
             return
         }
         polling.schedule(.bluetooth, every: .seconds(45), tolerance: .seconds(12), firstDelay: .seconds(45)) { [weak self] in
-            await self?.performBluetoothRefresh(allowAudioFallback: true)
+            await self?.performRefresh(kind: .bluetooth(allowAudioFallback: true))
         }
     }
 
@@ -1055,18 +1116,21 @@ final class DeckBarAppModel {
             return
         }
         polling.schedule(.power, every: .seconds(10), tolerance: .seconds(2)) { [weak self] in
-            await self?.checkPowerSafety()
+            guard let self else { return }
+            // Renew the 30s helper lease on this cadence so an armed
+            // clamshell mode does not self-disarm between safety passes.
+            _ = await coordinator.heartbeatClamshellLease()
+            _ = await coordinator.evaluatePowerSafety()
+            await publishState()
         }
-    }
-
-    private func checkPowerSafety() async {
-        _ = await coordinator.evaluatePowerSafety()
-        await publishState()
     }
 
     private func refreshPowerSafety() {
         guard isRunning, !systemSleeping else { return }
-        Task { [weak self] in await self?.checkPowerSafety() }
+        spawn {
+            _ = await coordinator.evaluatePowerSafety()
+            await publishState()
+        }
     }
 
     private func installLifecycleObservers() {
@@ -1078,6 +1142,9 @@ final class DeckBarAppModel {
         observe(workspace, NSWorkspace.didWakeNotification) { model in
             model.systemSleeping = false
             model.updateSampling()
+            // Displays can renumber/fall asleep across system sleep; re-read
+            // them instead of trusting the pre-sleep list (D-03 fallback).
+            model.refreshDisplays()
         }
         observe(workspace, NSWorkspace.screensDidSleepNotification) { model in
             model.screenSleeping = true
@@ -1093,6 +1160,9 @@ final class DeckBarAppModel {
         }
         observe(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { model in
             model.sessionInactive = false
+            // An active session implies the system is awake; clear a stale
+            // systemSleeping left by a missed didWake so sampling resumes.
+            if model.systemSleeping { model.systemSleeping = false }
             model.updateSampling()
         }
         let distributed = DistributedNotificationCenter.default()
@@ -1130,59 +1200,73 @@ final class DeckBarAppModel {
     private func updateSampling() {
         clipboardMonitor?.setPollingState(suspended: samplingSuspended, sessionInactive: sessionInactive)
         processDrilldown.setPopoverVisible(isPopoverOpen && !samplingSuspended)
-        updateTelemetrySchedule()
-        updatePowerSchedule()
-        updateQuotaSchedule()
-        updateBluetoothSchedule()
+        refreshSchedules()
         updateAutoCheckSchedule()
         refreshVisibleTab()
         if !samplingSuspended { refreshPowerSafety() }
     }
 
-    private func publishState() async {
-        let newState = await coordinator.state
-        let oldState = latestState
-        latestState = newState
-        if oldState.displays != newState.displays { displays.apply(newState.displays.map(withOptimisticLevels)) }
-        if displayError != newState.displayError { displayError = newState.displayError }
-        if externalOnlyModeRequested != newState.externalOnlyModeRequested { externalOnlyModeRequested = newState.externalOnlyModeRequested }
-        if batteryStatus != newState.batteryStatus { batteryStatus = newState.batteryStatus }
-        if powerKeep != newState.powerKeep { powerKeep = newState.powerKeep }
-        if clamshellArmed != newState.clamshellArmed { clamshellArmed = newState.clamshellArmed }
-        if clamshellRequested != newState.clamshellRequested { clamshellRequested = newState.clamshellRequested }
-        if clamshellHelperStatus != newState.clamshellHelperStatus { clamshellHelperStatus = newState.clamshellHelperStatus }
-        if clamshellSafetyExplanation != newState.clamshellSafetyExplanation { clamshellSafetyExplanation = newState.clamshellSafetyExplanation }
-        if usbCPorts != newState.usbCPorts { usbCPorts = newState.usbCPorts }
-        if usbCError != newState.usbCError { usbCError = newState.usbCError }
-        if externalVolumes != newState.externalVolumes { externalVolumes = newState.externalVolumes }
-        if bluetoothPeripherals != newState.bluetoothPeripherals { bluetoothPeripherals = newState.bluetoothPeripherals }
-        if agentQuotaSnapshots != newState.agentQuotaSnapshots { agentQuotaSnapshots = newState.agentQuotaSnapshots }
-        if agentQuotaError != newState.agentQuotaError { agentQuotaError = newState.agentQuotaError }
+    func publishState() async {
+        guard isRunning else { return }
+        guard !publishInFlight else {
+            publishPending = true
+            return
+        }
+        publishInFlight = true
+        defer { publishInFlight = false }
 
-        if telemetry.snapshot != newState.telemetry || telemetry.error != newState.telemetryError {
-            var updated = telemetry
-            if let sample = newState.telemetry, updated.snapshot != sample {
-                append(&updated.cpuHistory, value: sample.cpuTotal)
-                append(&updated.networkDownHistory, value: Double(sample.netDownBytesPerSec))
+        while true {
+            publishPending = false
+            let snapshot = await coordinator.stateSnapshot()
+            guard isRunning, snapshot.revision >= lastAppliedRevision else { return }
+            lastAppliedRevision = snapshot.revision
+            let newState = snapshot.state
+            let oldState = latestState
+            latestState = newState
+            if oldState.displays != newState.displays { displays.apply(newState.displays.map(withOptimisticLevels)) }
+            if displayError != newState.displayError { displayError = newState.displayError }
+            if externalOnlyModeRequested != newState.externalOnlyModeRequested { externalOnlyModeRequested = newState.externalOnlyModeRequested }
+            if batteryStatus != newState.batteryStatus { batteryStatus = newState.batteryStatus }
+            if powerKeep != newState.powerKeep { powerKeep = newState.powerKeep }
+            if clamshellArmed != newState.clamshellArmed { clamshellArmed = newState.clamshellArmed }
+            if clamshellRequested != newState.clamshellRequested { clamshellRequested = newState.clamshellRequested }
+            if clamshellHelperStatus != newState.clamshellHelperStatus { clamshellHelperStatus = newState.clamshellHelperStatus }
+            if clamshellSafetyExplanation != newState.clamshellSafetyExplanation { clamshellSafetyExplanation = newState.clamshellSafetyExplanation }
+            if clamshellError != newState.clamshellError { clamshellError = newState.clamshellError }
+            if powerError != newState.powerError { powerError = newState.powerError }
+            if usbCPorts != newState.usbCPorts { usbCPorts = newState.usbCPorts }
+            if usbCError != newState.usbCError { usbCError = newState.usbCError }
+            if externalVolumes != newState.externalVolumes { externalVolumes = newState.externalVolumes }
+            if bluetoothPeripherals != newState.bluetoothPeripherals { bluetoothPeripherals = newState.bluetoothPeripherals }
+            if agentQuotaSnapshots != newState.agentQuotaSnapshots { agentQuotaSnapshots = newState.agentQuotaSnapshots }
+            if agentQuotaError != newState.agentQuotaError { agentQuotaError = newState.agentQuotaError }
+
+            if telemetry.snapshot != newState.telemetry || telemetry.error != newState.telemetryError {
+                var updated = telemetry
+                if let sample = newState.telemetry, updated.snapshot != sample {
+                    append(&updated.cpuHistory, value: sample.cpuTotal)
+                    append(&updated.networkDownHistory, value: Double(sample.netDownBytesPerSec))
+                }
+                updated.snapshot = newState.telemetry
+                updated.error = newState.telemetryError
+                telemetry = updated
             }
-            updated.snapshot = newState.telemetry
-            updated.error = newState.telemetryError
-            telemetry = updated
-        }
-        if showsMenuBarSummary {
-            let metrics = enabledMenuBarMetrics
-            let oldMenu = MenuBarVisualSnapshot(metrics: metrics, telemetry: oldState.telemetry,
-                                                quotaRemaining: oldState.agentQuotaMenuSummary?.lowestRemainingPercent,
-                                                showsIcon: menuBarShowsIcon)
-            let newMenu = MenuBarVisualSnapshot(metrics: metrics, telemetry: newState.telemetry,
-                                                quotaRemaining: newState.agentQuotaMenuSummary?.lowestRemainingPercent,
-                                                showsIcon: menuBarShowsIcon)
-            if oldMenu != newMenu { onMenuBarChange?() }
-        }
-        if oldState.clamshellRequested != newState.clamshellRequested
-            || oldState.clamshellArmed != newState.clamshellArmed || oldState.powerKeep != newState.powerKeep {
-            updateTelemetrySchedule()
-            updatePowerSchedule()
+            if showsMenuBarSummary {
+                let metrics = enabledMenuBarMetrics
+                let oldMenu = MenuBarVisualSnapshot(metrics: metrics, telemetry: oldState.telemetry,
+                                                    quotaRemaining: oldState.agentQuotaMenuSummary?.lowestRemainingPercent,
+                                                    showsIcon: menuBarShowsIcon)
+                let newMenu = MenuBarVisualSnapshot(metrics: metrics, telemetry: newState.telemetry,
+                                                    quotaRemaining: newState.agentQuotaMenuSummary?.lowestRemainingPercent,
+                                                    showsIcon: menuBarShowsIcon)
+                if oldMenu != newMenu { onMenuBarChange?() }
+            }
+            if oldState.clamshellRequested != newState.clamshellRequested
+                || oldState.clamshellArmed != newState.clamshellArmed || oldState.powerKeep != newState.powerKeep {
+                updateTelemetrySchedule()
+                updatePowerSchedule()
+            }
+            guard publishPending, isRunning else { return }
         }
     }
 

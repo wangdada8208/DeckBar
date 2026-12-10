@@ -44,6 +44,21 @@ final class UsbCBottleneckAnalyzerTests: XCTestCase {
         XCTAssertTrue(result.bottleneckWarning?.contains("外接硬盘") == true)
     }
 
+    // P2-2: negotiatedSpeed == 0 is the "not reported" sentinel, not a
+    // negotiated 480 Mbps link — it must never raise a critical warning
+    // that contradicts the "速率未报告" protocol label.
+    func testZeroNegotiatedSpeedProducesNoWarning() {
+        let result = analyze(
+            deviceKind: .externalStorage,
+            capability: 40_000,
+            speed: 0,
+            hasUSB4: true
+        )
+        XCTAssertNil(result.bottleneckWarning)
+        XCTAssertEqual(result.bottleneckSeverity, .none)
+        XCTAssertTrue(result.linkProtocol.contains("速率未报告"))
+    }
+
     func testUSB2MouseDoesNotProduceFalseCableWarning() {
         let result = analyze(
             deviceKind: .humanInterface,
@@ -218,6 +233,45 @@ final class UsbCBottleneckAnalyzerTests: XCTestCase {
 
     func testNoPowerDataProducesNoPowerSummary() {
         XCTAssertNil(UsbCBottleneckAnalyzer.powerDeliverySummary(voltageVolts: nil, currentAmps: nil, watts: nil))
+    }
+
+
+    func test480WithoutCapabilityEvidenceStillWarnsButNotesMissingEvidence() {
+        let input = UsbCAnalysisInput(
+            isConnected: true,
+            connectedDeviceName: "Portable SSD",
+            deviceKind: .externalStorage,
+            downstreamDeviceNames: [],
+            physicalCapabilityMbps: nil,
+            negotiatedSpeedMbps: 480
+        )
+        let result = UsbCBottleneckAnalyzer.analyze(input)
+        XCTAssertEqual(result.bottleneckSeverity, .critical)
+        XCTAssertTrue(result.bottleneckWarning?.contains("未取得端口能力证据") == true)
+    }
+
+    func testZeroOrNegativeWattsFallsBackToVoltageTimesCurrent() {
+        XCTAssertEqual(
+            UsbCBottleneckAnalyzer.powerDeliverySummary(voltageVolts: 20, currentAmps: 3, watts: 0),
+            "PD 20V × 3A = 60W"
+        )
+    }
+
+    func testEMarkerAnnotationRequiresNear5AAmpContract() {
+        // 3.1A 不得标 5A E-Marker 线材。
+        XCTAssertEqual(
+            UsbCBottleneckAnalyzer.powerDeliverySummary(voltageVolts: 5, currentAmps: 3.1, watts: 15.5),
+            "PD 5V × 3.1A = 15.5W（当前协商功率较低）"
+        )
+    }
+
+    func testLinkProtocolHandlesZeroAndOutOfRangeSpeeds() {
+        func protocolFor(_ speed: Int) -> String {
+            UsbCBottleneckAnalyzer.analyze(UsbCAnalysisInput(isConnected: true, negotiatedSpeedMbps: speed)).linkProtocol
+        }
+        XCTAssertEqual(protocolFor(0), "USB-C（速率未报告）")
+        XCTAssertEqual(protocolFor(-1), "速率异常")
+        XCTAssertEqual(protocolFor(200_000), "速率异常")
     }
 
     private func analyze(

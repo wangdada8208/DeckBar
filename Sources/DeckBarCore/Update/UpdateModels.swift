@@ -47,6 +47,11 @@ public enum UpdateAuthSource: String, Equatable, Sendable, Codable {
     case none
     case ghCLI
     case keychainToken
+    /// Token persisted in the 0600 local file store (the stable
+    /// cross-rebuild store; keychainToken now only marks values read
+    /// from / migrated out of the Keychain). W6: file reads must not be
+    /// mislabelled as keychain tokens.
+    case fileToken
     case environmentToken
 }
 
@@ -111,6 +116,7 @@ public enum UpdateFailure: Error, Equatable, Sendable, CustomStringConvertible {
     case invalidToken
     case keychainSaveFailed
     case keychainClearFailed
+    case tokenFileSaveFailed
     case runningFromReadOnlyVolume
     case invalidInstallPath
     case invalidBundleIdentifier(expected: String, actual: String?)
@@ -153,6 +159,8 @@ public enum UpdateFailure: Error, Equatable, Sendable, CustomStringConvertible {
             "无法把令牌保存到钥匙串。请稍后再试。"
         case .keychainClearFailed:
             "无法从钥匙串清除令牌。请稍后再试。"
+        case .tokenFileSaveFailed:
+            "无法把令牌保存到本地文件。请稍后再试。"
         case .runningFromReadOnlyVolume:
             "DeckBar 正在只读安装映像中运行，不能原地替换。请先将 DeckBar.app 拖入“应用程序”文件夹，再使用一键更新。"
         case .invalidInstallPath:

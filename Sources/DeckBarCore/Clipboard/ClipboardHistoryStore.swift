@@ -2,6 +2,10 @@ import Foundation
 
 public struct ClipboardHistoryStore: Equatable, Sendable {
     public static let defaultMaxEntries = 50
+    /// Upper bound for a single text entry's UTF-8 payload. Without it a
+    /// multi-hundred-MB copy would be held in memory, JSON-encoded on
+    /// every publish, and laid out by the UI.
+    public static let maxTextByteCount = 256 * 1024
 
     public private(set) var entries: [ClipboardEntry]
     // Older persisted histories can contain repeated hashes. Preserve those
@@ -50,6 +54,9 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
 
         if case .text(let rawText) = input.content {
             guard ClipboardPrivacyFilter.isMeaningfulText(rawText) else {
+                return .unchanged
+            }
+            guard rawText.utf8.count <= Self.maxTextByteCount else {
                 return .unchanged
             }
         }
@@ -191,5 +198,45 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
         if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
         if lhs.copiedAt != rhs.copiedAt { return lhs.copiedAt > rhs.copiedAt }
         return lhs.id.uuidString < rhs.id.uuidString
+    }
+}
+
+/// Pure helpers for loading persisted history. A corrupt file must never be
+/// silently overwritten by the next publish: callers quarantine it first so
+/// the bytes survive for manual recovery.
+public enum ClipboardHistoryPersistence {
+    public static func decodeEntries(from data: Data) throws -> [ClipboardEntry] {
+        try JSONDecoder().decode([ClipboardEntry].self, from: data)
+    }
+
+    public static func quarantinedURL(for fileURL: URL, now: Date = Date()) -> URL {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        return URL(fileURLWithPath: fileURL.path + ".corrupt." + formatter.string(from: now))
+    }
+
+    /// Moves a corrupt history file aside to `<name>.corrupt.<timestamp>`.
+    /// Returns the backup URL, or nil when there is nothing to move or the
+    /// move failed.
+    @discardableResult
+    public static func moveCorruptHistoryAside(at fileURL: URL, now: Date = Date()) -> URL? {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
+        // Same-second repeat corruption must not lose the backup: if the
+        // timestamped target already exists (a backup from an earlier
+        // corruption in the same second), suffix -2, -3, ... until free.
+        var candidate = quarantinedURL(for: fileURL, now: now)
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = URL(fileURLWithPath: quarantinedURL(for: fileURL, now: now).path + "-\(suffix)")
+            suffix += 1
+        }
+        do {
+            try FileManager.default.moveItem(at: fileURL, to: candidate)
+            return candidate
+        } catch {
+            return nil
+        }
     }
 }

@@ -46,9 +46,7 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
 
     public func fetchQuota() async -> AgentQuotaSnapshot {
         let currentTime = now()
-        guard isInstalledLocally() else {
-            return snapshot(status: .unavailable, summary: "未检测到 Devin 本地安装", updatedAt: currentTime)
-        }
+        guard isInstalledLocally() else { return QuotaProviderSupport.unavailableSnapshot(for: self, now: currentTime) }
 
         var sawUnreadableCache = false
         for path in cacheCandidatePaths where fileSystem.fileExists(atPath: path) {
@@ -63,18 +61,14 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
             }
             sawUnreadableCache = true
         }
-        if sawUnreadableCache {
-            return snapshot(status: .unavailable, summary: "Devin 本地额度缓存无法识别", updatedAt: now())
-        }
+        // A corrupt cache must not brick the online query; note it only as diagnostics.
+        let cacheDiagnostic = sawUnreadableCache ? "，且本地额度缓存损坏" : ""
 
-        guard let credentials = loadCredentials() else {
-            return snapshot(status: .signedOut, summary: "未找到 Devin 登录凭证，请先登录", updatedAt: currentTime)
-        }
-        guard !credentials.isExpired(now: currentTime) else {
-            return snapshot(status: .signedOut, summary: "Devin 登录凭证已过期，请重新登录", updatedAt: currentTime)
-        }
+        let loaded = loadCredentials()
+        if let blocked = QuotaProviderSupport.guardSnapshot(for: self, credentials: loaded, now: currentTime) { return blocked }
+        let credentials = loaded!
         guard let usageEndpoint, let httpClient else {
-            return snapshot(status: .unavailable, summary: "未配置 Devin 额度查询接口，且本地没有可用额度缓存", updatedAt: currentTime)
+            return snapshot(status: .unavailable, summary: "未配置 Devin 额度查询接口，且本地没有可用额度缓存" + cacheDiagnostic, updatedAt: currentTime)
         }
 
         let usesCodeiumServiceKey = usageEndpoint.absoluteString.contains("server.codeium.com/api/v1/")
@@ -92,19 +86,18 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
             body: body
         )
 
-        switch await httpClient.send(request) {
-        case let .success(response):
-            if let problem = QuotaProviderSupport.responseProblem(statusCode: response.statusCode, providerName: displayName) {
-                return snapshot(status: problem.status, summary: problem.summary, updatedAt: now())
+        return QuotaProviderSupport.onlineSnapshot(
+            for: self,
+            result: await httpClient.send(request),
+            now: now(),
+            secrets: credentials.secrets,
+            suffix: cacheDiagnostic,
+            parseWindows: { _ in [] },
+            makeSnapshot: { data, _ in
+                guard let parsed = Self.parseUsage(from: data, now: now()), parsed.hasUsableData else { return nil }
+                return self.snapshot(for: parsed, prefix: nil, secrets: credentials.secrets, updatedAt: now())
             }
-            guard let parsed = Self.parseUsage(from: response.data, now: now()), parsed.hasUsableData else {
-                return snapshot(status: .unavailable, summary: "Devin 用量接口返回格式无法识别", updatedAt: now())
-            }
-            return snapshot(for: parsed, prefix: nil, secrets: credentials.secrets, updatedAt: now())
-        case let .failure(error):
-            let summary = QuotaProviderSupport.failureSummary(error, providerName: displayName)
-            return snapshot(status: .unavailable, summary: summary, updatedAt: now())
-        }
+        )
     }
 
     static func parseUsage(from data: Data, now: Date) -> DevinParsedUsage? {
@@ -126,9 +119,7 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
             unlimited = true
             notes.append("当前套餐不限量")
         }
-        if let freeModelNote = detectFreeModelNote(in: root, planName: planName, now: now) {
-            notes.append(freeModelNote)
-        }
+        if let freeModelNote = detectFreeModelNote(in: root, now: now) { notes.append(freeModelNote) }
         return DevinParsedUsage(
             windows: QuotaProviderSupport.deduplicated(windows),
             notes: notes.reduce(into: []) { if !$1.isEmpty && !$0.contains($1) { $0.append($1) } },
@@ -143,30 +134,23 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
             ("daily", "每日额度"), ("daily_quota", "每日额度"), ("dailyQuota", "每日额度"),
             ("weekly", "每周额度"), ("weekly_quota", "每周额度"), ("weeklyQuota", "每周额度")
         ]
-        for container in containers {
-            for name in names {
-                if let object = QuotaJSON.dictionary(container[name.key]),
-                   let window = percentageWindow(from: object, fallbackLabel: name.label) {
-                    windows.append(window)
-                }
+        windows.append(contentsOf: containers.flatMap { container in
+            names.compactMap { name in
+                QuotaJSON.dictionary(container[name.key])
+                    .flatMap { QuotaProviderSupport.percentageWindow(from: $0, fallbackLabel: name.label) }
             }
-        }
+        })
     }
 
     private static func appendACUWindows(from root: [String: Any], into windows: inout [AgentQuotaWindow]) {
-        let candidates = [
-            QuotaJSON.dictionary(root["acu"]),
-            QuotaJSON.dictionary(root["acu_usage"]),
-            QuotaJSON.dictionary(root["acuUsage"]),
-            QuotaJSON.dictionary(QuotaJSON.value(atPath: ["usage", "acu"], in: root)),
-            QuotaJSON.dictionary(QuotaJSON.value(atPath: ["account", "acu"], in: root))
-        ]
-        for object in candidates.compactMap({ $0 }) {
+        let candidates: [[String: Any]] = [
+            root["acu"], root["acu_usage"], root["acuUsage"],
+            QuotaJSON.value(atPath: ["usage", "acu"], in: root),
+            QuotaJSON.value(atPath: ["account", "acu"], in: root)
+        ].compactMap { QuotaJSON.dictionary($0) }
+        for object in candidates {
             guard QuotaJSON.bool(object["unlimited"] ?? object["isUnlimited"]) != true else { continue }
-            if let direct = percentageWindow(from: object, fallbackLabel: "ACU 余额") {
-                windows.append(direct)
-                continue
-            }
+            if let direct = QuotaProviderSupport.percentageWindow(from: object, fallbackLabel: "ACU 余额") { windows.append(direct); continue }
             let used = QuotaJSON.firstNumber(in: object, keys: ["used_acus", "usedAcus", "acuUsed", "billed_acus", "used", "consumed"])
             let remaining = QuotaJSON.firstNumber(in: object, keys: ["remaining_acus", "remainingAcus", "acuRemaining", "remaining"])
             let limit = QuotaJSON.firstNumber(in: object, keys: ["acu_limit", "acuLimit", "quota_acus", "quotaAcus", "allowance", "limit"])
@@ -191,17 +175,11 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
     private static func collectGenericWindows(from root: [String: Any], into windows: inout [AgentQuotaWindow]) {
         let namedWindowKeys: Set<String> = ["acu", "acu_usage", "acuUsage", "daily", "daily_quota", "dailyQuota", "weekly", "weekly_quota", "weeklyQuota"]
         QuotaProviderSupport.forEachObject(in: root, maximumDepth: 6, skippedKeys: namedWindowKeys) { object in
-            if let window = percentageWindow(from: object, fallbackLabel: "账号额度") {
-                windows.append(window)
-            }
+            if let window = QuotaProviderSupport.percentageWindow(from: object, fallbackLabel: "账号额度") { windows.append(window) }
         }
     }
 
-    private static func percentageWindow(from object: [String: Any], fallbackLabel: String) -> AgentQuotaWindow? {
-        QuotaProviderSupport.percentageWindow(from: object, fallbackLabel: fallbackLabel)
-    }
-
-    private static func detectFreeModelNote(in root: [String: Any], planName: String?, now: Date) -> String? {
+    private static func detectFreeModelNote(in root: [String: Any], now: Date) -> String? {
         if let explicit = explicitFreeModel(in: root) {
             return "\(explicit) 当前为免费模型，不计入套餐额度"
         }
@@ -216,14 +194,6 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
             return "SWE-2.1 促销期内不计入套餐额度"
         }
 
-        let isEnterprise = planName?.localizedCaseInsensitiveContains("enterprise") == true
-            || planName?.localizedCaseInsensitiveContains("acu") == true
-        if !isEnterprise,
-           planName != nil,
-           let promotionDeadline = QuotaDateParser.parse("2026-12-09T08:00:00Z"),
-           now < promotionDeadline {
-            return "SWE-2.1 促销期内对自助套餐免费，不计入套餐额度"
-        }
         return nil
     }
 
@@ -259,9 +229,7 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
             return result
         }
 
-        var parts: [String] = []
-        if let prefix { parts.append(prefix) }
-        parts.append(contentsOf: notes.isEmpty ? ["Devin 暂未返回可用额度百分比"] : notes)
+        let parts = [prefix].compactMap { $0 } + (notes.isEmpty ? ["Devin 暂未返回可用额度百分比"] : notes)
         let summary = QuotaSecretRedactor.redact(parts.joined(separator: " · "), secrets: secrets)
         return snapshot(status: .ok, remainingPercent: nil, summary: summary, updatedAt: updatedAt)
     }
@@ -274,9 +242,7 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
         joinPath(fileSystem.homeDirectoryPath, ".config/devin")
     }
 
-    private var candidateRootDirectories: [String] {
-        [devinDirectoryPath, configDirectoryPath]
-    }
+    private var candidateRootDirectories: [String] { [devinDirectoryPath, configDirectoryPath] }
 
     private var credentialCandidatePaths: [String] {
         candidateRootDirectories.flatMap {

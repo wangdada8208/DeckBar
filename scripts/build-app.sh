@@ -15,14 +15,14 @@ if [[ "$APP_PATH" != *"DeckBar.app" ]]; then
   exit 1
 fi
 
-APP_VERSION_INPUT="${2:-${DECKBAR_VERSION:-0.10.0}}"
+APP_VERSION_INPUT="${2:-${DECKBAR_VERSION:-0.11.0}}"
 APP_VERSION="${APP_VERSION_INPUT%%[-+]*}"
 if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "error: app version must use numeric major.minor.patch form, got $APP_VERSION_INPUT" >&2
   exit 1
 fi
 
-APP_BUILD_INPUT="${3:-${DECKBAR_BUILD:-11}}"
+APP_BUILD_INPUT="${3:-${DECKBAR_BUILD:-12}}"
 if [[ ! "$APP_BUILD_INPUT" =~ ^[0-9]+$ ]]; then
   echo "error: build number must be numeric, got $APP_BUILD_INPUT" >&2
   exit 1
@@ -128,8 +128,6 @@ cat > "$APP_PATH/Contents/Info.plist" <<PLIST
   <string>14.0</string>
   <key>LSUIElement</key>
   <true/>
-  <key>NSBluetoothAlwaysUsageDescription</key>
-  <string>DeckBar 需要读取已连接蓝牙外设的电量状态以展示低电量提醒。</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>仅在你手动开启 AirPods 极速开麦时，DeckBar 才会访问麦克风以空载预热连接。DeckBar 不会录音或存储任何音频。</string>
   <key>NSUserNotificationAlertStyle</key>
@@ -145,9 +143,35 @@ test -f "$APP_PATH/Contents/Resources/AppIcon.icns"
 test -x "$APP_PATH/Contents/MacOS/DeckBar"
 test -x "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
 
-codesign --force --sign - "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
-codesign --force --deep --sign - "$APP_PATH"
-codesign --verify --deep --strict --verbose=2 "$APP_PATH"
-codesign --verify --strict --verbose=2 "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
-
-echo "Built and ad-hoc signed $APP_PATH"
+# Signing identity: stable identity keeps TCC grants (Bluetooth/Microphone/
+# Accessibility) and Keychain ACLs across updates. Ad-hoc signing changes the
+# CDHash on every build, so macOS treats each update as a new app and asks
+# for permissions again. Set DECKBAR_SIGN_IDENTITY to a trusted identity
+# (e.g. "Developer ID Application: ..." or a local self-signed cert from
+# scripts/setup-local-signing.sh); "-" or unset falls back to ad-hoc.
+SIGN_IDENTITY="${DECKBAR_SIGN_IDENTITY:--}"
+SIGN_IDENTITY="${SIGN_IDENTITY#"${SIGN_IDENTITY%%[![:space:]]*}"}"
+SIGN_IDENTITY="${SIGN_IDENTITY%"${SIGN_IDENTITY##*[![:space:]]}"}"
+EXTRA_SIGN_ARGS=()
+if [[ "$SIGN_IDENTITY" != "-" && -n "$SIGN_IDENTITY" ]]; then
+  if [[ "$SIGN_IDENTITY" == Developer\ ID\ Application:* ]]; then
+    EXTRA_SIGN_ARGS=(--options runtime --timestamp)
+    echo "Signing with stable identity: $SIGN_IDENTITY (runtime + timestamp)"
+  else
+    echo "Signing with identity: $SIGN_IDENTITY"
+  fi
+  codesign --force --sign "$SIGN_IDENTITY" "${EXTRA_SIGN_ARGS[@]}" "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
+  codesign --force --deep --sign "$SIGN_IDENTITY" "${EXTRA_SIGN_ARGS[@]}" "$APP_PATH"
+  codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+  codesign --verify --strict --verbose=2 "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
+  echo "Built and signed $APP_PATH with identity: $SIGN_IDENTITY"
+else
+  echo "WARNING: DECKBAR_SIGN_IDENTITY is not set; falling back to ad-hoc signing."
+  echo "WARNING: ad-hoc builds change identity every build, so Bluetooth/Microphone/Accessibility permissions and Keychain tokens may need to be re-granted after each update."
+  echo "WARNING: run scripts/setup-local-signing.sh for a persistent local identity, or configure a Developer ID certificate (see .github/workflows/release.yml)."
+  codesign --force --sign - "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
+  codesign --force --deep --sign - "$APP_PATH"
+  codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+  codesign --verify --strict --verbose=2 "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
+  echo "Built and ad-hoc signed $APP_PATH"
+fi

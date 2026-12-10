@@ -10,7 +10,7 @@ public enum BuiltInPanelPolicy {
         displays: [DisplayItem],
         currentSuppression: BuiltInPanelSuppression
     ) -> BuiltInPanelDecision {
-        let hasBuiltInPanel = displays.contains { $0.isBuiltIn }
+        let hasBuiltInPanel = displays.contains { $0.isBuiltIn && $0.isOnline }
         let hasOnlineExternalDisplay = displays.contains { !$0.isBuiltIn && $0.isOnline }
 
         if externalOnlyModeRequested,

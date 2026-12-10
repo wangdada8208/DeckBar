@@ -1,10 +1,6 @@
 public struct DisplayDimmingPlan: Equatable, Hashable, Sendable, Codable {
     public let hardwareLevel: NormalizedLevel?
     public let overlayAlpha: NormalizedLevel
-
-    public var usesOverlay: Bool {
-        overlayAlpha.value > 0
-    }
 }
 
 public enum DisplayDimmingCurve {

@@ -3,7 +3,7 @@ import Foundation
 struct QuotaCredentials: Sendable {
     let accessToken: String
     let expiresAt: Date?
-    let secrets: [String]
+    var secrets: [String]
     var accountID: String?
     var refreshTokenPresent = false
 
@@ -19,6 +19,25 @@ struct QuotaCacheScan {
 }
 
 enum QuotaProviderSupport {
+    /// Shared fetch guards: not-installed / no-credentials / expired-credentials.
+    static func guardSnapshot(
+        for provider: any AgentQuotaProvider,
+        credentials: QuotaCredentials?,
+        now: Date
+    ) -> AgentQuotaSnapshot? {
+        if credentials == nil {
+            return provider.snapshot(status: .signedOut, summary: "未找到 \(provider.displayName) 登录凭证，请先登录", updatedAt: now)
+        }
+        if credentials!.isExpired(now: now) {
+            return provider.snapshot(status: .signedOut, summary: "\(provider.displayName) 登录凭证已过期，请重新登录", updatedAt: now)
+        }
+        return nil
+    }
+
+    static func unavailableSnapshot(for provider: any AgentQuotaProvider, now: Date) -> AgentQuotaSnapshot {
+        provider.snapshot(status: .unavailable, summary: "未检测到 \(provider.displayName) 本地安装", updatedAt: now)
+    }
+
     static func credential(
         fileSystem: any QuotaFileSystem,
         paths: [String],
@@ -112,6 +131,61 @@ enum QuotaProviderSupport {
         return (.unavailable, "\(providerName) 用量接口暂时不可用（HTTP \(statusCode)）")
     }
 
+    /// Terminal online snapshot for providers without a local fallback (Claude/Antigravity/Devin):
+    /// maps status codes via `responseProblem`, parses 2xx windows, appends a diagnostic suffix.
+    static func onlineSnapshot(
+        for provider: any AgentQuotaProvider,
+        result: Result<QuotaHTTPResponse, QuotaHTTPFailure>,
+        now: Date,
+        secrets: [String] = [],
+        rateLimitedSummary: String? = nil,
+        suffix: String = "",
+        parseWindows: (Data) -> [AgentQuotaWindow],
+        makeSnapshot: ((Data, [AgentQuotaWindow]) -> AgentQuotaSnapshot?)? = nil
+    ) -> AgentQuotaSnapshot {
+        switch result {
+        case let .failure(error):
+            let summary = failureSummary(error, providerName: provider.displayName) + suffix
+            return provider.snapshot(status: .unavailable, summary: summary, updatedAt: now)
+        case let .success(response):
+            if let problem = responseProblem(statusCode: response.statusCode, providerName: provider.displayName, rateLimitedSummary: rateLimitedSummary) {
+                return provider.snapshot(status: problem.status, summary: problem.summary + suffix, updatedAt: now)
+            }
+            let windows = parseWindows(response.data)
+            if let custom = makeSnapshot?(response.data, windows) {
+                return custom
+            }
+            if let live = snapshot(for: provider, windows: windows, now: now, secrets: secrets, updatedAt: now) {
+                return live
+            }
+            return provider.snapshot(status: .unavailable, summary: "\(provider.displayName) 用量接口返回格式无法识别" + suffix, updatedAt: now)
+        }
+    }
+
+    /// Shared online-response handling for providers with a local fallback:
+    /// 2xx parses windows (nil parse = format problem), 401 is terminal signedOut,
+    /// 403/429/other become a fallback problem string, transport failure uses `failureSummary`.
+    static func onlineProblem(
+        result: Result<QuotaHTTPResponse, QuotaHTTPFailure>,
+        providerName: String,
+        parseWindows: (Data) -> [AgentQuotaWindow]
+    ) -> (windows: [AgentQuotaWindow], problem: String?) {
+        switch result {
+        case let .success(response):
+            if let problem = responseProblem(
+                statusCode: response.statusCode,
+                providerName: providerName,
+                rateLimitedSummary: "\(providerName) 用量接口暂时限流"
+            ) {
+                return ([], problem.summary)
+            }
+            let windows = parseWindows(response.data)
+            return windows.isEmpty ? ([], "\(providerName) 用量接口返回格式无法识别") : (windows, nil)
+        case let .failure(error):
+            return ([], failureSummary(error, providerName: providerName, timeoutSuffix: ""))
+        }
+    }
+
     static func failureSummary(_ error: QuotaHTTPFailure, providerName: String, timeoutSuffix: String = "，请稍后刷新") -> String {
         switch error {
         case .timeout:
@@ -131,25 +205,12 @@ enum QuotaProviderSupport {
         }
     }
 
-    static func findFirstString(in value: Any, keys: [String], depth: Int = 0, maximumDepth: Int = 5) -> String? {
-        guard depth <= maximumDepth else { return nil }
-        if let object = QuotaJSON.dictionary(value) {
-            for key in keys {
-                if let result = QuotaJSON.string(object[key]) { return result }
-            }
-            for nested in object.values {
-                if let result = findFirstString(in: nested, keys: keys, depth: depth + 1, maximumDepth: maximumDepth) {
-                    return result
-                }
-            }
-        } else if let array = QuotaJSON.array(value) {
-            for nested in array {
-                if let result = findFirstString(in: nested, keys: keys, depth: depth + 1, maximumDepth: maximumDepth) {
-                    return result
-                }
-            }
+    static func findFirstString(in value: Any, keys: [String], maximumDepth: Int = 5) -> String? {
+        var found: String?
+        walkObjects(in: value, maximumDepth: maximumDepth) { object, _, _, _ in
+            if found == nil { found = QuotaJSON.firstString(in: object, keys: keys) }
         }
-        return nil
+        return found
     }
 
     static func remainingPercent(used: Double?, remaining: Double?, limit: Double?) -> Double? {
@@ -166,14 +227,20 @@ enum QuotaProviderSupport {
         fractionKeys: [String] = ["remaining_fraction", "remainingFraction"],
         usedPercentKeys: [String] = ["used_percent", "usedPercent", "percentUsed", "utilization"],
         resetKeys: [String] = ["resets_at", "reset_at", "resetsAt", "resetAt", "resetTime"],
-        labelKeys: [String] = ["label", "title", "name", "type"]
+        labelKeys: [String] = ["label", "title", "name", "type"],
+        usedFirst: Bool = false
     ) -> AgentQuotaWindow? {
+        let direct = QuotaJSON.firstNumber(in: object, keys: directKeys)
+        let fraction = QuotaJSON.firstNumber(in: object, keys: fractionKeys)
+        let used = QuotaJSON.firstNumber(in: object, keys: usedPercentKeys)
         let remainingPercent: Double?
-        if let direct = QuotaJSON.firstNumber(in: object, keys: directKeys) {
+        if usedFirst, let used {
+            remainingPercent = 100 - clampPercent(used)
+        } else if let direct {
             remainingPercent = clampPercent(direct)
-        } else if let fraction = QuotaJSON.firstNumber(in: object, keys: fractionKeys) {
+        } else if let fraction {
             remainingPercent = fraction <= 1 ? clampPercent(fraction * 100) : clampPercent(fraction)
-        } else if let used = QuotaJSON.firstNumber(in: object, keys: usedPercentKeys) {
+        } else if let used {
             remainingPercent = 100 - clampPercent(used)
         } else {
             remainingPercent = nil
@@ -188,44 +255,58 @@ enum QuotaProviderSupport {
         in value: Any,
         maximumDepth: Int,
         skippedKeys: Set<String> = [],
-        depth: Int = 0,
         body: ([String: Any]) -> Void
     ) {
-        guard depth <= maximumDepth else { return }
-        if let object = QuotaJSON.dictionary(value) {
-            body(object)
-            for (key, nested) in object where !skippedKeys.contains(key) {
-                forEachObject(in: nested, maximumDepth: maximumDepth, skippedKeys: skippedKeys, depth: depth + 1, body: body)
-            }
-        } else if let array = QuotaJSON.array(value) {
-            for nested in array {
-                forEachObject(in: nested, maximumDepth: maximumDepth, skippedKeys: skippedKeys, depth: depth + 1, body: body)
-            }
-        }
+        walkObjects(in: value, maximumDepth: maximumDepth, skippedKeys: skippedKeys) { object, _, _, _ in body(object) }
     }
 
     static func firstObject(
         in value: Any,
         maximumDepth: Int,
-        depth: Int = 0,
         matching predicate: ([String: Any]) -> Bool
     ) -> [String: Any]? {
-        guard depth <= maximumDepth else { return nil }
+        var found: [String: Any]?
+        walkObjects(in: value, maximumDepth: maximumDepth) { object, _, _, _ in
+            if found == nil, predicate(object) { found = object }
+        }
+        return found
+    }
+
+    /// Depth-limited walker carrying a parent key hint and an inherited reset date;
+    /// shared by the Antigravity/Cursor recursive collectors.
+    static func walkObjects(
+        in value: Any,
+        maximumDepth: Int,
+        depth: Int = 0,
+        keyHint: String? = nil,
+        inheritedReset: Date? = nil,
+        childReset: (Date?) -> Date? = { $0 },
+        childContext: (Bool, String?) -> Bool = { context, _ in context },
+        context: Bool = false,
+        skippedKeys: Set<String> = [],
+        body: (_ object: [String: Any], _ keyHint: String?, _ inheritedReset: Date?, _ context: Bool) -> Void
+    ) {
+        guard depth <= maximumDepth else { return }
         if let object = QuotaJSON.dictionary(value) {
-            if predicate(object) { return object }
-            for nested in object.values {
-                if let match = firstObject(in: nested, maximumDepth: maximumDepth, depth: depth + 1, matching: predicate) {
-                    return match
-                }
+            body(object, keyHint, inheritedReset, context)
+            for (key, nested) in object where !skippedKeys.contains(key) {
+                walkObjects(
+                    in: nested, maximumDepth: maximumDepth, depth: depth + 1,
+                    keyHint: key, inheritedReset: childReset(inheritedReset),
+                    childReset: childReset, childContext: childContext,
+                    context: childContext(context, key), skippedKeys: skippedKeys, body: body
+                )
             }
         } else if let array = QuotaJSON.array(value) {
             for nested in array {
-                if let match = firstObject(in: nested, maximumDepth: maximumDepth, depth: depth + 1, matching: predicate) {
-                    return match
-                }
+                walkObjects(
+                    in: nested, maximumDepth: maximumDepth, depth: depth + 1,
+                    keyHint: keyHint, inheritedReset: inheritedReset,
+                    childReset: childReset, childContext: childContext,
+                    context: context, skippedKeys: skippedKeys, body: body
+                )
             }
         }
-        return nil
     }
 
     static func paths(root: String, components: [String]) -> [String] {

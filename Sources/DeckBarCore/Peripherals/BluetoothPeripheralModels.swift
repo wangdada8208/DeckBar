@@ -26,7 +26,11 @@ public struct BluetoothSubBattery: Equatable, Sendable, Codable {
 
     public init(label: String, percent: Int) {
         self.label = label
-        self.percent = min(100, max(0, percent))
+        // B-03: out-of-range percents are firmware sentinels (-1 = unknown,
+        // 255 = full-scale marker). Clamping them produced a fake 0% or a
+        // fake 100%; the model now keeps them untouched so callers can
+        // detect the sentinel and treat the value as unknown.
+        self.percent = percent
     }
 }
 
@@ -60,18 +64,38 @@ public struct BluetoothPeripheralBattery: Identifiable, Equatable, Sendable, Cod
         self.id = id
         self.name = name
         self.category = category
-        self.batteryPercent = batteryPercent.map { min(100, max(0, $0)) }
+        // See BluetoothSubBattery: preserve sentinels as-is; the parser is
+        // responsible for rejecting them before construction.
+        self.batteryPercent = batteryPercent
         self.subBatteries = subBatteries
         self.isCharging = isCharging
         self.isConnected = isConnected
     }
 
+    /// Headline percent after sentinel screening. The stored value keeps
+    /// out-of-range readings verbatim (see init), but derived state must
+    /// never treat a firmware sentinel (-1 = unknown, 255 = full-scale)
+    /// as a believable charge level.
+    public var validBatteryPercent: Int? {
+        batteryPercent.flatMap { (0...100).contains($0) ? $0 : nil }
+    }
+
+    public var hasValidBatteryReading: Bool {
+        validBatteryPercent != nil
+            || subBatteries.contains { (0...100).contains($0.percent) }
+    }
+
+    public var effectiveBatteryPercent: Int? {
+        validBatteryPercent
+            ?? subBatteries.lazy.map(\.percent).filter { (0...100).contains($0) }.min()
+    }
+
     public var isLowBattery: Bool {
         guard !isCharging else { return false }
-        if let batteryPercent, batteryPercent <= Self.lowBatteryThreshold {
+        if let validBatteryPercent, validBatteryPercent <= Self.lowBatteryThreshold {
             return true
         }
-        return subBatteries.contains { $0.percent <= Self.lowBatteryThreshold }
+        return subBatteries.contains { (0...100).contains($0.percent) && $0.percent <= Self.lowBatteryThreshold }
     }
 
     public var semanticLevel: BluetoothBatterySemanticLevel {
@@ -81,32 +105,10 @@ public struct BluetoothPeripheralBattery: Identifiable, Equatable, Sendable, Cod
         if isLowBattery {
             return .low
         }
-        if batteryPercent != nil || !subBatteries.isEmpty {
+        if hasValidBatteryReading {
             return .normal
         }
         return .unknown
-    }
-}
-
-public struct BluetoothConnectedDeviceRecord: Equatable, Sendable {
-    public let id: String
-    public let name: String
-    public let address: String?
-    public let minorClass: String?
-    public let isConnected: Bool
-
-    public init(
-        id: String,
-        name: String,
-        address: String? = nil,
-        minorClass: String? = nil,
-        isConnected: Bool = true
-    ) {
-        self.id = id
-        self.name = name
-        self.address = address
-        self.minorClass = minorClass
-        self.isConnected = isConnected
     }
 }
 
@@ -189,15 +191,15 @@ public enum BluetoothPeripheralClassifier {
                 return lhs.isLowBattery && !rhs.isLowBattery
             }
 
-            let lhsHasBattery = lhs.batteryPercent != nil || !lhs.subBatteries.isEmpty
-            let rhsHasBattery = rhs.batteryPercent != nil || !rhs.subBatteries.isEmpty
+            let lhsHasBattery = lhs.hasValidBatteryReading
+            let rhsHasBattery = rhs.hasValidBatteryReading
             if lhsHasBattery != rhsHasBattery {
                 return lhsHasBattery && !rhsHasBattery
             }
 
             if lhs.isLowBattery && rhs.isLowBattery {
-                let lhsEffective = lhs.batteryPercent ?? lhs.subBatteries.lazy.map(\.percent).min() ?? 100
-                let rhsEffective = rhs.batteryPercent ?? rhs.subBatteries.lazy.map(\.percent).min() ?? 100
+                let lhsEffective = lhs.effectiveBatteryPercent ?? 100
+                let rhsEffective = rhs.effectiveBatteryPercent ?? 100
                 if lhsEffective != rhsEffective {
                     return lhsEffective < rhsEffective
                 }

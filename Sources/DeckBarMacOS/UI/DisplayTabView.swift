@@ -55,6 +55,14 @@ private struct DisplayControlCard: View {
     private var display: DisplayItem { card.item }
     let model: DeckBarAppModel
 
+    /// While external-only suppression is in effect the built-in slider
+    /// must stay read-only, otherwise it writes hardware brightness behind
+    /// the blackout overlay and diverges from the saved restore value.
+    private var builtInPanelSuppressed: Bool {
+        display.isBuiltIn && model.externalOnlyModeRequested
+            && model.displays.cards.contains { !$0.item.isBuiltIn && $0.item.isOnline }
+    }
+
     var body: some View {
         DeckBarCard {
             VStack(alignment: .leading, spacing: 10) {
@@ -84,12 +92,15 @@ private struct DisplayControlCard: View {
                     tint: Color(red: 1.0, green: 0.79, blue: 0.35),
                     minimumLabel: "黑屏",
                     onLiveChange: { value in
+                        guard !builtInPanelSuppressed else { return }
                         model.setBrightness(displayID: display.id, value: value)
                     },
                     onCommit: { value in
+                        guard !builtInPanelSuppressed else { return }
                         model.setBrightness(displayID: display.id, value: value)
                     }
                 )
+                .opacity(builtInPanelSuppressed ? 0.45 : 1)
 
                 if let volume = display.volume {
                     HStack(spacing: 7) {

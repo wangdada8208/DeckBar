@@ -64,6 +64,15 @@ final class DisplayDomainTests: XCTestCase {
         XCTAssertEqual(decision, .none)
     }
 
+    func testBuiltInPanelNeverSuppressedWithOfflineBuiltInPanel() {
+        let decision = BuiltInPanelPolicy.decision(
+            externalOnlyModeRequested: true,
+            displays: [display(id: 1, builtIn: true, online: false), display(id: 2)],
+            currentSuppression: .none
+        )
+        XCTAssertEqual(decision, .none)
+    }
+
     func testBuiltInPanelRestoresWhenExternalDisplayDisappears() {
         let decision = BuiltInPanelPolicy.decision(
             externalOnlyModeRequested: true,

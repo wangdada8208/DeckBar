@@ -8,19 +8,78 @@ import Foundation
 import IOKit
 
 public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked Sendable {
+    // E-02: BSD names captured at listing time, keyed by mount path.
+    // `ejectVolume` re-verifies the currently mounted device against
+    // this snapshot so a stale row can never eject a same-named
+    // replacement volume that mounted at the identical path.
+    private let listedBSDLock = NSLock()
+    private var listedBSDByMountPath: [String: String] = [:]
+
     public init() {}
 
     public func listExternalVolumes() async -> [ExternalVolumeInfo] {
-        await Task.detached(priority: .utility) {
+        let volumes = await Task.detached(priority: .utility) {
             Self.scanMountedVolumes()
         }.value
+        storeListedBSDNames(volumes)
+        return volumes
+    }
+
+    private func storeListedBSDNames(_ volumes: [ExternalVolumeInfo]) {
+        var snapshot: [String: String] = [:]
+        for volume in volumes {
+            if let bsdName = volume.bsdName {
+                snapshot[volume.mountPath] = bsdName
+            }
+        }
+        listedBSDLock.withLock {
+            listedBSDByMountPath = snapshot
+        }
+    }
+
+    private func listedBSDName(forMountPath mountPath: String) -> String? {
+        listedBSDLock.withLock {
+            listedBSDByMountPath[mountPath]
+        }
+    }
+
+    private func clearListedBSDName(forMountPath mountPath: String) {
+        listedBSDLock.withLock {
+            listedBSDByMountPath[mountPath] = nil
+        }
     }
 
     public func ejectVolume(at mountPath: String, volumeID: String, volumeName: String) async -> VolumeEjectResult {
-        await Task.detached(priority: .userInitiated) {
+        let expectedBSDName = listedBSDName(forMountPath: mountPath)
+        return await Task.detached(priority: .userInitiated) { [self] in
+            // E-02: re-verify the device behind this mount path right
+            // before ejecting. The row was listed earlier; the user may
+            // have unplugged that device and plugged a same-named one in,
+            // which would mount at the identical path. Ejecting by path
+            // alone would then eject the wrong (new) volume. Rows listed
+            // without a BSD name have no snapshot to compare against and
+            // fall back to path-only matching (legacy behaviour).
+            if let expectedBSDName {
+                guard let currentBSDName = Self.currentBSDName(forMountPath: mountPath),
+                      ExternalVolumePolicy.ejectIdentityMatches(
+                          listedBSDName: expectedBSDName,
+                          listedVolumeUUID: nil,
+                          currentBSDName: currentBSDName,
+                          currentVolumeUUID: nil
+                      ) else {
+                    clearListedBSDName(forMountPath: mountPath)
+                    return VolumeEjectResult(
+                        volumeID: volumeID,
+                        volumeName: volumeName,
+                        succeeded: false,
+                        message: ExternalVolumePolicy.ejectIdentityChangedMessage
+                    )
+                }
+            }
             let url = URL(fileURLWithPath: mountPath)
             do {
                 try NSWorkspace.shared.unmountAndEjectDevice(at: url)
+                clearListedBSDName(forMountPath: mountPath)
                 return VolumeEjectResult(
                     volumeID: volumeID,
                     volumeName: volumeName,
@@ -31,11 +90,12 @@ public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked S
                 let posixCode: Int32?
                 if error.domain == NSPOSIXErrorDomain {
                     posixCode = Int32(error.code)
-                } else if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError,
-                          underlying.domain == NSPOSIXErrorDomain {
-                    posixCode = Int32(underlying.code)
                 } else {
-                    posixCode = Int32(error.code)
+                    // E-03: only POSIX-domain errors carry a meaningful
+                    // POSIX code. Borrowing `error.code` from other
+                    // domains (e.g. NSCocoaErrorDomain codes 1/13/16)
+                    // misclassified them as permission/busy failures.
+                    posixCode = Self.posixCode(from: error)
                 }
                 let friendly = ExternalVolumePolicy.friendlyEjectErrorMessage(
                     volumeName: volumeName,
@@ -149,6 +209,35 @@ public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked S
         guard devicePath.hasPrefix("/dev/") else { return nil }
         let stripped = String(devicePath.dropFirst(5))
         return stripped.hasPrefix("disk") ? stripped : nil
+    }
+
+    /// BSD name of the device *currently* mounted at `mountPath`, used by
+    /// the E-02 pre-eject re-verification. Prefers DiskArbitration (which
+    /// resolves the mount path against the live session) and falls back
+    /// to `statfs`, mirroring `scanMountedVolumes`.
+    private static func currentBSDName(forMountPath mountPath: String) -> String? {
+        let url = URL(fileURLWithPath: mountPath)
+        if let session = DASessionCreate(kCFAllocatorDefault),
+           let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, url as CFURL),
+           let bsd = DADiskGetBSDName(disk) {
+            return String(cString: bsd)
+        }
+        return bsdName(forMountPath: mountPath)
+    }
+
+    /// Walks the `NSUnderlyingErrorKey` chain looking for a POSIX error.
+    /// Returns nil when no POSIX error wraps this one: a non-POSIX code
+    /// must never be borrowed, or e.g. NSCocoa code 16 would be reported
+    /// as EBUSY (E-03).
+    private static func posixCode(from error: NSError) -> Int32? {
+        var current = error.userInfo[NSUnderlyingErrorKey] as? NSError
+        while let candidate = current {
+            if candidate.domain == NSPOSIXErrorDomain {
+                return Int32(candidate.code)
+            }
+            current = candidate.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return nil
     }
 
     private static func inspectDevice(forBSDName bsdName: String) -> (ExternalVolumeKind, ExternalVolumeBusKind, Int?) {

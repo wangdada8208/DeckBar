@@ -30,6 +30,20 @@ final class UpdateInstallPlannerTests: XCTestCase {
         ])
     }
 
+    func testIncomingAndBackupNamePatterns() {
+        XCTAssertTrue(UpdateInstallPlanner.isDeckBarAppBundleName("DeckBar.app"))
+        XCTAssertFalse(UpdateInstallPlanner.isDeckBarAppBundleName("Evil.app"))
+        XCTAssertTrue(UpdateInstallPlanner.isIncomingAppName(".DeckBar.app.incoming.456"))
+        XCTAssertTrue(UpdateInstallPlanner.isIncomingAppName(".DeckBar.app.incoming.0"))
+        XCTAssertFalse(UpdateInstallPlanner.isIncomingAppName(".DeckBar.app.incoming."))
+        XCTAssertFalse(UpdateInstallPlanner.isIncomingAppName(".DeckBar.app.incoming.0456"))
+        XCTAssertFalse(UpdateInstallPlanner.isIncomingAppName(".DeckBar.app.incoming.abc"))
+        XCTAssertFalse(UpdateInstallPlanner.isIncomingAppName("DeckBar.app"))
+        XCTAssertFalse(UpdateInstallPlanner.isIncomingAppName(".evil.app.incoming.1"))
+        XCTAssertTrue(UpdateInstallPlanner.isBackupAppName(".DeckBar.app.backup.999999"))
+        XCTAssertFalse(UpdateInstallPlanner.isBackupAppName(".DeckBar.app.backup."))
+    }
+
     func testTrimsTrailingSlashBeforePlanning() throws {
         let plan = try UpdateInstallPlanner.makeReplacementPlan(
             currentAppPath: "/Applications/DeckBar.app/",

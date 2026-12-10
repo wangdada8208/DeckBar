@@ -9,7 +9,6 @@ enum DeckBarSymbols {
     static let back = "chevron.left"
     static let forward = "chevron.right"
     static let close = "xmark"
-    static let terminate = "xmark.circle.fill"
     static let processFallback = "terminal"
     static let refresh = "arrow.clockwise"
     static let update = "arrow.triangle.2.circlepath"
@@ -57,14 +56,8 @@ enum DeckBarSymbols {
     static let dock = "rectangle.on.rectangle"
     static let eject = "eject.fill"
     static let mouse = "computermouse"
-    static let keyboard = "keyboard"
-    static let trackpad = "rectangle.and.hand.point.up.left"
     static let airpodsPro = "airpodspro"
-    static let headphones = "headphones"
-    static let gamepad = "gamecontroller"
     static let bluetoothDevice = "dot.radiowaves.left.and.right"
-    static let battery0 = "battery.0"
-    static let scroll = "arrow.up.and.down"
     static let accessibility = "hand.raised"
 
     static let clipboard = "doc.on.clipboard"
@@ -92,7 +85,6 @@ enum DeckBarSymbols {
         back,
         forward,
         close,
-        terminate,
         processFallback,
         refresh,
         update,
@@ -137,14 +129,8 @@ enum DeckBarSymbols {
         dock,
         eject,
         mouse,
-        keyboard,
-        trackpad,
-        headphones,
         airpodsPro,
-        gamepad,
         bluetoothDevice,
-        battery0,
-        scroll,
         accessibility,
         clipboard,
         pin,
