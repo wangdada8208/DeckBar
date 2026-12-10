@@ -9,7 +9,9 @@ struct SystemProcessDrilldownView: View {
     let onBack: () -> Void
     let onSelectCategory: (SystemMetricCategory) -> Void
 
-    @State private var armedTerminationPID: Int32?
+    /// Armed identity is `(pid, startAbsTime)`, never a bare PID: a
+    /// reused PID (new instance) must not inherit the armed state.
+    @State private var armedTerminationIdentity: (pid: Int32, startAbsTime: UInt64?)?
     @Namespace private var categoryAnimation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -60,12 +62,24 @@ struct SystemProcessDrilldownView: View {
             }
         }
         .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: controller.feedbackBanner)
-        .task(id: armedTerminationPID) {
-            guard let pid = armedTerminationPID else { return }
+        .task(id: armedTerminationIdentity?.pid) {
+            guard let armed = armedTerminationIdentity else { return }
             try? await Task.sleep(for: .seconds(3.5))
             guard !Task.isCancelled else { return }
-            if armedTerminationPID == pid {
-                armedTerminationPID = nil
+            if armedTerminationIdentity?.pid == armed.pid,
+               armedTerminationIdentity?.startAbsTime == armed.startAbsTime {
+                armedTerminationIdentity = nil
+            }
+        }
+        // A re-sampled row with the same PID but a new startAbsTime is a
+        // different instance: drop any armed state immediately.
+        .onChange(of: rankedEntries) { _, newEntries in
+            guard let armed = armedTerminationIdentity else { return }
+            let stillSameInstance = newEntries.contains {
+                $0.pid == armed.pid && $0.startAbsTime == armed.startAbsTime
+            }
+            if !stillSameInstance {
+                disarmTermination()
             }
         }
         .onChange(of: category) { _, _ in
@@ -132,6 +146,9 @@ struct SystemProcessDrilldownView: View {
     @ViewBuilder
     private var contentArea: some View {
         let entries = rankedEntries
+        // Precompute the bar maximum once per render instead of every
+        // row rescanning the ranking (O(n^2) -> O(n)).
+        let maxValue = ProcessMetricsCalculator.maxPrimaryValue(in: entries, category: category)
         if !entries.isEmpty {
             ScrollView {
                 LazyVStack(spacing: 2) {
@@ -143,12 +160,13 @@ struct SystemProcessDrilldownView: View {
                             icon: controller.icon(for: entry.pid),
                             fraction: ProcessMetricsCalculator.relativeBarFraction(
                                 for: entry,
-                                in: entries,
+                                maxValue: maxValue,
                                 category: category
                             ),
                             canTerminate: controller.canTerminate(entry),
-                            isArmed: armedTerminationPID == entry.pid,
-                            onArmTerminate: { armTermination(for: entry.pid) },
+                            isArmed: armedTerminationIdentity?.pid == entry.pid
+                                && armedTerminationIdentity?.startAbsTime == entry.startAbsTime,
+                            onArmTerminate: { armTermination(for: entry) },
                             onConfirmTerminate: {
                                 disarmTermination()
                                 controller.terminate(entry)
@@ -217,12 +235,12 @@ struct SystemProcessDrilldownView: View {
         }
     }
 
-    private func armTermination(for pid: Int32) {
-        armedTerminationPID = pid
+    private func armTermination(for entry: ProcessUsageEntry) {
+        armedTerminationIdentity = (pid: entry.pid, startAbsTime: entry.startAbsTime)
     }
 
     private func disarmTermination() {
-        armedTerminationPID = nil
+        armedTerminationIdentity = nil
     }
 }
 

@@ -5,6 +5,12 @@ import Foundation
 import IOKit
 
 actor MacTelemetryBackend: TelemetryBackend {
+    /// Cached host port. `mach_host_self()` returns one send right per
+    /// call that the caller owns; sampling at 2.5s intervals leaked two
+    /// rights per sample if each call site kept its own. The host port
+    /// is process-lifetime constant, so hold exactly one and never
+    /// deallocate it (releasing it would be equally wrong).
+    private let hostPort = mach_host_self()
     private var previousCPUTicks: [CPUCoreTicks]?
     private var previousNetwork: (counters: [NetworkInterfaceCounters], time: UInt64)?
     private var previousDisk: (counters: DiskIOCounters, time: UInt64)?
@@ -107,7 +113,7 @@ actor MacTelemetryBackend: TelemetryBackend {
         var cpuInfoCount: mach_msg_type_number_t = 0
         var cpuCount: natural_t = 0
         let result = host_processor_info(
-            mach_host_self(),
+            hostPort,
             PROCESSOR_CPU_LOAD_INFO,
             &cpuCount,
             &cpuInfo,
@@ -173,7 +179,7 @@ actor MacTelemetryBackend: TelemetryBackend {
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
         let result = withUnsafeMutablePointer(to: &stats) { statsPointer in
             statsPointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
+                host_statistics64(hostPort, HOST_VM_INFO64, $0, &count)
             }
         }
         let totalBytes = memoryTotal

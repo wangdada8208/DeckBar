@@ -76,6 +76,11 @@ public struct ProcessUsageEntry: Identifiable, Equatable, Sendable, Codable {
     public let pid: Int32
     public let name: String
     public let bundleIdentifier: String?
+    /// Mach absolute start time of this process instance. Carried through
+    /// so termination can re-verify identity before signalling (a reused
+    /// PID has a different start time). `nil` for entries composed
+    /// without sampling (e.g. nettop-only fallbacks) and test fixtures.
+    public let startAbsTime: UInt64?
     public let cpuPercent: Double
     public let memoryBytes: UInt64
     public let diskReadBytesPerSec: Double
@@ -88,6 +93,7 @@ public struct ProcessUsageEntry: Identifiable, Equatable, Sendable, Codable {
         pid: Int32,
         name: String,
         bundleIdentifier: String? = nil,
+        startAbsTime: UInt64? = nil,
         cpuPercent: Double = 0,
         memoryBytes: UInt64 = 0,
         diskReadBytesPerSec: Double = 0,
@@ -99,6 +105,7 @@ public struct ProcessUsageEntry: Identifiable, Equatable, Sendable, Codable {
         self.pid = pid
         self.name = name
         self.bundleIdentifier = bundleIdentifier
+        self.startAbsTime = startAbsTime
         self.cpuPercent = cpuPercent
         self.memoryBytes = memoryBytes
         self.diskReadBytesPerSec = diskReadBytesPerSec
@@ -109,6 +116,18 @@ public struct ProcessUsageEntry: Identifiable, Equatable, Sendable, Codable {
     }
 
     public var id: Int32 { pid }
+
+    /// Mach absolute start time sampled with the entry. This is the
+    /// process-instance identity: a reused PID carries a different
+    /// value, which is how termination arming and re-verification
+    /// distinguish instances.
+    public func hasSameInstanceIdentity(as other: ProcessUsageEntry) -> Bool {
+        guard pid == other.pid else { return false }
+        if let ownStart = startAbsTime, let otherStart = other.startAbsTime {
+            return ownStart == otherStart
+        }
+        return true
+    }
 
     public var diskTotalBytesPerSec: Double {
         let read = diskReadBytesPerSec.isFinite ? max(0, diskReadBytesPerSec) : 0
@@ -140,6 +159,7 @@ public struct ProcessUsageEntry: Identifiable, Equatable, Sendable, Codable {
             pid: pid,
             name: name,
             bundleIdentifier: bundleIdentifier,
+            startAbsTime: startAbsTime,
             cpuPercent: cpuPercent,
             memoryBytes: memoryBytes,
             diskReadBytesPerSec: diskReadBytesPerSec,
@@ -252,11 +272,6 @@ public struct RawProcessSample: Equatable, Sendable, Codable {
         self.diskReadBytes = diskReadBytes
         self.diskWriteBytes = diskWriteBytes
         self.isCurrentUserOwned = isCurrentUserOwned
-    }
-
-    public var totalCPUTicks: UInt64 {
-        let (sum, overflow) = cpuUserTicks.addingReportingOverflow(cpuSystemTicks)
-        return overflow ? UInt64.max : sum
     }
 }
 
@@ -520,6 +535,7 @@ public enum ProcessMetricsCalculator {
                     pid: sample.pid,
                     name: sample.name,
                     bundleIdentifier: sample.bundleIdentifier,
+                    startAbsTime: sample.startAbsTime,
                     cpuPercent: cpuPercent,
                     memoryBytes: sample.memoryBytes,
                     diskReadBytesPerSec: diskReadRate,
@@ -627,15 +643,28 @@ public enum ProcessMetricsCalculator {
         return Array(sorted.prefix(limit))
     }
 
+    public static func maxPrimaryValue(in entries: [ProcessUsageEntry], category: SystemMetricCategory) -> Double {
+        entries.reduce(0) { currentMax, entry in
+            let value = entry.primaryValue(for: category)
+            return value.isFinite ? max(currentMax, value) : currentMax
+        }
+    }
+
     public static func relativeBarFraction(
         for entry: ProcessUsageEntry,
         in rankedEntries: [ProcessUsageEntry],
         category: SystemMetricCategory
     ) -> Double {
+        relativeBarFraction(for: entry, maxValue: maxPrimaryValue(in: rankedEntries, category: category), category: category)
+    }
+
+    public static func relativeBarFraction(
+        for entry: ProcessUsageEntry,
+        maxValue: Double,
+        category: SystemMetricCategory
+    ) -> Double {
         let value = entry.primaryValue(for: category)
-        guard value.isFinite, value > 0 else { return 0 }
-        let maxValue = rankedEntries.map { $0.primaryValue(for: category) }.filter(\.isFinite).max() ?? 0
-        guard maxValue > 0 else { return 0 }
+        guard value.isFinite, value > 0, maxValue.isFinite, maxValue > 0 else { return 0 }
         return min(1, max(0, value / maxValue))
     }
 
@@ -793,7 +822,18 @@ public enum ProcessSafetyPolicy {
         "kernelmanagerd",
         "endpointsecurityd",
         "sandboxd",
-        "syspolicyd"
+        "syspolicyd",
+        "windowmanager",
+        "usernotificationcenter",
+        "pboard",
+        "talagentd",
+        "suggestd",
+        "sharingd",
+        "bird",
+        "fileproviderd",
+        "mdworker",
+        "mdworker_shared",
+        "tccd"
     ]
 
     public static let protectedBundleIdentifiers: Set<String> = [
@@ -804,7 +844,15 @@ public enum ProcessSafetyPolicy {
         "com.apple.controlcenter",
         "com.apple.notificationcenterui",
         "com.apple.windowmanager",
+        "com.apple.usernotificationcenter",
+        "com.apple.suggestd",
         "com.deckbar.app"
+    ]
+
+    /// Bundles that may run from a system-library path yet are ordinary
+    /// user applications the user is allowed to quit from here.
+    public static let terminatableSystemBundleIdentifiers: Set<String> = [
+        "com.apple.safari"
     ]
 
     public static func canTerminate(pid: Int32, name: String, selfPID: Int32) -> Bool {
@@ -818,10 +866,29 @@ public enum ProcessSafetyPolicy {
     }
 
     public static func canTerminate(_ entry: ProcessUsageEntry, selfPID: Int32) -> Bool {
+        canTerminate(entry, executablePath: nil, selfPID: selfPID)
+    }
+
+    /// Full entry check used at termination time. `executablePath` is the
+    /// kernel-reported path (`proc_pidpath`) re-read immediately before
+    /// signalling: anything living under `/System/Library/` is treated
+    /// as a system agent/helper and refused unless its bundle is on the
+    /// explicit terminatable allowlist. This structural fallback stops
+    /// protection depending on an exhaustive name/bundle list.
+    public static func canTerminate(_ entry: ProcessUsageEntry, executablePath: String?, selfPID: Int32) -> Bool {
         guard entry.isCurrentUserOwned else { return false }
-        if let bundleID = entry.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-           protectedBundleIdentifiers.contains(bundleID) {
+        let bundleID = entry.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let bundleID, protectedBundleIdentifiers.contains(bundleID) {
             return false
+        }
+        if let executablePath {
+            let normalizedPath = executablePath.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if normalizedPath.hasPrefix("/system/library/") {
+                let isAllowlisted = bundleID.map { terminatableSystemBundleIdentifiers.contains($0) } ?? false
+                if !isAllowlisted {
+                    return false
+                }
+            }
         }
         return canTerminate(pid: entry.pid, name: entry.name, selfPID: selfPID)
     }
