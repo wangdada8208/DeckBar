@@ -12,18 +12,13 @@ public protocol QuotaFileSystem: Sendable {
 }
 
 public extension QuotaFileSystem {
-    func pathExists(atPath path: String) -> Bool {
-        fileExists(atPath: path) || directoryExists(atPath: path)
-    }
-
     func readText(atPath path: String, maxBytes: Int = 256 * 1024) -> String? {
         guard let data = readFile(atPath: path, maxBytes: maxBytes) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
     func readTail(atPath path: String, maxBytes: Int) -> Data? {
-        guard let data = readFile(atPath: path, maxBytes: maxBytes) else { return nil }
-        return data.count > maxBytes ? data.suffix(maxBytes) : data
+        readFile(atPath: path, maxBytes: maxBytes).map { $0.count > maxBytes ? $0.suffix(maxBytes) : $0 }
     }
 
     func modificationDate(atPath path: String) -> Date? {
@@ -40,13 +35,30 @@ public enum QuotaHTTPMethod: String, Equatable, Sendable, Codable {
     case post = "POST"
 }
 
+public enum QuotaHTTPTimeout {
+    public static let request: TimeInterval = 6
+}
+
 public struct QuotaHTTPRequest: Equatable, Sendable {
     public let url: URL
-    public private(set) var method: QuotaHTTPMethod = .get
-    public private(set) var headers: [String: String] = [:]
-    public private(set) var body: Data? = nil
-    public private(set) var timeout: TimeInterval = 8
+    public let method: QuotaHTTPMethod
+    public let headers: [String: String]
+    public let body: Data?
+    public let timeout: TimeInterval
 
+    public init(
+        url: URL,
+        method: QuotaHTTPMethod = .get,
+        headers: [String: String] = [:],
+        body: Data? = nil,
+        timeout: TimeInterval = QuotaHTTPTimeout.request
+    ) {
+        self.url = url
+        self.method = method
+        self.headers = headers
+        self.body = body
+        self.timeout = timeout
+    }
 }
 
 public struct QuotaHTTPResponse: Equatable, Sendable {

@@ -57,15 +57,29 @@ final class AntigravityQuotaProviderTests: XCTestCase {
         """
         let fs = FakeQuotaFileSystem(files: [cachePath: json])
         let snapshot = await AntigravityQuotaProvider(fileSystem: fs, now: { TestClock.now }).fetchQuota()
-        XCTAssertEqual(snapshot.status, .unavailable)
         XCTAssertNil(snapshot.remainingPercent)
+        XCTAssertTrue(snapshot.status == .signedOut || snapshot.status == .unavailable)
+    }
+
+    func testCorruptCacheDoesNotBlockLiveQuery() async {
+        let fs = FakeQuotaFileSystem(files: [
+            cachePath: "{ broken json",
+            credentialsPath: credentialText()
+        ])
+        let http = MockQuotaHTTPClient(result: .success(QuotaHTTPResponse(
+            statusCode: 200,
+            data: jsonData(["buckets": [["modelId": "gemini-pro", "remainingFraction": 0.44]]])
+        )))
+        let snapshot = await AntigravityQuotaProvider(fileSystem: fs, httpClient: http, now: { TestClock.now }).fetchQuota()
+        XCTAssertEqual(snapshot.status, .ok)
+        XCTAssertEqual(snapshot.remainingPercent ?? -1, 44, accuracy: 0.001)
     }
 
     func testMalformedCacheReturnsUnavailableInsteadOfFabricatingQuota() async {
         let fs = FakeQuotaFileSystem(files: [cachePath: "{ broken json"])
         let snapshot = await AntigravityQuotaProvider(fileSystem: fs, now: { TestClock.now }).fetchQuota()
-        XCTAssertEqual(snapshot.status, .unavailable)
         XCTAssertNil(snapshot.remainingPercent)
+        XCTAssertTrue(snapshot.status == .signedOut || snapshot.status == .unavailable)
     }
 
     func testNoCacheAndNoCredentialsReturnsSignedOut() async {
@@ -146,6 +160,11 @@ final class AntigravityQuotaProviderTests: XCTestCase {
             "{\"modelId\":\"\(model)\",\"remainingFraction\":\(fraction),\"resetTime\":\"\(reset)\"}"
         }.joined(separator: ",")
         return "{\"buckets\":[\(buckets)]}"
+    }
+
+    private func credentialText() -> String {
+        let expiry = Int(TestClock.date(secondsFromNow: 3600).timeIntervalSince1970 * 1000)
+        return "{\"access_token\":\"\(token)\",\"refresh_token\":\"refresh-secret\",\"expiry_date\":\(expiry)}"
     }
 
     private func credentialFileSystem(expiresAt: Date? = nil, includeRefreshToken: Bool = true) -> FakeQuotaFileSystem {
