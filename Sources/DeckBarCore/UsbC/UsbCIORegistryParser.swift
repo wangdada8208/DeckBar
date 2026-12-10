@@ -15,16 +15,18 @@ public enum UsbCIORegistryParser {
     public static func parseProperties(_ object: Any) -> UsbCInspectionInput {
         var input = UsbCInspectionInput()
         for dictionary in UsbCValueExtractor.recursiveDictionaries(in: object) {
-            if isChargerDictionary(dictionary), let adapter = parseCharger(dictionary) {
+            let identities = identityStrings(for: dictionary)
+            let normalizedKeys = Set(dictionary.keys.map(UsbCValueExtractor.normalizedKey))
+            if isChargerDictionary(dictionary, normalizedKeys: normalizedKeys, identities: identities), let adapter = parseCharger(dictionary) {
                 input.powerAdapters.append(adapter)
             }
-            if isUSBHostDeviceDictionary(dictionary), let device = parseUSBHostDevice(dictionary) {
+            if isUSBHostDeviceDictionary(dictionary, normalizedKeys: normalizedKeys, identities: identities), let device = parseUSBHostDevice(dictionary) {
                 input.usbDevices.append(device)
             }
-            if isTypeCPhyDictionary(dictionary), let phy = parseTypeCPhy(dictionary) {
+            if isTypeCPhyDictionary(dictionary, identities: identities), let phy = parseTypeCPhy(dictionary) {
                 input.typeCPhys.append(phy)
             }
-            if isThunderboltPortDictionary(dictionary), let port = parseThunderboltPort(dictionary) {
+            if isThunderboltPortDictionary(dictionary, normalizedKeys: normalizedKeys, identities: identities), let port = parseThunderboltPort(dictionary) {
                 input.thunderboltPorts.append(port)
             }
         }
@@ -39,10 +41,9 @@ public enum UsbCIORegistryParser {
         ].compactMap { $0?.lowercased() }
     }
 
-    static func isChargerDictionary(_ dictionary: [String: Any]) -> Bool {
-        let normalizedKeys = Set(dictionary.keys.map(UsbCValueExtractor.normalizedKey))
+    static func isChargerDictionary(_ dictionary: [String: Any], normalizedKeys: Set<String>, identities: [String]) -> Bool {
         if normalizedKeys.contains("adapterdetails") { return true }
-        return identityStrings(for: dictionary).contains { $0.contains("pmucharger") || $0.contains("charger") }
+        return identities.contains { $0.contains("pmucharger") || $0.contains("charger") }
     }
 
     static func parseCharger(_ dictionary: [String: Any]) -> UsbCPowerAdapterInfo? {
@@ -68,10 +69,9 @@ public enum UsbCIORegistryParser {
         )
     }
 
-    static func isUSBHostDeviceDictionary(_ dictionary: [String: Any]) -> Bool {
-        let normalizedKeys = Set(dictionary.keys.map(UsbCValueExtractor.normalizedKey))
+    static func isUSBHostDeviceDictionary(_ dictionary: [String: Any], normalizedKeys: Set<String>, identities: [String]) -> Bool {
         if normalizedKeys.contains("usbproductname") { return true }
-        return identityStrings(for: dictionary).contains { $0.contains("iousbhostdevice") }
+        return identities.contains { $0.contains("iousbhostdevice") }
     }
 
     static func parseUSBHostDevice(_ dictionary: [String: Any]) -> UsbCUSBDeviceRecord? {
@@ -100,8 +100,8 @@ public enum UsbCIORegistryParser {
         )
     }
 
-    static func isTypeCPhyDictionary(_ dictionary: [String: Any]) -> Bool {
-        identityStrings(for: dictionary).contains { $0.contains("typecphy") || $0.contains("type-c phy") || $0.contains("t8112typecphy") }
+    static func isTypeCPhyDictionary(_ dictionary: [String: Any], identities: [String]) -> Bool {
+        identities.contains { $0.contains("typecphy") || $0.contains("type-c phy") }
     }
 
     static func parseTypeCPhy(_ dictionary: [String: Any]) -> UsbCTypeCPhyRecord? {
@@ -147,10 +147,9 @@ public enum UsbCIORegistryParser {
         return UsbCPhysicalPortKey.normalize(rawValue: name)
     }
 
-    static func isThunderboltPortDictionary(_ dictionary: [String: Any]) -> Bool {
-        let normalizedKeys = Set(dictionary.keys.map(UsbCValueExtractor.normalizedKey))
+    static func isThunderboltPortDictionary(_ dictionary: [String: Any], normalizedKeys: Set<String>, identities: [String]) -> Bool {
         if normalizedKeys.contains("receptacleid") || normalizedKeys.contains("receptacle") { return true }
-        return identityStrings(for: dictionary).contains { $0.contains("iothunderboltport") || ($0.contains("thunderbolt") && $0.contains("port")) }
+        return identities.contains { $0.contains("iothunderboltport") || ($0.contains("thunderbolt") && $0.contains("port")) }
     }
 
     static func parseThunderboltPort(_ dictionary: [String: Any]) -> UsbCThunderboltPortRecord? {
@@ -181,30 +180,35 @@ public enum UsbCIORegistryParser {
         )
     }
 
+    /// 唯一数值速率码表：USB device-speed 小码 (0...5)、Gb/s 小码 (10/20/40/80) 与直通 Mbps 白名单共用。
+    static let speedCodeTable: [Int: Int] = [
+        0: 2, 1: 12, 2: 480, 3: 5_000, 4: 10_000, 5: 20_000,
+        10: 10_000, 20: 20_000, 40: 40_000, 80: 80_000,
+        480: 480, 5_000: 5_000, 10_000: 10_000, 20_000: 20_000, 40_000: 40_000, 80_000: 80_000
+    ]
+
     public static func parseUSBDeviceSpeed(_ value: Any?) -> Int? {
         if let string = value as? String {
-            return UsbCSpeedParser.parseSpeedMbps(string)
+            if let parsed = UsbCSpeedParser.parseSpeedMbps(string) { return parsed }
+            // 纯数字字符串（如 "0" / "4800"）走数值码表，而不是静默丢弃。
+            guard let code = UsbCValueExtractor.int(from: string) else { return nil }
+            return speedFromCode(code)
         }
-        guard let speed = UsbCValueExtractor.int(from: value) else { return nil }
-        switch speed {
-        case 0: return 2
-        case 1: return 12
-        case 2: return 480
-        case 3: return 5_000
-        case 4: return 10_000
-        case 5: return 20_000
-        case 480, 5_000, 10_000, 20_000, 40_000, 80_000: return speed
-        default: return nil
-        }
+        guard let code = UsbCValueExtractor.int(from: value) else { return nil }
+        return speedFromCode(code)
+    }
+
+    static func speedFromCode(_ code: Int) -> Int? {
+        if let mapped = speedCodeTable[code] { return mapped }
+        // 未知小码（如 6/99）不猜测；但落在合法 Mbps 域内的裸数值可直通。
+        if code > 100, code <= UsbCSpeedParser.maximumPlausibleMbps { return code }
+        return nil
     }
 
     static func parseNumericLinkSpeed(_ value: Any?) -> Int? {
-        guard let speed = UsbCValueExtractor.int(from: value) else { return nil }
-        switch speed {
-        case 10, 20, 40, 80: return speed * 1_000
-        case 480, 5_000, 10_000, 20_000, 40_000, 80_000: return speed
-        default: return nil
-        }
+        if let string = value as? String, let parsed = UsbCSpeedParser.parseSpeedMbps(string) { return parsed }
+        guard let code = UsbCValueExtractor.int(from: value) else { return nil }
+        return speedFromCode(code)
     }
 
     static func parseLocationID(_ value: Any?) -> String? {

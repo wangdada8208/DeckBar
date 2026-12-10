@@ -1,8 +1,15 @@
 import Foundation
 
 public protocol UsbCBackend: Sendable {
+    /// 生产代码零订阅；仅在显式调用 `observe()` 时才应真正注册硬件通知。默认空流避免冷启动空转。
     var hardwareEvents: AsyncStream<UsbCHardwareEvent> { get }
     func collectSnapshot() async throws -> UsbCInspectionInput
+}
+
+extension UsbCBackend {
+    public var hardwareEvents: AsyncStream<UsbCHardwareEvent> {
+        AsyncStream { continuation in continuation.finish() }
+    }
 }
 
 public enum UsbCInspectionError: Error, Equatable, Sendable, CustomStringConvertible {
@@ -13,6 +20,11 @@ public enum UsbCInspectionError: Error, Equatable, Sendable, CustomStringConvert
         case .timedOut: "USB-C inspection timed out"
         }
     }
+}
+
+/// 后端可选地在真正被订阅时才启动热插拔通知；未实现时 observe() 只产出初始快照。
+protocol BackendHotplugObserving: AnyObject, Sendable {
+    func startHotplugObserving()
 }
 
 public struct UsbCInspectorService: Sendable {
@@ -44,6 +56,8 @@ public struct UsbCInspectorService: Sendable {
     }
 
     public func observe() -> AsyncThrowingStream<[UsbCPortStatus], Error> {
+        // 延迟注册：只有真正订阅 observe() 时才启动后端热插拔监听，冷启动不空转 IOKit 通知。
+        (backend as? any BackendHotplugObserving)?.startHotplugObserving()
         let backend = self.backend
         return AsyncThrowingStream { continuation in
             let task = Task {
@@ -70,6 +84,7 @@ public struct UsbCInspectorService: Sendable {
         let thunderboltByPort = mergedThunderboltRecords(input.thunderboltPorts)
         let typeCPhyByPort = mergedTypeCPhyRecords(input.typeCPhys)
         let usbByPort = mergedUSBDeviceRecords(input.usbDevices)
+        let sensitiveSpeedByPort = sensitiveDownstreamSpeedsByPort(input.usbDevices)
         let powerByPort = mergedPowerAdapters(input.powerAdapters, typeCPhys: input.typeCPhys)
 
         var keys = Set(thunderboltByPort.keys)
@@ -94,15 +109,27 @@ public struct UsbCInspectorService: Sendable {
             let powerAdapter = powerByPort[key]
 
             let deviceName = thunderbolt?.deviceName?.isEmpty == false ? thunderbolt?.deviceName : usbDevice?.name
-            let isConnected = usbDevice != nil || thunderbolt?.isConnected == true || powerAdapter != nil
+            let isConnected: Bool
+            if usbDevice != nil || thunderbolt?.isConnected == true {
+                isConnected = true
+            } else if thunderbolt != nil {
+                // 雷电记录已明确给出状态（未连接）时，孤立电源记录不单独证明本口已连接。
+                isConnected = false
+            } else {
+                isConnected = powerAdapter != nil
+            }
             let effectivePowerAdapter = powerAdapter
             let downstreamNames = usbDevice?.childDeviceNames ?? []
             let primaryKind = usbDevice?.deviceKind ?? UsbCDeviceKind.infer(fromDeviceName: deviceName)
-            let capability = inferredPhysicalCapability(thunderbolt: thunderbolt, phy: phy, usbDevice: usbDevice)
+            let capability = inferredPhysicalCapability(thunderbolt: thunderbolt, phy: phy)
+            let hasUSB4Evidence = hasExplicitUSB4Evidence(thunderbolt: thunderbolt, phy: phy)
             let usesThunderboltLink = thunderbolt?.isConnected == true && thunderbolt?.deviceName != nil
             let negotiatedSpeed: Int?
             if usesThunderboltLink, let speed = thunderbolt?.currentSpeedMbps {
                 negotiatedSpeed = speed
+            } else if let sensitiveSpeed = sensitiveSpeedByPort[key] {
+                // Hub 本身协商 5Gbps 时，下游 480Mbps 硬盘才是瓶颈证据，不能被 Hub 速率静音。
+                negotiatedSpeed = sensitiveSpeed
             } else {
                 negotiatedSpeed = usbDevice?.speedMbps ?? thunderbolt?.currentSpeedMbps
             }
@@ -116,7 +143,7 @@ public struct UsbCInspectorService: Sendable {
                 negotiatedSpeedMbps: isConnected ? negotiatedSpeed : nil,
                 usesThunderboltLink: usesThunderboltLink,
                 thunderboltGeneration: thunderbolt?.thunderboltGeneration ?? phy?.thunderboltGeneration,
-                hasUSB4Capability: (capability ?? 0) >= 20_000,
+                hasUSB4Capability: hasUSB4Evidence,
                 pdVoltageVolts: effectivePowerAdapter?.voltageVolts,
                 pdCurrentAmps: effectivePowerAdapter?.currentAmps,
                 pdPowerWatts: effectivePowerAdapter?.watts,
@@ -133,7 +160,8 @@ public struct UsbCInspectorService: Sendable {
                 pdCurrentAmps: effectivePowerAdapter?.currentAmps,
                 pdPowerWatts: effectivePowerAdapter?.watts,
                 dpAltModeActive: analysisInput.dpAltModeActive,
-                bottleneckWarning: analysis.bottleneckWarning
+                bottleneckWarning: analysis.bottleneckWarning,
+                bottleneckSeverity: analysis.bottleneckSeverity
             )
         }
     }
@@ -143,6 +171,27 @@ public struct UsbCInspectorService: Sendable {
         let right = UsbCPhysicalPortKey.sortableComponent(rhs)
         if left.0 != right.0 { return left.0 < right.0 }
         return left.1.localizedStandardCompare(right.1) == .orderedAscending
+    }
+
+    static func sensitiveDownstreamSpeedsByPort(_ records: [UsbCUSBDeviceRecord]) -> [String: Int] {
+        var result: [String: Int] = [:]
+        for record in records {
+            guard record.depth > 0, let key = record.physicalPortKey, let speed = record.speedMbps else { continue }
+            guard UsbCBottleneckAnalyzer.isBandwidthSensitive(record.deviceKind) else { continue }
+            if let existing = result[key] {
+                result[key] = min(existing, speed)
+            } else {
+                result[key] = speed
+            }
+        }
+        return result
+    }
+
+    static func hasExplicitUSB4Evidence(thunderbolt: UsbCThunderboltPortRecord?, phy: UsbCTypeCPhyRecord?) -> Bool {
+        // 只认显式 USB4 证据：PHY 能力/代际或雷电记录本身，不再由设备自身速率反推。
+        if phy?.capabilityMbps != nil { return (phy?.capabilityMbps ?? 0) >= 20_000 }
+        if let generation = phy?.thunderboltGeneration ?? thunderbolt?.thunderboltGeneration, generation >= 3 { return true }
+        return thunderbolt != nil
     }
 
     static func mergedThunderboltRecords(_ records: [UsbCThunderboltPortRecord]) -> [String: UsbCThunderboltPortRecord] {
@@ -237,17 +286,30 @@ public struct UsbCInspectorService: Sendable {
     }
 
     static func richerPowerAdapter(_ lhs: UsbCPowerAdapterInfo, _ rhs: UsbCPowerAdapterInfo) -> UsbCPowerAdapterInfo {
-        var merged = lhs
-        if merged.watts == nil || (rhs.watts ?? 0) > (merged.watts ?? 0) { merged.watts = rhs.watts ?? merged.watts }
-        if merged.voltageVolts == nil { merged.voltageVolts = rhs.voltageVolts }
-        if merged.currentAmps == nil { merged.currentAmps = rhs.currentAmps }
-        if merged.description?.isEmpty != false { merged.description = rhs.description }
-        merged.isWireless = merged.isWireless || rhs.isWireless
-        if merged.physicalPortKey == nil { merged.physicalPortKey = rhs.physicalPortKey }
+        // 禁止跨源拼凑 (V, I, W)：整条记录二选一，避免 100W × 3.25A 这类不自洽三元组。
+        func completeness(_ adapter: UsbCPowerAdapterInfo) -> Int {
+            (adapter.watts != nil ? 1 : 0) + (adapter.voltageVolts != nil ? 1 : 0) + (adapter.currentAmps != nil ? 1 : 0)
+        }
+        func sourcePriority(_ adapter: UsbCPowerAdapterInfo) -> Int {
+            adapter.source == "ioreg" ? 2 : 1
+        }
+        let winner: UsbCPowerAdapterInfo
+        if completeness(lhs) != completeness(rhs) {
+            winner = completeness(rhs) > completeness(lhs) ? rhs : lhs
+        } else if sourcePriority(lhs) != sourcePriority(rhs) {
+            winner = sourcePriority(rhs) > sourcePriority(lhs) ? rhs : lhs
+        } else {
+            winner = lhs
+        }
+        var merged = winner
+        if merged.description?.isEmpty != false { merged.description = lhs.description ?? rhs.description }
+        merged.isWireless = lhs.isWireless || rhs.isWireless
+        if merged.physicalPortKey == nil { merged.physicalPortKey = lhs.physicalPortKey ?? rhs.physicalPortKey }
         return merged
     }
 
-    static func inferredPhysicalCapability(thunderbolt: UsbCThunderboltPortRecord?, phy: UsbCTypeCPhyRecord?, usbDevice: UsbCUSBDeviceRecord?) -> Int? {
+    static func inferredPhysicalCapability(thunderbolt: UsbCThunderboltPortRecord?, phy: UsbCTypeCPhyRecord?) -> Int? {
+        // 只信显式证据：PHY capability 或明确的雷电代际；不再用“存在 TB 记录/设备速率”制造 40G 假能力。
         if let capability = phy?.capabilityMbps { return capability }
         if let generation = thunderbolt?.thunderboltGeneration ?? phy?.thunderboltGeneration {
             switch generation {
@@ -256,9 +318,6 @@ public struct UsbCInspectorService: Sendable {
             default: break
             }
         }
-        if thunderbolt != nil { return 40_000 }
-        if let speed = usbDevice?.speedMbps, speed >= 20_000 { return 20_000 }
-        if let speed = usbDevice?.speedMbps, speed >= 10_000 { return 10_000 }
         return nil
     }
 }

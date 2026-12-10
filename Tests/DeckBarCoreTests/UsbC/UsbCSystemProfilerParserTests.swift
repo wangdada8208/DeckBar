@@ -165,6 +165,39 @@ final class UsbCSystemProfilerParserTests: XCTestCase {
         XCTAssertNil(empty.deviceName)
     }
 
+
+    func testP0HugeSpeedTextDoesNotTrapAndReturnsNil() {
+        // P0 回归：畸形超大速率不得触发 Int(Double) 溢出 trap（SIGILL）。
+        XCTAssertNil(UsbCSpeedParser.parseSpeedMbps("999999999999999999 Gb/s"))
+        XCTAssertNil(UsbCSpeedParser.parseSpeedMbps("999999999999999999999999999999 Gb/s"))
+        XCTAssertNil(UsbCSpeedParser.parseSpeedMbps("999999999999999999 Mb/s"))
+        XCTAssertNil(UsbCSpeedParser.parseSpeedMbps("1e999 Gb/s"))
+        XCTAssertNil(UsbCSpeedParser.parseSpeedMbps(String(repeating: "9", count: 400) + " Gb/s"))
+    }
+
+    func testSpeedNumberAnchorsToUnitNotGenerationPrefix() {
+        // P1-1 回归：前缀数字（Gen/USB4/Thunderbolt 代际）不得污染速率（10 倍误报根治）。
+        XCTAssertEqual(UsbCSpeedParser.parseSpeedMbps("Gen2 10Gb/s"), 10_000)
+        XCTAssertEqual(UsbCSpeedParser.parseSpeedMbps("USB4 40Gb/s"), 40_000)
+        XCTAssertEqual(UsbCSpeedParser.parseSpeedMbps("Thunderbolt 4 40Gb/s"), 40_000)
+        XCTAssertEqual(UsbCSpeedParser.parseSpeedMbps("USB3 Up to 5 Gb/s"), 5_000)
+        XCTAssertEqual(UsbCSpeedParser.parseSpeedMbps("x2 10Gb/s"), 10_000)
+    }
+
+    func testLaneMultiplierRequiresStandaloneToken() {
+        // P1-2 回归：x20/x40 不得当倍率；独立 x2/x4 才生效。
+        XCTAssertEqual(UsbCSpeedParser.parseSpeedMbps("10 Gb/s x20"), 10_000)
+        XCTAssertEqual(UsbCSpeedParser.parseSpeedMbps("10 Gb/s x40"), 10_000)
+        XCTAssertEqual(UsbCSpeedParser.parseSpeedMbps("10 Gb/s x2"), 20_000)
+        XCTAssertEqual(UsbCSpeedParser.parseSpeedMbps("Up to 40 Gb/s x1"), 40_000)
+    }
+
+    func testSuperSpeedPlusRequiresExactToken20() {
+        XCTAssertEqual(UsbCSpeedParser.parseSpeedMbps("SuperSpeedPlus 120"), 10_000)
+        XCTAssertEqual(UsbCSpeedParser.parseSpeedMbps("super_speed_plus_20"), 20_000)
+        XCTAssertEqual(UsbCSpeedParser.parseSpeedMbps("Low-Speed"), 2)
+    }
+
     private func parseFixture() throws -> UsbCInspectionInput {
         let json = """
         {

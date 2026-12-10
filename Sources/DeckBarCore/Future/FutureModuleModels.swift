@@ -15,7 +15,48 @@ public struct UsbCPortStatus: Identifiable, Equatable, Sendable, Codable {
     public let pdPowerWatts: Double?
     public let dpAltModeActive: Bool
     public let bottleneckWarning: String?
+    /// 结构化严重度，UI 不再嗅探 bottleneckWarning 文案。旧存档缺此字段时默认 .none。
+    public let bottleneckSeverity: UsbCBottleneckSeverity
 
+    public init(
+        id: String,
+        connectedDeviceName: String?,
+        linkProtocol: String,
+        negotiatedSpeedMbps: Int?,
+        pdVoltageVolts: Double?,
+        pdCurrentAmps: Double?,
+        pdPowerWatts: Double?,
+        dpAltModeActive: Bool,
+        bottleneckWarning: String?,
+        bottleneckSeverity: UsbCBottleneckSeverity = .none
+    ) {
+        self.id = id
+        self.connectedDeviceName = connectedDeviceName
+        self.linkProtocol = linkProtocol
+        self.negotiatedSpeedMbps = negotiatedSpeedMbps
+        self.pdVoltageVolts = pdVoltageVolts
+        self.pdCurrentAmps = pdCurrentAmps
+        self.pdPowerWatts = pdPowerWatts
+        self.dpAltModeActive = dpAltModeActive
+        self.bottleneckWarning = bottleneckWarning
+        self.bottleneckSeverity = bottleneckSeverity
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, connectedDeviceName, linkProtocol, negotiatedSpeedMbps, pdVoltageVolts, pdCurrentAmps, pdPowerWatts, dpAltModeActive, bottleneckWarning, bottleneckSeverity }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.connectedDeviceName = try container.decodeIfPresent(String.self, forKey: .connectedDeviceName)
+        self.linkProtocol = try container.decode(String.self, forKey: .linkProtocol)
+        self.negotiatedSpeedMbps = try container.decodeIfPresent(Int.self, forKey: .negotiatedSpeedMbps)
+        self.pdVoltageVolts = try container.decodeIfPresent(Double.self, forKey: .pdVoltageVolts)
+        self.pdCurrentAmps = try container.decodeIfPresent(Double.self, forKey: .pdCurrentAmps)
+        self.pdPowerWatts = try container.decodeIfPresent(Double.self, forKey: .pdPowerWatts)
+        self.dpAltModeActive = try container.decode(Bool.self, forKey: .dpAltModeActive)
+        self.bottleneckWarning = try container.decodeIfPresent(String.self, forKey: .bottleneckWarning)
+        self.bottleneckSeverity = try container.decodeIfPresent(UsbCBottleneckSeverity.self, forKey: .bottleneckSeverity) ?? .none
+    }
 }
 
 public enum QuotaStatus: String, Equatable, Sendable, Codable {

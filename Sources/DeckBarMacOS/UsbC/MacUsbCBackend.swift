@@ -3,6 +3,7 @@ import Foundation
 import CoreFoundation
 import Darwin
 import IOKit
+import os
 import DeckBarCore
 
 public enum MacUsbCCollectionError: Error, Equatable, Sendable {
@@ -10,20 +11,37 @@ public enum MacUsbCCollectionError: Error, Equatable, Sendable {
     case collectionTimedOut
 }
 
-public final class MacUsbCBackend: UsbCBackend, @unchecked Sendable {
+public final class MacUsbCBackend: UsbCBackend, BackendHotplugObserving, @unchecked Sendable {
     public let hardwareEvents: AsyncStream<UsbCHardwareEvent>
+
+    /// IOKit 热插拔类名清单（含 M1 Pro/Max T6000 与 M3 Pro/Max T6030；不存在的类名匹配为空结果，无副作用，需真机 10 型号矩阵复核）。
+    public static let typeCPhyServiceClasses: [String] = [
+        "AppleT8103TypeCPhy", "AppleT8112TypeCPhy", "AppleT8122TypeCPhy", "AppleT8132TypeCPhy",
+        "AppleT6000TypeCPhy", "AppleT6020TypeCPhy", "AppleT6030TypeCPhy"
+    ]
 
     private let eventContinuation: AsyncStream<UsbCHardwareEvent>.Continuation
     private let hotplugObserver: IOHotplugObserver
+    private let cacheLock = NSLock()
+    private var cachedSnapshot: UsbCInspectionInput?
+    private var cachedAt: Date?
+    private var inFlightTask: Task<UsbCInspectionInput, Error>?
+    /// 短 TTL 合并窗口：连点刷新在窗口内直接复用结果，避免 system_profiler 子进程风暴。
+    public static let cacheTTL: TimeInterval = 10
+    private static let logger = Logger(subsystem: "DeckBar.UsbC", category: "MacUsbCBackend")
 
     public init() {
-        let streamPair = AsyncStream<UsbCHardwareEvent>.makeStream()
+        let streamPair = AsyncStream<UsbCHardwareEvent>.makeStream(bufferingPolicy: .unbounded(limit: 64))
         self.hardwareEvents = streamPair.stream
         self.eventContinuation = streamPair.continuation
         self.hotplugObserver = IOHotplugObserver { [continuation = streamPair.continuation] event in
             continuation.yield(event)
         }
-        self.hotplugObserver.start()
+        // 延迟注册：仅当 UsbCInspectorService.observe() 真正被订阅时才启动 6 个 IOKit 通知，冷启动零空转。
+    }
+
+    public func startHotplugObserving() {
+        hotplugObserver.start()
     }
 
     deinit {
@@ -32,9 +50,41 @@ public final class MacUsbCBackend: UsbCBackend, @unchecked Sendable {
     }
 
     public func collectSnapshot() async throws -> UsbCInspectionInput {
+        cacheLock.lock()
+        if let cachedSnapshot, let cachedAt, Date().timeIntervalSince(cachedAt) < Self.cacheTTL {
+            cacheLock.unlock()
+            return cachedSnapshot
+        }
+        if let inFlightTask {
+            cacheLock.unlock()
+            return try await inFlightTask.value
+        }
+        let task = Task { [self] in try await collectSnapshotUncached() }
+        inFlightTask = task
+        cacheLock.unlock()
+        do {
+            let result = try await task.value
+            cacheLock.lock()
+            cachedSnapshot = result
+            cachedAt = Date()
+            inFlightTask = nil
+            cacheLock.unlock()
+            return result
+        } catch {
+            cacheLock.lock()
+            inFlightTask = nil
+            cacheLock.unlock()
+            throw error
+        }
+    }
+
+    private func collectSnapshotUncached() async throws -> UsbCInspectionInput {
         async let profilerInput = collectSystemProfilerInputOrNil()
         let ioRegistryInput = collectIORegistryInput()
         let systemProfilerInput = await profilerInput
+        if systemProfilerInput == nil {
+            Self.logger.fault("system_profiler USB-C collection failed; falling back to IORegistry only")
+        }
         return (systemProfilerInput ?? UsbCInspectionInput()) + ioRegistryInput
     }
 
@@ -49,16 +99,7 @@ public final class MacUsbCBackend: UsbCBackend, @unchecked Sendable {
     }
 
     private func collectIORegistryInput() -> UsbCInspectionInput {
-        let serviceClasses = [
-            "AppleARMPMUCharger",
-            "IOUSBHostDevice",
-            "AppleT8103TypeCPhy",
-            "AppleT8112TypeCPhy",
-            "AppleT8122TypeCPhy",
-            "AppleT8132TypeCPhy",
-            "AppleT6020TypeCPhy",
-            "IOThunderboltPort"
-        ]
+        let serviceClasses = ["AppleARMPMUCharger", "IOUSBHostDevice"] + Self.typeCPhyServiceClasses + ["IOThunderboltPort"]
         let properties = serviceClasses.flatMap { registryProperties(matchingServiceClass: $0) }
         return UsbCIORegistryParser.parseProperties(properties)
     }
@@ -108,20 +149,25 @@ private final class IOHotplugObserver: @unchecked Sendable {
     }
 
     func stop() {
-        lock.lock()
-        let port = notificationPort
-        notificationPort = nil
-        let iterators = notificationIterators
-        notificationIterators.removeAll()
-        callbackContexts.removeAll()
-        isStarted = false
-        lock.unlock()
-
-        for iterator in iterators {
-            IOObjectRelease(iterator)
-        }
-        if let port {
-            IONotificationPortDestroy(port)
+        // 先在 queue 上排空在途回调，再释放 contexts/iterators/port，消除 UAF 竞态。
+        // queue.sync 必须在清空 contexts 之前执行；在途回调经 passUnretained 指向的 context 此时仍存活。
+        queue.sync { [self] in
+            lock.lock()
+            let port = notificationPort
+            notificationPort = nil
+            let iterators = notificationIterators
+            notificationIterators.removeAll()
+            let contexts = callbackContexts
+            callbackContexts.removeAll()
+            isStarted = false
+            lock.unlock()
+            for iterator in iterators {
+                IOObjectRelease(iterator)
+            }
+            if let port {
+                IONotificationPortDestroy(port)
+            }
+            _ = contexts // 屏障内释放，确保在途回调全部完成后再回收。
         }
     }
 
