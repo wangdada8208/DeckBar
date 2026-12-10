@@ -92,7 +92,7 @@ public enum UsbCSystemProfilerParser {
 
     static func parseThunderboltSection(_ object: Any) -> [UsbCThunderboltPortRecord] {
         let dictionaries = thunderboltPortDictionaries(in: object)
-        var records: [UsbCThunderboltPortRecord] = dictionaries.compactMap { dictionary -> UsbCThunderboltPortRecord? in
+        let records: [UsbCThunderboltPortRecord] = dictionaries.compactMap { dictionary -> UsbCThunderboltPortRecord? in
             let receptacleID = UsbCValueExtractor.string(dictionary, keys: ["receptacle_id", "receptacle_id_key", "receptacleID", "receptacle", "port_number", "portNumber"])
             let portName = UsbCValueExtractor.string(dictionary, keys: ["port_name", "portName", "_name", "name"])
             let resolvedReceptacle = receptacleID ?? portName.flatMap { name in
@@ -128,38 +128,33 @@ public enum UsbCSystemProfilerParser {
             )
         }
 
-        let connectedIndices = records.indices.filter { records[$0].isConnected && records[$0].deviceName?.isEmpty != false }
-        let deviceNames = thunderboltDeviceNames(in: object)
-        if connectedIndices.count == 1, let index = connectedIndices.first, let inferredDeviceName = deviceNames.first {
-            records[index].deviceName = inferredDeviceName
+        // Tag schema 下设备名在 bus 的 _items 子设备里：仅当恰好一个已连接端口缺名时回填，
+        // 且只取 _items 条目的 device_name/_name 并排除 bus/port/主机名，避免 P2-10 的全树猜测。
+        var result = records
+        let unnamedConnected = result.indices.filter { result[$0].isConnected && result[$0].deviceName?.isEmpty != false }
+        if unnamedConnected.count == 1, let index = unnamedConnected.first,
+           let candidate = thunderboltChildDeviceName(in: object) {
+            result[index].deviceName = candidate
         }
-        return records
+        return result
     }
 
-    static func thunderboltDeviceNames(in object: Any) -> [String] {
-        var names: [String] = []
-        if let dictionary = object as? [String: Any] {
-            if let items = UsbCValueExtractor.value(dictionary, keys: ["_items", "items", "devices"]) as? [Any] {
-                for item in items {
-                    guard let itemDictionary = item as? [String: Any] else { continue }
-                    if let name = UsbCValueExtractor.string(itemDictionary, keys: ["device_name_key", "device_name", "deviceName", "_name", "name"]) {
-                        let lowered = name.lowercased()
-                        if !lowered.contains("port") && !lowered.contains("bus") {
-                            names.append(name)
-                        }
-                    }
-                    names.append(contentsOf: thunderboltDeviceNames(in: itemDictionary))
+    static func thunderboltChildDeviceName(in object: Any) -> String? {
+        let dictionaries = UsbCValueExtractor.recursiveDictionaries(in: object)
+        for dictionary in dictionaries {
+            guard let items = UsbCValueExtractor.value(dictionary, keys: ["_items", "items", "devices"]) as? [Any] else { continue }
+            // 跳过 bus 级字典本身的 device_name（常是主机名）；只认其 _items 条目。
+            for item in items {
+                guard let itemDictionary = item as? [String: Any] else { continue }
+                let itemOwnName = UsbCValueExtractor.string(itemDictionary, keys: ["_name", "name"])?.lowercased() ?? ""
+                if itemOwnName.contains("port") || itemOwnName.contains("bus") { continue }
+                if let name = UsbCValueExtractor.string(itemDictionary, keys: ["device_name_key", "device_name", "deviceName", "_name", "name"]),
+                   !name.lowercased().contains("port"), !name.lowercased().contains("bus") {
+                    return name
                 }
             }
-            for (key, value) in dictionary where key != "_items" && key != "items" && key != "devices" {
-                names.append(contentsOf: thunderboltDeviceNames(in: value))
-            }
-        } else if let array = object as? [Any] {
-            for value in array {
-                names.append(contentsOf: thunderboltDeviceNames(in: value))
-            }
         }
-        return names
+        return nil
     }
 
     static func thunderboltPortDictionaries(in object: Any) -> [[String: Any]] {
