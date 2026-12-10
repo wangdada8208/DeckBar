@@ -188,7 +188,7 @@ final class MacClipboardMonitor {
         // before a full String is built on the main actor, and re-verify
         // changeCount so a concurrent rewrite cannot slip a different
         // (possibly concealed) payload past the privacy check above.
-        if let textData = pasteboard.data(forType: .utf8PlainText) ?? pasteboard.data(forType: .string) {
+        if let textData = pasteboard.data(forType: NSPasteboard.PasteboardType("public.utf8-plain-text")) ?? pasteboard.data(forType: .string) {
             guard pasteboard.changeCount == currentCount else { return }
             if textData.count <= ClipboardHistoryStore.maxTextByteCount,
                let text = String(data: textData, encoding: .utf8),

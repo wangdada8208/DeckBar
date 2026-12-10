@@ -146,15 +146,16 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
         await withCheckedContinuation { (continuation: CheckedContinuation<Value, Never>) in
             let resumer = XPCResumer<Value>(continuation: continuation)
             let connection = self.connection()
+            let boxedConnection = UncheckedXPCConnection(value: connection)
 
             resumer.scheduleTimeout(after: Self.xpcTimeoutSeconds) { [weak self] in
                 resumer.resume(makeFallback(true, nil))
-                self?.invalidateSharedConnection(connection)
+                self?.invalidateSharedConnection(boxedConnection.value)
             }
 
             guard let proxy = connection.remoteObjectProxyWithErrorHandler({ [weak self] error in
                 resumer.resume(makeFallback(false, error))
-                self?.invalidateSharedConnection(connection)
+                self?.invalidateSharedConnection(boxedConnection.value)
             }) as? ClamshellHelperProtocol else {
                 resumer.resume(makeFallback(false, nil))
                 invalidateSharedConnection(connection)
@@ -164,6 +165,13 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
             request(proxy, resumer, connection)
         }
     }
+}
+
+/// NSXPCConnection is not Sendable; the timeout/error handlers are the only
+/// places that capture it across isolation boundaries, and they only ever
+/// call `invalidateSharedConnection` (lock-guarded identity check).
+private struct UncheckedXPCConnection: @unchecked Sendable {
+    let value: NSXPCConnection
 }
 
 private final class XPCResumer<Value: Sendable>: @unchecked Sendable {

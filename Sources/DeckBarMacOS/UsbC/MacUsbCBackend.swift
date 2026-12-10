@@ -26,7 +26,7 @@ public final class MacUsbCBackend: UsbCBackend, BackendHotplugObserving, @unchec
     private static let logger = Logger(subsystem: "DeckBar.UsbC", category: "MacUsbCBackend")
 
     public init() {
-        let streamPair = AsyncStream<UsbCHardwareEvent>.makeStream(bufferingPolicy: .unbounded(limit: 64))
+        let streamPair = AsyncStream<UsbCHardwareEvent>.makeStream(bufferingPolicy: .bufferingNewest(64))
         self.hardwareEvents = streamPair.stream
         self.eventContinuation = streamPair.continuation
         self.hotplugObserver = IOHotplugObserver { [continuation = streamPair.continuation] event in
@@ -49,31 +49,40 @@ public final class MacUsbCBackend: UsbCBackend, BackendHotplugObserving, @unchec
     }
 
     public func collectSnapshot(force: Bool) async throws -> UsbCInspectionInput {
-        cacheLock.lock()
-        if !force, let cachedSnapshot, let cachedAt, Date().timeIntervalSince(cachedAt) < Self.cacheTTL {
-            cacheLock.unlock()
-            return cachedSnapshot
+        enum Action {
+            case cached(UsbCInspectionInput)
+            case existing(Task<UsbCInspectionInput, Error>)
+            case started(Task<UsbCInspectionInput, Error>)
         }
-        if let inFlightTask {
-            cacheLock.unlock()
-            return try await inFlightTask.value
+        let action: Action = cacheLock.withLock {
+            if !force, let cachedSnapshot, let cachedAt, Date().timeIntervalSince(cachedAt) < Self.cacheTTL {
+                return .cached(cachedSnapshot)
+            }
+            if let inFlightTask {
+                return .existing(inFlightTask)
+            }
+            let task = Task { [self] in try await collectSnapshotUncached() }
+            inFlightTask = task
+            return .started(task)
         }
-        let task = Task { [self] in try await collectSnapshotUncached() }
-        inFlightTask = task
-        cacheLock.unlock()
-        do {
-            let result = try await task.value
-            cacheLock.lock()
-            cachedSnapshot = result
-            cachedAt = Date()
-            inFlightTask = nil
-            cacheLock.unlock()
-            return result
-        } catch {
-            cacheLock.lock()
-            inFlightTask = nil
-            cacheLock.unlock()
-            throw error
+        switch action {
+        case let .cached(snapshot):
+            return snapshot
+        case let .existing(task):
+            return try await task.value
+        case let .started(task):
+            do {
+                let result = try await task.value
+                cacheLock.withLock {
+                    cachedSnapshot = result
+                    cachedAt = Date()
+                    inFlightTask = nil
+                }
+                return result
+            } catch {
+                cacheLock.withLock { inFlightTask = nil }
+                throw error
+            }
         }
     }
 
