@@ -16,12 +16,10 @@ public struct AgentQuotaWindow: Identifiable, Equatable, Sendable, Codable {
     }
 
     static func redacting(_ windows: [Self], secrets: [String]) -> [Self] {
-        windows.map { window in
-            Self(id: QuotaSecretRedactor.redact(window.id, secrets: secrets),
-                 label: QuotaSecretRedactor.redact(window.label, secrets: secrets),
-                 remainingPercent: window.remainingPercent,
-                 resetsAt: window.resetsAt,
-                 detail: window.detail.map { QuotaSecretRedactor.redact($0, secrets: secrets) })
+        func redact(_ text: String) -> String { QuotaSecretRedactor.redact(text, secrets: secrets) }
+        return windows.map {
+            Self(id: redact($0.id), label: redact($0.label), remainingPercent: $0.remainingPercent,
+                 resetsAt: $0.resetsAt, detail: $0.detail.map(redact))
         }
     }
 
@@ -48,8 +46,6 @@ public struct AgentQuotaWindow: Identifiable, Equatable, Sendable, Codable {
     }
 }
 
-public typealias QuotaWindow = AgentQuotaWindow
-
 public enum QuotaStatusPolicy {
     public static let warningRemainingPercent: Double = 20
     public static let criticalRemainingPercent: Double = 5
@@ -74,7 +70,7 @@ public enum QuotaStatusPolicy {
 
 public enum QuotaFormatting {
     public static func percentString(_ value: Double) -> String {
-        let clamped = clampPercent(value)
+        let clamped = clampPercent(value.isFinite ? value : 0)
         let rounded = (clamped * 10).rounded() / 10
         if rounded.truncatingRemainder(dividingBy: 1) == 0 {
             return "\(Int(rounded))%"
@@ -84,19 +80,12 @@ public enum QuotaFormatting {
 
     public static func resetCountdown(from now: Date, to resetDate: Date) -> String {
         let interval = resetDate.timeIntervalSince(now)
-        if interval <= 0 { return "即将重置" }
-
+        guard interval > 0 else { return "即将重置" }
         let totalMinutes = Int((interval / 60).rounded(.up))
-        let days = totalMinutes / (24 * 60)
-        let hours = (totalMinutes % (24 * 60)) / 60
-        let minutes = totalMinutes % 60
-
-        if days > 0 {
-            return hours > 0 ? "\(days) 天 \(hours) 小时后重置" : "\(days) 天后重置"
-        }
-        if hours > 0 {
-            return minutes > 0 ? "\(hours) 小时 \(minutes) 分钟后重置" : "\(hours) 小时后重置"
-        }
+        let (days, remainder) = totalMinutes.quotientAndRemainder(dividingBy: 24 * 60)
+        let (hours, minutes) = remainder.quotientAndRemainder(dividingBy: 60)
+        if days > 0 { return hours > 0 ? "\(days) 天 \(hours) 小时后重置" : "\(days) 天后重置" }
+        if hours > 0 { return minutes > 0 ? "\(hours) 小时 \(minutes) 分钟后重置" : "\(hours) 小时后重置" }
         return "\(max(1, minutes)) 分钟后重置"
     }
 
@@ -106,18 +95,9 @@ public enum QuotaFormatting {
         prefix: String? = nil,
         note: String? = nil
     ) -> String {
-        var parts: [String] = []
-        if let prefix, !prefix.isEmpty {
-            parts.append(prefix)
-        }
-        parts.append("最紧张：\(window.label)")
-        parts.append("已用 \(percentString(window.usedPercent))")
-        if let resetsAt = window.resetsAt {
-            parts.append(resetCountdown(from: now, to: resetsAt))
-        }
-        if let note, !note.isEmpty {
-            parts.append(note)
-        }
-        return parts.joined(separator: " · ")
+        var parts = [prefix, "最紧张：\(window.label)", "已用 \(percentString(window.usedPercent))"] as [String?]
+        if let resetsAt = window.resetsAt { parts.append(resetCountdown(from: now, to: resetsAt)) }
+        parts.append(note)
+        return parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }

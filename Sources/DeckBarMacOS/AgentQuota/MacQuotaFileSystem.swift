@@ -18,29 +18,27 @@ public struct MacQuotaFileSystem: QuotaFileSystem {
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
-    public func readFile(atPath path: String, maxBytes: Int) -> Data? {
-        guard maxBytes > 0 else { return Data() }
+    private func withHandle(atPath path: String, _ body: (FileHandle) throws -> Data?) -> Data? {
         do {
             let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
             defer { try? handle.close() }
-            return handle.readData(ofLength: maxBytes)
+            return try body(handle)
         } catch {
             return nil
         }
     }
 
+    public func readFile(atPath path: String, maxBytes: Int) -> Data? {
+        guard maxBytes > 0 else { return Data() }
+        return withHandle(atPath: path) { $0.readData(ofLength: maxBytes) }
+    }
+
     public func readTail(atPath path: String, maxBytes: Int) -> Data? {
         guard maxBytes > 0 else { return Data() }
-        do {
-            let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
-            defer { try? handle.close() }
+        return withHandle(atPath: path) { handle in
             let fileSize = try handle.seekToEnd()
-            let byteCount = UInt64(maxBytes)
-            let offset = fileSize > byteCount ? fileSize - byteCount : 0
-            try handle.seek(toOffset: offset)
+            try handle.seek(toOffset: fileSize > UInt64(maxBytes) ? fileSize - UInt64(maxBytes) : 0)
             return try handle.readToEnd()
-        } catch {
-            return nil
         }
     }
 

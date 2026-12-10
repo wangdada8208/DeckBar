@@ -17,18 +17,12 @@ enum QuotaJSON {
         return object(from: data)
     }
 
-    static func dictionary(_ value: Any?) -> [String: Any]? {
-        value as? [String: Any]
-    }
+    static func dictionary(_ value: Any?) -> [String: Any]? { value as? [String: Any] }
 
-    static func array(_ value: Any?) -> [Any]? {
-        value as? [Any]
-    }
+    static func array(_ value: Any?) -> [Any]? { value as? [Any] }
 
     static func string(_ value: Any?) -> String? {
-        if let string = value as? String, !string.isEmpty {
-            return string
-        }
+        if let string = value as? String, !string.isEmpty { return string }
         return nil
     }
 
@@ -41,14 +35,17 @@ enum QuotaJSON {
 
     static func number(_ value: Any?) -> Double? {
         guard let value, !(value is NSNull) else { return nil }
-        if let number = value as? NSNumber {
-            guard !isBooleanNSNumber(number) else { return nil }
-            return number.doubleValue
+        let parsed: Double?
+        if let number = value as? NSNumber, !isBooleanNSNumber(number) {
+            parsed = number.doubleValue
+        } else if let string = value as? String {
+            parsed = Double(string.trimmingCharacters(in: .whitespacesAndNewlines))
+        } else {
+            parsed = nil
         }
-        if let string = value as? String {
-            return Double(string.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        return nil
+        // "nan"/"inf"/"1e400" decode to non-finite values and NSNumber 1e400 becomes infinity;
+        // treat them as missing so they become "unknown", never a fabricated 0%/100%.
+        return parsed?.isFinite == true ? parsed : nil
     }
 
     static func value(atPath path: [String], in root: Any?) -> Any? {
@@ -63,21 +60,11 @@ enum QuotaJSON {
     }
 
     static func firstNumber(in object: [String: Any], keys: [String]) -> Double? {
-        for key in keys {
-            if let value = number(object[key]) {
-                return value
-            }
-        }
-        return nil
+        keys.lazy.compactMap { number(object[$0]) }.first
     }
 
     static func firstString(in object: [String: Any], keys: [String]) -> String? {
-        for key in keys {
-            if let value = string(object[key]) {
-                return value
-            }
-        }
-        return nil
+        keys.lazy.compactMap { string(object[$0]) }.first
     }
 
     private static func isBooleanNSNumber(_ number: NSNumber) -> Bool {
@@ -92,88 +79,26 @@ enum QuotaJSON {
 public enum QuotaDateParser {
     public static func parse(_ value: Any?) -> Date? {
         guard let value, !(value is NSNull) else { return nil }
-
         if let string = value as? String {
-            if let parsed = string.utf8.withContiguousStorageIfAvailable(parseISOBytes) ?? nil {
-                return parsed
-            }
             let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let numeric = Double(trimmed) {
-                return dateFromEpochNumber(numeric)
-            }
-            return parseISO8601(trimmed)
+            return parseISO8601(trimmed) ?? Double(trimmed).flatMap(dateFromEpochNumber)
         }
-
-        if let number = QuotaJSON.number(value) {
-            return dateFromEpochNumber(number)
-        }
-
-        return nil
-    }
-
-    private static func parseISOBytes(_ bytes: UnsafeBufferPointer<UInt8>) -> Date? {
-        // Common provider forms are UTC, with optional milliseconds.
-        guard bytes.count == 20 || bytes.count == 24,
-              bytes[4] == 45, bytes[7] == 45, bytes[10] == 84,
-              bytes[13] == 58, bytes[16] == 58, bytes[bytes.count - 1] == 90 else { return nil }
-
-        func digits(at start: Int, count: Int) -> Int? {
-            var number = 0
-            for i in start..<(start + count) {
-                let digit = bytes[i] &- 48
-                guard digit < 10 else { return nil }
-                number = number * 10 + Int(digit)
-            }
-            return number
-        }
-
-        guard let year = digits(at: 0, count: 4), year >= 1600,
-              let month = digits(at: 5, count: 2), (1...12).contains(month),
-              let day = digits(at: 8, count: 2), day > 0,
-              let hour = digits(at: 11, count: 2), hour < 24,
-              let minute = digits(at: 14, count: 2), minute < 60,
-              let second = digits(at: 17, count: 2), second < 60 else { return nil }
-        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
-        let monthDays = switch month {
-        case 2: leap ? 29 : 28
-        case 4, 6, 9, 11: 30
-        default: 31
-        }
-        guard day <= monthDays else { return nil }
-
-        var milliseconds = 0
-        if bytes.count == 24 {
-            guard bytes[19] == 46, let fraction = digits(at: 20, count: 3) else { return nil }
-            milliseconds = fraction
-        }
-
-        // March-based Gregorian years put leap day at the end of the year.
-        let marchYear = month <= 2 ? year - 1 : year
-        let marchMonth = month <= 2 ? month + 9 : month - 3
-        let dayOfYear = (153 * marchMonth + 2) / 5 + day - 1
-        let days = 365 * marchYear + marchYear / 4 - marchYear / 100 + marchYear / 400 + dayOfYear - 719_468
-        let seconds = ((days * 24 + hour) * 60 + minute) * 60 + second
-        return Date(timeIntervalSince1970: Double(seconds) + Double(milliseconds) / 1_000)
+        return QuotaJSON.number(value).flatMap(dateFromEpochNumber)
     }
 
     private static func parseISO8601(_ string: String) -> Date? {
-        let fractionalFormatter = ISO8601DateFormatter()
-        fractionalFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractionalFormatter.date(from: string) {
-            return date
-        }
-
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: string)
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: string) { return date }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: string)
     }
 
     private static func dateFromEpochNumber(_ number: Double) -> Date? {
         guard number.isFinite else { return nil }
-        if abs(number) > 100_000_000_000 {
-            return Date(timeIntervalSince1970: number / 1_000)
-        }
-        return Date(timeIntervalSince1970: number)
+        let seconds = abs(number) > 100_000_000_000 ? number / 1_000 : number
+        return Date(timeIntervalSince1970: seconds)
     }
 }
 
@@ -206,6 +131,7 @@ func joinPath(_ base: String, _ component: String) -> String {
     return base + "/" + component
 }
 
+/// Callers must ensure `value` is finite (see `QuotaJSON.number`); a non-finite value maps to 0.
 func clampPercent(_ value: Double) -> Double {
     min(100, max(0, value))
 }
