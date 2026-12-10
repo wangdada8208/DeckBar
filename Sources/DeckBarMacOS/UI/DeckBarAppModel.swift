@@ -239,10 +239,18 @@ final class DeckBarAppModel {
     }
 
     private func spawn(@_implicitSelfCapture _ body: @escaping @MainActor () async -> Void) {
-        let task = Task { @MainActor [weak self] in
+        // Two-step declaration: the closure removes its own task from the
+        // registry, but `let task = Task { ... task ... }` is rejected by
+        // the Swift 6 compiler (captures before declaration).
+        var task: Task<Void, Never>!
+        task = Task { @MainActor [weak self] in
             guard let self else { return }
             await body()
-            backgroundTasks.removeAll { $0 == task }
+            // The task being removed cannot have finished yet when body()
+            // returns to this line, but stay defensive against the IUO.
+            if let finishedTask = task {
+                backgroundTasks.removeAll { $0 == finishedTask }
+            }
         }
         trackBackgroundTask(task)
     }
