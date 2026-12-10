@@ -63,6 +63,29 @@ public enum UpdateInstallPlanner {
         )
     }
 
+    public static func isDeckBarAppBundleName(_ name: String) -> Bool {
+        name == "DeckBar.app"
+    }
+
+    /// `.DeckBar.app.incoming.<pid>` staging pattern (pid decimal, no leading zeroes except single 0).
+    public static func isIncomingAppName(_ name: String) -> Bool {
+        let prefix = ".DeckBar.app.incoming."
+        guard name.hasPrefix(prefix) else { return false }
+        let pid = String(name.dropFirst(prefix.count))
+        guard !pid.isEmpty, pid.allSatisfy({ $0.isNumber }) else { return false }
+        if pid.count > 1 && pid.hasPrefix("0") { return false }
+        return Int32(pid) != nil
+    }
+
+    public static func isBackupAppName(_ name: String) -> Bool {
+        let prefix = ".DeckBar.app.backup."
+        guard name.hasPrefix(prefix) else { return false }
+        let pid = String(name.dropFirst(prefix.count))
+        guard !pid.isEmpty, pid.allSatisfy({ $0.isNumber }) else { return false }
+        if pid.count > 1 && pid.hasPrefix("0") { return false }
+        return Int32(pid) != nil
+    }
+
     public static func bundleFacts(infoPlistData: Data, mainExecutableExists: Bool) -> UpdateBundleFacts? {
         guard let plist = try? PropertyListSerialization.propertyList(from: infoPlistData, options: [], format: nil),
               let dictionary = plist as? [String: Any] else {
