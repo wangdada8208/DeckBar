@@ -6,26 +6,21 @@ import DeckBarCore
 @MainActor
 final class SoftwareDimmingOverlayController {
     private var dimmingWindows: [CGDirectDisplayID: NSWindow] = [:]
+    /// Desired overlay alpha per display, kept even when no screen/window is
+    /// currently available so `reconcileDimmingWindows` can replay it after
+    /// a resolution or arrangement change.
+    private var desiredDimmingAlpha: [CGDirectDisplayID: NormalizedLevel] = [:]
     private var builtInBlackoutWindow: NSWindow?
 
-    func setDimming(level: NormalizedLevel, displayID: CGDirectDisplayID) {
-        setDimming(alpha: NormalizedLevel(1 - level.value), displayID: displayID)
-    }
-
-    func setDimming(alpha: NormalizedLevel, displayID: CGDirectDisplayID) {
+    @discardableResult
+    func setDimming(alpha: NormalizedLevel, displayID: CGDirectDisplayID) -> Bool {
         if alpha.value <= 0.001 {
+            desiredDimmingAlpha.removeValue(forKey: displayID)
             clearDimming(displayID: displayID)
-            return
+            return true
         }
-        guard let screen = screen(for: displayID) else {
-            clearDimming(displayID: displayID)
-            return
-        }
-        let window = dimmingWindows[displayID] ?? makeOverlayWindow(for: screen)
-        window.setFrame(screen.frame, display: true)
-        window.contentView?.layer?.backgroundColor = NSColor.black.withAlphaComponent(alpha.value).cgColor
-        window.orderFrontRegardless()
-        dimmingWindows[displayID] = window
+        desiredDimmingAlpha[displayID] = alpha
+        return applyDimming(displayID: displayID, alpha: alpha)
     }
 
     func clearDimming(displayID: CGDirectDisplayID) {
@@ -33,10 +28,42 @@ final class SoftwareDimmingOverlayController {
         dimmingWindows.removeValue(forKey: displayID)
     }
 
+    /// Drops windows/desired state for displays that are no longer active and
+    /// re-frames + recolors every retained overlay against the current
+    /// screen geometry, so resolution changes cannot leave stale frames.
     func reconcileDimmingWindows(activeDisplayIDs: Set<CGDirectDisplayID>) {
+        for displayID in Array(desiredDimmingAlpha.keys) where !activeDisplayIDs.contains(displayID) {
+            desiredDimmingAlpha.removeValue(forKey: displayID)
+            clearDimming(displayID: displayID)
+        }
         for displayID in Array(dimmingWindows.keys) where !activeDisplayIDs.contains(displayID) {
             clearDimming(displayID: displayID)
         }
+        for (displayID, alpha) in desiredDimmingAlpha {
+            _ = applyDimming(displayID: displayID, alpha: alpha)
+        }
+        if let builtInBlackoutWindow,
+           let builtInID = onlineDisplayIDs().first(where: { CGDisplayIsBuiltin($0) != 0 }),
+           let screen = screen(for: builtInID) {
+            builtInBlackoutWindow.setFrame(screen.frame, display: true)
+            builtInBlackoutWindow.orderFrontRegardless()
+        }
+    }
+
+    @discardableResult
+    private func applyDimming(displayID: CGDirectDisplayID, alpha: NormalizedLevel) -> Bool {
+        guard let screen = screen(for: displayID) else {
+            // Keep the desired alpha; reconcile replays it once a screen for
+            // this display exists again.
+            clearDimming(displayID: displayID)
+            return false
+        }
+        let window = dimmingWindows[displayID] ?? makeOverlayWindow(for: screen)
+        window.setFrame(screen.frame, display: true)
+        window.contentView?.layer?.backgroundColor = NSColor.black.withAlphaComponent(alpha.value).cgColor
+        window.orderFrontRegardless()
+        dimmingWindows[displayID] = window
+        return true
     }
 
     @discardableResult
@@ -61,6 +88,7 @@ final class SoftwareDimmingOverlayController {
     func removeAll() {
         for window in dimmingWindows.values { window.orderOut(nil) }
         dimmingWindows.removeAll()
+        desiredDimmingAlpha.removeAll()
         builtInBlackoutWindow?.orderOut(nil)
         builtInBlackoutWindow = nil
     }

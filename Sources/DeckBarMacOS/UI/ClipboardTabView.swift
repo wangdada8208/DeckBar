@@ -211,9 +211,11 @@ private struct ClipboardEntryCardView: View {
     @ViewBuilder
     private var entryContentPreview: some View {
         switch entry.content {
-        case .text(let text):
+        case .text:
             VStack(alignment: .leading, spacing: 5) {
-                Text(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                // previewText is pre-collapsed and capped at 160 chars; laying
+                // out the full payload on every redraw is wasted work.
+                Text(entry.previewText)
                     .font(.caption)
                     .foregroundStyle(.primary)
                     .lineLimit(2)
