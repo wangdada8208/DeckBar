@@ -25,11 +25,24 @@ final class DeckBarAppDelegate: NSObject, NSApplicationDelegate {
         menuBarController = MenuBarController(model: model)
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Defer termination until brightness/clamshell cleanup has actually
+        // drained (bounded), instead of racing an unstructured Task against
+        // process exit.
+        Task { @MainActor [weak self] in
+            guard let self else {
+                NSApp.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            await model.prepareForTermination()
+            model.airPodsHighStereo.stop()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         model.airPodsHighStereo.stop()
-        Task {
-            await model.prepareForTermination()
-        }
     }
 }
 #endif

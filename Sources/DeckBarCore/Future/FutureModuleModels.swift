@@ -1,10 +1,5 @@
 import Foundation
 
-public enum FeatureAvailability: Equatable, Sendable, Codable {
-    case available
-    case planned(version: String, reason: String)
-}
-
 public struct UsbCPortStatus: Identifiable, Equatable, Sendable, Codable {
     public let id: String
     public let connectedDeviceName: String?

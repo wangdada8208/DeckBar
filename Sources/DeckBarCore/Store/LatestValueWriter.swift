@@ -24,7 +24,17 @@ public final class LatestValueWriter<Key: Hashable & Sendable, Value: Equatable 
         }
     }
 
-    public func waitUntilIdle() async {
-        while let worker = workers.values.first { await worker.value }
+    public func waitUntilIdle(timeout: Duration = .seconds(2)) async {
+        // `Task.value` cannot be raced with a timeout inside a structured
+        // task group (the group waits for every child). Instead, observe
+        // worker registration disappearing (set to nil on drain) with a
+        // bounded poll, and give up at the deadline so a hung hardware
+        // write never blocks termination forever.
+        let deadline = ContinuousClock.now + timeout
+        while !workers.isEmpty {
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            guard remaining > .zero else { return }
+            try? await Task.sleep(for: min(remaining, .milliseconds(10)))
+        }
     }
 }
