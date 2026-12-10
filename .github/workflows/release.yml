@@ -45,7 +45,25 @@ jobs:
             exit 1
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          echo "Building release version $VERSION"
+          # Single source of truth for the bundle build number: prefer the
+          # explicit DECKBAR_BUILD input/env, else read the fallback in
+          # MacAppVersionInfo.swift, else fall back to build-app.sh default.
+          # Never hand-maintain a per-version case table again (U-P1-06):
+          # a missing entry must fail loudly instead of shipping a wrong build.
+          EXPECTED_BUILD="${DECKBAR_BUILD:-}"
+          if [[ -z "$EXPECTED_BUILD" ]]; then
+            EXPECTED_BUILD="$(grep -E 'CFBundleVersion' -A1 Sources/DeckBarMacOS/Update/MacAppVersionInfo.swift | grep -Eo '[0-9]+' | head -1 || true)"
+          fi
+          if [[ -z "$EXPECTED_BUILD" ]]; then
+            EXPECTED_BUILD="$(grep -E 'DECKBAR_BUILD:-' scripts/build-app.sh | grep -Eo '[0-9]+' | head -1 || true)"
+          fi
+          if [[ ! "$EXPECTED_BUILD" =~ ^[0-9]+$ ]]; then
+            echo "error: could not derive expected build number for $VERSION" >&2
+            exit 1
+          fi
+          echo "EXPECTED_BUILD=$EXPECTED_BUILD" >> "$GITHUB_ENV"
+          echo "DECKBAR_BUILD=$EXPECTED_BUILD" >> "$GITHUB_ENV"
+          echo "Building release version $VERSION (expected build $EXPECTED_BUILD)" 
 
       - name: Check source hygiene
         run: bash scripts/check-source-hygiene.sh
@@ -56,8 +74,43 @@ jobs:
       - name: Run all tests
         run: swift test
 
+      - name: Configure signing identity (Developer ID when secrets exist)
+        shell: bash
+        env:
+          APPLE_DEVELOPER_ID_CERT_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12 }}
+          APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+          DECKBAR_SIGN_IDENTITY_SECRET: ${{ secrets.DECKBAR_SIGN_IDENTITY }}
+        run: |
+          if [[ -n "${APPLE_DEVELOPER_ID_CERT_P12:-}" ]]; then
+            printf '%s' "$APPLE_DEVELOPER_ID_CERT_P12" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+            security create-keychain -p "$APPLE_DEVELOPER_ID_CERT_PASSWORD" "$RUNNER_TEMP/deckbar-release.keychain-db"
+            security default-keychain -s "$RUNNER_TEMP/deckbar-release.keychain-db"
+            security unlock-keychain -p "$APPLE_DEVELOPER_ID_CERT_PASSWORD" "$RUNNER_TEMP/deckbar-release.keychain-db"
+            security import "$RUNNER_TEMP/developer-id.p12" -k "$RUNNER_TEMP/deckbar-release.keychain-db" -P "$APPLE_DEVELOPER_ID_CERT_PASSWORD" -T /usr/bin/codesign
+            security set-keychain-settings -lut 21600 "$RUNNER_TEMP/deckbar-release.keychain-db"
+            security list-keychains -d user -s "$RUNNER_TEMP/deckbar-release.keychain-db" login.keychain-db
+            SIGN_IDENTITY="${DECKBAR_SIGN_IDENTITY_SECRET:-}"
+            if [[ -z "$SIGN_IDENTITY" ]]; then
+              SIGN_IDENTITY="$(security find-identity -v -p codesigning "$RUNNER_TEMP/deckbar-release.keychain-db" | grep -E 'Developer ID Application' | head -1 | sed -E 's/.*"(.*)"/\1/' || true)"
+            fi
+            if [[ -z "$SIGN_IDENTITY" ]]; then
+              echo "::error::Developer ID certificate imported but no signing identity could be resolved. Set the DECKBAR_SIGN_IDENTITY secret."
+              exit 1
+            fi
+            echo "DECKBAR_SIGN_IDENTITY=$SIGN_IDENTITY" >> "$GITHUB_ENV"
+            echo "SIGNED_WITH_DEVELOPER_ID=true" >> "$GITHUB_ENV"
+            echo "Using Developer ID signing identity: $SIGN_IDENTITY"
+          elif [[ -n "${DECKBAR_SIGN_IDENTITY_SECRET:-}" ]]; then
+            echo "DECKBAR_SIGN_IDENTITY=$DECKBAR_SIGN_IDENTITY_SECRET" >> "$GITHUB_ENV"
+            echo "SIGNED_WITH_DEVELOPER_ID=true" >> "$GITHUB_ENV"
+            echo "Using configured DECKBAR_SIGN_IDENTITY from secrets."
+          else
+            echo "SIGNED_WITH_DEVELOPER_ID=false" >> "$GITHUB_ENV"
+            echo "No Developer ID secrets configured; build-app.sh will fall back to ad-hoc signing."
+          fi
+
       - name: Assemble and sign DeckBar.app
-        run: DECKBAR_VERSION="${VERSION#v}" bash scripts/build-app.sh dist/DeckBar.app
+        run: DECKBAR_VERSION="${VERSION#v}" DECKBAR_BUILD="${EXPECTED_BUILD}" bash scripts/build-app.sh dist/DeckBar.app
 
       - name: Build DMG ZIP and SHA256 sums
         run: bash scripts/build-dmg.sh dist/DeckBar.app "dist/DeckBar-${VERSION}-arm64.dmg"
@@ -92,25 +145,28 @@ jobs:
             PACKAGE_BUILD="$(plutil -extract CFBundleVersion raw "$PLIST")"
             printf '%s: version %s, build %s\n' "${package##*/}" "$PACKAGE_VERSION" "$PACKAGE_BUILD"
             test "$PACKAGE_VERSION" = "${VERSION#v}"
-            case "$VERSION" in
-              v0.7.0) test "$PACKAGE_BUILD" = "7" ;;
-              v0.7.1) test "$PACKAGE_BUILD" = "8" ;;
-              v0.8.0)
-                test "$PACKAGE_BUILD" = "9"
-                test -n "$(plutil -extract NSMicrophoneUsageDescription raw "$PLIST")"
-                test -s "$package/DeckBar.app/Contents/Resources/THIRD_PARTY_NOTICES.md"
-                ;;
-              v0.9.0|v0.10.0)
-                EXPECTED_BUILD=10
-                if [[ "$VERSION" == "v0.10.0" ]]; then
-                  EXPECTED_BUILD=11
-                fi
-                test "$PACKAGE_BUILD" = "$EXPECTED_BUILD"
-                test -n "$(plutil -extract NSMicrophoneUsageDescription raw "$PLIST")"
-                test -s "$package/DeckBar.app/Contents/Resources/AppIcon.icns"
-                test -s "$package/DeckBar.app/Contents/Resources/THIRD_PARTY_NOTICES.md"
-                ;;
-            esac
+            # Dynamic build verification (no hardcoded per-version table):
+            # EXPECTED_BUILD was derived from MacAppVersionInfo.swift /
+            # build-app.sh in the Resolve step. A mismatch fails the release
+            # instead of silently shipping the wrong build number.
+            if [[ -z "${EXPECTED_BUILD:-}" || ! "$EXPECTED_BUILD" =~ ^[0-9]+$ ]]; then
+              echo "error: EXPECTED_BUILD is not set; refusing to verify $VERSION" >&2
+              exit 1
+            fi
+            test "$PACKAGE_BUILD" = "$EXPECTED_BUILD"
+            test -n "$(plutil -extract NSMicrophoneUsageDescription raw "$PLIST")"
+            test -s "$package/DeckBar.app/Contents/Resources/THIRD_PARTY_NOTICES.md"
+            if [[ ! -e "$package/DeckBar.app/Contents/Resources/AppIcon.icns" ]]; then
+              echo "error: AppIcon.icns missing in $package" >&2
+              exit 1
+            fi
+            # Bluetooth usage description must stay absent: the app no longer
+            # calls IOBluetooth unconditionally (TCC root-cause fix). Re-adding
+            # it without a matching gated call site reintroduces repeat prompts.
+            if plutil -extract NSBluetoothAlwaysUsageDescription raw "$PLIST" >/dev/null 2>&1; then
+              echo "error: NSBluetoothAlwaysUsageDescription must not be present in release bundle" >&2
+              exit 1
+            fi
           done
           (cd dist && shasum -a 256 -c SHA256SUMS.txt)
           wc -c "$DMG_PATH" "$ZIP_PATH" "$SUMS_PATH"
@@ -155,8 +211,17 @@ jobs:
           ```
 
           然后再次打开 DeckBar。`SHA256SUMS.txt` 可用于核对下载文件是否完整。
+
+          签名与系统权限提示：__SIGNING_NOTE__
           NOTES
           sed -i '' "s/__VERSION__/$VERSION/g" dist/RELEASE_NOTES.md
+          if [[ "${SIGNED_WITH_DEVELOPER_ID:-false}" == "true" ]]; then
+            SIGNING_NOTE="本版本使用正式 Developer ID 签名，蓝牙、麦克风与辅助功能等系统授权可在后续更新间保持，不会因每次更新重复弹窗。"
+          else
+            SIGNING_NOTE="本版本为临时签名（ad-hoc）。由于每次构建的签名指纹都会变化，macOS 可能把每次更新认作新的应用，导致蓝牙、麦克风与辅助功能的授权在更新后失效并需要重新授权；更新后保存到钥匙串的 GitHub 令牌也可能失效（DeckBar 现已把令牌改存为本地文件以缓解此问题）。如需稳定授权，请等待正式 Developer ID 签名版本或使用手动下载的正式版。"
+          fi
+          # Replace placeholder without word-splitting issues.
+          python3 -c "import pathlib,sys; p=pathlib.Path('dist/RELEASE_NOTES.md'); t=p.read_text(); t=t.replace('__SIGNING_NOTE__', sys.argv[1]); p.write_text(t)" "$SIGNING_NOTE" 
 
           if gh release view "$VERSION" --repo wangdada8208/DeckBar >/dev/null 2>&1; then
             gh release edit "$VERSION" \

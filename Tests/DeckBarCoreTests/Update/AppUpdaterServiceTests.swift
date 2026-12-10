@@ -178,6 +178,61 @@ final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
         XCTAssertFalse(message.contains(testToken))
     }
 
+    func testFailedAutomaticCheckIsThrottledLikeSuccessfulOne() async {
+        let fixture = makeFixture()
+        await fixture.network.setFetchFailure(.networkUnavailable)
+
+        let first = await fixture.service.checkForUpdates(manual: false)
+        let second = await fixture.service.checkForUpdates(manual: false)
+
+        XCTAssertFalse(first)
+        XCTAssertFalse(second)
+        // Failure must also record the throttle timestamp so a private repo
+        // without a token (401) does not retry on every launch (U-P1-05).
+        let fetchCount = await fixture.network.fetchCount
+        XCTAssertEqual(fetchCount, 1)
+        guard case .failed = await fixture.service.state else {
+            XCTFail("Expected failed state to persist after throttled retry")
+            return
+        }
+    }
+
+    func testInstallDuringInFlightCheckIsRejected() async {
+        let fixture = makeFixture()
+        await fixture.network.setFetchDelay(nanoseconds: 300_000_000)
+        async let checkResult = fixture.service.checkForUpdates(manual: true)
+        // Give the check a chance to enter its await window, then try install.
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        let installedDuringCheck = await fixture.service.installAvailableUpdate()
+        let checked = await checkResult
+
+        XCTAssertTrue(checked)
+        XCTAssertFalse(installedDuringCheck, "install must not run concurrently with an in-flight check (U-P1-07)")
+        let scheduleCallCount = await fixture.installer.scheduleCallCount
+        XCTAssertEqual(scheduleCallCount, 0)
+    }
+
+    func testStaleCheckResultDoesNotOverwriteInstallProgress() async {
+        let fixture = makeFixture()
+        // First check succeeds and offers an update.
+        let found = await fixture.service.checkForUpdates(manual: true)
+        XCTAssertTrue(found)
+        await fixture.installer.setScheduleDelay(nanoseconds: 300_000_000)
+        async let installResult = fixture.service.installAvailableUpdate()
+        // Give install a chance to enter its await window, then try a manual
+        // check: it must be refused and must not clobber install progress.
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        let secondCheck = await fixture.service.checkForUpdates(manual: true)
+        let installed = await installResult
+
+        XCTAssertTrue(installed)
+        XCTAssertFalse(secondCheck, "manual check during install must be rejected (generation guard)")
+        let finalState = await fixture.service.state
+        XCTAssertEqual(finalState, .installing(version: SemanticVersion(major: 0, minor: 3, patch: 0)))
+        let fetchCount = await fixture.network.fetchCount
+        XCTAssertEqual(fetchCount, 1, "rejected check must not hit the network again")
+    }
+
     func testSaveAndClearTokenAreForwardedToAuthProvider() async throws {
         let fixture = makeFixture()
         try await fixture.service.saveToken("saved-token")
@@ -356,6 +411,7 @@ private actor FakeUpdateInstallerBackend: UpdateInstallerBackend {
     private let stagedInstallation: UpdateStagedInstallation
     private var verifyFailure: UpdateFailure?
     private var scheduleFailure: UpdateFailure?
+    private var scheduleDelayNanoseconds: UInt64 = 0
     private(set) var verifyCallCount = 0
     private(set) var scheduleCallCount = 0
     private(set) var lastExpectedSHA256: String?
@@ -372,6 +428,10 @@ private actor FakeUpdateInstallerBackend: UpdateInstallerBackend {
         scheduleFailure = failure
     }
 
+    func setScheduleDelay(nanoseconds: UInt64) {
+        scheduleDelayNanoseconds = nanoseconds
+    }
+
     func verifyAndStage(update: AvailableUpdate, archiveURL: URL, expectedSHA256: String) async throws -> UpdateStagedInstallation {
         verifyCallCount += 1
         lastExpectedSHA256 = expectedSHA256
@@ -381,6 +441,9 @@ private actor FakeUpdateInstallerBackend: UpdateInstallerBackend {
 
     func scheduleInstallation(of stagedInstallation: UpdateStagedInstallation) async throws {
         scheduleCallCount += 1
+        if scheduleDelayNanoseconds > 0 {
+            try? await Task.sleep(nanoseconds: scheduleDelayNanoseconds)
+        }
         if let scheduleFailure { throw scheduleFailure }
     }
 }
