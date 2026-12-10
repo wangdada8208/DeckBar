@@ -352,7 +352,7 @@ actor MacDisplayBackend: DisplayBackend {
         // brightness there would light the wrong panel. Fall back to the
         // persisted ID only if it is still a built-in display.
         let targetID = firstBuiltInDisplayID()
-            ?? persisted.displayID.filter { CGDisplayIsBuiltin($0) != 0 }
+            ?? persisted.displayID.flatMap { CGDisplayIsBuiltin($0) != 0 ? $0 : nil }
         guard let targetID else { return }
         let target = BuiltInPanelBrightnessPolicy.restoreBrightness(
             saved: persisted.savedBrightness ?? savedBuiltInBrightness

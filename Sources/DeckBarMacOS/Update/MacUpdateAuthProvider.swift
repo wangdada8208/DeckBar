@@ -126,7 +126,7 @@ public struct MacUpdateAuthProvider: UpdateAuthProvider {
         // createFile on an existing file does not update permissions/contents
         // via attributes; enforce both explicitly (idempotent migration path).
         do {
-            if try? Data(contentsOf: tokenFileURL) != data {
+            if (try? Data(contentsOf: tokenFileURL)) != data {
                 try data.write(to: tokenFileURL, options: [.atomic])
             }
             try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tokenFileURL.path)

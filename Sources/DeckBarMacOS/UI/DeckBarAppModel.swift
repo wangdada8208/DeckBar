@@ -238,7 +238,7 @@ final class DeckBarAppModel {
         return task
     }
 
-    private func spawn(_ body: @escaping @MainActor () async -> Void) {
+    private func spawn(@_implicitSelfCapture _ body: @escaping @MainActor () async -> Void) {
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             await body()
