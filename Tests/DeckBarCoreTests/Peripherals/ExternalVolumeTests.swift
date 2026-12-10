@@ -165,6 +165,11 @@ final class ExternalVolumeTests: XCTestCase {
         XCTAssertFalse(ExternalVolumePolicy.shouldIncludeVolume(mountPath: "/Volumes/NAS", isLocal: false, isInternal: false, isRemovable: true, isEjectable: true))
         XCTAssertFalse(ExternalVolumePolicy.shouldIncludeVolume(mountPath: "/Volumes/.timemachine/backup", isLocal: true, isInternal: false, isRemovable: true, isEjectable: true))
         XCTAssertFalse(ExternalVolumePolicy.shouldIncludeVolume(mountPath: "/Volumes/Recovery", isLocal: true, isInternal: false, isRemovable: false, isEjectable: false))
+        // E-04: a genuinely external drive merely named like a system
+        // volume must not be hidden by the name prefixes. Only
+        // non-removable, non-ejectable volumes keep the exclusion.
+        XCTAssertTrue(ExternalVolumePolicy.shouldIncludeVolume(mountPath: "/Volumes/Update", isLocal: true, isInternal: false, isRemovable: true, isEjectable: true))
+        XCTAssertFalse(ExternalVolumePolicy.shouldIncludeVolume(mountPath: "/Volumes/Update", isLocal: true, isInternal: false, isRemovable: false, isEjectable: false))
         XCTAssertTrue(ExternalVolumePolicy.shouldIncludeVolume(mountPath: "/Volumes/Samsung T7", isLocal: true, isInternal: false, isRemovable: true, isEjectable: true))
     }
 
@@ -248,6 +253,29 @@ final class ExternalVolumeTests: XCTestCase {
         )
         XCTAssertTrue(denied.contains("WorkDisk"))
         XCTAssertTrue(denied.contains("权限"))
+    }
+
+    // E-02: pre-eject identity re-check. A same-named replacement volume
+    // mounted at the identical path has a different BSD name/UUID and
+    // must be refused; the identical device passes; rows listed without
+    // any identifier fall back to path-only matching (legacy).
+    func testEjectIdentityMatchesRejectsSwappedDeviceAtSamePath() {
+        XCTAssertTrue(ExternalVolumePolicy.ejectIdentityMatches(
+            listedBSDName: "disk4s1", listedVolumeUUID: nil,
+            currentBSDName: "disk4s1", currentVolumeUUID: nil))
+        XCTAssertFalse(ExternalVolumePolicy.ejectIdentityMatches(
+            listedBSDName: "disk4s1", listedVolumeUUID: nil,
+            currentBSDName: "disk7s1", currentVolumeUUID: nil))
+        XCTAssertFalse(ExternalVolumePolicy.ejectIdentityMatches(
+            listedBSDName: nil, listedVolumeUUID: "AAAA-1111",
+            currentBSDName: "disk7s1", currentVolumeUUID: "bbbb-2222"))
+        XCTAssertTrue(ExternalVolumePolicy.ejectIdentityMatches(
+            listedBSDName: nil, listedVolumeUUID: "AAAA-1111",
+            currentBSDName: "disk7s1", currentVolumeUUID: "aaaa-1111"))
+        XCTAssertTrue(ExternalVolumePolicy.ejectIdentityMatches(
+            listedBSDName: nil, listedVolumeUUID: nil,
+            currentBSDName: "disk7s1", currentVolumeUUID: nil))
+        XCTAssertTrue(ExternalVolumePolicy.ejectIdentityChangedMessage.contains("已变更"))
     }
 
     func testCoordinatorRefreshesAndEjectsVolumes() async {

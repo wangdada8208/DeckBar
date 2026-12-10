@@ -93,10 +93,16 @@ final class PeripheralPropertyTests: XCTestCase {
             let device = BluetoothPeripheralBattery(id: "fixture", name: label, category: category,
                                                     batteryPercent: reportsMain ? main : nil,
                                                     subBatteries: [.init(label: "Left", percent: sub)], isCharging: charging)
-            let low = !charging && ((reportsMain && main <= 20) || sub <= 20)
-            return category == categories[kind] && device.isLowBattery == low
-                && device.batteryPercent == (reportsMain ? min(100, max(0, main)) : nil)
-                && device.semanticLevel == (charging ? .charging : low ? .low : .normal)
+            // B-03: the model preserves the stored percent verbatim
+            // (parser rejects sentinels before construction); derived
+            // low-battery/semantic state must ignore sentinel readings
+            // (< 0 or > 100) instead of treating them as real charge.
+            let expectedMain: Int? = reportsMain && (0...100).contains(main) ? main : nil
+            let expectedLow = !charging && ((expectedMain.map { $0 <= 20 } ?? false) || (0...100).contains(sub) && sub <= 20)
+            return category == categories[kind] && device.isLowBattery == expectedLow
+                && device.batteryPercent == (reportsMain ? main : nil)
+                && device.semanticLevel == (charging ? .charging : expectedLow ? .low
+                    : (expectedMain != nil || (0...100).contains(sub)) ? .normal : .unknown)
         }
     }
 

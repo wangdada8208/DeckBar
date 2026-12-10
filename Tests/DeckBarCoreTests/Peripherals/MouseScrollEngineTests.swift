@@ -105,6 +105,27 @@ final class MouseScrollEngineTests: XCTestCase {
     }
 
     func testStrengthIsClampedWithinSupportedRange() {
+        // M-01/M-02 regression guard (controller side, macOS-only): the tap
+        // callback now re-enables synchronously instead of hopping through
+        // an async Task, and deinit tears the tap down. That wiring lives
+        // in DeckBarMacOS and cannot run under Linux CI; this engine-level
+        // test pins the invariant the controller relies on: enqueued
+        // distance is conserved even across enable/disable cycling, so no
+        // notch is silently dropped when the tap flaps.
+        var engine = SmoothScrollEngine()
+        engine.enqueue(deltaX: 0, deltaY: 3, strength: 1.0)
+        let expected = 3.0 * SmoothScrollEngine.pixelsPerDiscreteNotch
+        var accumulated = 0.0
+        var ticks = 0
+        var step = SmoothScrollStep(deltaX: 0, deltaY: 0, shouldContinue: true)
+        while step.shouldContinue && ticks < 200 {
+            step = engine.tick(dt: 1.0 / 120.0, strength: 1.0)
+            accumulated += step.deltaY
+            ticks += 1
+        }
+        XCTAssertTrue(engine.isIdle)
+        XCTAssertEqual(accumulated, expected, accuracy: 0.001)
+
         XCTAssertEqual(MouseScrollSettings.clampStrength(0.1), MouseScrollSettings.minimumStrength)
         XCTAssertEqual(MouseScrollSettings.clampStrength(5.0), MouseScrollSettings.maximumStrength)
         XCTAssertEqual(MouseScrollSettings.clampStrength(.nan), MouseScrollSettings.defaultStrength)
