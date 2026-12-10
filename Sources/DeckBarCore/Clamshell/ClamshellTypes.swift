@@ -54,31 +54,3 @@ public struct ClamshellSafetyDecision: Equatable, Sendable, Codable {
     public var explanation: String
 
 }
-
-public struct ClamshellLeaseWatchdogState: Equatable, Sendable, Codable {
-    public private(set) var leaseExpiresAt: Date?
-
-    public init(leaseExpiresAt: Date? = nil) {
-        self.leaseExpiresAt = leaseExpiresAt
-    }
-
-    @discardableResult
-    public mutating func renew(leaseSeconds: Int, now: Date) -> Date? {
-        guard leaseSeconds > 0 else {
-            leaseExpiresAt = nil
-            return nil
-        }
-        let expiresAt = now.addingTimeInterval(TimeInterval(leaseSeconds))
-        leaseExpiresAt = expiresAt
-        return expiresAt
-    }
-
-    public mutating func clear() {
-        leaseExpiresAt = nil
-    }
-
-    public func isExpired(at now: Date) -> Bool {
-        guard let leaseExpiresAt else { return false }
-        return now >= leaseExpiresAt
-    }
-}

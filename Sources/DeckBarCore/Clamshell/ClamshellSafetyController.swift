@@ -40,6 +40,11 @@ public enum ClamshellSafetyController {
         }
 
         if !input.isOnACPower, let battery = input.batteryPercent, battery <= config.batteryThresholdPercent {
+            // Low-battery guard is keyed on AC attach (not the `isCharging`
+            // flag): a battery that is discharging below the threshold must
+            // restore closed-lid sleep even if firmware reports a stale
+            // charging state. AC power alone does not exempt the device
+            // from the temperature guard above.
             if input.currentlyArmed {
                 return ClamshellSafetyDecision(
                     action: .disarm(.lowBattery(battery)),
@@ -77,10 +82,5 @@ public enum ClamshellSafetyController {
             return String(Int(value.rounded()))
         }
         return String(format: "%.1f", value)
-    }
-
-    public static func watchdogDidExpire(lastHeartbeatAt: Date?, now: Date, leaseSeconds: Int) -> Bool {
-        guard leaseSeconds > 0, let lastHeartbeatAt else { return false }
-        return now.timeIntervalSince(lastHeartbeatAt) >= TimeInterval(leaseSeconds)
     }
 }
