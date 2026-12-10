@@ -58,13 +58,39 @@ public struct BatteryStatus: Equatable, Sendable, Codable {
 }
 
 public enum BatteryTelemetry {
+    /// Plausible upper bound for a laptop battery voltage reading (30 V).
+    public static let maximumPlausibleMillivolts: Int64 = 30_000
+    /// Plausible upper bound for instantaneous battery power (300 W).
+    public static let maximumPlausibleWatts: Double = 300
+
+    /// Signed instantaneous power from a *signed* millivolt reading.
+    ///
+    /// Sign convention follows the firmware reading: discharging is
+    /// positive on most hardware (some hardware reports the opposite).
+    /// Implausible magnitudes (negative voltage, enormous currents) are
+    /// discarded instead of surfacing astronomical wattage in the UI.
+    public static func watts(signedMilliamps: Int64, millivoltsSigned value: Int64) -> Double? {
+        guard value > 0, value <= maximumPlausibleMillivolts else { return nil }
+        let watts = Double(signedMilliamps) * Double(value) / 1_000_000
+        guard watts.isFinite, abs(watts) <= maximumPlausibleWatts else { return nil }
+        return watts
+    }
+
+    /// Legacy unsigned entry point kept for existing callers/tests.
+    /// Values above the plausible voltage bound are wrapped/negative
+    /// encodings (e.g. a negative firmware voltage read as `UInt64`);
+    /// they clamp to 0 W rather than producing astronomical wattage.
+    /// New code should use the signed entry point above.
     public static func watts(signedMilliamps: Int64, millivolts: UInt64) -> Double {
-        Double(signedMilliamps) * Double(millivolts) / 1_000_000
+        guard millivolts <= UInt64(maximumPlausibleMillivolts) else { return 0 }
+        return watts(signedMilliamps: signedMilliamps, millivoltsSigned: Int64(millivolts)) ?? 0
     }
 
     public static func healthFraction(maximum: UInt64, design: UInt64) -> Double? {
         guard maximum > 0, design > 0 else { return nil }
-        return Double(maximum) / Double(design)
+        // Firmware can report raw capacity above design capacity; health
+        // above 100% is noise, clamp it to the physical range.
+        return min(1, Double(maximum) / Double(design))
     }
 }
 
@@ -79,6 +105,10 @@ public enum PowerReleaseReason: String, Equatable, Sendable, Codable {
 public enum PowerAction: Equatable, Sendable {
     case acquireSleepPrevention(SleepKeepMode)
     case releaseSleepPrevention(reason: PowerReleaseReason)
+    // `PowerPolicy.transitionAction` never produces this case today;
+    // display sleep goes through `DeckBarCoordinator.sleepDisplaysKeepingSystemAwake()`
+    // directly. Kept (rather than deleted) because the coordinator's
+    // switch over this enum lives outside the power/clamshell scope.
     case sleepDisplaysKeepingSystemAwake
 }
 

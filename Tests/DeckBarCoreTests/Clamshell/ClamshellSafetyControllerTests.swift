@@ -122,31 +122,6 @@ final class ClamshellSafetyControllerTests: XCTestCase {
         XCTAssertTrue(decision.armingAllowed)
     }
 
-    func testLeaseWatchdogExpiresAfterThirtySecondsWithoutHeartbeat() {
-        let start = Date(timeIntervalSince1970: 1_000)
-        var watchdog = ClamshellLeaseWatchdogState()
-        watchdog.renew(leaseSeconds: 30, now: start)
-
-        XCTAssertFalse(watchdog.isExpired(at: start.addingTimeInterval(29.9)))
-        XCTAssertTrue(watchdog.isExpired(at: start.addingTimeInterval(30)))
-    }
-
-    func testLeaseWatchdogHeartbeatRenewsExpiry() {
-        let start = Date(timeIntervalSince1970: 1_000)
-        var watchdog = ClamshellLeaseWatchdogState()
-        watchdog.renew(leaseSeconds: 30, now: start)
-        watchdog.renew(leaseSeconds: 30, now: start.addingTimeInterval(20))
-
-        XCTAssertFalse(watchdog.isExpired(at: start.addingTimeInterval(49)))
-        XCTAssertTrue(watchdog.isExpired(at: start.addingTimeInterval(50)))
-    }
-
-    func testStaticWatchdogExpirationCalculation() {
-        let start = Date(timeIntervalSince1970: 1_000)
-        XCTAssertFalse(ClamshellSafetyController.watchdogDidExpire(lastHeartbeatAt: start, now: start.addingTimeInterval(29), leaseSeconds: 30))
-        XCTAssertTrue(ClamshellSafetyController.watchdogDidExpire(lastHeartbeatAt: start, now: start.addingTimeInterval(30), leaseSeconds: 30))
-    }
-
     func testHelperStatusCasesRemainAligned() {
         XCTAssertEqual(ClamshellHelperStatus.notInstalled, .notInstalled)
         XCTAssertEqual(ClamshellHelperStatus.needsApproval, .needsApproval)

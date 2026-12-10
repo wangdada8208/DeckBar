@@ -31,7 +31,11 @@ final class MacPollingScheduler {
 
     func schedule(_ job: Job, every interval: Duration, tolerance: Duration, firstDelay: Duration = .zero,
                   replacing: Bool = false, action: @escaping @MainActor () async -> Void) {
-        guard replacing || entries[job] == nil else { return }
+        // Always adopt the newest parameters. The legacy non-replacing
+        // mode silently discarded updates (e.g. the updates job moving
+        // its next check after a manual check); `replacing` is retained
+        // for call-site compatibility and no longer changes behavior.
+        _ = replacing
         entries[job]?.task?.cancel()
         entries[job] = Entry(interval: interval, tolerance: tolerance, deadline: clock.now + firstDelay,
                              wakeTolerance: min(tolerance, firstDelay * 0.25), action: action)
@@ -67,6 +71,11 @@ final class MacPollingScheduler {
             do {
                 try await clock.sleep(until: deadline, tolerance: tolerance)
             } catch {
+                // Cancelled sleep: whoever cancelled us (`arm`/`stop`)
+                // already installed the successor wake or cleared all
+                // jobs, so there is nothing to re-arm here. Re-arming
+                // from the cancelled task would cancel its successor
+                // and churn forever.
                 return
             }
             guard !Task.isCancelled else { return }
@@ -78,7 +87,16 @@ final class MacPollingScheduler {
         let now = clock.now
         for (job, entry) in entries where entry.task == nil && entry.deadline <= now {
             entry.task = Task { [weak self, weak entry] in
-                guard let entry, !Task.isCancelled else { return }
+                guard let entry, !Task.isCancelled else {
+                    // Cancelled before it started: clear the slot and
+                    // re-arm, otherwise the `task == nil` filters in
+                    // `arm`/`runDueJobs` exclude this job forever.
+                    if let self, self.entries[job] === entry {
+                        entry.task = nil
+                        self.arm()
+                    }
+                    return
+                }
                 await entry.action()
                 guard let self, self.entries[job] === entry else { return }
                 entry.task = nil

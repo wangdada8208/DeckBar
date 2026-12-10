@@ -9,8 +9,15 @@ final class MacPowerSourceMonitor {
 
     private final class Registration {
         let source: CFRunLoopSource
+        /// Strongly held so the C callback context can never dangle:
+        /// the source stays invalidated (in `deinit`) only after this
+        /// reference is gone, and `stop()` drops it synchronously.
+        let monitor: MacPowerSourceMonitor
 
-        init(_ source: CFRunLoopSource) { self.source = source }
+        init(_ source: CFRunLoopSource, monitor: MacPowerSourceMonitor) {
+            self.source = source
+            self.monitor = monitor
+        }
 
         deinit { CFRunLoopSourceInvalidate(source) }
     }
@@ -28,7 +35,7 @@ final class MacPowerSourceMonitor {
             }
         }, Unmanaged.passUnretained(self).toOpaque()) else { return }
         let source = handle.takeRetainedValue()
-        registration = Registration(source)
+        registration = Registration(source, monitor: self)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
     }
 
