@@ -92,7 +92,7 @@ struct DeckBarPopoverView: View {
 
     var body: some View {
         ZStack {
-            VisualEffectBackground(material: .popover)
+            VisualEffectBackground()
 
             switch surface {
             case .onboarding:
@@ -164,9 +164,7 @@ struct DeckBarPopoverView: View {
             }
         }
         .onAppear {
-            let showsSystemTab = surface == .main || surface.drilldownCategory != nil
-            model.setDisplayedTab(showsSystemTab ? selectedTab : nil)
-            model.setProcessCategory(surface.drilldownCategory)
+            syncModelTabState()
             onPreferredHeightChange?(preferredHeight)
         }
         .onChange(of: selectedTab) { _, tab in
@@ -174,9 +172,7 @@ struct DeckBarPopoverView: View {
             model.setDisplayedTab(showsSystemTab ? tab : nil)
         }
         .onChange(of: surface) { _, surface in
-            let showsSystemTab = surface == .main || surface.drilldownCategory != nil
-            model.setDisplayedTab(showsSystemTab ? selectedTab : nil)
-            model.setProcessCategory(surface.drilldownCategory)
+            syncModelTabState()
         }
         .onChange(of: preferredHeight) { _, newHeight in
             onPreferredHeightChange?(newHeight)
@@ -217,7 +213,10 @@ struct DeckBarPopoverView: View {
                     }
                 )
 
-                if model.shouldShowUpdateBanner {
+                // Expanding a QuickPanel temporarily hides the update banner
+                // so the panel gets the full height budget instead of being
+                // clamped by the 520pt ceiling over the tab area.
+                if model.shouldShowUpdateBanner, activeQuickPanel == .none {
                     UpdateBannerView(model: model)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
@@ -263,6 +262,12 @@ struct DeckBarPopoverView: View {
 
     private func animate(_ changes: @escaping () -> Void) {
         withAnimation(reduceMotion ? nil : DeckBarTheme.spring, changes)
+    }
+
+    private func syncModelTabState() {
+        let showsSystemTab = surface == .main || surface.drilldownCategory != nil
+        model.setDisplayedTab(showsSystemTab ? selectedTab : nil)
+        model.setProcessCategory(surface.drilldownCategory)
     }
 }
 
@@ -359,14 +364,22 @@ private struct UpdateBannerView: View {
         }
     }
 
-    private func availableBanner(_ update: AvailableUpdate) -> some View {
+    private func bannerShell(tint: Color, systemImage: String, @ViewBuilder content: () -> some View) -> some View {
         HStack(spacing: 9) {
-            Image(systemName: DeckBarSymbols.updateAvailable)
+            Image(systemName: systemImage)
                 .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(DeckBarTheme.accent)
+                .foregroundStyle(tint)
                 .frame(width: 27, height: 27)
-                .background(DeckBarTheme.accent.opacity(0.15), in: Circle())
+                .background(tint.opacity(0.15), in: Circle())
+            content()
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .deckBarGlass(in: RoundedRectangle(cornerRadius: 17, style: .continuous), tint: tint)
+    }
 
+    private func availableBanner(_ update: AvailableUpdate) -> some View {
+        bannerShell(tint: DeckBarTheme.accent, systemImage: DeckBarSymbols.updateAvailable) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("发现新版本 v\(update.version)")
                     .font(.caption.weight(.bold))
@@ -375,16 +388,13 @@ private struct UpdateBannerView: View {
                     .deckBarSecondaryCaption2()
                     .lineLimit(1)
             }
-
             Spacer(minLength: 4)
-
             Button("一键更新") {
                 model.installAvailableUpdate()
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
             .tint(DeckBarTheme.accent)
-
             Button(action: { model.dismissUpdateBanner() }) {
                 Image(systemName: DeckBarSymbols.close)
                     .font(.system(size: 8, weight: .bold))
@@ -395,19 +405,10 @@ private struct UpdateBannerView: View {
             .buttonStyle(.plain)
             .help("暂时隐藏此版本提示")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .deckBarGlass(in: RoundedRectangle(cornerRadius: 17, style: .continuous), tint: DeckBarTheme.accent)
     }
 
     private func progressBanner(title: String, systemImage: String, progress: Double?) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(DeckBarTheme.green)
-                .frame(width: 27, height: 27)
-                .background(DeckBarTheme.green.opacity(0.15), in: Circle())
-
+        bannerShell(tint: DeckBarTheme.green, systemImage: systemImage) {
             VStack(alignment: .leading, spacing: 5) {
                 Text(title)
                     .font(.caption.weight(.bold))
@@ -422,12 +423,8 @@ private struct UpdateBannerView: View {
                         .tint(DeckBarTheme.accent)
                 }
             }
-
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .deckBarGlass(in: RoundedRectangle(cornerRadius: 17, style: .continuous), tint: DeckBarTheme.green)
     }
 }
 
@@ -440,37 +437,16 @@ private struct QuickActionsRow: View {
         VStack(spacing: 0) {
             DeckBarGlassEffectContainer(spacing: 9) {
                 HStack(spacing: 8) {
-                    quickActionButton(
-                        title: "一键息屏",
-                        subtitle: "熄屏不停机",
-                        systemImage: DeckBarSymbols.sleepDisplays,
-                        tint: DeckBarTheme.cyan,
-                        isActive: false,
-                        help: "熄灭屏幕，同时保持系统继续运行"
-                    ) {
-                        model.sleepDisplaysKeepingSystemAwake()
-                    }
-
-                    quickActionButton(
-                        title: "永不休眠",
-                        subtitle: keepAwakeSubtitle,
-                        systemImage: keepAwakeIsOff ? DeckBarSymbols.keepAwakeOff : DeckBarSymbols.bolt,
-                        tint: DeckBarTheme.amber,
-                        isActive: !keepAwakeIsOff || activePanel == .keepAwake,
-                        help: "当前：\(model.keepAwakeDescription)。点按展开定时预设。"
-                    ) {
-                        togglePanel(.keepAwake)
-                    }
-
-                    quickActionButton(
-                        title: "合盖运行",
-                        subtitle: clamshellSubtitle,
-                        systemImage: model.clamshellArmed ? DeckBarSymbols.laptopClosed : DeckBarSymbols.laptop,
-                        tint: DeckBarTheme.violet,
-                        isActive: model.clamshellArmed || model.clamshellRequested || activePanel == .clamshell,
-                        help: model.clamshellSafetyExplanation ?? "合盖运行需要安装并授权系统助手；低电量或过热时会自动保护。"
-                    ) {
-                        handleClamshellTap()
+                    ForEach(tiles, id: \.title) { tile in
+                        quickActionButton(
+                            title: tile.title,
+                            subtitle: tile.subtitle,
+                            systemImage: tile.systemImage,
+                            tint: tile.tint,
+                            isActive: tile.isActive,
+                            help: tile.help,
+                            action: tile.action
+                        )
                     }
                 }
                 .frame(height: 64)
@@ -491,6 +467,33 @@ private struct QuickActionsRow: View {
                     .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
             }
         }
+    }
+
+    private struct QuickActionTile {
+        let title: String
+        let subtitle: String
+        let systemImage: String
+        let tint: Color
+        let isActive: Bool
+        let help: String
+        let action: () -> Void
+    }
+
+    private var tiles: [QuickActionTile] {
+        [
+            QuickActionTile(title: "一键息屏", subtitle: "熄屏不停机", systemImage: DeckBarSymbols.sleepDisplays,
+                            tint: DeckBarTheme.cyan, isActive: false,
+                            help: "熄灭屏幕，同时保持系统继续运行") { model.sleepDisplaysKeepingSystemAwake() },
+            QuickActionTile(title: "永不休眠", subtitle: keepAwakeSubtitle,
+                            systemImage: keepAwakeIsOff ? DeckBarSymbols.keepAwakeOff : DeckBarSymbols.bolt,
+                            tint: DeckBarTheme.amber, isActive: !keepAwakeIsOff || activePanel == .keepAwake,
+                            help: "当前：\(model.keepAwakeDescription)。点按展开定时预设。") { togglePanel(.keepAwake) },
+            QuickActionTile(title: "合盖运行", subtitle: clamshellSubtitle,
+                            systemImage: model.clamshellArmed ? DeckBarSymbols.laptopClosed : DeckBarSymbols.laptop,
+                            tint: DeckBarTheme.violet,
+                            isActive: model.clamshellArmed || model.clamshellRequested || activePanel == .clamshell,
+                            help: model.clamshellSafetyExplanation ?? "合盖运行需要安装并授权系统助手；低电量或过热时会自动保护。") { handleClamshellTap() },
+        ]
     }
 
     private func quickActionButton(
@@ -794,8 +797,9 @@ private struct ErrorToast: View {
             Text(message)
                 .font(.caption)
                 .foregroundStyle(.primary)
-                .lineLimit(2)
+                .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
+                .help(message)
             Spacer(minLength: 4)
             Button(action: dismiss) {
                 Image(systemName: DeckBarSymbols.close)

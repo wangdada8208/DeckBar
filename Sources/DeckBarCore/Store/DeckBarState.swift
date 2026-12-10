@@ -9,8 +9,6 @@ public struct DeckBarState: Equatable, Sendable {
     public var powerKeep = PowerKeepState()
     public var batteryStatus: BatteryStatus? = nil
     public var powerError: String? = nil
-    public var usbCInspectorAvailability: FeatureAvailability = .available
-    public var agentQuotaHubAvailability: FeatureAvailability = .available
     public var usbCPorts: [UsbCPortStatus] = []
     public var usbCError: String? = nil
     public var clamshellRequested = false

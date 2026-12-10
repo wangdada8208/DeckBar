@@ -77,10 +77,11 @@ struct PeripheralsTabView: View {
             }
 
             if let feedback = model.volumeFeedback {
+                let color: Color = feedback.isError ? DeckBarTheme.amber : DeckBarTheme.green
                 HStack(alignment: .top, spacing: 7) {
                     Image(systemName: feedback.isError ? DeckBarSymbols.warningFill : DeckBarSymbols.checkmarkCircle)
                         .font(.caption)
-                        .foregroundStyle(feedback.isError ? DeckBarTheme.amber : DeckBarTheme.green)
+                        .foregroundStyle(color)
                     Text(feedback.message)
                         .font(.caption)
                         .fixedSize(horizontal: false, vertical: true)
@@ -94,7 +95,7 @@ struct PeripheralsTabView: View {
                 }
                 .padding(9)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background((feedback.isError ? DeckBarTheme.amber : DeckBarTheme.green).opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
             if model.externalVolumes.isEmpty {
@@ -153,22 +154,24 @@ struct PeripheralsTabView: View {
 
             DeckBarCard(padding: 11) {
                 VStack(alignment: .leading, spacing: 9) {
-                    DeckBarCompactToggle(
+                    DeckBarSettingToggle(
                         title: "外接鼠标反向滚动",
                         detail: "仅反转外接鼠标滚轮，保留触控板自然方向",
                         isOn: Binding(
                             get: { model.mouseScrollSettings.reverseExternalMouseScroll },
                             set: { model.setReverseExternalMouseScroll($0) }
-                        )
+                        ),
+                        compact: true
                     )
                     Divider().opacity(0.32)
-                    DeckBarCompactToggle(
+                    DeckBarSettingToggle(
                         title: "鼠标平滑滚动",
                         detail: "将离散滚轮刻度转为流畅的逐帧滚动",
                         isOn: Binding(
                             get: { model.mouseScrollSettings.smoothMouseScrollEnabled },
                             set: { model.setSmoothMouseScrollEnabled($0) }
-                        )
+                        ),
+                        compact: true
                     )
 
                     if model.mouseScrollSettings.smoothMouseScrollEnabled {
