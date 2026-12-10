@@ -179,6 +179,110 @@ final class BluetoothPeripheralTests: XCTestCase {
         XCTAssertEqual(merged.map(\.id), ["aabbccddeeff", "112233445566"])
     }
 
+    // B-03: firmware sentinels (-1 = unknown, 255 = full-scale) and other
+    // out-of-range percents must be rejected, never clamped into a fake
+    // 0% (false low-battery alarm) or fake 100% (false full reading).
+    func testSentinelPercentsAreRejectedNotClamped() throws {
+        let dictionaries: [[String: Any]] = [
+            ["Product": "Magic Mouse", "Transport": "Bluetooth", "BatteryPercent": -1],
+            ["Product": "Magic Keyboard", "Transport": "Bluetooth", "BatteryPercent": 255],
+            ["Product": "Magic Trackpad", "Transport": "Bluetooth", "BatteryPercent": 101],
+            ["Product": "MX Master", "Transport": "Bluetooth", "BatteryPercent": 0]
+        ]
+        let parsed = BluetoothBatteryParser.parseIOKitHIDDevices(dictionaries)
+        XCTAssertEqual(parsed.map(\.name), ["MX Master"])
+        XCTAssertEqual(parsed.first?.batteryPercent, 0)
+
+        let profilerJSON = """
+        {
+          "SPBluetoothDataType": [
+            {
+              "device_connected": [
+                {
+                  "AirPods": {
+                    "device_batteryLevelLeft": "-1%",
+                    "device_batteryLevelRight": "255%",
+                    "device_batteryLevelCase": "50%"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+        """
+        let profiler = try BluetoothBatteryParser.parseSystemProfilerBluetooth(data: Data(profilerJSON.utf8))
+        let airpods = try XCTUnwrap(profiler.first)
+        XCTAssertEqual(airpods.subBatteries.map(\.label), ["充电盒"])
+        XCTAssertEqual(airpods.subBatteries.map(\.percent), [50])
+        // Only the case reported a valid reading; the headline percent
+        // must stay unknown rather than adopting the case value.
+        XCTAssertNil(airpods.batteryPercent)
+    }
+
+    // B-07: a wired device whose serial merely contains "-" is not a
+    // Bluetooth device; only an explicit Bluetooth transport/flag or a
+    // strict BD_ADDR-shaped address qualifies.
+    func testHIDParserRejectsWiredSerialWithDashButAcceptsBDAddrShape() {
+        let dictionaries: [[String: Any]] = [
+            ["Product": "USB Keyboard", "SerialNumber": "SN-1234-ABCD", "BatteryPercent": 80],
+            ["Product": "BLE Mouse", "DeviceAddress": "AA:BB:CC:DD:EE:FF", "BatteryPercent": 66]
+        ]
+        let parsed = BluetoothBatteryParser.parseIOKitHIDDevices(dictionaries)
+        XCTAssertEqual(parsed.map(\.name), ["BLE Mouse"])
+        XCTAssertNotNil(parsed.first?.id.hasPrefix("aabbccddeeff"))
+    }
+
+    // B-01: the profiler snapshot is fresher than the HID reading, so it
+    // must win for percent and charging state. A stale HID percent (85%)
+    // or a sticky isCharging=true must never mask the newer 12%.
+    func testMergePrefersFresherProfilerReadingAndClearsStickyCharging() {
+        let staleHID = BluetoothPeripheralBattery(
+            id: "aabbccddeeff", name: "MX Master", category: .mouse,
+            batteryPercent: 85, isCharging: true
+        )
+        let freshProfiler = BluetoothPeripheralBattery(
+            id: "aabbccddeeff", name: "MX Master", category: .mouse,
+            batteryPercent: 12, isCharging: false
+        )
+        let merged = BluetoothBatteryParser.merge(
+            ioKitDevices: [staleHID], connectedRecords: [], profilerDevices: [freshProfiler]
+        )
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged.first?.batteryPercent, 12)
+        XCTAssertEqual(merged.first?.isCharging, false)
+        XCTAssertEqual(merged.first?.isLowBattery, true)
+    }
+
+    // B-02: two different physical devices that share a name must never
+    // be merged on the name channel alone, whether or not addresses are
+    // known. Address matches stay exact.
+    func testMergeKeepsSameNamedDevicesSeparate() {
+        let first = BluetoothPeripheralBattery(
+            id: "111111111111", name: "MX Master 3", category: .mouse, batteryPercent: 90
+        )
+        let second = BluetoothPeripheralBattery(
+            id: "222222222222", name: "MX Master 3", category: .mouse, batteryPercent: 30
+        )
+        let withAddresses = BluetoothBatteryParser.merge(
+            ioKitDevices: [first, second], connectedRecords: [], profilerDevices: []
+        )
+        XCTAssertEqual(withAddresses.count, 2)
+        XCTAssertEqual(Set(withAddresses.map(\.id)), ["111111111111", "222222222222"])
+
+        let namelessFirst = BluetoothPeripheralBattery(
+            id: "hid-mx master 3", name: "MX Master 3", category: .mouse, batteryPercent: 90
+        )
+        let namelessSecond = BluetoothPeripheralBattery(
+            id: "hid-mx master 3", name: "MX Master 3", category: .mouse, batteryPercent: 30
+        )
+        let withoutAddresses = BluetoothBatteryParser.merge(
+            ioKitDevices: [namelessFirst, namelessSecond], connectedRecords: [], profilerDevices: []
+        )
+        XCTAssertEqual(withoutAddresses.count, 2)
+        XCTAssertEqual(Set(withoutAddresses.map(\.batteryPercent)), [90, 30])
+        XCTAssertEqual(Set(withoutAddresses.map(\.id)).count, 2)
+    }
+
     func testCoordinatorRefreshesBluetoothPeripherals() async {
         let backend = StubBluetoothBackend(devices: [
             BluetoothPeripheralBattery(id: "bt-1", name: "Magic Trackpad", category: .trackpad, batteryPercent: 92)
@@ -201,5 +305,85 @@ final class BluetoothPeripheralTests: XCTestCase {
         XCTAssertEqual(result.map(\.id), ["bt-1"])
         XCTAssertEqual(state.bluetoothPeripherals.map(\.id), ["bt-1"])
         XCTAssertEqual(flags, [false])
+    }
+
+    // MARK: - BluetoothAudioFallbackPolicy (pure decision, injected probes)
+    // The backend probes are zero-TCC (IOKit HID + CoreAudio transport
+    // types); the policy decides when the `system_profiler` subprocess
+    // may run. No paired-device enumeration is ever consulted.
+
+    private func fallbackInputs(
+        hidNames: Set<String> = [],
+        audioNames: Set<String> = [],
+        allowFallback: Bool = true,
+        lastFetchAt: Date? = nil,
+        cached: [BluetoothPeripheralBattery] = [],
+        now: Date = Date(timeIntervalSince1970: 1_000_000)
+    ) -> BluetoothAudioFallbackPolicy.Inputs {
+        BluetoothAudioFallbackPolicy.Inputs(
+            hidDeviceCount: hidNames.isEmpty && cached.isEmpty ? 0 : max(hidNames.count, cached.isEmpty ? 1 : 0),
+            hidNamesWithBattery: hidNames,
+            bluetoothAudioNames: audioNames,
+            allowAudioFallback: allowFallback,
+            lastProfilerFetchAt: lastFetchAt,
+            cachedProfilerDevices: cached,
+            now: now
+        )
+    }
+
+    func testFallbackPolicyPureHIDWithoutAudioNeverRunsProfiler() {
+        let decision = BluetoothAudioFallbackPolicy.decide(inputs: fallbackInputs(
+            hidNames: ["magic mouse", "magic keyboard"]
+        ))
+        XCTAssertFalse(decision.runProfiler)
+        XCTAssertFalse(decision.useCachedProfiler)
+    }
+
+    func testFallbackPolicyBluetoothAudioWithoutHIDBatteryRunsProfiler() {
+        // AirPods connected (CoreAudio) but HID reported no battery for them.
+        let decision = BluetoothAudioFallbackPolicy.decide(inputs: fallbackInputs(
+            hidNames: ["magic mouse"],
+            audioNames: ["airpods pro"]
+        ))
+        XCTAssertTrue(decision.runProfiler)
+    }
+
+    func testFallbackPolicyAudioAlreadyCoveredByHIDSkipsProfiler() {
+        let decision = BluetoothAudioFallbackPolicy.decide(inputs: fallbackInputs(
+            hidNames: ["airpods pro"],
+            audioNames: ["airpods pro"]
+        ))
+        XCTAssertFalse(decision.runProfiler)
+    }
+
+    func testFallbackPolicyCooldownServesFreshCacheWithoutRefetch() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let cachedDevice = BluetoothPeripheralBattery(
+            id: "112233445566", name: "AirPods Pro", category: .headphones, batteryPercent: 40
+        )
+        let decision = BluetoothAudioFallbackPolicy.decide(inputs: fallbackInputs(
+            audioNames: ["airpods pro"],
+            lastFetchAt: now.addingTimeInterval(-10),
+            cached: [cachedDevice],
+            now: now
+        ))
+        XCTAssertFalse(decision.runProfiler)
+        XCTAssertTrue(decision.useCachedProfiler)
+    }
+
+    func testFallbackPolicyDisallowedFallbackNeverLeaksCache() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let cachedDevice = BluetoothPeripheralBattery(
+            id: "112233445566", name: "AirPods Pro", category: .headphones, batteryPercent: 40
+        )
+        let decision = BluetoothAudioFallbackPolicy.decide(inputs: fallbackInputs(
+            audioNames: ["airpods pro"],
+            allowFallback: false,
+            lastFetchAt: now.addingTimeInterval(-10),
+            cached: [cachedDevice],
+            now: now
+        ))
+        XCTAssertFalse(decision.runProfiler)
+        XCTAssertFalse(decision.useCachedProfiler)
     }
 }
