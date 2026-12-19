@@ -26,7 +26,7 @@ struct AirPodsHighStereoCard: View {
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)
-                        .disabled(!controller.isSupported)
+                        .disabled(!controller.isSupported || !isProUnlocked)
                         .help("在支持的耳机上启用高清开麦，输入调度独立生效。")
                 }
 
@@ -128,7 +128,7 @@ struct AirPodsHighStereoCard: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.top, 7)
-                    .disabled(!controller.isSupported)
+                    .disabled(!controller.isSupported || !isProUnlocked)
                 }
                 .font(.caption2)
             }
@@ -144,7 +144,16 @@ struct AirPodsHighStereoCard: View {
     }
 
     private func binding<Value: Equatable>(_ keyPath: WritableKeyPath<AirPodsHighStereoPreferences, Value>) -> Binding<Value> {
-        Binding(get: { controller.preferences[keyPath: keyPath] }, set: { controller.set(keyPath, to: $0) })
+        Binding(
+            get: { controller.preferences[keyPath: keyPath] },
+            set: { newValue in
+                guard isProUnlocked else {
+                    onUnlockPro?()
+                    return
+                }
+                controller.set(keyPath, to: newValue)
+            }
+        )
     }
 
     private func option(_ title: String, _ keyPath: WritableKeyPath<AirPodsHighStereoPreferences, Bool>) -> some View {
