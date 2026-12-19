@@ -4,6 +4,8 @@ import SwiftUI
 
 struct AirPodsHighStereoCard: View {
     let controller: MacAirPodsHighStereoController
+    var isProUnlocked: Bool = true
+    var onUnlockPro: (() -> Void)? = nil
     @State private var showsOptions = false
 
     var body: some View {
@@ -28,7 +30,13 @@ struct AirPodsHighStereoCard: View {
                         .help("在支持的耳机上启用高清开麦，输入调度独立生效。")
                 }
 
-                Picker("麦克风输入", selection: Binding(get: { controller.routingMode }, set: { controller.setRoutingMode($0) })) {
+                Picker("麦克风输入", selection: Binding(get: { controller.routingMode }, set: { mode in
+                    if isProUnlocked {
+                        controller.setRoutingMode(mode)
+                    } else {
+                        onUnlockPro?()
+                    }
+                })) {
                     Text("跟随系统").tag(MicrophoneInputRoutingMode.followSystem)
                     Text("始终电脑麦").tag(MicrophoneInputRoutingMode.preferBuiltIn)
                     Text("始终耳机麦").tag(MicrophoneInputRoutingMode.preferHeadset)
@@ -36,6 +44,21 @@ struct AirPodsHighStereoCard: View {
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 .controlSize(.small)
+                .disabled(!isProUnlocked)
+
+                if !isProUnlocked {
+                    HStack(spacing: 6) {
+                        DeckBarPill(text: "Pro", color: DeckBarTheme.amber)
+                        Text("升级 Pro 解锁高音质保护与三档麦克风调度")
+                            .deckBarSecondaryCaption2()
+                        Spacer()
+                        Button("激活") {
+                            onUnlockPro?()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                }
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("当前输入：\(controller.inputName ?? "暂无可用麦克风")")

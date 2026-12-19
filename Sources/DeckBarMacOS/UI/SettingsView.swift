@@ -9,6 +9,7 @@ struct SettingsView: View {
     let onShowOnboarding: () -> Void
     @State private var gitHubTokenInput = ""
     @State private var showsTokenEditor = false
+    @State private var licenseKeyInput = ""
 
     var body: some View {
         VStack(spacing: DeckBarTheme.cardSpacing) {
@@ -17,6 +18,7 @@ struct SettingsView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
+                    proLicenseSection
                     startupSection
                     menuBarSection
                     clipboardSection
@@ -58,6 +60,84 @@ struct SettingsView: View {
                 .frame(width: 54, height: 24)
         }
         .frame(height: 30)
+    }
+
+    private var proLicenseSection: some View {
+        SettingsSection(title: "DeckBar Pro", systemImage: DeckBarSymbols.key, color: model.isProUnlocked ? DeckBarTheme.green : DeckBarTheme.amber) {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 8) {
+                    DeckBarTextPair(
+                        title: model.isProUnlocked ? "已激活 DeckBar Pro" : "当前为免费版",
+                        detail: proStatusDetail,
+                        prominent: true
+                    )
+                    Spacer()
+                    DeckBarPill(
+                        text: model.isProUnlocked ? "Pro" : "Free",
+                        color: model.isProUnlocked ? DeckBarTheme.green : .secondary
+                    )
+                }
+
+                if model.isProUnlocked {
+                    if model.licenseController.currentLicense != nil {
+                        HStack(spacing: 8) {
+                            Button("注销本机密钥") {
+                                model.deactivateProLicense()
+                                licenseKeyInput = ""
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            Spacer()
+                        }
+                    }
+                } else {
+                    TextField("粘贴 DECKBAR-PRO- 密钥", text: $licenseKeyInput)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                        .onSubmit(activateLicense)
+
+                    if let error = model.licenseController.activationError {
+                        Text(error)
+                            .font(.caption2)
+                            .foregroundStyle(DeckBarTheme.amber)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    HStack(spacing: 8) {
+                        Button("激活", action: activateLicense)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .tint(DeckBarTheme.accent)
+                            .disabled(licenseKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                        Button("前往官网 ¥30 买断") {
+                            model.openProPurchasePage()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        Spacer()
+                    }
+                }
+            }
+        }
+    }
+
+    private var proStatusDetail: String {
+        if let license = model.licenseController.currentLicense {
+            return "授权邮箱：\(license.maskedEmail) · 永久解锁全部功能"
+        }
+        if !model.licenseController.isGateEnforced {
+            return "源码自编译模式，已启用全部功能。"
+        }
+        return "免费版包含基础监控、软件调光、20 条剪贴板与一键更新。"
+    }
+
+    private func activateLicense() {
+        let key = licenseKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        if model.activateProLicense(key) {
+            licenseKeyInput = ""
+        }
     }
 
     private var startupSection: some View {

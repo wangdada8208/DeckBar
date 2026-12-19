@@ -171,78 +171,60 @@ jobs:
           (cd dist && shasum -a 256 -c SHA256SUMS.txt)
           wc -c "$DMG_PATH" "$ZIP_PATH" "$SUMS_PATH"
 
-      - name: Publish GitHub Release
+      - name: Upload verified build to private website release endpoint
         shell: bash
+        env:
+          DECKBAR_RELEASE_UPLOAD_URL: ${{ secrets.DECKBAR_RELEASE_UPLOAD_URL }}
+          DECKBAR_RELEASE_ADMIN_TOKEN: ${{ secrets.DECKBAR_RELEASE_ADMIN_TOKEN }}
         run: |
-          cat > dist/RELEASE_NOTES.md <<'NOTES'
-          # DeckBar __VERSION__
+          DMG_PATH="dist/DeckBar-${VERSION}-arm64.dmg"
+          ZIP_PATH="dist/DeckBar-${VERSION}-arm64.zip"
+          SUMS_PATH="dist/SHA256SUMS.txt"
+          ZIP_SHA256="$(grep -E "DeckBar-${VERSION}-arm64\.zip" "$SUMS_PATH" | awk '{print $1}' | head -1)"
+          ZIP_SIZE="$(wc -c < "$ZIP_PATH" | tr -d ' ')"
+          PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          python3 -c '
+import json, pathlib, sys
+manifest = {
+    "version": sys.argv[1].lstrip("v"),
+    "build": int(sys.argv[2]),
+    "publishedAt": sys.argv[3],
+    "releaseNotes": f"DeckBar {sys.argv[1]}",
+    "arm64": {
+        "dmgUrl": f"https://deckbar.wangdada8208.xyz/downloads/DeckBar-{sys.argv[1]}-arm64.dmg",
+        "zipUrl": f"https://deckbar.wangdada8208.xyz/downloads/DeckBar-{sys.argv[1]}-arm64.zip",
+        "sha256": sys.argv[4],
+        "size": int(sys.argv[5]),
+    },
+}
+pathlib.Path("dist/latest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+' "$VERSION" "$EXPECTED_BUILD" "$PUBLISHED_AT" "$ZIP_SHA256" "$ZIP_SIZE"
 
-          ## 按需采样与省电
-
-          菜单栏只采集已启用的指标，系统页根据当前页面或进程明细采样。系统和屏幕休眠时暂停周期采集，锁屏时降低剪贴板轮询频率，低电量或高热时放宽后台采集间隔。关闭弹窗或离开网络进程明细后会取消对应采样和 `nettop`。
-
-          在同一台 macOS ARM64 虚拟机上与 v0.9.0 交替对照 50 次，进程 CPU 时间中位数在空闲、菜单栏显示 CPU 与网络、模拟休眠、模拟低电量四个场景分别降至原来的 **1/2.08、1/2.21、1/3.50、1/3.21**。隐藏摘要的空闲场景中，系统采样、周期电源查询和冗余状态栏刷新均降为零。内核唤醒的测量区间仍有重叠。虚拟机未提供可用的能耗差值。
-
-          ## 计量修正
-
-          - 系统吞吐使用单调纳秒计算。CPU 32 位计数回绕、网络 4 GiB 计数回绕、墙钟校时和采样间隔变化四类确定性用例在本轮测试中误差归零。
-          - 系统网络读取 Darwin 64 位接口计数，按接口去重并排除桥和隧道重复计量。
-          - 内存按实际系统页大小计算，按活动监视器口径区分应用内存、联动内存、压缩内存和缓存文件。16 KiB 页已有测试覆盖。
-          - 电池由带符号的即时电流与电压计算实时瓦数，保留充放电方向。磁盘分别展示 APFS 重要用途可用容量和立即可用容量。
-
-          ## 真机待核对
-
-          - 在 Apple Silicon MacBook 上测量电池充放电、低电量模式、黑屏、合盖休眠及高热场景的实际功耗和唤醒。
-          - 对照活动监视器、Finder 与超过 4 GiB 的真实网络传输，核对内存分类、容量和网速。
-          - 切换系统页与网络进程明细，检查睡醒后恢复采样以及退出明细后是否清理 `nettop`，并确认弹窗保持 `396 × 452 pt`。
-
-          ## 安装（macOS 14 或更新，Apple Silicon）
-
-          1. 下载 `DeckBar-__VERSION__-arm64.dmg`。
-          2. 双击打开 DMG，把 `DeckBar.app` 拖到 `Applications` 文件夹。
-          3. 首次从“应用程序”文件夹打开 DeckBar。
-
-          也可以下载 `DeckBar-__VERSION__-arm64.zip`，解压后把 `DeckBar.app` 放入“应用程序”。
-
-          **重要说明**：这个版本使用本机临时签名（ad-hoc signature），没有 Apple Developer ID 公证。macOS 首次打开时，如果提示“无法验证开发者”或阻止打开，请先打开“终端”执行：
-
-          ```sh
-          xattr -cr /Applications/DeckBar.app
-          ```
-
-          然后再次打开 DeckBar。`SHA256SUMS.txt` 可用于核对下载文件是否完整。
-
-          签名与系统权限提示：__SIGNING_NOTE__
-          NOTES
-          sed -i '' "s/__VERSION__/$VERSION/g" dist/RELEASE_NOTES.md
-          if [[ "${SIGNED_WITH_DEVELOPER_ID:-false}" == "true" ]]; then
-            SIGNING_NOTE="本版本使用正式 Developer ID 签名，蓝牙、麦克风与辅助功能等系统授权可在后续更新间保持，不会因每次更新重复弹窗。"
+          if [[ -n "${DECKBAR_RELEASE_UPLOAD_URL:-}" && -n "${DECKBAR_RELEASE_ADMIN_TOKEN:-}" ]]; then
+            echo "Uploading verified artifacts and latest.json to private website release endpoint..."
+            curl --fail-with-body -sS -X POST "$DECKBAR_RELEASE_UPLOAD_URL" \
+              -H "Authorization: Bearer $DECKBAR_RELEASE_ADMIN_TOKEN" \
+              -F "version=$VERSION" \
+              -F "build=$EXPECTED_BUILD" \
+              -F "dmg=@$DMG_PATH" \
+              -F "zip=@$ZIP_PATH" \
+              -F "sums=@$SUMS_PATH" \
+              -F "manifest=@dist/latest.json"
+            echo "WEBSITE_UPLOAD_COMPLETED=true" >> "$GITHUB_ENV"
+            echo "Upload complete. No binary was published to public GitHub Releases."
           else
-            SIGNING_NOTE="本版本为临时签名（ad-hoc）。由于每次构建的签名指纹都会变化，macOS 可能把每次更新认作新的应用，导致蓝牙、麦克风与辅助功能的授权在更新后失效并需要重新授权；更新后保存到钥匙串的 GitHub 令牌也可能失效（DeckBar 现已把令牌改存为本地文件以缓解此问题）。如需稳定授权，请等待正式 Developer ID 签名版本或使用手动下载的正式版。"
-          fi
-          # Replace placeholder without word-splitting issues.
-          python3 -c "import pathlib,sys; p=pathlib.Path('dist/RELEASE_NOTES.md'); t=p.read_text(); t=t.replace('__SIGNING_NOTE__', sys.argv[1]); p.write_text(t)" "$SIGNING_NOTE"
-
-          if gh release view "$VERSION" --repo wangdada8208/DeckBar >/dev/null 2>&1; then
-            gh release edit "$VERSION" \
-              --repo wangdada8208/DeckBar \
-              --title "DeckBar $VERSION" \
-              --notes-file dist/RELEASE_NOTES.md
-            gh release upload "$VERSION" \
-              --repo wangdada8208/DeckBar \
-              --clobber \
-              "dist/DeckBar-${VERSION}-arm64.dmg" \
-              "dist/DeckBar-${VERSION}-arm64.zip" \
-              dist/SHA256SUMS.txt
-          else
-            gh release create "$VERSION" \
-              --repo wangdada8208/DeckBar \
-              --title "DeckBar $VERSION" \
-              --notes-file dist/RELEASE_NOTES.md \
-              --target "$GITHUB_SHA" \
-              "dist/DeckBar-${VERSION}-arm64.dmg" \
-              "dist/DeckBar-${VERSION}-arm64.zip" \
-              dist/SHA256SUMS.txt
+            echo "WEBSITE_UPLOAD_COMPLETED=false" >> "$GITHUB_ENV"
+            echo "::notice::DECKBAR_RELEASE_UPLOAD_URL or DECKBAR_RELEASE_ADMIN_TOKEN not configured. Skipping website upload; public GitHub Releases binaries are disabled by policy."
           fi
 
-          gh release view "$VERSION" --repo wangdada8208/DeckBar --json url,tagName,isDraft,isPrerelease,assets
+      - name: Save temporary build artifact (short retention, no public release)
+        if: ${{ env.WEBSITE_UPLOAD_COMPLETED != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: deckbar-release-${{ env.VERSION }}
+          retention-days: 3
+          path: |
+            dist/DeckBar-*-arm64.dmg
+            dist/DeckBar-*-arm64.zip
+            dist/SHA256SUMS.txt
+            dist/latest.json

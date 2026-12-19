@@ -1,64 +1,43 @@
 # DeckBar
 
-DeckBar 是一个原生 macOS 菜单栏应用。它把显示器控制、系统监控和防休眠放在一个入口里。V1 使用单主进程、单一状态所有者和协议化系统后端。
+原生 macOS 菜单栏工具：集成显示器亮度与 DDC/CI 控制、系统性能监控、外设与蓝牙耳机音质保护、剪贴板历史、防休眠与 AI 编程额度聚合。基于 Swift 6 构建，单状态所有者与协议化系统后端。
 
-[English README](README.md)
+[English README](README.md) · [官方网站](https://deckbar.wangdada8208.xyz/)
 
-## 集成版 v1.0 范围
+## 免费版 vs Pro 买断版（¥30 永久解锁）
 
-- 内置屏和外接屏亮度控制。
-- Apple Silicon 外接屏的 DDC/CI 亮度、对比度、音量和静音协议。
-- 不支持硬件 DDC 时自动使用软件调光。
-- 一键熄灭屏幕，同时保持系统继续运行。
-- 定时或永久防止系统闲置休眠。
-- CPU、内存、磁盘、网络、温度、风扇和功耗监控。
-- USB-C 和雷雳接口检查。它显示当前协商速率、供电、视频通道和瓶颈提醒。
-- 通过特权助手控制合盖不休眠。它包含低电量、高温、心跳租约和退出恢复保护。
-- 本地检查 Claude Code、Codex、Antigravity / Gemini、Devin 和 Cursor 的额度。
-- 硬件或账号不可用时，DeckBar 不展示假数据。
+免费版与 Pro 版使用同一个官网构建包，通过官网统一更新源（`https://deckbar.wangdada8208.xyz/api/updates/latest.json`）一键更新，无需 GitHub Token。
 
-## 目录结构
+- **免费版（永久可用）**：菜单栏基础监控（CPU / 内存 / 电池）、软件遮罩调光、剪贴板历史（最近 20 条，点击复制）、蓝牙外设查看、外接硬盘安全推出、亮屏防休眠、应用内一键自动更新。
+- **Pro 买断版（¥30 一次买断）**：AI 编程额度聚合与低额提醒（Claude Code / Codex / Cursor / Devin / Antigravity）、通用蓝牙耳机高音质保护与三档麦克风输入调度、USB-C 线缆与端口瓶颈诊断、系统进程占用下钻与安全结束、外接屏 DDC 硬件亮度同步、合盖防休眠、鼠标平滑滚动、剪贴板无限置顶 / 大图 / 一键自动粘贴。
 
-```text
-Sources/DeckBarCore      跨平台领域逻辑和统一状态协调器
-Sources/DeckBarMacOS     macOS 系统后端和菜单栏界面
-Sources/DeckBar          可执行程序入口
-Tests/DeckBarCoreTests   可在 Linux 运行的单元测试
-scripts/build-app.sh     macOS 应用组装脚本
-docs/DESIGN.md           产品和架构设计
-```
+Pro 授权采用纯离线 **Ed25519 数字签名验签**，激活过程不联网、不采集设备指纹、零遥测。
 
-`DeckBarCore` 不依赖 AppKit 或 IOKit。它可以在 Linux 编译和测试。macOS 专用代码都在 `#if os(macOS)` 中。
+## 源码自编译 vs 官网正式版
 
-## 在 Linux 编译和测试
-
-安装 Swift 6.0.3 或更新版本，然后运行：
+本仓库采用 MIT 协议开源，开发者可在 macOS 14+ 与 Swift 6 环境下自行构建：
 
 ```sh
-swift build
-swift test
-```
-
-## 在 macOS 组装应用
-
-使用 macOS 14 或更新版本，并使用 Swift 6 或更新版本：
-
-```sh
-swift build
+swift build -c release
 swift test
 scripts/build-app.sh
 ```
 
-脚本会生成 `dist/DeckBar.app`。Bundle ID 是 `com.wangdada8208.deckbar`。
+正式发布包默认开启 Pro 门控，在「设置 → DeckBar Pro」输入有效密钥即可永久解锁；源码自编译开发者可显式设置 `DECKBAR_SOURCE_BUILD=1` 体验全部功能。开源仓库不发布预编译 DMG/ZIP 成品，官网提供签名正式版下载。
 
-## 硬件边界
+## 隐私承诺
 
-USB-C 检查只报告当前协商结果。它不会猜线材或设备的最高规格。
+- 零遥测、零统计、零第三方广告或崩溃上报 SDK。
+- 密钥保存于本机 `~/Library/Application Support/DeckBar/license.key`（目录 `0700`、文件 `0600`）。
+- 剪贴板历史、进程信息与本地凭据绝不上传任何服务器。
 
-DDC/CI 是否可用取决于显示器和连接方式。显示器不回应 DDC/CI 时，DeckBar 使用软件调光遮罩。遮罩不接收鼠标事件，应用退出时会消失。
+## 在 Linux 运行跨平台测试
 
-只在检测到外接屏在线时，DeckBar 才会黑掉内置屏。外接屏消失后，DeckBar 会恢复内置屏。
+```sh
+bash scripts/check-source-hygiene.sh
+swift test -c release
+```
 
-防休眠使用 `IOPMAssertionCreateWithName`。合盖不休眠使用可选的 `DeckBarPowerHelper` 系统助手。macOS 批准助手后，才能关闭合盖睡眠。租约到期、触发安全限制或应用退出时，助手会恢复正常睡眠。
+## 开源协议
 
-传感器能力因机型而异。某项传感器不可用时，DeckBar 返回空值，不会让整个监控快照失败。
+[MIT](LICENSE)。第三方致谢见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

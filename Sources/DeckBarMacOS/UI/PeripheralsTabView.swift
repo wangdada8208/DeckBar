@@ -11,7 +11,11 @@ struct PeripheralsTabView: View {
             VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
                 header(volumeSummary: volumes.subtitle)
                 externalVolumesSection(summary: volumes)
-                AirPodsHighStereoCard(controller: model.airPodsHighStereo)
+                AirPodsHighStereoCard(
+                    controller: model.airPodsHighStereo,
+                    isProUnlocked: model.isFeatureUnlocked(.bluetoothMicRouting),
+                    onUnlockPro: { model.requestOpenSettings() }
+                )
                 bluetoothBatterySection
                 mouseScrollSection
                 usbcSection

@@ -10,7 +10,7 @@ struct ClipboardTabView: View {
     @FocusState private var isSearchFocused: Bool
 
     private var filteredEntries: [ClipboardEntry] {
-        ClipboardHistoryStore(entries: model.clipboardEntries).filtered(query: searchText)
+        ClipboardHistoryStore(entries: model.visibleClipboardEntries).filtered(query: searchText)
     }
 
     private var hasUnpinnedEntries: Bool {
