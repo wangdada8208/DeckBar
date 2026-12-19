@@ -45,7 +45,7 @@ struct PeripheralsTabView: View {
             }
             .buttonStyle(DeckBarPressButtonStyle())
             .disabled(isAnyRefreshing)
-            .help("刷新外接存储、安装包镜像、蓝牙电量与 USB-C 接口")
+            .help("刷新外接存储、安装包镜像、蓝牙外设与 USB-C 接口")
         }
     }
 
@@ -118,17 +118,23 @@ struct PeripheralsTabView: View {
         let lowCount = model.bluetoothPeripherals.filter(\.isLowBattery).count
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
-                DeckBarSectionTitle(title: "蓝牙电量", systemImage: DeckBarSymbols.bluetoothDevice, tint: DeckBarTheme.accent)
+                DeckBarSectionTitle(title: "蓝牙外设", systemImage: DeckBarSymbols.bluetoothDevice, tint: DeckBarTheme.accent)
                 if lowCount > 0 {
                     DeckBarPill(text: "\(lowCount) 台低电", systemImage: DeckBarSymbols.warningFill, color: DeckBarTheme.amber)
                 }
                 Spacer()
+                if model.isRefreshingBluetooth {
+                    Text("刷新中…").deckBarSecondaryCaption2()
+                } else if let date = model.bluetoothLastUpdatedAt {
+                    Text("已刷新 \(date.formatted(date: .omitted, time: .standard))")
+                        .deckBarSecondaryDigitCaption2()
+                }
             }
 
             if model.bluetoothPeripherals.isEmpty {
                 DeckBarCompactEmptyRow(
                     systemImage: DeckBarSymbols.bluetoothDevice,
-                    title: model.isRefreshingBluetooth ? "正在读取蓝牙外设电量…" : "暂无已连接的蓝牙外设",
+                    title: model.isRefreshingBluetooth ? "正在查找蓝牙外设…" : "暂无已连接的蓝牙外设",
                     detail: "支持蓝牙鼠标、键盘、触控板、耳机与手柄。"
                 )
             } else {
@@ -338,7 +344,8 @@ private struct BluetoothBatteryRowView: View {
                 }
                 Spacer(minLength: 4)
                 HStack(spacing: 4) {
-                    Image(systemName: BluetoothPeripheralClassifier.batterySymbolName(percent: device.batteryPercent, isCharging: device.isCharging))
+                    Image(systemName: device.batteryPercent == nil ? DeckBarSymbols.checkmarkCircle :
+                          BluetoothPeripheralClassifier.batterySymbolName(percent: device.batteryPercent, isCharging: device.isCharging))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(accentColor)
                     Text(percentText)
@@ -368,7 +375,7 @@ private struct BluetoothBatteryRowView: View {
     }
 
     private var percentText: String {
-        device.batteryPercent.map { "\($0)%" } ?? "未知"
+        device.batteryPercent.map { "\($0)%" } ?? "已连接"
     }
 
     private var accentColor: Color {

@@ -260,6 +260,32 @@ final class MenuBarStatusViewTests: XCTestCase {
 
 final class PopoverFittingSizeTests: XCTestCase {
     @MainActor
+    func testRoutingCardFitsAllModesAndPersistsWithoutStartingHAL() throws {
+        let suite = "DeckBar.routing.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = MacAirPodsHighStereoController(defaults: defaults)
+        XCTAssertEqual(controller.routingMode, .followSystem)
+        for scheme in [ColorScheme.light, .dark] {
+            var baseline: CGFloat?
+            for mode in MicrophoneInputRoutingMode.allCases {
+                controller.setRoutingMode(mode)
+                let restored = MacAirPodsHighStereoController(defaults: defaults)
+                XCTAssertEqual(restored.routingMode, mode)
+                XCTAssertEqual(restored.microphonePermission, .inactive)
+                let card = AirPodsHighStereoCard(controller: restored)
+                    .environment(\.colorScheme, scheme)
+                    .fixedSize(horizontal: true, vertical: true)
+                let size = NSHostingView(rootView: card).fittingSize
+                XCTAssertLessThanOrEqual(size.width, DeckBarTheme.windowWidth - 32)
+                XCTAssertGreaterThan(size.height, 0)
+                XCTAssertEqual(size.height, baseline ?? size.height, accuracy: 0.5)
+                baseline = size.height
+            }
+        }
+    }
+
+    @MainActor
     func testDarkAquaPopoverFitsEachPage() async throws {
         try await assertPopoverFitsEachPage(appearance: .darkAqua, colorScheme: .dark)
     }

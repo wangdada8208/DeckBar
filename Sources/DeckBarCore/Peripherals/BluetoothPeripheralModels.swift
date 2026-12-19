@@ -142,7 +142,7 @@ public enum BluetoothPeripheralClassifier {
         (.trackpad, ["trackpad", "touchpad"]),
         (.mouse, ["mouse"]),
         (.keyboard, ["keyboard"]),
-        (.headphones, ["headphone", "headset", "audio", "earbud", "loudspeaker"]),
+        (.headphones, ["headphone", "headset", "audio", "earbud", "speaker", "hands-free", "handsfree"]),
         (.gamepad, ["gamepad", "joystick", "controller"])
     ]
 
@@ -220,4 +220,11 @@ public enum BluetoothPeripheralClassifier {
 
 public protocol BluetoothBatteryBackend: Sendable {
     func collectConnectedBatteries(allowAudioFallback: Bool) async -> [BluetoothPeripheralBattery]
+    func collectConnectedBatteries(allowAudioFallback: Bool, force: Bool) async -> [BluetoothPeripheralBattery]
+}
+
+public extension BluetoothBatteryBackend {
+    func collectConnectedBatteries(allowAudioFallback: Bool, force: Bool) async -> [BluetoothPeripheralBattery] {
+        await collectConnectedBatteries(allowAudioFallback: allowAudioFallback)
+    }
 }
