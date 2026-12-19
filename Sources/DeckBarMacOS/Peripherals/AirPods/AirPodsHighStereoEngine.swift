@@ -189,7 +189,7 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
         let idleSeconds = selected != nil && idleMinutes > 0 ? Self.userIdleSeconds() : 0
         let decision = AirPodsHighStereoPolicy.evaluate(
             preferences: preferences, headset: selected?.policyInput,
-            bluetoothHIDNames: selected?.formatAllowed == false ? HAL.hidNames() : [],
+            bluetoothHIDNames: selected?.supportsHighStereo == true && selected?.formatAllowed == false ? HAL.hidNames() : [],
             reconnectRequiresManualStart: manualStartNeeded, isScreenLocked: screenLocked,
             idleSeconds: idleSeconds, requestedHighStereo: session != nil, micReady: keeper.isHolding
         )

@@ -1,16 +1,6 @@
 import Foundation
 
 /// Pure decision logic for the `system_profiler` Bluetooth fallback.
-///
-/// Lives in `DeckBarCore` so the decision can be unit-tested with
-/// injected probes on any platform, without IOKit/CoreAudio. The
-/// decision never enumerates paired Bluetooth devices: that enumeration
-/// is what raised the `kTCCServiceBluetoothAlways` prompt, and ad-hoc
-/// re-signing made that prompt recur on every update. The backend
-/// feeds this policy only TCC-free observations — IOKit HID battery
-/// readings and CoreAudio transport types — so the profiler subprocess
-/// runs solely when a connected Bluetooth audio device has no HID
-/// battery reading, subject to a 45s cooldown and a 120s cache.
 public enum BluetoothAudioFallbackPolicy {
     public struct Decision: Equatable, Sendable {
         /// Whether a fresh `system_profiler` run is warranted right now.
@@ -60,26 +50,20 @@ public enum BluetoothAudioFallbackPolicy {
     public static let cooldownSeconds: TimeInterval = 45
     public static let cacheLifetimeSeconds: TimeInterval = 120
 
-    public static func decide(inputs: Inputs) -> Decision {
+    public static func decide(inputs: Inputs, force: Bool = false) -> Decision {
         let cacheAge = inputs.lastProfilerFetchAt.map { inputs.now.timeIntervalSince($0) }
         let cacheIsFresh = cacheAge.map { $0 < cacheLifetimeSeconds } ?? false
         let cooldownElapsed = cacheAge.map { $0 >= cooldownSeconds } ?? true
 
-        // A known Bluetooth audio device whose battery HID did not report
-        // (e.g. AirPods), or having no HID readings at all while a
-        // Bluetooth audio device is present, is the only situation where
-        // the profiler fallback can add information. Pure HID setups with
-        // no Bluetooth audio never spawn the profiler.
         let audioWithoutBattery = inputs.bluetoothAudioNames.contains { !inputs.hidNamesWithBattery.contains($0) }
-        let needsFallback = audioWithoutBattery
-            || (inputs.hidDeviceCount == 0 && !inputs.bluetoothAudioNames.isEmpty)
+        let needsFallback = audioWithoutBattery || inputs.hidDeviceCount == 0
 
         // When fallback is disallowed the caller must not see stale
         // cached devices either (the old backend leaked them through).
         let useCached = inputs.allowAudioFallback && cacheIsFresh && !inputs.cachedProfilerDevices.isEmpty
 
         return Decision(
-            runProfiler: inputs.allowAudioFallback && needsFallback && cooldownElapsed,
+            runProfiler: inputs.allowAudioFallback && (force || (needsFallback && cooldownElapsed)),
             useCachedProfiler: useCached
         )
     }

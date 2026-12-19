@@ -44,30 +44,19 @@ public enum BluetoothBatteryParser {
             let explicitCharging = UsbCValueExtractor.bool(dict, keys: ["Charging", "IsCharging", "is_charging"])
             let isCharging = explicitCharging ?? (statusFlags.map { ($0 & 0x01) != 0 } ?? false)
 
-            // B-07: a `SerialNumber` containing "-" was previously accepted
-            // as Bluetooth, mistagging wired/virtual devices as Bluetooth.
-            // Require an explicit Bluetooth transport/flag, or a strict
-            // BD_ADDR-shaped address (12 hex digits, optionally coloned).
-            // P1-1 fallback: third-party Bluetooth HID devices may carry no
-            // `Transport` key and a non-BD_ADDR serial, yet still be real
-            // Bluetooth peripherals. Accept those only when the HID usage
-            // page/name identifies a键鼠/触控板/手柄-class device, a battery
-            // reading exists, and nothing marks the device as wired USB
-            // (transport or product name). Wired USB HID dictionaries carry
-            // `Transport = USB`, so they stay rejected here.
-            let hasWiredUSBMarker = (transport?.lowercased().contains("usb") == true)
-                || name.lowercased().contains("usb")
-            let isBluetooth = (transport?.lowercased().contains("bluetooth") == true)
-                || (UsbCValueExtractor.bool(dict, keys: ["BluetoothDevice"]) == true)
-                || isBluetoothAddress(address)
-                || (transport == nil && !hasWiredUSBMarker && batteryPercent != nil && category != .other)
-            guard isBluetooth else { continue }
+            // Explicit USB wins over a serial number that resembles a Bluetooth address.
+            let link = transport?.lowercased()
+            guard link?.contains("usb") != true else { continue }
+            let explicitBluetooth = link?.contains("bluetooth") == true
+                || UsbCValueExtractor.bool(dict, keys: ["BluetoothDevice"]) == true
+            let inferredHID = link == nil && !name.lowercased().contains("usb")
+                && (isBluetoothAddress(address) || (batteryPercent != nil && category != .other))
+            guard explicitBluetooth || inferredHID else { continue }
 
             // B-03: reject sentinel percents instead of clamping them
             // into a fake 0% / 100% reading.
-            guard let batteryPercent, let validPercent = validPercent(batteryPercent) else {
-                continue
-            }
+            if let batteryPercent, validPercent(batteryPercent) == nil { continue }
+            guard batteryPercent != nil || (explicitBluetooth && name != "蓝牙外设") else { continue }
 
             let addressKey = normalizeAddress(address)
             let nameKey = normalizeName(name)
@@ -76,7 +65,7 @@ public enum BluetoothBatteryParser {
                 id: id,
                 name: name,
                 category: category,
-                batteryPercent: validPercent,
+                batteryPercent: batteryPercent,
                 subBatteries: [],
                 isCharging: isCharging,
                 isConnected: true
@@ -104,8 +93,8 @@ public enum BluetoothBatteryParser {
         var entries: [MergeEntry] = []
         for controllerAny in controllers {
             guard let controller = controllerAny as? [String: Any] else { continue }
-            guard let connectedArray = UsbCValueExtractor.value(controller, keys: ["device_connected", "devices_connected"]) as? [Any] else {
-                continue
+            let connectedArray = ["device_connected", "devices_connected"].flatMap {
+                controller[$0] as? [Any] ?? []
             }
             for itemAny in connectedArray {
                 guard let itemDict = itemAny as? [String: Any] else { continue }
@@ -125,6 +114,18 @@ public enum BluetoothBatteryParser {
         }
 
         return BluetoothPeripheralClassifier.sort(entries.map(\.device))
+    }
+
+    public static func addingAudioDevices(_ names: [String], to devices: [BluetoothPeripheralBattery]) -> [BluetoothPeripheralBattery] {
+        var known = Set(devices.map { normalizeName($0.name) })
+        var result = devices
+        for name in names {
+            let key = normalizeName(name)
+            guard !key.isEmpty, known.insert(key).inserted else { continue }
+            result.append(.init(id: "audio-\(key)", name: name, category: .headphones,
+                                batteryPercent: nil, isConnected: true))
+        }
+        return BluetoothPeripheralClassifier.sort(result)
     }
 
     public static func merge(
@@ -180,9 +181,7 @@ public enum BluetoothBatteryParser {
         let isCharging = UsbCValueExtractor.bool(attributes, keys: ["device_charging", "charging"])
             ?? (chargingText?.contains("yes") == true)
 
-        guard effectivePercent != nil || !subBatteries.isEmpty else {
-            return nil
-        }
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
 
         let addressKey = normalizeAddress(address)
         let nameKey = normalizeName(name)
