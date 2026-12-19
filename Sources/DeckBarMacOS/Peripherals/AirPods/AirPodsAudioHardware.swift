@@ -22,32 +22,64 @@ enum AirPodsAudioHardware {
         let uid: String
         let name: String
         let rate: Double
+        let supportsHighStereo: Bool
         let formatAllowed: Bool
         let profile: UInt32?
         let isPlaying: Bool
 
         var policyInput: AirPodsHighStereoPolicy.Headset {
             .init(formatAllowed: formatAllowed, isPlaying: isPlaying,
-                  isInHandsFreeProfile: profile == handsFree, sampleRate: rate)
+                  isInHandsFreeProfile: profile == handsFree, sampleRate: rate, supportsHighStereo: supportsHighStereo)
         }
     }
 
-    static func discover() -> [Headset] {
-        let devices = idList(system, kAudioHardwarePropertyDevices)
-        let bluetooth = devices.filter { id in
-            guard alive(id), let transport = uint(id, kAudioDevicePropertyTransportType) else { return false }
-            return transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+    struct AudioDevice: Sendable {
+        let id: AudioDeviceID
+        let name: String
+        let transport: UInt32
+        let hasInput: Bool
+        let hasOutput: Bool
+
+        let isBluetooth: Bool
+
+        var isHeadset: Bool {
+            AirPodsHighStereoPolicy.isHeadset(name: name, isBluetooth: isBluetooth,
+                                              hasInput: hasInput, hasOutput: hasOutput)
         }
+    }
+
+    static func audioDevices(bluetoothOnly: Bool = false) -> [AudioDevice] {
+        idList(system, kAudioHardwarePropertyDevices).compactMap { id in
+            guard alive(id), let transport = uint(id, kAudioDevicePropertyTransportType) else { return nil }
+            let bluetooth = transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+            guard !bluetoothOnly || bluetooth, let name = string(id, kAudioObjectPropertyName), !name.isEmpty else { return nil }
+            let input = !idList(id, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeInput).isEmpty
+            let output = bluetooth && !idList(id, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeOutput).isEmpty
+            guard input || output else { return nil }
+            return AudioDevice(id: id, name: name, transport: transport, hasInput: input, hasOutput: output, isBluetooth: bluetooth)
+        }
+    }
+
+    static func setDefaultInput(_ target: AudioDeviceID) -> Bool {
+        var property = address(kAudioHardwarePropertyDefaultInputDevice)
+        guard alive(target), let current = uint(system, property.mSelector) else { return false }
+        guard current != target else { return true }
+        var value = target
+        return AudioObjectSetPropertyData(system, &property, 0, nil, UInt32(MemoryLayout<AudioDeviceID>.size), &value) == noErr
+    }
+
+    static func discover() -> [Headset] {
+        let devices = audioDevices(bluetoothOnly: true).filter(\.isHeadset)
+        let bluetooth = devices.map(\.id)
         let uids = bluetooth.reduce(into: [String: AudioDeviceID]()) { result, id in
             if let uid = string(id, kAudioDevicePropertyDeviceUID) { result[uid] = id }
         }
         let defaultOutput = uint(system, kAudioHardwarePropertyDefaultOutputDevice)
-        return bluetooth.compactMap { id -> Headset? in
-            guard !idList(id, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeOutput).isEmpty,
-                  uint(id, supported) == 1,
-                  let uid = string(id, kAudioDevicePropertyDeviceUID) else { return nil }
-            let formatAllowed = uint(id, allowed) != 0
-            guard !formatAllowed || settable(id, address(format)) else { return nil }
+        return devices.compactMap { device -> Headset? in
+            let id = device.id
+            guard device.hasOutput, let uid = string(id, kAudioDevicePropertyDeviceUID) else { return nil }
+            let formatAllowed = uint(id, allowed) == 1
+            let supportsHighStereo = uint(id, supported) == 1 && (!formatAllowed || settable(id, address(format)))
             var candidates = idList(id, kAudioDevicePropertyRelatedDevices).filter { $0 != id && bluetooth.contains($0) }
             if uid.hasSuffix(":output"), let input = uids[String(uid.dropLast(7)) + ":input"] {
                 candidates.append(input)
@@ -55,9 +87,9 @@ enum AirPodsAudioHardware {
             candidates.append(id)
             let input = candidates.first { !idList($0, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeInput).isEmpty }
             return Headset(output: id, input: input, uid: uid,
-                           name: string(id, kAudioObjectPropertyName) ?? "蓝牙耳机",
+                           name: device.name,
                            rate: read(id, address(kAudioDevicePropertyNominalSampleRate), as: Double(0)) ?? 0,
-                           formatAllowed: formatAllowed,
+                           supportsHighStereo: supportsHighStereo, formatAllowed: formatAllowed,
                            profile: uint(id, profile), isPlaying: running(id))
         }.sorted { lhs, rhs in
             if (lhs.output == defaultOutput) != (rhs.output == defaultOutput) { return lhs.output == defaultOutput }
