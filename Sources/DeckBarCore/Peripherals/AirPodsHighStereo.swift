@@ -48,7 +48,7 @@ public struct AirPodsHighStereoPreferences: Equatable, Sendable {
 }
 
 public enum AirPodsHighStereoState: Equatable, Sendable {
-    case off, unavailable, noHeadset, awaitingReconnect, waitingForPlayback, waitingForMic
+    case off, unavailable, standardAudio, noHeadset, awaitingReconnect, waitingForPlayback, waitingForMic
     case preparing, highStereo(micReady: Bool), lowStereo, mono, transitionFailed
     case blockedByBluetoothHID([String])
     case pausedForIdle, pausedForSleep, pausedForLock
@@ -56,7 +56,8 @@ public enum AirPodsHighStereoState: Equatable, Sendable {
     public var badge: String {
         switch self {
         case .off: "已关闭"
-        case .unavailable: "系统不支持"
+        case .unavailable: "仅输入调度"
+        case .standardAudio: "标准蓝牙音频"
         case .noHeadset: "未连接支持的耳机"
         case .awaitingReconnect: "等待手动开启"
         case .waitingForPlayback: "等待播放停顿"
@@ -96,18 +97,26 @@ public enum AirPodsHighStereoState: Equatable, Sendable {
 }
 
 public enum AirPodsHighStereoPolicy {
+    public static func isHeadset(name: String, isBluetooth: Bool, hasInput: Bool, hasOutput: Bool) -> Bool {
+        guard isBluetooth, hasInput || hasOutput else { return false }
+        return !["speaker", "homepod", "音箱", "扬声器"].contains { name.lowercased().contains($0) }
+    }
+
     /// Minimum nominal sample rate (Hz) that counts as high stereo.
     /// Single source of truth shared with the HAL engine's keeper gating.
     public static let highStereoMinSampleRate: Double = 47_950
     public static let monoMaxSampleRate: Double = 16_050
 
     public struct Headset: Sendable {
+        public var supportsHighStereo: Bool
         public var formatAllowed: Bool
         public var isPlaying: Bool
         public var isInHandsFreeProfile: Bool
         public var sampleRate: Double
 
-        public init(formatAllowed: Bool, isPlaying: Bool, isInHandsFreeProfile: Bool, sampleRate: Double) {
+        public init(formatAllowed: Bool, isPlaying: Bool, isInHandsFreeProfile: Bool, sampleRate: Double,
+                    supportsHighStereo: Bool = true) {
+            self.supportsHighStereo = supportsHighStereo
             self.formatAllowed = formatAllowed
             self.isPlaying = isPlaying
             self.isInHandsFreeProfile = isInHandsFreeProfile
@@ -146,6 +155,7 @@ public enum AirPodsHighStereoPolicy {
         if reconnectRequiresManualStart && !preferences.autoEnableOnConnect {
             return Decision(state: .awaitingReconnect, action: .release)
         }
+        guard headset.supportsHighStereo else { return Decision(state: .standardAudio, action: .release) }
         guard headset.formatAllowed else {
             return Decision(state: .blockedByBluetoothHID(bluetoothHIDNames), action: .release)
         }

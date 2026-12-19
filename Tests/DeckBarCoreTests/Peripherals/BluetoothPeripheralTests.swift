@@ -404,3 +404,48 @@ final class BluetoothPeripheralTests: XCTestCase {
         XCTAssertFalse(decision.useCachedProfiler)
     }
 }
+
+extension BluetoothPeripheralTests {
+    func testConnectedDevicesWithoutBatterySurviveBothProfilerLayouts() throws {
+        let json = """
+        {"SPBluetoothDataType":[
+          {"device_connected":[{"X12":{"device_minorType":"Headset"}},{"Unknown":{}}],
+           "device_not_connected":[{"Offline":{}}]},
+          {"devices_connected":[{"_name":"K5","device_minorClassOfDevice":"Keyboard"}]}
+        ]}
+        """
+        let devices = try BluetoothBatteryParser.parseSystemProfilerBluetooth(data: Data(json.utf8))
+        XCTAssertEqual(devices.count, 3)
+        XCTAssertTrue(devices.allSatisfy { $0.isConnected && $0.batteryPercent == nil })
+        XCTAssertEqual(devices.first { $0.name == "X12" }?.category, .headphones)
+        XCTAssertEqual(devices.first { $0.name == "K5" }?.category, .keyboard)
+    }
+
+    func testAudioFallbackAddsOnlyMissingNamesAndKeepsBattery() {
+        let existing = BluetoothPeripheralBattery(id: "1", name: "Bose", category: .headphones, batteryPercent: 72)
+        let devices = BluetoothBatteryParser.addingAudioDevices(["BOSE", "Sony", "sony"], to: [existing])
+        XCTAssertEqual(devices.count, 2)
+        XCTAssertTrue(devices.contains(existing))
+        XCTAssertTrue(devices.contains { $0.name == "Sony" && $0.category == .headphones && $0.isConnected && $0.batteryPercent == nil })
+    }
+
+    func testFirstEmptyScanAndManualRefreshDuringCooldown() {
+        XCTAssertTrue(BluetoothAudioFallbackPolicy.decide(inputs: fallbackInputs()).runProfiler)
+        var inputs = fallbackInputs(hidNames: ["mouse"], lastFetchAt: Date(timeIntervalSince1970: 999999))
+        XCTAssertFalse(BluetoothAudioFallbackPolicy.decide(inputs: inputs).runProfiler)
+        XCTAssertTrue(BluetoothAudioFallbackPolicy.decide(inputs: inputs, force: true).runProfiler)
+        inputs.allowAudioFallback = false
+        XCTAssertFalse(BluetoothAudioFallbackPolicy.decide(inputs: inputs, force: true).runProfiler)
+    }
+
+    func testBluetoothHIDTransportsAndUSBPrecedence() {
+        let devices = BluetoothBatteryParser.parseIOKitHIDDevices([
+            ["Transport": "Bluetooth", "Product": "A"],
+            ["Transport": "BluetoothLowEnergy", "Product": "B"],
+            ["Transport": "Bluetooth LE", "Product": "C"],
+            ["BluetoothDevice": true, "Product": "D"],
+            ["Transport": "USB", "Product": "E", "SerialNumber": "001122334455", "BatteryPercent": 74]
+        ])
+        XCTAssertEqual(devices.map(\.name).sorted(), ["A", "B", "C", "D"])
+    }
+}

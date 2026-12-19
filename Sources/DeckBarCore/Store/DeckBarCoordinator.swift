@@ -267,10 +267,10 @@ public actor DeckBarCoordinator {
     }
 
     @discardableResult
-    public func refreshBluetoothPeripherals(allowAudioFallback: Bool = true) async -> [BluetoothPeripheralBattery] {
+    public func refreshBluetoothPeripherals(allowAudioFallback: Bool = true, force: Bool = false) async -> [BluetoothPeripheralBattery] {
         guard let bluetoothBatteryBackend else { return state.bluetoothPeripherals }
         await runSingleFlightRefresh(key: "bluetooth") { [bluetoothBatteryBackend] in
-            self.state.bluetoothPeripherals = await bluetoothBatteryBackend.collectConnectedBatteries(allowAudioFallback: allowAudioFallback)
+            self.state.bluetoothPeripherals = await bluetoothBatteryBackend.collectConnectedBatteries(allowAudioFallback: allowAudioFallback, force: force)
         }
         return state.bluetoothPeripherals
     }

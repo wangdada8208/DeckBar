@@ -36,7 +36,10 @@ final class DeckBarAppModel {
     private(set) var externalVolumes: [ExternalVolumeInfo] = []
     private(set) var isRefreshingVolumes = false
     private(set) var volumeFeedback: VolumeFeedbackBanner?
-    private(set) var bluetoothPeripherals: [BluetoothPeripheralBattery] = []
+    private var scannedBluetoothDevices: [BluetoothPeripheralBattery] = []
+    var bluetoothPeripherals: [BluetoothPeripheralBattery] {
+        BluetoothBatteryParser.addingAudioDevices(airPodsHighStereo.audioNames, to: scannedBluetoothDevices)
+    }
     private(set) var isRefreshingBluetooth = false
     private(set) var mouseScrollSettings: MouseScrollSettings
     private(set) var mouseScrollTapStatus: MouseScrollTapStatus = .disabled
@@ -111,7 +114,7 @@ final class DeckBarAppModel {
     @ObservationIgnored private var publishPending = false
     @ObservationIgnored private(set) var lastAppliedRevision: UInt64 = 0
     @ObservationIgnored private var usbCLastUpdatedAt: Date?
-    @ObservationIgnored private var bluetoothLastUpdatedAt: Date?
+    private(set) var bluetoothLastUpdatedAt: Date?
 
     private struct TelemetrySchedule: Equatable {
         let profile: TelemetryRateProfile
@@ -325,6 +328,7 @@ final class DeckBarAppModel {
         switch displayedTab {
         case .peripherals:
             airPodsHighStereo.refreshMicrophonePermission()
+            airPodsHighStereo.refreshRouting()
             if !volumesHaveLoaded {
                 refreshExternalVolumes()
             }
@@ -446,8 +450,9 @@ final class DeckBarAppModel {
     }
 
     func refreshPeripheralsTab() {
+        airPodsHighStereo.refreshRouting()
         refreshExternalVolumes()
-        refreshBluetoothPeripherals(allowAudioFallback: true)
+        refreshBluetoothPeripherals(allowAudioFallback: true, force: true)
         refreshUsbCPorts()
         refreshAccessibilityStatus()
     }
@@ -488,8 +493,8 @@ final class DeckBarAppModel {
         clearFeedback(.volume)
     }
 
-    func refreshBluetoothPeripherals(allowAudioFallback: Bool = true) {
-        spawn { await performRefresh(kind: .bluetooth(allowAudioFallback: allowAudioFallback)) }
+    func refreshBluetoothPeripherals(allowAudioFallback: Bool = true, force: Bool = false) {
+        spawn { await performRefresh(kind: .bluetooth(allowAudioFallback: allowAudioFallback, force: force)) }
     }
 
     private func persistBool(_ value: Bool, key: String) {
@@ -849,7 +854,7 @@ final class DeckBarAppModel {
     private enum RefreshKind {
         case usbC
         case volumes
-        case bluetooth(allowAudioFallback: Bool)
+        case bluetooth(allowAudioFallback: Bool, force: Bool = false)
 
         var isActive: @MainActor (DeckBarAppModel) -> Bool {
             switch self {
@@ -879,8 +884,8 @@ final class DeckBarAppModel {
             switch self {
             case .usbC: _ = await coordinator.refreshUsbCPorts(force: true)
             case .volumes: _ = await coordinator.refreshExternalVolumes()
-            case .bluetooth(let allowAudioFallback):
-                _ = await coordinator.refreshBluetoothPeripherals(allowAudioFallback: allowAudioFallback)
+            case .bluetooth(let allowAudioFallback, let force):
+                _ = await coordinator.refreshBluetoothPeripherals(allowAudioFallback: allowAudioFallback, force: force)
             }
         }
     }
@@ -1237,7 +1242,7 @@ final class DeckBarAppModel {
             if usbCPorts != newState.usbCPorts { usbCPorts = newState.usbCPorts }
             if usbCError != newState.usbCError { usbCError = newState.usbCError }
             if externalVolumes != newState.externalVolumes { externalVolumes = newState.externalVolumes }
-            if bluetoothPeripherals != newState.bluetoothPeripherals { bluetoothPeripherals = newState.bluetoothPeripherals }
+            if scannedBluetoothDevices != newState.bluetoothPeripherals { scannedBluetoothDevices = newState.bluetoothPeripherals }
             if agentQuotaSnapshots != newState.agentQuotaSnapshots { agentQuotaSnapshots = newState.agentQuotaSnapshots }
             if agentQuotaError != newState.agentQuotaError { agentQuotaError = newState.agentQuotaError }
 
