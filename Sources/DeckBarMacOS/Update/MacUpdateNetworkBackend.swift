@@ -22,6 +22,21 @@ public final class MacUpdateNetworkBackend: UpdateNetworkBackend, @unchecked Sen
     }
 
     public func fetchLatestRelease(config: AppUpdateConfig, authentication: UpdateAuthentication) async throws -> UpdateHTTPResponse {
+        if let manifestURLString = config.resolvedManifestURL(),
+           let manifestURL = URL(string: manifestURLString) {
+            var request = URLRequest(url: manifestURL)
+            request.httpMethod = "GET"
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue("DeckBar-Updater", forHTTPHeaderField: "User-Agent")
+            // Website unified update feed never requires a GitHub token;
+            // only attach Authorization if explicitly pointed at api.github.com.
+            if Self.isGitHubAPIHost(manifestURL.host) {
+                applyAuthentication(authentication, to: &request)
+            }
+            let (data, response) = try await dataForRequest(request)
+            return UpdateHTTPResponse(statusCode: response.statusCode, data: data)
+        }
+
         var components = URLComponents()
         components.scheme = "https"
         components.host = "api.github.com"
@@ -88,8 +103,15 @@ public final class MacUpdateNetworkBackend: UpdateNetworkBackend, @unchecked Sen
         request.httpMethod = "GET"
         request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
         request.setValue("DeckBar-Updater", forHTTPHeaderField: "User-Agent")
-        applyAuthentication(authentication, to: &request)
+        if Self.isGitHubAPIHost(url.host) {
+            applyAuthentication(authentication, to: &request)
+        }
         return request
+    }
+
+    private static func isGitHubAPIHost(_ host: String?) -> Bool {
+        guard let lower = host?.lowercased() else { return false }
+        return lower == "api.github.com" || lower == "github.com"
     }
 
     private func dataForRequest(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {

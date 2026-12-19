@@ -1,64 +1,70 @@
 # DeckBar
 
-DeckBar is a native macOS menu bar app for display control, system telemetry, and sleep control. V1 uses one process, one state owner, and protocol-based backends.
+A native macOS menu bar utility for display control, system telemetry, peripherals, clipboard history, sleep control, and AI coding quota monitoring. Built with Swift 6, one state owner, and protocol-based backends.
 
-[中文说明](README_zh.md)
+[中文说明](README_zh.md) · [Official Website](https://deckbar.wangdada8208.xyz/)
 
-## Integrated v1.0 scope
+## Free vs Pro (¥30 One-Time Purchase)
 
-- Built-in and external display brightness.
-- DDC/CI brightness, contrast, volume, and mute packets for Apple Silicon external displays.
-- Software dimming when hardware DDC is not available.
-- One-click display sleep while the system keeps running.
-- Timed or indefinite idle sleep prevention.
-- CPU, memory, disk, network, temperature, fan, and power telemetry.
-- USB-C and Thunderbolt port inspection with current negotiated speed, power, display alt-mode, and bottleneck warnings.
-- Clamshell sleep control through a privileged helper, with battery, temperature, watchdog, and app-exit restoration.
-- Local quota monitoring for Claude Code, Codex, Antigravity / Gemini, Devin, and Cursor.
-- DeckBar does not show invented data for unavailable hardware or unavailable providers.
+DeckBar ships as a single unified build updated from the official website (`https://deckbar.wangdada8208.xyz/api/updates/latest.json`) — no GitHub token required.
 
-## Repository layout
+| Feature | Free | Pro (¥30 lifetime) |
+| --- | :---: | :---: |
+| Menu bar telemetry (CPU / Memory / Battery) | Yes | Yes |
+| Software dimming brightness overlay | Yes | Yes |
+| Clipboard history (copy on click) | Latest 20 | Unlimited pins, large images, auto-paste |
+| Bluetooth peripheral list & safe disk eject | Yes | Yes |
+| Display sleep & idle sleep prevention | Yes | Yes |
+| In-app one-click auto updates | Yes | Yes |
+| AI coding quota aggregation & alerts (Claude Code / Codex / Cursor / Devin / Antigravity) | — | Yes |
+| Universal Bluetooth headset high-stereo protection & 3-mode mic routing | — | Yes |
+| USB-C / Thunderbolt speed & power bottleneck diagnostics | — | Yes |
+| System process drilldown & safe termination | — | Yes |
+| External display DDC/CI hardware brightness sync | — | Yes |
+| Clamshell keep-awake helper | — | Yes |
+| Smooth external mouse scrolling | — | Yes |
 
-```text
-Sources/DeckBarCore      Portable domain logic and state coordinator
-Sources/DeckBarMacOS     macOS backends and menu bar UI
-Sources/DeckBar          Executable entry point
-Tests/DeckBarCoreTests   Linux-compatible unit tests
-scripts/build-app.sh     macOS app bundle assembler
-docs/DESIGN.md           Product and architecture design
-```
+Pro licenses are verified completely offline using Ed25519 signatures (no activation server calls, no device fingerprinting, zero telemetry). Official signed builds can be downloaded from [deckbar.wangdada8208.xyz](https://deckbar.wangdada8208.xyz/#pricing).
 
-`DeckBarCore` has no AppKit or IOKit dependency. It builds and tests on Linux. macOS-only code is behind `#if os(macOS)`.
+## Source Builds vs Official Builds
 
-## Build and test on Linux
-
-Install Swift 6.0.3 or newer, then run:
+This repository is MIT-licensed. Developers can compile DeckBar from source on macOS 14+ with Swift 6:
 
 ```sh
-swift build
-swift test
-```
-
-## Build the app on macOS
-
-Use macOS 14 or newer and Swift 6 or newer:
-
-```sh
-swift build
+swift build -c release
 swift test
 scripts/build-app.sh
 ```
 
-The script writes `dist/DeckBar.app`. The bundle ID is `com.wangdada8208.deckbar`.
+By default, official distribution builds enforce Pro feature gating until a valid `DECKBAR-PRO-...` license key is activated in Settings. Developers building from source can opt out explicitly by running with `DECKBAR_SOURCE_BUILD=1`. Prebuilt DMG/ZIP binaries are **not** published on GitHub Releases; official builds are distributed exclusively via the website.
 
-## Hardware boundaries
+## Privacy & Zero Telemetry
 
-USB-C inspection reports the currently negotiated hardware state. It does not infer a cable or device maximum that the current connection did not negotiate.
+- No analytics, crash reporters, or third-party telemetry SDKs.
+- Ed25519 license verification runs 100% locally.
+- License keys are stored locally in `~/Library/Application Support/DeckBar/license.key` (`0600` inside a `0700` directory).
+- DeckBar never sends clipboard contents, process lists, or credentials to any remote server.
 
-DDC/CI support depends on the display and the connection. If a display does not answer DDC/CI, DeckBar uses a dimming overlay for brightness control. The overlay ignores mouse events and disappears when the app exits.
+## Build and Test on Linux
 
-The external-only display mode blacks out the built-in panel only when an external display is online. When the external display disappears, DeckBar restores the built-in panel.
+`DeckBarCore` has zero AppKit or IOKit dependencies and includes a pure Swift RFC 8032 Ed25519 verifier for cross-platform testing.
 
-Sleep prevention uses `IOPMAssertionCreateWithName`. It prevents idle system sleep. Clamshell control uses the optional `DeckBarPowerHelper` launch daemon. macOS must approve that helper before lid-close sleep can be disabled. The helper restores normal sleep when the lease expires, safety limits trigger, or the app exits.
+```sh
+bash scripts/check-source-hygiene.sh
+swift test -c release
+```
 
-Sensor support varies by Mac model. DeckBar returns no value for an unavailable sensor instead of failing the telemetry snapshot.
+## Repository Layout
+
+```text
+Sources/DeckBarCore      Portable domain logic, Ed25519 licensing, update feed, state coordinator
+Sources/DeckBarMacOS     macOS backends and SwiftUI menu bar interface
+Sources/DeckBar          Executable entry point
+Tests/DeckBarCoreTests   Cross-platform unit tests and macOS UI/fitting-size validation
+scripts/build-app.sh     macOS .app bundle assembler
+verification/            TLA+ formal specifications and TLC runner
+```
+
+## License
+
+[MIT](LICENSE) — Copyright (c) 2026 DeckBar contributors. Third-party attributions are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

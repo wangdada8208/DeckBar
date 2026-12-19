@@ -1,11 +1,75 @@
 import Foundation
 
 public struct AppUpdateConfig: Equatable, Sendable, Codable {
+    public static let defaultWebsiteManifestURL = "https://deckbar.wangdada8208.xyz/api/updates/latest.json"
+    public static let manifestURLEnvironmentKey = "DECKBAR_UPDATE_MANIFEST_URL"
+
     public var owner: String = "wangdada8208"
     public var repo: String = "DeckBar"
     public var autoCheckEnabled: Bool = true
     public var checkIntervalSeconds: TimeInterval = 21_600
+    public var manifestURL: String? = AppUpdateConfig.defaultWebsiteManifestURL
 
+    public func resolvedManifestURL(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String? {
+        if let override = environment[Self.manifestURLEnvironmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !override.isEmpty {
+            return override
+        }
+        guard let configured = manifestURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !configured.isEmpty else {
+            return nil
+        }
+        return configured
+    }
+}
+
+public struct WebsiteUpdateAsset: Equatable, Sendable, Codable {
+    public let dmgUrl: String?
+    public let zipUrl: String
+    public let sha256: String
+    public let size: Int64
+
+    public init(dmgUrl: String? = nil, zipUrl: String, sha256: String, size: Int64) {
+        self.dmgUrl = dmgUrl
+        self.zipUrl = zipUrl
+        self.sha256 = sha256
+        self.size = size
+    }
+}
+
+public struct WebsiteUpdateManifest: Equatable, Sendable, Codable {
+    public let version: String
+    public let build: Int?
+    public let publishedAt: String?
+    public let releaseNotes: String?
+    public let arm64: WebsiteUpdateAsset?
+    public let x86_64: WebsiteUpdateAsset?
+
+    public init(
+        version: String,
+        build: Int? = nil,
+        publishedAt: String? = nil,
+        releaseNotes: String? = nil,
+        arm64: WebsiteUpdateAsset? = nil,
+        x86_64: WebsiteUpdateAsset? = nil
+    ) {
+        self.version = version
+        self.build = build
+        self.publishedAt = publishedAt
+        self.releaseNotes = releaseNotes
+        self.arm64 = arm64
+        self.x86_64 = x86_64
+    }
+
+    public func asset(for architecture: String) -> WebsiteUpdateAsset? {
+        switch architecture.lowercased() {
+        case "arm64": arm64
+        case "x86_64": x86_64
+        default: nil
+        }
+    }
 }
 
 extension AppUpdateConfig {
@@ -29,7 +93,30 @@ public struct AvailableUpdate: Equatable, Sendable, Codable {
     public let zipAsset: ReleaseAsset
     public let checksumAsset: ReleaseAsset?
     public let publishedAt: Date?
+    public let expectedSHA256: String?
+    public let buildNumber: Int?
 
+    public init(
+        version: SemanticVersion,
+        tagName: String,
+        releaseURL: String,
+        releaseNotes: String,
+        zipAsset: ReleaseAsset,
+        checksumAsset: ReleaseAsset?,
+        publishedAt: Date?,
+        expectedSHA256: String? = nil,
+        buildNumber: Int? = nil
+    ) {
+        self.version = version
+        self.tagName = tagName
+        self.releaseURL = releaseURL
+        self.releaseNotes = releaseNotes
+        self.zipAsset = zipAsset
+        self.checksumAsset = checksumAsset
+        self.publishedAt = publishedAt
+        self.expectedSHA256 = expectedSHA256
+        self.buildNumber = buildNumber
+    }
 }
 
 public enum UpdateState: Equatable, Sendable {

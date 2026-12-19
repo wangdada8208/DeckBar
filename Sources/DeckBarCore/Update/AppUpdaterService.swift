@@ -163,18 +163,27 @@ public actor AppUpdaterService {
                 isInstalling = false
                 return false
             }
-            guard let checksumAsset = update.checksumAsset else {
-                throw UpdateFailure.checksumManifestMissing
+            let expectedSHA256: String
+            if let manifestSHA = update.expectedSHA256 {
+                let normalized = manifestSHA.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard GitHubReleaseParser.isValidSHA256Hex(normalized) else {
+                    throw UpdateFailure.invalidChecksumManifest
+                }
+                expectedSHA256 = normalized
+            } else {
+                guard let checksumAsset = update.checksumAsset else {
+                    throw UpdateFailure.checksumManifestMissing
+                }
+                let checksumData = try await networkBackend.downloadAssetData(checksumAsset, authentication: authentication)
+                guard generation == operationGeneration else {
+                    isInstalling = false
+                    return false
+                }
+                guard let checksumText = String(data: checksumData, encoding: .utf8) else {
+                    throw UpdateFailure.invalidChecksumManifest
+                }
+                expectedSHA256 = try GitHubReleaseParser.parseSHA256Sums(checksumText, fileName: update.zipAsset.name)
             }
-            let checksumData = try await networkBackend.downloadAssetData(checksumAsset, authentication: authentication)
-            guard generation == operationGeneration else {
-                isInstalling = false
-                return false
-            }
-            guard let checksumText = String(data: checksumData, encoding: .utf8) else {
-                throw UpdateFailure.invalidChecksumManifest
-            }
-            let expectedSHA256 = try GitHubReleaseParser.parseSHA256Sums(checksumText, fileName: update.zipAsset.name)
 
             transition(to: .downloading(version: update.version, progress: 0))
             let progressHandler: @Sendable (Double) async -> Void = { [weak self] progress in
