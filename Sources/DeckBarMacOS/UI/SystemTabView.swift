@@ -33,7 +33,13 @@ struct SystemTabView: View {
                 }
 
                 if let error = model.telemetry.error {
-                    InfoBanner(text: error, systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
+                    InfoBanner(
+                        text: error,
+                        systemImage: DeckBarSymbols.warningFill,
+                        color: DeckBarTheme.amber,
+                        onRetry: { model.refreshTelemetry() },
+                        onDismiss: { model.clearTelemetryError() }
+                    )
                 }
             }
             .padding(.horizontal, 1)
@@ -42,11 +48,16 @@ struct SystemTabView: View {
         .scrollIndicators(.hidden)
     }
 
+    private var isDrilldownLocked: Bool {
+        !model.isFeatureUnlocked(.processDrilldown)
+    }
+
     private func cpuCard(_ telemetry: SystemSnapshot) -> some View {
         BentoMetricCard(
             title: "CPU",
             systemImage: DeckBarSymbols.cpu,
             tint: DeckBarTheme.accent,
+            isProLocked: isDrilldownLocked,
             action: categoryAction(.cpu)
         ) {
             HStack(alignment: .firstTextBaseline) {
@@ -69,6 +80,7 @@ struct SystemTabView: View {
             title: "实时网速",
             systemImage: DeckBarSymbols.network,
             tint: DeckBarTheme.green,
+            isProLocked: isDrilldownLocked,
             action: categoryAction(.network)
         ) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -98,6 +110,7 @@ struct SystemTabView: View {
             systemImage: DeckBarSymbols.memory,
             tint: DeckBarTheme.violet,
             accessibilityValueText: accessibilitySummary,
+            isProLocked: isDrilldownLocked,
             action: categoryAction(.memory)
         ) {
             HStack(alignment: .firstTextBaseline) {
@@ -123,6 +136,7 @@ struct SystemTabView: View {
             systemImage: DeckBarSymbols.disk,
             tint: DeckBarTheme.amber,
             accessibilityValueText: accessibilitySummary,
+            isProLocked: isDrilldownLocked,
             action: categoryAction(.disk)
         ) {
             VStack(alignment: .leading, spacing: 4) {
@@ -192,6 +206,7 @@ private struct BentoMetricCard<Content: View>: View {
     let systemImage: String
     let tint: Color
     var accessibilityValueText: String? = nil
+    var isProLocked: Bool = false
     var action: (() -> Void)? = nil
     @ViewBuilder let content: Content
     @State private var isHovered = false
@@ -202,7 +217,7 @@ private struct BentoMetricCard<Content: View>: View {
                 cardBody
             }
             .buttonStyle(DeckBarPressButtonStyle())
-            .help("点击查看 \(title) 占用进程")
+            .help(isProLocked ? "DeckBar Pro 能力：点击解锁 \(title) 进程占用下钻与管理" : "点击查看 \(title) 占用进程")
             if let accessibilityValueText, !accessibilityValueText.isEmpty {
                 button
                     .accessibilityLabel(title)
@@ -233,9 +248,13 @@ private struct BentoMetricCard<Content: View>: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 if action != nil {
-                    Image(systemName: DeckBarSymbols.forward)
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(isHovered ? Color.primary.opacity(0.72) : Color.secondary.opacity(0.55))
+                    if isProLocked {
+                        DeckBarPill(text: "Pro", systemImage: DeckBarSymbols.lock, color: DeckBarTheme.amber, compact: true)
+                    } else {
+                        Image(systemName: DeckBarSymbols.forward)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(isHovered ? Color.primary.opacity(0.72) : Color.secondary.opacity(0.55))
+                    }
                 }
             }
             content

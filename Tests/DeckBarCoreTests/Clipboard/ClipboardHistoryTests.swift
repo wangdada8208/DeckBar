@@ -199,6 +199,30 @@ final class ClipboardHistoryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: backupURL), corruptBytes)
     }
 
+    func testMoveCorruptHistoryAsideEnforcesOwnerOnlyPermissions() throws {
+        let fm = FileManager.default
+        let directory = fm.temporaryDirectory
+            .appendingPathComponent("DeckBarClipboardPermTests-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: directory) }
+
+        let fileURL = directory.appendingPathComponent("clipboard-history.json")
+        let corruptBytes = Data("{invalid".utf8)
+        try corruptBytes.write(to: fileURL)
+        try fm.setAttributes([.posixPermissions: NSNumber(value: Int16(0o644))], ofItemAtPath: fileURL.path)
+
+        let fixedDate = Date(timeIntervalSince1970: 1_700_000_123)
+        let backupURL = try XCTUnwrap(
+            ClipboardHistoryPersistence.moveCorruptHistoryAside(at: fileURL, now: fixedDate)
+        )
+        XCTAssertEqual(try Data(contentsOf: backupURL), corruptBytes)
+
+        let attrs = try fm.attributesOfItem(atPath: backupURL.path)
+        let mode = try XCTUnwrap((attrs[.posixPermissions] as? NSNumber)?.intValue)
+        XCTAssertEqual(mode, 0o600)
+        XCTAssertEqual(mode & 0o077, 0)
+    }
+
     func testIgnoresWhitespaceOnlyTextAndSensitiveInputs() {
         var store = ClipboardHistoryStore()
         let whitespace = store.ingest(ClipboardSnapshotInput(content: .text("   \n\t  "), copiedAt: Date()))

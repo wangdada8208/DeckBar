@@ -28,7 +28,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "DeckBarPowerHelper",
-            dependencies: ["DeckBarMacOS"],
+            dependencies: ["DeckBarCore", "DeckBarMacOS"],
             path: "Sources/DeckBarPowerHelper"
         ),
         .testTarget(

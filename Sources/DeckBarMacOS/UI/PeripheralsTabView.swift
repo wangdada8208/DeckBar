@@ -14,7 +14,7 @@ struct PeripheralsTabView: View {
                 AirPodsHighStereoCard(
                     controller: model.airPodsHighStereo,
                     isProUnlocked: model.isFeatureUnlocked(.bluetoothMicRouting),
-                    onUnlockPro: { model.requestOpenSettings() }
+                    onUnlockPro: { model.presentProPrompt(for: .bluetoothMicRouting) }
                 )
                 bluetoothBatterySection
                 mouseScrollSection
@@ -174,10 +174,12 @@ struct PeripheralsTabView: View {
                             get: { model.mouseScrollSettings.smoothMouseScrollEnabled },
                             set: { model.setSmoothMouseScrollEnabled($0) }
                         ),
-                        compact: true
+                        compact: true,
+                        proLockedFeature: model.isFeatureUnlocked(.smoothMouseScroll) ? nil : .smoothMouseScroll,
+                        onProPrompt: { model.presentProPrompt(for: $0) }
                     )
 
-                    if model.mouseScrollSettings.smoothMouseScrollEnabled {
+                    if model.isFeatureUnlocked(.smoothMouseScroll) && model.mouseScrollSettings.smoothMouseScrollEnabled {
                         DeckBarLabeledSlider(
                             title: "顺滑度",
                             formattedValue: smoothnessLabel,

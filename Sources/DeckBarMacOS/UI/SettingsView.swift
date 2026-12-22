@@ -172,7 +172,7 @@ struct SettingsView: View {
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .font(.subheadline)
-                .disabled(!model.showsMenuBarSummary || model.enabledMenuBarMetrics.isEmpty)
+                .disabled(!model.showsMenuBarSummary || model.effectiveEnabledMenuBarMetrics.isEmpty)
 
                 MenuBarMetricToggles(model: model)
             }
@@ -208,10 +208,12 @@ struct SettingsView: View {
                     DeckBarSettingToggle(
                         title: "点击条目后直接粘贴",
                         detail: "已授权辅助功能时自动粘贴；未授权则仅复制。",
-                        isOn: Binding(get: { model.clipboardSettings.pasteOnSelectEnabled }, set: { model.setClipboardPasteOnSelectEnabled($0) })
+                        isOn: Binding(get: { model.clipboardSettings.pasteOnSelectEnabled }, set: { model.setClipboardPasteOnSelectEnabled($0) }),
+                        proLockedFeature: model.isFeatureUnlocked(.clipboardProFeatures) ? nil : .clipboardProFeatures,
+                        onProPrompt: { model.presentProPrompt(for: $0) }
                     )
 
-                    if model.clipboardSettings.pasteOnSelectEnabled && !model.isAccessibilityTrusted {
+                    if model.isFeatureUnlocked(.clipboardProFeatures) && model.clipboardSettings.pasteOnSelectEnabled && !model.isAccessibilityTrusted {
                         HStack(spacing: 8) {
                             Text("尚未获得辅助功能权限，当前仅复制到剪贴板")
                                 .font(.caption2)

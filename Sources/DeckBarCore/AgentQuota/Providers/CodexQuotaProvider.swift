@@ -49,18 +49,12 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
         if let httpClient {
             var headers = ["Authorization": "Bearer \(credentials.accessToken)", "Accept": "application/json"]
             if let accountID = credentials.accountID { headers["ChatGPT-Account-Id"] = accountID }
-            let request = QuotaHTTPRequest(url: usageEndpoint, headers: headers)
-            let result = await httpClient.send(request)
-            if case .success(let response) = result, response.statusCode == 401 {
-                return snapshot(status: .signedOut, summary: "Codex 登录状态已过期，请重新登录", updatedAt: now())
-            }
-            let online = QuotaProviderSupport.onlineProblem(result: result, providerName: displayName) {
-                Self.parseUsageWindows(from: $0, now: now())
-            }
-            if let live = QuotaProviderSupport.snapshot(for: self, windows: online.windows, now: now(), secrets: credentials.secrets, updatedAt: now()) {
-                return live
-            }
-            onlineProblem = online.problem
+            let attempt = await QuotaProviderSupport.fetchOnlineOrFallback(
+                for: self, httpClient: httpClient, request: QuotaHTTPRequest(url: usageEndpoint, headers: headers),
+                secrets: credentials.secrets, now: now
+            ) { Self.parseUsageWindows(from: $0, now: now()) }
+            if let live = attempt.snapshot { return live }
+            onlineProblem = attempt.problem
         } else {
             onlineProblem = "当前未配置只读网络查询"
         }
@@ -171,41 +165,38 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
     }
 
     private func loadCredentials() -> QuotaCredentials? {
-        guard var credentials = QuotaProviderSupport.credential(
+        QuotaProviderSupport.credential(
             fileSystem: fileSystem,
             paths: [authFilePath],
             containerKeys: ["tokens"],
             accessTokenKeys: ["access_token", "accessToken"],
             expiryKeys: ["expires_at", "expiresAt", "expiry"]
-        ), let text = fileSystem.readText(atPath: authFilePath, maxBytes: 128 * 1024),
-           let root = QuotaJSON.object(from: text) else { return nil }
-        let tokens = QuotaJSON.dictionary(root["tokens"]) ?? root
-        credentials.accountID = QuotaJSON.firstString(in: tokens, keys: ["account_id", "accountId"])
-        if let idToken = QuotaJSON.firstString(in: tokens, keys: ["id_token", "idToken"]) {
-            credentials.secrets.append(idToken)
-            if credentials.accountID == nil,
-               let payload = QuotaJWTParser.payload(for: idToken),
-               let claims = QuotaJSON.dictionary(payload["https://api.openai.com/auth"]) {
-                credentials.accountID = QuotaJSON.firstString(in: claims, keys: ["account_id", "accountId"])
+        ) { credentials, tokens in
+            credentials.accountID = QuotaJSON.firstString(in: tokens, keys: ["account_id", "accountId"])
+            if let idToken = QuotaJSON.firstString(in: tokens, keys: ["id_token", "idToken"]) {
+                credentials.secrets.append(idToken)
+                if credentials.accountID == nil,
+                   let payload = QuotaJWTParser.payload(for: idToken),
+                   let claims = QuotaJSON.dictionary(payload["https://api.openai.com/auth"]) {
+                    credentials.accountID = QuotaJSON.firstString(in: claims, keys: ["account_id", "accountId"])
+                }
             }
         }
-        return credentials
     }
 
     private func loadLatestLocalRateSnapshot() -> CodexLocalRateSnapshot? {
-        let files = fileSystem.filesRecursively(inDirectoryAtPath: codexSessionDirectoryPath, withExtension: "jsonl")
-            .sorted { lhs, rhs in
-                let leftDate = fileSystem.modificationDate(atPath: lhs) ?? .distantPast
-                let rightDate = fileSystem.modificationDate(atPath: rhs) ?? .distantPast
-                return leftDate != rightDate ? leftDate > rightDate : lhs > rhs
-            }
+        let entries = fileSystem.recentFilesRecursively(
+            inDirectoryAtPath: codexSessionDirectoryPath,
+            withExtension: "jsonl",
+            limit: 6
+        )
 
-        for path in files.prefix(6) {
-            guard let data = fileSystem.readTail(atPath: path, maxBytes: 256 * 1024),
+        for entry in entries {
+            guard let data = fileSystem.readTail(atPath: entry.path, maxBytes: 256 * 1024),
                   let text = String(data: data, encoding: .utf8) else { continue }
             for line in text.split(whereSeparator: \.isNewline).map(String.init).reversed() {
                 if let parsed = Self.parseSessionEvent(line, now: now()) {
-                    let observedAt = parsed.observedAt ?? fileSystem.modificationDate(atPath: path) ?? now()
+                    let observedAt = parsed.observedAt ?? entry.modificationDate ?? now()
                     return CodexLocalRateSnapshot(windows: parsed.windows, observedAt: observedAt)
                 }
             }

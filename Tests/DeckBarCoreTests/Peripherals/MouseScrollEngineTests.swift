@@ -1,5 +1,10 @@
 import XCTest
 @testable import DeckBarCore
+#if os(macOS)
+import CoreGraphics
+import Foundation
+@testable import DeckBarMacOS
+#endif
 
 final class MouseScrollEngineTests: XCTestCase {
     func testTrackpadAndContinuousEventsAlwaysPassThroughUntouched() {
@@ -131,3 +136,163 @@ final class MouseScrollEngineTests: XCTestCase {
         XCTAssertEqual(MouseScrollSettings.clampStrength(.nan), MouseScrollSettings.defaultStrength)
     }
 }
+
+#if os(macOS)
+private final class ScrollPostProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var postedTags: [Int64] = []
+    private var blockedFirstPost = false
+
+    let firstPostEntered = DispatchSemaphore(value: 0)
+    let allowFirstPostToFinish = DispatchSemaphore(value: 0)
+
+    func recordAndOptionallyBlock(_ event: CGEvent, blockFirst: Bool) {
+        let tag = event.getIntegerValueField(.eventSourceUserData)
+        let shouldBlock: Bool = lock.withLock {
+            postedTags.append(tag)
+            if blockFirst && !blockedFirstPost {
+                blockedFirstPost = true
+                return true
+            }
+            return false
+        }
+        if shouldBlock {
+            firstPostEntered.signal()
+            _ = allowFirstPostToFinish.wait(timeout: .now() + .seconds(2))
+        }
+    }
+
+    var tags: [Int64] {
+        lock.withLock { postedTags }
+    }
+
+    var count: Int {
+        lock.withLock { postedTags.count }
+    }
+}
+
+final class MacMouseScrollControllerLockTests: XCTestCase {
+    @MainActor
+    func testSlowPostEventDoesNotBlockConfigureOrStop() throws {
+        let probe = ScrollPostProbe()
+        let controller = MacMouseScrollController(postEvent: { event in
+            probe.recordAndOptionallyBlock(event, blockFirst: true)
+        })
+        defer {
+            probe.allowFirstPostToFinish.signal()
+            controller.stop()
+        }
+
+        _ = controller.configure(settings: MouseScrollSettings(smoothMouseScrollEnabled: true))
+        let wheelEvent = try XCTUnwrap(CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: .line,
+            wheelCount: 2,
+            wheel1: 3,
+            wheel2: 0,
+            wheel3: 0
+        ))
+        XCTAssertNil(controller.handleScrollEvent(wheelEvent))
+
+        XCTAssertEqual(
+            probe.firstPostEntered.wait(timeout: .now() + .seconds(2)),
+            .success,
+            "Expected smooth timer tick to invoke postEvent"
+        )
+
+        // While timerQueue is blocked inside postEvent, @MainActor configure(settings:)
+        // and stop() must acquire stateLock immediately without blocking or deadlocking.
+        let configureStart = ContinuousClock.now
+        _ = controller.configure(settings: MouseScrollSettings(smoothMouseScrollEnabled: false))
+        let configureElapsed = configureStart.duration(to: .now)
+        XCTAssertLessThan(configureElapsed, .milliseconds(100))
+
+        let stopStart = ContinuousClock.now
+        controller.stop()
+        let stopElapsed = stopStart.duration(to: .now)
+        XCTAssertLessThan(stopElapsed, .milliseconds(100))
+
+        probe.allowFirstPostToFinish.signal()
+
+        XCTAssertEqual(probe.tags.first, ScrollWheelEventTag.syntheticMagic)
+    }
+
+    @MainActor
+    func testStopInvalidatesGenerationAndPreventsAdditionalPosts() throws {
+        let probe = ScrollPostProbe()
+        let controller = MacMouseScrollController(postEvent: { event in
+            probe.recordAndOptionallyBlock(event, blockFirst: true)
+        })
+        defer {
+            probe.allowFirstPostToFinish.signal()
+            controller.stop()
+        }
+
+        _ = controller.configure(settings: MouseScrollSettings(smoothMouseScrollEnabled: true))
+        let wheelEvent = try XCTUnwrap(CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: .line,
+            wheelCount: 2,
+            wheel1: 4,
+            wheel2: 0,
+            wheel3: 0
+        ))
+        XCTAssertNil(controller.handleScrollEvent(wheelEvent))
+
+        XCTAssertEqual(
+            probe.firstPostEntered.wait(timeout: .now() + .seconds(2)),
+            .success
+        )
+
+        // Stop while the first post is in flight; smoothGeneration increments and timer stops.
+        controller.stop()
+        probe.allowFirstPostToFinish.signal()
+
+        // Allow multiple 8 ms timer periods to pass and confirm no additional ticks fire.
+        Thread.sleep(forTimeInterval: 0.04)
+        XCTAssertEqual(probe.count, 1)
+    }
+
+    @MainActor
+    func testStateLockContentionRemainsLowDuringSlowPostEvent() throws {
+        let probe = ScrollPostProbe()
+        let controller = MacMouseScrollController(postEvent: { event in
+            probe.recordAndOptionallyBlock(event, blockFirst: true)
+        })
+        defer {
+            probe.allowFirstPostToFinish.signal()
+            controller.stop()
+        }
+
+        _ = controller.configure(settings: MouseScrollSettings(smoothMouseScrollEnabled: true))
+        let wheelEvent = try XCTUnwrap(CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: .line,
+            wheelCount: 2,
+            wheel1: 3,
+            wheel2: 0,
+            wheel3: 0
+        ))
+        XCTAssertNil(controller.handleScrollEvent(wheelEvent))
+
+        XCTAssertEqual(
+            probe.firstPostEntered.wait(timeout: .now() + .seconds(2)),
+            .success
+        )
+
+        let iterations = 20
+        let start = ContinuousClock.now
+        for _ in 0..<iterations {
+            _ = controller.configure(settings: MouseScrollSettings(smoothMouseScrollEnabled: false))
+            controller.stop()
+        }
+        let elapsed = start.duration(to: .now)
+        let parts = elapsed.components
+        let elapsedMs = Double(parts.seconds) * 1000 + Double(parts.attoseconds) / 1e15
+        print("PERF mouse_scroll_lock_contention_ms \(elapsedMs) iterations=\(iterations)")
+
+        // Holding stateLock across postEvent would deadlock until the 2 s semaphore timeout.
+        XCTAssertLessThan(elapsed, .milliseconds(100))
+    }
+}
+#endif

@@ -4,7 +4,6 @@ import SwiftUI
 
 struct AgentQuotaTabView: View {
     let model: DeckBarAppModel
-    @State private var showUninstalled = false
     @State private var isRefreshing = false
 
     private var snapshots: [AgentQuotaSnapshot] {
@@ -16,29 +15,38 @@ struct AgentQuotaTabView: View {
             VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
                 header
 
-                if let error = model.agentQuotaError {
-                    InfoBanner(text: error, systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
-                }
-
                 if !model.isFeatureUnlocked(.agentQuota) {
                     ProFeatureLockCard(
                         feature: .agentQuota,
-                        detail: "聚合 Claude Code、Codex、Cursor、Devin 与 Antigravity 的实时额度与低额提醒。"
+                        detail: "聚合 Claude Code、Codex、Cursor、Devin 与 Antigravity 的实时额度与低额提醒。",
+                        onBuyPro: { model.openProPurchasePage() }
                     ) {
-                        model.requestOpenSettings()
-                    }
-                } else if snapshots.isEmpty {
-                    EmptyStateCard(
-                        title: "未检测到本地 Agent",
-                        message: "安装并登录 Claude Code、Codex、Gemini、Devin 或 Cursor 后，这里会自动显示额度。打开“显示未安装”也能查看未安装项。",
-                        systemImage: DeckBarSymbols.quota,
-                        buttonTitle: "立即刷新"
-                    ) {
-                        refreshNow()
+                        model.presentProPrompt(for: .agentQuota)
                     }
                 } else {
-                    ForEach(snapshots) { snapshot in
-                        AgentQuotaCardView(snapshot: snapshot)
+                    if let error = model.agentQuotaError {
+                        InfoBanner(
+                            text: error,
+                            systemImage: DeckBarSymbols.warningFill,
+                            color: DeckBarTheme.amber,
+                            onRetry: { refreshNow() },
+                            onDismiss: { model.clearAgentQuotaError() }
+                        )
+                    }
+
+                    if snapshots.isEmpty {
+                        EmptyStateCard(
+                            title: "未检测到本地 Agent",
+                            message: "安装并登录 Claude Code、Codex、Gemini、Devin 或 Cursor 后，这里会自动显示额度。打开“显示未安装”也能查看未安装项。",
+                            systemImage: DeckBarSymbols.quota,
+                            buttonTitle: "立即刷新"
+                        ) {
+                            refreshNow()
+                        }
+                    } else {
+                        ForEach(snapshots) { snapshot in
+                            AgentQuotaCardView(snapshot: snapshot)
+                        }
                     }
                 }
             }
@@ -46,10 +54,13 @@ struct AgentQuotaTabView: View {
             .padding(.vertical, 2)
         }
         .scrollIndicators(.hidden)
-        .task {
+        .task(id: model.isFeatureUnlocked(.agentQuota)) {
+            guard model.isFeatureUnlocked(.agentQuota) else { return }
             let initialValue = await model.agentQuotaHub.isShowingUninstalled()
             await MainActor.run {
-                showUninstalled = initialValue
+                if model.showUninstalledAgentQuotas != initialValue {
+                    model.showUninstalledAgentQuotas = initialValue
+                }
             }
         }
         .onChange(of: model.agentQuotaSnapshots) { _, _ in
@@ -62,18 +73,22 @@ struct AgentQuotaTabView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("额度中心")
                     .font(.subheadline.weight(.bold))
-                Text("已检测 \(snapshots.count) 个")
-                    .deckBarSecondaryDigitCaption2()
+                if model.isFeatureUnlocked(.agentQuota) {
+                    Text("已检测 \(snapshots.count) 个")
+                        .deckBarSecondaryDigitCaption2()
+                }
             }
             Spacer()
-            CompactCapsuleToggle(
-                title: "显示未安装",
-                isOn: Binding(
-                    get: { showUninstalled },
-                    set: { updateShowUninstalled($0) }
+            if model.isFeatureUnlocked(.agentQuota) {
+                CompactCapsuleToggle(
+                    title: "显示未安装",
+                    isOn: Binding(
+                        get: { model.showUninstalledAgentQuotas },
+                        set: { updateShowUninstalled($0) }
+                    )
                 )
-            )
-            refreshButton
+                refreshButton
+            }
         }
     }
 
@@ -88,17 +103,18 @@ struct AgentQuotaTabView: View {
     }
 
     private func refreshNow() {
-        guard !isRefreshing else { return }
+        guard model.isFeatureUnlocked(.agentQuota), !isRefreshing else { return }
         isRefreshing = true
         model.refreshAgentQuota()
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 9_000_000_000)
+            try? await Task.sleep(for: .seconds(9))
             isRefreshing = false
         }
     }
 
     private func updateShowUninstalled(_ newValue: Bool) {
-        showUninstalled = newValue
+        guard model.isFeatureUnlocked(.agentQuota) else { return }
+        model.showUninstalledAgentQuotas = newValue
         Task { @MainActor in
             await model.agentQuotaHub.setShowUninstalled(newValue)
             refreshNow()

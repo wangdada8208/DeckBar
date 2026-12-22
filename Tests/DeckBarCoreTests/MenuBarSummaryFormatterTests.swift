@@ -35,18 +35,14 @@ final class MenuBarSummaryFormatterTests: XCTestCase {
         }
     }
 
-    func testReferenceTextCoversTheWidestAllMetricsTemplate() {
-        let metrics: Set<MenuBarMetric> = [.quota, .temperature, .memory, .network, .cpu]
-        XCTAssertEqual(
-            MenuBarSummaryFormatter.referenceText(enabledMetrics: metrics),
-            "CPU 100% ↓999M MEM 100% 999° AI 100%"
-        )
-        XCTAssertEqual(MenuBarSummaryFormatter.referenceText(enabledMetrics: metrics).count, 36)
-    }
-
     func testMetricOrderIsStableRegardlessOfSetInsertionOrder() {
-        let first = MenuBarSummaryFormatter.referenceText(enabledMetrics: [.quota, .cpu, .temperature])
-        let second = MenuBarSummaryFormatter.referenceText(enabledMetrics: [.temperature, .quota, .cpu])
+        let input = MenuBarSummaryInput(
+            cpuFraction: 1,
+            temperatureCelsius: 999,
+            quotaRemainingPercent: 100
+        )
+        let first = MenuBarSummaryFormatter.text(input: input, enabledMetrics: [.quota, .cpu, .temperature])
+        let second = MenuBarSummaryFormatter.text(input: input, enabledMetrics: [.temperature, .quota, .cpu])
         XCTAssertEqual(first, second)
         XCTAssertEqual(first, "CPU 100% 999° AI 100%")
     }
@@ -60,10 +56,5 @@ final class MenuBarSummaryFormatterTests: XCTestCase {
             ),
             "CPU 50% AI 88%"
         )
-    }
-
-    func testReferenceTextIsEmptyForZeroMetricsAndNonEmptyOtherwise() {
-        XCTAssertEqual(MenuBarSummaryFormatter.referenceText(enabledMetrics: []), "")
-        XCTAssertFalse(MenuBarSummaryFormatter.referenceText(enabledMetrics: [.cpu]).isEmpty)
     }
 }
