@@ -521,7 +521,13 @@ private final class ProtectionIndicatorSystemBridge: @unchecked Sendable {
         } catch {
             return nil
         }
-        let output = pipe.fileHandleForReading.readDataToEndOfFile()
+        let output: Data
+        do {
+            output = try pipe.fileHandleForReading.readToEnd() ?? Data()
+        } catch {
+            process.waitUntilExit()
+            return nil
+        }
         process.waitUntilExit()
         return process.terminationStatus == 0 ? output : nil
     }
