@@ -76,7 +76,7 @@ actor MacDisplayBackend: DisplayBackend {
         let displayIDs = onlineDisplayIDsProvider()
         let previousDisplays = cachedDisplays
         let previousDisplayIDs = Set(previousDisplays.keys)
-        let currentDisplayIDs = Set(displayIDs.map(DisplayID.init))
+        let currentDisplayIDs = Set(displayIDs.map { DisplayID($0) })
         let previousRawIDs = Set(previousDisplays.keys.map(\.rawValue))
         if previousRawIDs != Set(displayIDs) {
             await ddcController.invalidate()
