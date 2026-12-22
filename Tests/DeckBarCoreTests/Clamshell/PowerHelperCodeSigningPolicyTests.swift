@@ -11,7 +11,7 @@ final class PowerHelperCodeSigningPolicyTests: XCTestCase {
 
         XCTAssertEqual(
             requirement,
-            "anchor apple generic and identifier \"com.wangdada8208.deckbar\" and certificate leaf[subject.OU] = \"AB12CD34EF\" and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.13] /* exists */"
+            "anchor apple generic and identifier \"com.wangdada8208.deckbar\" and certificate leaf[subject.OU] = \"AB12CD34EF\" and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */"
         )
     }
 
@@ -24,7 +24,7 @@ final class PowerHelperCodeSigningPolicyTests: XCTestCase {
 
         XCTAssertEqual(
             requirement,
-            "anchor apple generic and identifier \"com.wangdada8208.deckbar\" and certificate leaf[subject.OU] = \"9876543210\" and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.13] /* exists */"
+            "anchor apple generic and identifier \"com.wangdada8208.deckbar\" and certificate leaf[subject.OU] = \"9876543210\" and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */"
         )
     }
 
