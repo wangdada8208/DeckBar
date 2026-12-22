@@ -390,11 +390,23 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         }
     }
 
-    private func removeIfInsideTemporaryDirectory(_ url: URL) {
-        let temporaryPath = FileManager.default.temporaryDirectory.standardizedFileURL.path
-        let targetPath = url.standardizedFileURL.path
-        guard targetPath.hasPrefix(temporaryPath) else { return }
-        try? FileManager.default.removeItem(at: url)
+    static func isInsideTemporaryDirectory(
+        _ url: URL,
+        temporaryDirectory: URL = FileManager.default.temporaryDirectory
+    ) -> Bool {
+        let temporaryPath = temporaryDirectory.standardizedFileURL.resolvingSymlinksInPath().path
+        let temporaryPathWithSlash = temporaryPath.hasSuffix("/") ? temporaryPath : temporaryPath + "/"
+        let targetPath = url.standardizedFileURL.resolvingSymlinksInPath().path
+        return targetPath.hasPrefix(temporaryPathWithSlash) && targetPath.count > temporaryPathWithSlash.count
+    }
+
+    func removeIfInsideTemporaryDirectory(
+        _ url: URL,
+        temporaryDirectory: URL = FileManager.default.temporaryDirectory
+    ) {
+        guard Self.isInsideTemporaryDirectory(url, temporaryDirectory: temporaryDirectory) else { return }
+        let resolvedTargetURL = url.standardizedFileURL.resolvingSymlinksInPath()
+        try? FileManager.default.removeItem(at: resolvedTargetURL)
     }
 }
 #endif

@@ -105,9 +105,11 @@ public enum GitHubReleaseParser {
         }
 
         let tagName = "v\(version)"
-        let inferredName = zipURL.lastPathComponent.isEmpty
-            ? "DeckBar-\(tagName)-\(architecture.lowercased()).zip"
-            : zipURL.lastPathComponent
+        let fallbackName = "DeckBar-\(tagName)-\(architecture.lowercased()).zip"
+        let candidateName = zipURL.lastPathComponent
+        let inferredName = (!zipURL.path.hasSuffix("/") && isValidWebsiteZipFileName(candidateName))
+            ? candidateName
+            : fallbackName
         let zipAsset = ReleaseAsset(
             id: manifest.build ?? 0,
             name: inferredName,
@@ -172,6 +174,20 @@ public enum GitHubReleaseParser {
         return value.utf8.allSatisfy { byte in
             (48...57).contains(byte) || (65...70).contains(byte) || (97...102).contains(byte)
         }
+    }
+
+    private static func isValidWebsiteZipFileName(_ name: String) -> Bool {
+        guard !name.isEmpty,
+              name != ".",
+              name != "..",
+              name != "/",
+              !name.contains("/"),
+              !name.contains("\\"),
+              !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            return false
+        }
+        let lowercased = name.lowercased()
+        return lowercased.hasSuffix(".zip") && lowercased.count > 4
     }
 
     private static func isCompatibleZipAsset(named name: String, architecture: String) -> Bool {

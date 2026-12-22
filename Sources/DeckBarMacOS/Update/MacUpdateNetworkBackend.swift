@@ -75,7 +75,13 @@ public final class MacUpdateNetworkBackend: UpdateNetworkBackend, @unchecked Sen
         let directoryURL = fileManager.temporaryDirectory
             .appendingPathComponent("DeckBarUpdateDownload-\(UUID().uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        let destinationURL = directoryURL.appendingPathComponent(safeFileName(asset.name))
+        let destinationURL: URL
+        do {
+            destinationURL = try Self.validatedDestinationURL(forAssetNamed: asset.name, in: directoryURL)
+        } catch {
+            try? fileManager.removeItem(at: directoryURL)
+            throw error
+        }
 
         return try await withCheckedThrowingContinuation { continuation in
             let task = session.downloadTask(with: request)
@@ -135,9 +141,31 @@ public final class MacUpdateNetworkBackend: UpdateNetworkBackend, @unchecked Sen
         }
     }
 
-    private func safeFileName(_ name: String) -> String {
-        let cleaned = name.replacingOccurrences(of: "/", with: "_")
-        return cleaned.isEmpty ? "DeckBar-update.zip" : cleaned
+    static func safeFileName(_ name: String) -> String {
+        guard !name.isEmpty,
+              name != ".",
+              name != "..",
+              !name.contains("/"),
+              !name.contains("\\"),
+              !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            return "DeckBar-update.zip"
+        }
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, trimmed != ".", trimmed != ".." else {
+            return "DeckBar-update.zip"
+        }
+        return trimmed
+    }
+
+    static func validatedDestinationURL(forAssetNamed name: String, in directoryURL: URL) throws -> URL {
+        let resolvedDirectory = directoryURL.standardizedFileURL.resolvingSymlinksInPath()
+        let destinationURL = resolvedDirectory.appendingPathComponent(safeFileName(name), isDirectory: false)
+        let resolvedDestination = destinationURL.standardizedFileURL.resolvingSymlinksInPath()
+        guard resolvedDestination.deletingLastPathComponent().path == resolvedDirectory.path,
+              resolvedDestination.path != resolvedDirectory.path else {
+            throw UpdateFailure.downloadFailed
+        }
+        return resolvedDestination
     }
 
     static func failure(forHTTPStatus statusCode: Int) -> UpdateFailure? {

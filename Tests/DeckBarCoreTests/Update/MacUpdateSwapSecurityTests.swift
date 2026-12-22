@@ -127,5 +127,72 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
         let afterClear = await provider.authentication()
         XCTAssertEqual(afterClear.source, .environmentToken)
     }
+
+    // MARK: download filename and temporary directory containment
+
+    func testSafeFileNameRejectsDotSegmentsSeparatorsAndControlCharacters() {
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName(".."), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName("."), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName(""), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName("   "), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName(" .. "), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName("../escape.zip"), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName("sub/file.zip"), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName("sub\\file.zip"), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName("bad\0name.zip"), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName("bad\nname.zip"), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName("DeckBar-v0.12.0-arm64.zip"), "DeckBar-v0.12.0-arm64.zip")
+    }
+
+    func testValidatedDestinationURLStaysInsideDownloadDirectory() throws {
+        let fm = FileManager.default
+        let downloadDir = fm.temporaryDirectory.appendingPathComponent("DeckBarDownloadContainment-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: downloadDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: downloadDir) }
+
+        let resolvedDir = downloadDir.standardizedFileURL.resolvingSymlinksInPath()
+        let dotDotDestination = try MacUpdateNetworkBackend.validatedDestinationURL(forAssetNamed: "..", in: downloadDir)
+        XCTAssertEqual(dotDotDestination.lastPathComponent, "DeckBar-update.zip")
+        XCTAssertEqual(dotDotDestination.deletingLastPathComponent().path, resolvedDir.path)
+
+        let normalDestination = try MacUpdateNetworkBackend.validatedDestinationURL(forAssetNamed: "DeckBar-v0.12.0-arm64.zip", in: downloadDir)
+        XCTAssertEqual(normalDestination.lastPathComponent, "DeckBar-v0.12.0-arm64.zip")
+        XCTAssertEqual(normalDestination.deletingLastPathComponent().path, resolvedDir.path)
+    }
+
+    func testRemoveIfInsideTemporaryDirectoryRefusesRootAndPrefixSibling() throws {
+        let fm = FileManager.default
+        let sandboxRoot = fm.temporaryDirectory.appendingPathComponent("DeckBarTempContainment-\(UUID().uuidString)", isDirectory: true)
+        let fakeTemp = sandboxRoot.appendingPathComponent("tmp", isDirectory: true)
+        let prefixSibling = sandboxRoot.appendingPathComponent("tmp-sibling", isDirectory: true)
+        let childDir = fakeTemp.appendingPathComponent("DeckBarUpdateStage-child", isDirectory: true)
+        let outsideFile = sandboxRoot.appendingPathComponent("outside.txt")
+        let escapeSymlink = fakeTemp.appendingPathComponent("escape-link")
+
+        try fm.createDirectory(at: childDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: prefixSibling, withIntermediateDirectories: true)
+        try Data("keep".utf8).write(to: outsideFile)
+        try fm.createSymbolicLink(at: escapeSymlink, withDestinationURL: outsideFile)
+        defer { try? fm.removeItem(at: sandboxRoot) }
+
+        XCTAssertFalse(MacUpdateInstallerBackend.isInsideTemporaryDirectory(fm.temporaryDirectory))
+        XCTAssertFalse(MacUpdateInstallerBackend.isInsideTemporaryDirectory(fakeTemp, temporaryDirectory: fakeTemp))
+        XCTAssertFalse(MacUpdateInstallerBackend.isInsideTemporaryDirectory(prefixSibling, temporaryDirectory: fakeTemp))
+        XCTAssertFalse(MacUpdateInstallerBackend.isInsideTemporaryDirectory(escapeSymlink, temporaryDirectory: fakeTemp))
+        XCTAssertTrue(MacUpdateInstallerBackend.isInsideTemporaryDirectory(childDir, temporaryDirectory: fakeTemp))
+
+        let backend = MacUpdateInstallerBackend()
+        backend.removeIfInsideTemporaryDirectory(fakeTemp, temporaryDirectory: fakeTemp)
+        XCTAssertTrue(fm.fileExists(atPath: fakeTemp.path), "temporary directory root must not be removed")
+
+        backend.removeIfInsideTemporaryDirectory(prefixSibling, temporaryDirectory: fakeTemp)
+        XCTAssertTrue(fm.fileExists(atPath: prefixSibling.path), "prefix-matching sibling directory must not be removed")
+
+        backend.removeIfInsideTemporaryDirectory(escapeSymlink, temporaryDirectory: fakeTemp)
+        XCTAssertTrue(fm.fileExists(atPath: outsideFile.path), "symlink target outside temporary directory must not be removed")
+
+        backend.removeIfInsideTemporaryDirectory(childDir, temporaryDirectory: fakeTemp)
+        XCTAssertFalse(fm.fileExists(atPath: childDir.path), "child directory inside temporary directory should be removed")
+    }
 }
 #endif
