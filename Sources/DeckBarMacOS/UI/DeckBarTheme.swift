@@ -272,22 +272,65 @@ struct DeckBarSettingToggle: View {
     /// Compact rows use the smaller caption pair + tighter spacing
     /// (formerly `DeckBarCompactToggle`, used by the peripherals tab).
     var compact = false
+    var proLockedFeature: DeckBarFeature? = nil
+    var onProPrompt: ((DeckBarFeature) -> Void)? = nil
 
     var body: some View {
         HStack(spacing: compact ? 8 : 10) {
-            if compact {
-                DeckBarTextPair(title: title, detail: detail)
-            } else {
+            if let lockedFeature = proLockedFeature {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.subheadline.weight(.semibold))
+                    HStack(spacing: 5) {
+                        Text(title)
+                            .font(compact ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
+                        DeckBarPill(
+                            text: "Pro",
+                            systemImage: DeckBarSymbols.lock,
+                            color: DeckBarTheme.amber,
+                            compact: true
+                        )
+                    }
                     Text(detail)
-                        .font(.caption)
+                        .font(compact ? .caption2 : .caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                Spacer(minLength: compact ? 4 : 0)
+                Button {
+                    onProPrompt?(lockedFeature)
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: DeckBarSymbols.lock)
+                            .font(.system(size: 9, weight: .bold))
+                        Text("解锁")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(DeckBarTheme.amber)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(DeckBarTheme.amber.opacity(0.14), in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(DeckBarTheme.amber.opacity(0.28), lineWidth: 0.7)
+                    )
+                    .deckBarMinHitTarget()
+                }
+                .buttonStyle(DeckBarPressButtonStyle())
+                .help("DeckBar Pro 能力：点击解锁\(lockedFeature.displayName)")
+            } else {
+                if compact {
+                    DeckBarTextPair(title: title, detail: detail)
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .font(.subheadline.weight(.semibold))
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: compact ? 4 : 0)
+                DeckBarSwitch(isOn: isOn)
             }
-            Spacer(minLength: compact ? 4 : 0)
-            DeckBarSwitch(isOn: isOn)
         }
     }
 }
@@ -403,14 +446,25 @@ struct MenuBarMetricToggles: View {
 
     var body: some View {
         ForEach(MenuBarMetric.allCases, id: \.self) { metric in
-            Toggle(metric.title, isOn: Binding(
-                get: { model.enabledMenuBarMetrics.contains(metric) },
-                set: { model.setMenuBarItem(metric, enabled: $0) }
-            ))
+            let isLocked = metric == .quota && !model.isFeatureUnlocked(.agentQuota)
+            Toggle(isOn: Binding(
+                get: { !isLocked && model.enabledMenuBarMetrics.contains(metric) },
+                set: {
+                    guard !isLocked else { return }
+                    model.setMenuBarItem(metric, enabled: $0)
+                }
+            )) {
+                HStack(spacing: 6) {
+                    Text(metric.title)
+                    if isLocked {
+                        DeckBarPill(text: "Pro", color: DeckBarTheme.amber)
+                    }
+                }
+            }
             .toggleStyle(.switch)
             .controlSize(.small)
             .font(.subheadline)
-            .disabled(!model.showsMenuBarSummary)
+            .disabled(!model.showsMenuBarSummary || isLocked)
         }
     }
 }
@@ -419,30 +473,31 @@ struct DeckBarPill: View {
     let text: String
     var systemImage: String? = nil
     var color: Color = DeckBarTheme.accent
+    var compact: Bool = false
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: compact ? 2.5 : 4) {
             if let systemImage {
                 Image(systemName: systemImage)
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: compact ? 8 : 9, weight: .semibold))
             }
             Text(text)
-                .font(.caption2.weight(.semibold))
+                .font(compact ? .system(size: 9.5, weight: .semibold) : .caption2.weight(.semibold))
                 .monospacedDigit()
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3.5)
-        .foregroundStyle(.primary)
+        .padding(.horizontal, compact ? 5.5 : 7)
+        .padding(.vertical, compact ? 2 : 3.5)
+        .foregroundStyle(compact && color == DeckBarTheme.amber ? DeckBarTheme.amber : Color.primary)
         .background(color.opacity(0.16), in: Capsule())
         .overlay(
             Capsule()
-                .strokeBorder(color.opacity(0.22), lineWidth: 0.7)
+                .strokeBorder(color.opacity(compact ? 0.34 : 0.22), lineWidth: 0.7)
         )
         .overlay(alignment: .top) {
             Capsule()
                 .fill(.white.opacity(0.14))
                 .frame(height: 1)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, compact ? 6 : 8)
         }
     }
 }
@@ -763,23 +818,62 @@ struct InfoBanner: View {
     let text: String
     var systemImage: String = DeckBarSymbols.info
     var color: Color = DeckBarTheme.accent
+    var retryTitle: String = "重试"
+    var onRetry: (() -> Void)? = nil
+    var onDismiss: (() -> Void)? = nil
 
     var body: some View {
-        HStack(alignment: .top, spacing: 7) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(color)
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(.primary.opacity(0.78))
-                .fixedSize(horizontal: false, vertical: true)
+        HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: systemImage)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(color)
+                    .padding(.top, 1)
+                Text(text)
+                    .font(.caption)
+                    .foregroundStyle(.primary.opacity(0.84))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if onRetry != nil || onDismiss != nil {
+                HStack(spacing: 5) {
+                    if let onRetry {
+                        Button(action: onRetry) {
+                            Text(retryTitle)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(color)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(color.opacity(0.20), in: Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(color.opacity(0.32), lineWidth: 0.8)
+                                )
+                                .deckBarMinHitTarget()
+                        }
+                        .buttonStyle(DeckBarPressButtonStyle())
+                    }
+
+                    if let onDismiss {
+                        DeckBarDismissButton(
+                            iconSize: 9,
+                            badgeSize: 20,
+                            badgeFillOpacity: 0.08,
+                            helpText: "关闭提示",
+                            action: onDismiss
+                        )
+                    }
+                }
+            }
         }
-        .padding(9)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(color.opacity(0.18), lineWidth: 0.8)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(color.opacity(0.22), lineWidth: 0.8)
         )
     }
 }

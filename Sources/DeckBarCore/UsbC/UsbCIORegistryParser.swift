@@ -17,8 +17,9 @@ public enum UsbCIORegistryParser {
         for dictionary in UsbCValueExtractor.recursiveDictionaries(in: object) {
             let identities = identityStrings(for: dictionary)
             let normalizedKeys = Set(dictionary.keys.map(UsbCValueExtractor.normalizedKey))
-            if isIOPortDictionary(dictionary, normalizedKeys: normalizedKeys, identities: identities), let port = parseIOPort(dictionary) {
-                input.typeCPhys.append(port)
+            if isIOPortDictionary(dictionary, normalizedKeys: normalizedKeys, identities: identities), let parsed = parseIOPortWithPower(dictionary) {
+                input.typeCPhys.append(parsed.phy)
+                input.powerAdapters.append(contentsOf: parsed.powerAdapters)
             }
             if isSmartBatteryDictionary(dictionary, normalizedKeys: normalizedKeys, identities: identities) {
                 let parsed = parseSmartBattery(dictionary)
@@ -113,6 +114,10 @@ public enum UsbCIORegistryParser {
     }
 
     static func parseIOPort(_ dictionary: [String: Any]) -> UsbCTypeCPhyRecord? {
+        parseIOPortWithPower(dictionary)?.phy
+    }
+
+    static func parseIOPortWithPower(_ dictionary: [String: Any]) -> (phy: UsbCTypeCPhyRecord, powerAdapters: [UsbCPowerAdapterInfo])? {
         if let builtIn = UsbCValueExtractor.bool(dictionary, keys: ["BuiltIn", "built-in"]), !builtIn {
             return nil
         }
@@ -134,6 +139,7 @@ public enum UsbCIORegistryParser {
         let name = UsbCValueExtractor.string(dictionary, keys: ["PortDescription", "Description", "IORegistryEntryName", "name"]) ?? "Port"
         let portNumber = UsbCValueExtractor.int(dictionary, keys: ["PortNumber", "portNumber", "port_number"])
         guard let resolvedNumber = portNumber, resolvedNumber > 0 else { return nil }
+        let portKey = "\(keyPrefix)-\(resolvedNumber)"
 
         let connectionActive = UsbCValueExtractor.bool(dictionary, keys: ["ConnectionActive", "connectionActive"])
         let featuresEnabled = (UsbCValueExtractor.value(dictionary, keys: ["FeaturesEnabled", "featuresEnabled"]) as? [Any] ?? [])
@@ -144,13 +150,26 @@ public enum UsbCIORegistryParser {
             || featuresEnabled.contains(where: { $0.contains("power in") })
             || featuresSupported.contains(where: { $0.contains("power in") })
 
+        let transportsActive = (UsbCValueExtractor.value(dictionary, keys: ["TransportsActive", "transportsActive"]) as? [Any] ?? [])
+            .compactMap { ($0 as? String)?.lowercased() }
+        let hpdAsserted = UsbCValueExtractor.bool(dictionary, keys: ["HPDAsserted", "hpdAsserted"]) == true
+        var dpAltModeActive = transportsActive.contains(where: { $0.contains("displayport") }) || hpdAsserted
+        var dpDisplayName: String?
+        var dpDisplayProductID: Int?
+        var dpLinkRateText: String?
+        var dpLaneCount: Int?
+
         let children = (UsbCValueExtractor.value(dictionary, keys: ["IORegistryEntryChildren", "children"]) as? [Any] ?? [])
             .compactMap { $0 as? [String: Any] }
         var ccActive = false
         var pdVendorID: Int?
+        var powerAdapters: [UsbCPowerAdapterInfo] = []
+
         for child in children {
             let childClass = UsbCValueExtractor.string(child, keys: ["IOServiceClass", "IOObjectClass", "IOClass", "IORegistryEntryName"])?.lowercased() ?? ""
             let transportType = UsbCValueExtractor.string(child, keys: ["TransportTypeDescription"])?.lowercased() ?? ""
+            let featureType = UsbCValueExtractor.string(child, keys: ["FeatureTypeDescription"])?.lowercased() ?? ""
+
             if childClass.contains("transportstatecc") || childClass == "cc" || transportType == "cc" {
                 if UsbCValueExtractor.bool(child, keys: ["Active"]) == true {
                     ccActive = true
@@ -161,15 +180,64 @@ public enum UsbCIORegistryParser {
                           let vendor = UsbCValueExtractor.int(metadata, keys: ["Vendor ID (SOP)", "VendorID"]), vendor > 0 {
                     pdVendorID = vendor
                 }
+            } else if childClass.contains("transportstatedisplayport") || transportType == "displayport" {
+                let dpChildActive = UsbCValueExtractor.bool(child, keys: ["Active"]) == true
+                let hpdDescription = UsbCValueExtractor.string(child, keys: ["HPD_StateDescription"])?.lowercased() ?? ""
+                let hpdState = UsbCValueExtractor.int(child, keys: ["HPD_State"])
+                if dpChildActive || hpdDescription == "high" || hpdState == 2 {
+                    dpAltModeActive = true
+                }
+                if dpAltModeActive {
+                    let metadata = child["Metadata"] as? [String: Any]
+                    if let productName = UsbCValueExtractor.string(child, keys: ["ProductName"])
+                        ?? metadata.flatMap({ UsbCValueExtractor.string($0, keys: ["ProductName"]) }) {
+                        dpDisplayName = productName
+                    }
+                    if let productID = UsbCValueExtractor.int(child, keys: ["ProductID"])
+                        ?? metadata.flatMap({ UsbCValueExtractor.int($0, keys: ["ProductID"]) }), productID > 0 {
+                        dpDisplayProductID = productID
+                    }
+                    if let linkRate = UsbCValueExtractor.string(child, keys: ["LinkRateDescription"]) {
+                        dpLinkRateText = linkRate
+                    }
+                    if let lanes = UsbCValueExtractor.int(child, keys: ["LaneCount"]), lanes > 0 {
+                        dpLaneCount = lanes
+                    }
+                }
+            } else if childClass.contains("featurepowerin") || featureType == "power in" {
+                let grandchildren = (UsbCValueExtractor.value(child, keys: ["IORegistryEntryChildren", "children"]) as? [Any] ?? [])
+                    .compactMap { $0 as? [String: Any] }
+                for source in grandchildren {
+                    guard let winning = source["WinningPowerSourceOption"] as? [String: Any] else { continue }
+                    let rawPowerMw = UsbCValueExtractor.double(winning, keys: ["Max Power (mW)", "MaxPower"])
+                    let watts = rawPowerMw.flatMap { $0 > 0 ? ($0 >= 1_000 ? $0 / 1_000 : $0) : nil }
+                    let rawVoltage = UsbCValueExtractor.double(winning, keys: ["Voltage (mV)", "Voltage"])
+                    let rawCurrent = UsbCValueExtractor.double(winning, keys: ["Max Current (mA)", "Current"])
+                    let voltage = UsbCValueExtractor.normalizeVoltageVolts(rawVoltage)
+                    let current = UsbCValueExtractor.normalizeCurrentAmps(rawCurrent)
+                    guard (watts ?? 0) > 0 || (voltage ?? 0) > 0 || (current ?? 0) > 0 else { continue }
+                    let sourceName = UsbCValueExtractor.string(source, keys: ["PowerSourceName", "IORegistryEntryName"])
+                    powerAdapters.append(UsbCPowerAdapterInfo(
+                        watts: watts,
+                        voltageVolts: voltage,
+                        currentAmps: current,
+                        description: sourceName.map { "\($0) 供电" },
+                        isWireless: false,
+                        physicalPortKey: portKey,
+                        source: "ioreg-ioport-pd"
+                    ))
+                }
             }
         }
 
         let effectiveActive = connectionActive ?? ccActive
         let isMagSafeCharging = portKind == .magSafe && effectiveActive
+        let activePowerAdapters = effectiveActive ? powerAdapters : []
+        let activeDP = effectiveActive && dpAltModeActive
 
-        return UsbCTypeCPhyRecord(
+        let phy = UsbCTypeCPhyRecord(
             name: name,
-            physicalPortKey: "\(keyPrefix)-\(resolvedNumber)",
+            physicalPortKey: portKey,
             capabilityMbps: nil,
             thunderboltGeneration: nil,
             isChargingPort: isMagSafeCharging,
@@ -177,8 +245,14 @@ public enum UsbCIORegistryParser {
             portKind: portKind,
             isConnectionActive: effectiveActive,
             hasPowerInFeature: hasPowerInFeature,
-            pdVendorID: pdVendorID
+            pdVendorID: pdVendorID,
+            dpAltModeActive: activeDP,
+            dpDisplayName: activeDP ? dpDisplayName : nil,
+            dpDisplayProductID: activeDP ? dpDisplayProductID : nil,
+            dpLinkRateText: activeDP ? dpLinkRateText : nil,
+            dpLaneCount: activeDP ? dpLaneCount : nil
         )
+        return (phy, activePowerAdapters)
     }
 
     static func isChargerDictionary(_ dictionary: [String: Any], normalizedKeys: Set<String>, identities: [String]) -> Bool {
@@ -258,9 +332,20 @@ public enum UsbCIORegistryParser {
         let physicalPortKey = UsbCPhysicalPortKey.normalize(rawValue: explicitKey) ?? phyIndexKey ?? safeNameKey
         guard let physicalPortKey else { return nil }
 
-        let strings = UsbCValueExtractor.recursiveStrings(in: dictionary)
+        // Exclude DisplayPort per-lane clock/link dictionaries (e.g. "5.40Gbps/lane (HBR2)")
+        // so DP lane rates are never misreported as USB/Thunderbolt port capability.
+        let nonDisplayPortDict = dictionary.filter { key, _ in
+            let normalized = UsbCValueExtractor.normalizedKey(key)
+            return !normalized.contains("displayportpclk")
+                && !normalized.contains("displayporttunnel")
+                && !normalized.contains("typecphylane")
+                && !normalized.contains("typecphyusb2")
+        }
+        let strings = UsbCValueExtractor.recursiveStrings(in: nonDisplayPortDict)
         let generation = UsbCValueExtractor.inferThunderboltGeneration(strings: strings)
-        let parsedSpeeds = strings.compactMap { UsbCSpeedParser.parseSpeedMbps($0) }
+        let parsedSpeeds = strings
+            .filter { !$0.lowercased().contains("/lane") }
+            .compactMap { UsbCSpeedParser.parseSpeedMbps($0) }
         var capability = parsedSpeeds.max()
         if capability == nil {
             if generation == 5 {
@@ -269,6 +354,26 @@ public enum UsbCIORegistryParser {
                 capability = 40_000
             } else if strings.contains(where: { $0.lowercased().contains("usb4") }) {
                 capability = 20_000
+            }
+        }
+
+        var dpAltModeActive = false
+        var dpLinkRateText: String?
+        if let lanes = dictionary["AppleTypeCPhyLane"] as? [String: Any] {
+            dpAltModeActive = lanes.values.contains { value in
+                guard let lane = value as? [String: Any] else { return false }
+                let transport = UsbCValueExtractor.string(lane, keys: ["Transport"])?.lowercased() ?? ""
+                let powerLevel = UsbCValueExtractor.string(lane, keys: ["Power Level"])?.lowercased() ?? ""
+                return transport == "displayport" && powerLevel == "on"
+            }
+        }
+        if dpAltModeActive, let pclk = dictionary["AppleTypeCPhyDisplayPortPclk"] as? [String: Any] {
+            for value in pclk.values {
+                if let entry = value as? [String: Any],
+                   let rate = UsbCValueExtractor.string(entry, keys: ["Link Rate"]) {
+                    dpLinkRateText = rate
+                    break
+                }
             }
         }
 
@@ -281,7 +386,9 @@ public enum UsbCIORegistryParser {
             physicalPortKey: physicalPortKey,
             capabilityMbps: capability,
             thunderboltGeneration: generation,
-            isChargingPort: isChargingPort
+            isChargingPort: isChargingPort,
+            dpAltModeActive: dpAltModeActive,
+            dpLinkRateText: dpLinkRateText
         )
     }
 

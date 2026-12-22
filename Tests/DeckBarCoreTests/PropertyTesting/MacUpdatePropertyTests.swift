@@ -88,6 +88,11 @@ final class MacUpdatePropertyTests: XCTestCase, @unchecked Sendable {
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             process.arguments = [(forceRollback ? rollback : install).path, String(Int32.max),
                                  target.path, incoming.path, archive.path, staging.path, replacementExecutable.path]
+            #if DEBUG
+            var environment = ProcessInfo.processInfo.environment
+            environment[MacUpdateInstallerBackend.allowAdHocSwapEnvironmentKey] = "1"
+            process.environment = environment
+            #endif
             process.standardError = FileHandle.nullDevice
             let status = try await withCheckedThrowingContinuation { continuation in
                 process.terminationHandler = { child in
