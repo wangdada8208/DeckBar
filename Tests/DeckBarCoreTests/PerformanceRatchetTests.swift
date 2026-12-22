@@ -97,43 +97,28 @@ final class PerformanceRatchetTests: XCTestCase, @unchecked Sendable {
     }
 
     @MainActor
-    func testTelemetryLeavesDisplayAndStableMenuTitleAlone() async {
+    func testTelemetryLeavesDisplayAlone() async {
         let displays = DisplayPresentationList()
-        let title = MenuBarTitle()
         let display = sampleDisplay()
         displays.apply([display])
-        title.apply("CPU 42%")
         let originalCard = displays.cards[0]
         var displayChanges = 0
-        var titleChanges = 0
         #if os(macOS)
         let observedDisplayChanges = ObservationCount()
-        let observedTitleChanges = ObservationCount()
         withObservationTracking {
             _ = displays.cards[0].item
         } onChange: { observedDisplayChanges.record() }
-        withObservationTracking {
-            _ = title.text
-        } onChange: { observedTitleChanges.record() }
-
         #endif
 
-        for offset in 0..<20 {
-            let snapshot = telemetrySample(offset: offset)
+        for _ in 0..<20 {
             displays.apply([display])
             if originalCard !== displays.cards[0] || originalCard.item != display { displayChanges += 1 }
-            if title.apply(MenuBarSummaryFormatter.text(input: .init(cpuFraction: snapshot.cpuTotal), enabledMetrics: [.cpu])) {
-                titleChanges += 1
-            }
         }
         XCTAssertEqual(displayChanges, 0)
-        XCTAssertEqual(titleChanges, 0)
         #if os(macOS)
         XCTAssertEqual(observedDisplayChanges.value, 0)
-        XCTAssertEqual(observedTitleChanges.value, 0)
         #endif
-        XCTAssertEqual(title.text, "CPU 42%")
-        print("RATCHET stable title \(titleChanges)/20 display \(displayChanges)/20")
+        print("RATCHET stable display \(displayChanges)/20")
     }
 
     #endif

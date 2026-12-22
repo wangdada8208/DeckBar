@@ -233,7 +233,7 @@ private struct HangingUsbCBackend: UsbCBackend {
 
     func collectSnapshot() async throws -> UsbCInspectionInput {
         while !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 10_000_000)
+            try? await Task.sleep(for: .milliseconds(10))
         }
         throw CancellationError()
     }

@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+bash scripts/check-source-hygiene.sh
+
+if command -v shellcheck >/dev/null 2>&1; then
+  shell_targets=()
+  if [[ -f ".githooks/pre-commit" ]]; then
+    shell_targets+=(".githooks/pre-commit")
+  fi
+
+  while IFS= read -r -d '' file; do
+    [[ -n "$file" && -f "$file" ]] || continue
+    shell_targets+=("$file")
+  done < <(git diff --cached --name-only --diff-filter=ACMR -z -- '*.sh')
+
+  if [[ ${#shell_targets[@]} -gt 0 ]]; then
+    shellcheck "${shell_targets[@]}"
+  fi
+fi

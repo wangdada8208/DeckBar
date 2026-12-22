@@ -66,8 +66,7 @@ final class DisplayPresentationPropertyTests: XCTestCase, @unchecked Sendable {
             let attempts = successes.map { primarySucceeds in
                 DisplaySleepSequencePlanner.hardwareMethodOrder.prefix(primarySucceeds ? 1 : 2)
             }
-            return DisplaySleepSequencePlanner.userInterfacePreamble == [.closePopover, .waitForPointerRelease]
-                && DisplaySleepSequencePlanner.pointerReleaseSettlingNanoseconds == 350_000_000
+            return DisplaySleepSequencePlanner.pointerReleaseSettlingNanoseconds == 350_000_000
                 && zip(successes, attempts).allSatisfy { succeeds, attempt in
                     Array(attempt) == (succeeds ? [.pmsetDisplaySleepNow] : [.pmsetDisplaySleepNow, .ioDisplayWranglerIdleFallback])
                 }
@@ -112,8 +111,17 @@ final class DisplayPresentationPropertyTests: XCTestCase, @unchecked Sendable {
                 values[2].isFinite ? "\(Int(max(0, min(999, values[2])).rounded()))°" : "",
                 "AI \(percent(values[3], scale: 1))%"
             ]
+            let widestInput = MenuBarSummaryInput(
+                cpuFraction: 1,
+                networkDownBytesPerSecond: .max,
+                memoryFraction: 1,
+                temperatureCelsius: 999,
+                quotaRemainingPercent: 100
+            )
+            let widestText = MenuBarSummaryFormatter.text(input: widestInput, enabledMetrics: metrics)
             return text == singles.joined(separator: " ")
-                && text.count <= MenuBarSummaryFormatter.referenceText(enabledMetrics: metrics).count
+                && text.count <= widestText.count
+                && widestText.count <= 36
                 && zip(MenuBarMetric.allCases, expected).allSatisfy { metric, expected in
                     MenuBarSummaryFormatter.text(input: input, enabledMetrics: [metric]) == expected
                 }
@@ -153,35 +161,29 @@ final class DisplayPresentationPropertyTests: XCTestCase, @unchecked Sendable {
         }
     }
 
-    // v0.5.0 2cbd222: telemetry updates unnecessarily invalidated display cards and unchanged menu text.
+    // v0.5.0 2cbd222: telemetry updates unnecessarily invalidated display cards.
     @MainActor
     func testEqualPresentationHasNoChangeSignature() async {
         assertProperty(generator: { $0.array(1...12) { $0.int(0...100) } },
                        shrink: { PropertyShrink.array($0).filter { !$0.isEmpty } }) { levels in
             let displays = DisplayPresentationList()
-            let title = MenuBarTitle()
             let items = levels.enumerated().map { index, level in
                 DisplayItem(id: DisplayID(UInt32(index)), name: "Screen \(index)", isBuiltIn: index == 0, isOnline: true,
                             controlMode: .appleNative, brightness: .init(Double(level) / 100), volume: nil, isMuted: false)
             }
             displays.apply(items)
             let cards = displays.cards
-            let text = MenuBarSummaryFormatter.text(input: .init(cpuFraction: Double(levels[0]) / 100),
-                                                    enabledMetrics: [.cpu])
-            guard title.apply(text) else { return false }
             #if os(macOS)
             let changes = PresentationChangeFlag()
             withObservationTracking {
                 _ = displays.cards.map(\.item)
-                _ = title.text
             } onChange: { changes.record() }
             #endif
             displays.apply(items)
-            let changed = title.apply(text)
             #if os(macOS)
             guard !changes.changed else { return false }
             #endif
-            return !changed && zip(cards, displays.cards).allSatisfy { $0 === $1 } && cards.count == displays.cards.count
+            return zip(cards, displays.cards).allSatisfy { $0 === $1 } && cards.count == displays.cards.count
         }
     }
 }

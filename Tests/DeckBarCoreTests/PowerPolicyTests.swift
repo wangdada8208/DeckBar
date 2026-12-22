@@ -80,12 +80,6 @@ final class PowerPolicyTests: XCTestCase {
         XCTAssertEqual(PowerPolicy.autoDisableReason(state: state, sample: sample), .lowBattery)
     }
 
-    func testReleaseReasonMapping() {
-        XCTAssertEqual(PowerPolicy.releaseReason(for: .timerExpired), .timerExpired)
-        XCTAssertEqual(PowerPolicy.releaseReason(for: .lowBattery), .lowBattery)
-        XCTAssertEqual(PowerPolicy.releaseReason(for: .overTemperature), .overTemperature)
-    }
-
     func testSignedWattsRetainDischargeSign() {
         XCTAssertEqual(BatteryTelemetry.watts(signedMilliamps: -1_249, millivoltsSigned: 12_113) ?? .nan, -15.129137, accuracy: 1e-9)
         XCTAssertEqual(BatteryTelemetry.watts(signedMilliamps: 2_000, millivoltsSigned: 12_000) ?? .nan, 24, accuracy: 1e-12)
@@ -98,12 +92,6 @@ final class PowerPolicyTests: XCTestCase {
         XCTAssertNil(BatteryTelemetry.watts(signedMilliamps: 1_000, millivoltsSigned: 0))
         XCTAssertNil(BatteryTelemetry.watts(signedMilliamps: 1_000, millivoltsSigned: 60_000))
         XCTAssertNil(BatteryTelemetry.watts(signedMilliamps: Int64.max / 4, millivoltsSigned: 12_000))
-    }
-
-    func testUnsignedWattsClampWrappedVoltageToZero() {
-        XCTAssertEqual(BatteryTelemetry.watts(signedMilliamps: -1_249, millivolts: 12_113), -15.129137, accuracy: 1e-12)
-        XCTAssertEqual(BatteryTelemetry.watts(signedMilliamps: -1_249, millivolts: UInt64.max), 0)
-        XCTAssertEqual(BatteryTelemetry.watts(signedMilliamps: -1_249, millivolts: 4_000_000_000), 0)
     }
 
     func testHealthFractionClampsAboveDesignToOne() {

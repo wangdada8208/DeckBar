@@ -22,6 +22,19 @@ public struct DDCVCPFeatureReply: Equatable, Sendable, Codable {
     public let maximumValue: UInt16
     public let currentValue: UInt16
 
+    public init(
+        result: DDCVCPReplyResult,
+        vcpCode: UInt8,
+        featureType: DDCVCPFeatureType,
+        maximumValue: UInt16,
+        currentValue: UInt16
+    ) {
+        self.result = result
+        self.vcpCode = vcpCode
+        self.featureType = featureType
+        self.maximumValue = maximumValue
+        self.currentValue = currentValue
+    }
 }
 
 public enum DDCCodecError: Error, Equatable, Sendable {

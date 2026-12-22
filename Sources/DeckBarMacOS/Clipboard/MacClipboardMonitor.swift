@@ -2,6 +2,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import Darwin
 import DeckBarCore
 import Foundation
 import ImageIO
@@ -11,6 +12,8 @@ final class MacClipboardMonitor {
     private nonisolated static let maxImageInputBytes = 25 * 1024 * 1024
     private nonisolated static let maxThumbnailCacheBytes = 20 * 1024 * 1024
     private nonisolated static let maxThumbnailDimension = 480
+    private nonisolated static let restrictedDirectoryPermissions: Int16 = 0o700
+    private nonisolated static let restrictedFilePermissions: Int16 = 0o600
 
     private var store = ClipboardHistoryStore()
     private let historyQueue = DispatchQueue(label: "DeckBar.ClipboardHistory", qos: .utility)
@@ -35,8 +38,9 @@ final class MacClipboardMonitor {
         onHistoryChanged: @escaping @MainActor ([ClipboardEntry]) -> Void
     ) {
         let fm = FileManager.default
-        let resolvedCacheDir = cacheDirectory ?? fm.urls(for: .cachesDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("DeckBar/Clipboard", isDirectory: true)
+        let resolvedCacheDir = (cacheDirectory ?? fm.urls(for: .cachesDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("DeckBar/Clipboard", isDirectory: true))
+            .resolvingSymlinksInPath()
         let resolvedSupportDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             .appendingPathComponent("DeckBar", isDirectory: true)
         self.cacheDirectory = resolvedCacheDir
@@ -245,20 +249,21 @@ final class MacClipboardMonitor {
 
         let generation = captureGeneration
         let target = cacheDirectory.appendingPathComponent("\(UUID().uuidString).png")
-        inFlightThumbnails.insert(target.path)
+        let normalizedTargetPath = Self.normalizedPath(for: target)
+        inFlightThumbnails.insert(normalizedTargetPath)
         let generated = await Task.detached(priority: .utility) {
             Self.createImageThumbnail(from: imageData, at: target)
         }.value
-        inFlightThumbnails.remove(target.path)
+        inFlightThumbnails.remove(normalizedTargetPath)
 
         guard generation == captureGeneration, !Task.isCancelled, let generated else {
-            deleteFiles([target.path])
+            deleteFiles([normalizedTargetPath])
             return
         }
 
         let input = ClipboardSnapshotInput(
             content: .image(
-                thumbnailPath: target.path,
+                thumbnailPath: normalizedTargetPath,
                 width: generated.width,
                 height: generated.height,
                 byteSize: imageData.count
@@ -281,8 +286,13 @@ final class MacClipboardMonitor {
     }
 
     private func loadPersistedHistory() {
+        let fm = FileManager.default
         let fileURL = historyFileURL
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
+        let historyDirectory = fileURL.deletingLastPathComponent()
+        if fm.fileExists(atPath: historyDirectory.path) {
+            try? Self.enforceOwnerOnlyDirectoryPermissions(at: historyDirectory, fileManager: fm)
+        }
+        guard fm.fileExists(atPath: fileURL.path) else { return }
         // P2-4: a read failure (permissions/IO) must not silently keep an
         // empty store that the next publish then overwrites onto the
         // unreadable file. Quarantine it exactly like corrupt content.
@@ -298,6 +308,7 @@ final class MacClipboardMonitor {
             store = ClipboardHistoryStore(isRecordingPaused: store.isRecordingPaused)
             return
         }
+        try? Self.enforceOwnerOnlyFilePermissions(at: fileURL, fileManager: fm)
         do {
             let decoded = try ClipboardHistoryPersistence.decodeEntries(from: data)
             let valid = decoded.filter { entry in
@@ -334,8 +345,8 @@ final class MacClipboardMonitor {
         let file = historyFileURL
         historyQueue.async { [weak self] in
             do {
-                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try JSONEncoder().encode(entries).write(to: file, options: .atomic)
+                let encoded = try JSONEncoder().encode(entries)
+                try Self.writeRestrictedHistoryData(encoded, to: file)
             } catch {
                 NSLog("DeckBar could not save clipboard history: %@", error.localizedDescription)
                 Task { @MainActor [weak self] in
@@ -347,17 +358,27 @@ final class MacClipboardMonitor {
         }
     }
 
+    private nonisolated static func normalizedPath(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+    }
+
+    private nonisolated static func normalizedPath(for url: URL) -> String {
+        url.resolvingSymlinksInPath().path
+    }
+
     private func deleteFiles(_ paths: [String]) {
         guard !paths.isEmpty else { return }
-        pendingUnlinks.formUnion(paths)
+        pendingUnlinks.formUnion(paths.map(Self.normalizedPath))
         flushPendingUnlinks()
     }
 
     private func flushPendingUnlinks() {
-        let active = Set(store.entries.compactMap(\.content.thumbnailPath)).union(inFlightThumbnails)
+        let active = Set(store.entries.compactMap(\.content.thumbnailPath).map(Self.normalizedPath))
+            .union(inFlightThumbnails.map(Self.normalizedPath))
         for path in pendingUnlinks {
+            let normalized = Self.normalizedPath(path)
             do {
-                if !active.contains(path) { try FileManager.default.removeItem(atPath: path) }
+                if !active.contains(normalized) { try FileManager.default.removeItem(atPath: normalized) }
                 pendingUnlinks.remove(path)
             } catch let error as CocoaError where error.code == .fileNoSuchFile {
                 pendingUnlinks.remove(path)
@@ -375,20 +396,27 @@ final class MacClipboardMonitor {
     }
 
     private func reconcileCache(pruneOrphans: Bool = false) {
-        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
-        guard let files = try? FileManager.default.contentsOfDirectory(
+        let fm = FileManager.default
+        Self.tightenExistingCacheDirectories(at: cacheDirectory, fileManager: fm)
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
+        guard let files = try? fm.contentsOfDirectory(
             at: cacheDirectory, includingPropertiesForKeys: Array(keys)
         ) else { return }
         let references = Dictionary(grouping: store.entries.compactMap { entry in
-            entry.content.thumbnailPath.map { (path: $0, entry: entry) }
+            entry.content.thumbnailPath.map { (path: Self.normalizedPath($0), entry: entry) }
         }, by: \.path)
+        let inFlight = Set(inFlightThumbnails.map(Self.normalizedPath))
 
         var total = 0
         var candidates: [(path: String, size: Int, modified: Date)] = []
-        for file in files where !inFlightThumbnails.contains(file.path) {
-            let path = file.path
+        for file in files {
+            let path = Self.normalizedPath(for: file)
+            guard !inFlight.contains(path) else { continue }
             let entries = references[path] ?? []
             let values = try? file.resourceValues(forKeys: keys)
+            if values?.isRegularFile == true {
+                try? Self.enforceOwnerOnlyFilePermissions(at: file, fileManager: fm)
+            }
             let size = values?.fileSize ?? 0
             total += size
             if pruneOrphans, entries.isEmpty {
@@ -411,12 +439,111 @@ final class MacClipboardMonitor {
         flushPendingUnlinks()
     }
 
-    private struct GeneratedThumbnail: Sendable {
+    struct GeneratedThumbnail: Sendable {
         let width: Int
         let height: Int
     }
 
-    private nonisolated static func createImageThumbnail(from data: Data, at targetURL: URL) -> GeneratedThumbnail? {
+    nonisolated static func enforceOwnerOnlyDirectoryPermissions(
+        at directory: URL,
+        fileManager: FileManager = .default
+    ) throws {
+        let restrictedMode = NSNumber(value: restrictedDirectoryPermissions)
+        try fileManager.setAttributes([.posixPermissions: restrictedMode], ofItemAtPath: directory.path)
+        let attrs = try fileManager.attributesOfItem(atPath: directory.path)
+        guard let mode = (attrs[.posixPermissions] as? NSNumber)?.intValue,
+              mode & 0o077 == 0 else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+    }
+
+    nonisolated static func enforceOwnerOnlyFilePermissions(
+        at fileURL: URL,
+        fileManager: FileManager = .default
+    ) throws {
+        let restrictedMode = NSNumber(value: restrictedFilePermissions)
+        try fileManager.setAttributes([.posixPermissions: restrictedMode], ofItemAtPath: fileURL.path)
+        let attrs = try fileManager.attributesOfItem(atPath: fileURL.path)
+        guard let mode = (attrs[.posixPermissions] as? NSNumber)?.intValue,
+              mode & 0o077 == 0 else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+    }
+
+    nonisolated static func ensureRestrictedDirectory(
+        at directory: URL,
+        fileManager: FileManager = .default
+    ) throws {
+        try fileManager.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: NSNumber(value: restrictedDirectoryPermissions)]
+        )
+        try enforceOwnerOnlyDirectoryPermissions(at: directory, fileManager: fileManager)
+    }
+
+    nonisolated static func ensureRestrictedCacheDirectory(
+        at cacheDirectory: URL,
+        fileManager: FileManager = .default
+    ) throws {
+        let cacheParent = cacheDirectory.deletingLastPathComponent()
+        if cacheParent.lastPathComponent == "DeckBar" {
+            try ensureRestrictedDirectory(at: cacheParent, fileManager: fileManager)
+        }
+        try ensureRestrictedDirectory(at: cacheDirectory, fileManager: fileManager)
+    }
+
+    nonisolated static func tightenExistingCacheDirectories(
+        at cacheDirectory: URL,
+        fileManager: FileManager = .default
+    ) {
+        let cacheParent = cacheDirectory.deletingLastPathComponent()
+        if cacheParent.lastPathComponent == "DeckBar",
+           fileManager.fileExists(atPath: cacheParent.path) {
+            try? enforceOwnerOnlyDirectoryPermissions(at: cacheParent, fileManager: fileManager)
+        }
+        if fileManager.fileExists(atPath: cacheDirectory.path) {
+            try? enforceOwnerOnlyDirectoryPermissions(at: cacheDirectory, fileManager: fileManager)
+        }
+    }
+
+    nonisolated static func writeRestrictedHistoryData(
+        _ data: Data,
+        to fileURL: URL,
+        fileManager: FileManager = .default
+    ) throws {
+        let directory = fileURL.deletingLastPathComponent()
+        try ensureRestrictedDirectory(at: directory, fileManager: fileManager)
+
+        let tempURL = directory.appendingPathComponent(
+            ".\(fileURL.lastPathComponent).tmp.\(UUID().uuidString)",
+            isDirectory: false
+        )
+        var movedToDestination = false
+        defer {
+            if !movedToDestination {
+                try? fileManager.removeItem(at: tempURL)
+            }
+        }
+
+        guard fileManager.createFile(
+            atPath: tempURL.path,
+            contents: data,
+            attributes: [.posixPermissions: NSNumber(value: restrictedFilePermissions)]
+        ) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try enforceOwnerOnlyFilePermissions(at: tempURL, fileManager: fileManager)
+
+        if Darwin.rename(tempURL.path, fileURL.path) != 0 {
+            let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+            throw POSIXError(code)
+        }
+        movedToDestination = true
+        try enforceOwnerOnlyFilePermissions(at: fileURL, fileManager: fileManager)
+    }
+
+    nonisolated static func createImageThumbnail(from data: Data, at targetURL: URL) -> GeneratedThumbnail? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [AnyHashable: Any]
         let pixelWidth = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
@@ -432,9 +559,31 @@ final class MacClipboardMonitor {
         }
 
         let fm = FileManager.default
-        try? fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let cacheDir = targetURL.deletingLastPathComponent()
+        guard (try? ensureRestrictedCacheDirectory(at: cacheDir, fileManager: fm)) != nil else {
+            return nil
+        }
+
+        let tempURL = cacheDir.appendingPathComponent(
+            ".\(targetURL.lastPathComponent).tmp.\(UUID().uuidString)",
+            isDirectory: false
+        )
+        var movedToDestination = false
+        defer {
+            if !movedToDestination {
+                try? fm.removeItem(at: tempURL)
+            }
+        }
+
+        guard fm.createFile(
+            atPath: tempURL.path,
+            contents: nil,
+            attributes: [.posixPermissions: NSNumber(value: restrictedFilePermissions)]
+        ) else {
+            return nil
+        }
         guard let destination = CGImageDestinationCreateWithURL(
-            targetURL as CFURL,
+            tempURL as CFURL,
             "public.png" as CFString,
             1,
             nil
@@ -443,6 +592,17 @@ final class MacClipboardMonitor {
         }
         CGImageDestinationAddImage(destination, cgImage, nil)
         guard CGImageDestinationFinalize(destination) else { return nil }
+        guard (try? enforceOwnerOnlyFilePermissions(at: tempURL, fileManager: fm)) != nil else {
+            return nil
+        }
+        guard Darwin.rename(tempURL.path, targetURL.path) == 0 else {
+            return nil
+        }
+        movedToDestination = true
+        guard (try? enforceOwnerOnlyFilePermissions(at: targetURL, fileManager: fm)) != nil else {
+            try? fm.removeItem(at: targetURL)
+            return nil
+        }
 
         return GeneratedThumbnail(
             width: pixelWidth > 0 ? pixelWidth : cgImage.width,
