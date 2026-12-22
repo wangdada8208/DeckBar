@@ -48,8 +48,11 @@ Tick(final) ==
     /\ timer' = ~final /\ pendingPost' = "current"
     /\ UNCHANGED <<reverse, smooth, tap, post, event, decision>>
 
-(* The prepared event carries its generation. Posting and checking the
-   generation/settings share the configuration lock. *)
+(* The prepared event carries its generation. Eligibility (smooth enabled,
+   matching generation, not torn down) is checked under stateLock, then
+   stateLock is released before CGEvent.post performs WindowServer IPC.
+   At most one already-validated, magic-tagged event can still be delivered
+   if settings change or stop() runs concurrently after the check. *)
 Post ==
     /\ pendingPost # "none"
     /\ post' = IF pendingPost = "current" /\ smooth
