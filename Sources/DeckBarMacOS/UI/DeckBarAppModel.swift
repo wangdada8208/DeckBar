@@ -59,12 +59,27 @@ final class DeckBarAppModel {
     var showsMenuBarSummary: Bool
     private(set) var menuBarShowsIcon: Bool
     var enabledMenuBarMetrics: Set<MenuBarMetric>
-    var errorMessage: String?
+    var errorMessage: String? {
+        didSet {
+            guard let errorMessage else {
+                announcementFilter.resetDeduplication()
+                return
+            }
+            announceStatus(errorMessage, priority: .high)
+        }
+    }
     private(set) var isRefreshingUsbC = false
     private(set) var usbCError: String?
-    private(set) var updateState: UpdateState = .idle
+    private(set) var updateState: UpdateState = .idle {
+        didSet {
+            if let announcement = updateAnnouncementTracker.announcement(for: updateState) {
+                announceStatus(announcement.message, priority: announcement.priority, requiresVisiblePopover: true)
+            }
+        }
+    }
     private(set) var updateAuthSource: UpdateAuthSource = .none
     private(set) var autoCheckUpdates: Bool
+    private(set) var autoDismissBanners: Bool
     private(set) var dismissedUpdateTagName: String?
     var hasCompletedOnboarding: Bool {
         didSet {
@@ -94,6 +109,15 @@ final class DeckBarAppModel {
         return process.isLowPowerModeEnabled || process.thermalState == .serious || process.thermalState == .critical
     }
     private var feedbackTasks: [FeedbackChannel: Task<Void, Never>] = [:]
+    @ObservationIgnored private var pausedFeedbackChannels: Set<FeedbackChannel> = []
+    @ObservationIgnored private var feedbackDurations: [FeedbackChannel: Duration] = [:]
+    @ObservationIgnored private let userDefaults: UserDefaults
+    @ObservationIgnored private let announcementDispatcher: any AccessibilityAnnouncementDispatcher
+    @ObservationIgnored private let isVoiceOverEnabledProvider: VoiceOverStatusProvider
+    @ObservationIgnored private var announcementFilter = StatusAnnouncementFilter()
+    @ObservationIgnored private var updateAnnouncementTracker = UpdateAnnouncementTracker()
+    @ObservationIgnored private let volumeFeedbackDuration: Duration
+    @ObservationIgnored private let clipboardFeedbackDuration: Duration
     private var nextUpdateCheck: ContinuousClock.Instant?
     private var networkMonitor: NWPathMonitor?
     private var updateConfigurationTask: Task<Void, Never>?
@@ -143,6 +167,9 @@ final class DeckBarAppModel {
         if ok {
             applyMouseScrollConfiguration()
             refreshSchedules()
+            announceStatus("已激活 DeckBar Pro。", priority: .medium)
+        } else if let error = licenseController.activationError {
+            announceStatus(error, priority: .high)
         }
         return ok
     }
@@ -212,7 +239,13 @@ final class DeckBarAppModel {
         startupDisplayBackend: MacDisplayBackend? = nil,
         enablesLiveHardwareMonitors: Bool = false,
         processInspector: (any ProcessInspecting)? = nil,
-        licenseController: MacLicenseController? = nil
+        licenseController: MacLicenseController? = nil,
+        announcementDispatcher: (any AccessibilityAnnouncementDispatcher)? = nil,
+        isVoiceOverEnabled: VoiceOverStatusProvider? = nil,
+        userDefaults: UserDefaults? = nil,
+        volumeFeedbackDuration: Duration = .seconds(5),
+        clipboardFeedbackDuration: Duration = .seconds(2),
+        processFeedbackDuration: Duration = .seconds(3.5)
     ) {
         self.coordinator = coordinator
         self.startupDisplayBackend = startupDisplayBackend
@@ -221,13 +254,29 @@ final class DeckBarAppModel {
         self.updateService = updateService ?? Self.makeDefaultUpdateService()
         self.enablesLiveHardwareMonitors = enablesLiveHardwareMonitors
         self.licenseController = licenseController ?? MacLicenseController()
+        let resolvedDispatcher = announcementDispatcher ?? MacAccessibilityAnnouncementDispatcher()
+        let resolvedVoiceOverProvider: VoiceOverStatusProvider = isVoiceOverEnabled ?? { NSWorkspace.shared.isVoiceOverEnabled }
+        let resolvedDefaults = userDefaults ?? .standard
+        self.announcementDispatcher = resolvedDispatcher
+        self.isVoiceOverEnabledProvider = resolvedVoiceOverProvider
+        self.userDefaults = resolvedDefaults
+        self.volumeFeedbackDuration = volumeFeedbackDuration
+        self.clipboardFeedbackDuration = clipboardFeedbackDuration
+        let resolvedAutoDismissBanners = Self.boolDefault(resolvedDefaults, "accessibility.autoDismissBanners", fallback: true)
+        self.autoDismissBanners = resolvedAutoDismissBanners
         airPodsHighStereo = MacAirPodsHighStereoController(defaults: enablesLiveHardwareMonitors ? .standard : nil)
         protectionIndicator = MacProtectionIndicatorController(
             defaults: enablesLiveHardwareMonitors ? .standard : nil,
             enablesLiveMonitoring: enablesLiveHardwareMonitors
         )
         let resolvedInspector = processInspector ?? (enablesLiveHardwareMonitors ? MacProcessInspector() : NoopProcessInspector())
-        processDrilldown = SystemProcessDrilldownController(inspector: resolvedInspector)
+        processDrilldown = SystemProcessDrilldownController(
+            inspector: resolvedInspector,
+            announcementDispatcher: resolvedDispatcher,
+            isVoiceOverEnabled: resolvedVoiceOverProvider,
+            autoDismissBanners: resolvedAutoDismissBanners,
+            feedbackDuration: processFeedbackDuration
+        )
         let defaults = UserDefaults.standard
         launchAtLogin = SMAppService.mainApp.status == .enabled
         showsMenuBarSummary = defaults.object(forKey: "menuBar.showsSummary") as? Bool ?? true
@@ -331,6 +380,9 @@ final class DeckBarAppModel {
         backgroundTasks.removeAll()
         for task in feedbackTasks.values { task.cancel() }
         feedbackTasks.removeAll()
+        pausedFeedbackChannels.removeAll()
+        feedbackDurations.removeAll()
+        announcementFilter.resetDeduplication()
         telemetrySchedule = nil
         publishInFlight = false
         publishPending = false
@@ -546,6 +598,43 @@ final class DeckBarAppModel {
 
     func clearVolumeFeedback() {
         clearFeedback(.volume)
+    }
+
+    func clearClipboardCopiedFeedback() {
+        clearFeedback(.clipboard)
+    }
+
+    func setVolumeFeedbackPaused(_ paused: Bool) {
+        setFeedbackPaused(paused, for: .volume)
+    }
+
+    func setClipboardFeedbackPaused(_ paused: Bool) {
+        setFeedbackPaused(paused, for: .clipboard)
+    }
+
+    var isVoiceOverActive: Bool {
+        isVoiceOverEnabledProvider()
+    }
+
+    var shouldAutoDismissBanners: Bool {
+        BannerAutoDismissPolicy(
+            autoDismissEnabled: autoDismissBanners,
+            isVoiceOverEnabled: isVoiceOverActive
+        ).shouldAutoDismiss
+    }
+
+    func setAutoDismissBanners(_ enabled: Bool) {
+        guard autoDismissBanners != enabled else { return }
+        autoDismissBanners = enabled
+        userDefaults.set(enabled, forKey: "accessibility.autoDismissBanners")
+        processDrilldown.setAutoDismissBanners(enabled)
+        for channel in FeedbackChannel.allCases {
+            scheduleFeedbackDismissalIfNeeded(for: channel)
+        }
+    }
+
+    func applyUpdateState(_ newState: UpdateState) {
+        updateState = newState
     }
 
     func refreshBluetoothPeripherals(allowAudioFallback: Bool = true, force: Bool = false) {
@@ -856,7 +945,7 @@ final class DeckBarAppModel {
         await updateService.setStateObserver { [weak self] newState in
             Task { @MainActor in
                 guard let self, self.isRunning else { return }
-                self.updateState = newState
+                self.applyUpdateState(newState)
             }
         }
         await updateService.setFinishInstallationHandler { [weak self] in
@@ -1026,13 +1115,61 @@ final class DeckBarAppModel {
         onRequestOpenPopover?()
     }
 
-    private enum FeedbackChannel: Hashable {
+    private enum FeedbackChannel: Hashable, CaseIterable {
         case volume, clipboard
+    }
+
+    private func announceStatus(
+        _ message: String,
+        priority: AccessibilityAnnouncementPriority,
+        requiresVisiblePopover: Bool = false
+    ) {
+        if let announcement = announcementFilter.filter(
+            message: message,
+            priority: priority,
+            isPopoverVisible: isPopoverOpen,
+            requiresVisiblePopover: requiresVisiblePopover
+        ) {
+            announcementDispatcher.announce(announcement.message, priority: announcement.priority)
+        }
+    }
+
+    private func hasActiveFeedback(for channel: FeedbackChannel) -> Bool {
+        switch channel {
+        case .volume: volumeFeedback != nil
+        case .clipboard: clipboardCopiedFeedback != nil
+        }
     }
 
     private func showFeedback(channel: FeedbackChannel, duration: Duration, apply: () -> Void) {
         feedbackTasks[channel]?.cancel()
+        feedbackTasks[channel] = nil
+        feedbackDurations[channel] = duration
         apply()
+        scheduleFeedbackDismissalIfNeeded(for: channel)
+    }
+
+    private func setFeedbackPaused(_ paused: Bool, for channel: FeedbackChannel) {
+        let wasPaused = pausedFeedbackChannels.contains(channel)
+        guard wasPaused != paused else { return }
+        if paused {
+            pausedFeedbackChannels.insert(channel)
+        } else {
+            pausedFeedbackChannels.remove(channel)
+        }
+        scheduleFeedbackDismissalIfNeeded(for: channel)
+    }
+
+    private func scheduleFeedbackDismissalIfNeeded(for channel: FeedbackChannel) {
+        feedbackTasks[channel]?.cancel()
+        feedbackTasks[channel] = nil
+        guard hasActiveFeedback(for: channel), let duration = feedbackDurations[channel] else { return }
+        let policy = BannerAutoDismissPolicy(
+            autoDismissEnabled: autoDismissBanners,
+            isVoiceOverEnabled: isVoiceOverActive,
+            isInteracting: pausedFeedbackChannels.contains(channel)
+        )
+        guard policy.shouldAutoDismiss else { return }
         let task = Task { @MainActor [weak self] in
             try? await Task.sleep(for: duration)
             guard !Task.isCancelled else { return }
@@ -1044,22 +1181,27 @@ final class DeckBarAppModel {
     private func clearFeedback(_ channel: FeedbackChannel) {
         feedbackTasks[channel]?.cancel()
         feedbackTasks[channel] = nil
+        pausedFeedbackChannels.remove(channel)
+        feedbackDurations.removeValue(forKey: channel)
         switch channel {
         case .volume: volumeFeedback = nil
         case .clipboard: clipboardCopiedFeedback = nil
         }
+        announcementFilter.resetDeduplication()
     }
 
-    private func showVolumeFeedback(message: String, isError: Bool) {
-        showFeedback(channel: .volume, duration: .seconds(5)) {
+    func showVolumeFeedback(message: String, isError: Bool) {
+        showFeedback(channel: .volume, duration: volumeFeedbackDuration) {
             volumeFeedback = VolumeFeedbackBanner(message: message, isError: isError)
         }
+        announceStatus(message, priority: isError ? .high : .medium)
     }
 
-    private func showClipboardCopiedFeedback(_ message: String) {
-        showFeedback(channel: .clipboard, duration: .seconds(2)) {
+    func showClipboardCopiedFeedback(_ message: String) {
+        showFeedback(channel: .clipboard, duration: clipboardFeedbackDuration) {
             clipboardCopiedFeedback = message
         }
+        announceStatus(message, priority: .medium)
     }
 
     private func refreshSchedules() {

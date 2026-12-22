@@ -833,10 +833,12 @@ private struct ErrorToast: View {
                     .background(Color.primary.opacity(0.09), in: Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("关闭错误提示")
             .help("关闭提示")
         }
         .padding(10)
         .deckBarGlass(in: RoundedRectangle(cornerRadius: 13, style: .continuous), tint: DeckBarTheme.amber)
+        .accessibilityElement(children: .contain)
     }
 }
 #endif

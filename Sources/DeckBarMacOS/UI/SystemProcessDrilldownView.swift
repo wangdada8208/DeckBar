@@ -12,8 +12,23 @@ struct SystemProcessDrilldownView: View {
     /// Armed identity is `(pid, startAbsTime)`, never a bare PID: a
     /// reused PID (new instance) must not inherit the armed state.
     @State private var armedTerminationIdentity: (pid: Int32, startAbsTime: UInt64?)?
+    @State private var isArmedRowInteracting = false
     @Namespace private var categoryAnimation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct ArmedDisarmTaskKey: Equatable {
+        let pid: Int32?
+        let startAbsTime: UInt64?
+        let shouldAutoDisarm: Bool
+    }
+
+    private var shouldAutoDisarmArmedTermination: Bool {
+        BannerAutoDismissPolicy.shouldAutoDisarmTermination(
+            autoDismissEnabled: model.autoDismissBanners,
+            isVoiceOverEnabled: model.isVoiceOverActive,
+            isRowFocusedOrHovered: isArmedRowInteracting
+        )
+    }
 
     private var controller: SystemProcessDrilldownController {
         model.processDrilldown
@@ -43,9 +58,15 @@ struct SystemProcessDrilldownView: View {
             .fixedSize(horizontal: false, vertical: true)
 
             if let banner = controller.feedbackBanner {
-                ProcessFeedbackPill(banner: banner) {
-                    controller.clearFeedback()
-                }
+                ProcessFeedbackPill(
+                    banner: banner,
+                    dismiss: {
+                        controller.clearFeedback()
+                    },
+                    onInteractionChanged: { interacting in
+                        controller.setFeedbackPaused(interacting)
+                    }
+                )
                 .fixedSize(horizontal: false, vertical: true)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -62,13 +83,18 @@ struct SystemProcessDrilldownView: View {
             }
         }
         .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: controller.feedbackBanner)
-        .task(id: armedTerminationIdentity?.pid) {
-            guard let armed = armedTerminationIdentity else { return }
+        .task(id: ArmedDisarmTaskKey(
+            pid: armedTerminationIdentity?.pid,
+            startAbsTime: armedTerminationIdentity?.startAbsTime,
+            shouldAutoDisarm: shouldAutoDisarmArmedTermination
+        )) {
+            guard let armed = armedTerminationIdentity, shouldAutoDisarmArmedTermination else { return }
             try? await Task.sleep(for: .seconds(3.5))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, shouldAutoDisarmArmedTermination else { return }
             if armedTerminationIdentity?.pid == armed.pid,
                armedTerminationIdentity?.startAbsTime == armed.startAbsTime {
                 armedTerminationIdentity = nil
+                isArmedRowInteracting = false
             }
         }
         // A re-sampled row with the same PID but a new startAbsTime is a
@@ -153,6 +179,8 @@ struct SystemProcessDrilldownView: View {
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(entries) { entry in
+                        let isRowArmed = armedTerminationIdentity?.pid == entry.pid
+                            && armedTerminationIdentity?.startAbsTime == entry.startAbsTime
                         ProcessUsageRow(
                             entry: entry,
                             category: category,
@@ -164,12 +192,17 @@ struct SystemProcessDrilldownView: View {
                                 category: category
                             ),
                             canTerminate: controller.canTerminate(entry),
-                            isArmed: armedTerminationIdentity?.pid == entry.pid
-                                && armedTerminationIdentity?.startAbsTime == entry.startAbsTime,
+                            isArmed: isRowArmed,
+                            isVoiceOverActive: model.isVoiceOverActive,
                             onArmTerminate: { armTermination(for: entry) },
                             onConfirmTerminate: {
                                 disarmTermination()
                                 controller.terminate(entry)
+                            },
+                            onArmedInteractionChanged: { interacting in
+                                if isRowArmed {
+                                    isArmedRowInteracting = interacting
+                                }
                             }
                         )
                     }
@@ -237,10 +270,12 @@ struct SystemProcessDrilldownView: View {
 
     private func armTermination(for entry: ProcessUsageEntry) {
         armedTerminationIdentity = (pid: entry.pid, startAbsTime: entry.startAbsTime)
+        isArmedRowInteracting = false
     }
 
     private func disarmTermination() {
         armedTerminationIdentity = nil
+        isArmedRowInteracting = false
     }
 }
 
@@ -319,10 +354,13 @@ private struct ProcessUsageRow: View {
     let fraction: Double
     let canTerminate: Bool
     let isArmed: Bool
+    let isVoiceOverActive: Bool
     let onArmTerminate: () -> Void
     let onConfirmTerminate: () -> Void
+    let onArmedInteractionChanged: (Bool) -> Void
 
     @State private var isHovered = false
+    @FocusState private var isTerminateButtonFocused: Bool
 
     var body: some View {
         HStack(spacing: 8) {
@@ -338,7 +376,7 @@ private struct ProcessUsageRow: View {
 
                     Spacer(minLength: 4)
 
-                    if canTerminate && (isHovered || isArmed) {
+                    if canTerminate && (isHovered || isArmed || isTerminateButtonFocused || isVoiceOverActive) {
                         Button(isArmed ? "确认结束" : "结束") {
                             if isArmed {
                                 onConfirmTerminate()
@@ -347,6 +385,7 @@ private struct ProcessUsageRow: View {
                             }
                         }
                         .buttonStyle(DeckBarPressButtonStyle())
+                        .focused($isTerminateButtonFocused)
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(isArmed ? .white : .secondary)
                         .padding(.horizontal, 6)
@@ -395,6 +434,21 @@ private struct ProcessUsageRow: View {
             withAnimation(.easeOut(duration: 0.14)) {
                 isHovered = hovering
             }
+            if isArmed {
+                onArmedInteractionChanged(hovering || isTerminateButtonFocused)
+            }
+        }
+        .onChange(of: isTerminateButtonFocused) { _, focused in
+            if isArmed {
+                onArmedInteractionChanged(isHovered || focused)
+            }
+        }
+        .onChange(of: isArmed) { _, armed in
+            if armed {
+                onArmedInteractionChanged(isHovered || isTerminateButtonFocused)
+            } else {
+                onArmedInteractionChanged(false)
+            }
         }
     }
 
@@ -440,6 +494,10 @@ private struct ProcessSamplingCard: View {
 private struct ProcessFeedbackPill: View {
     let banner: SystemProcessDrilldownController.FeedbackBanner
     let dismiss: () -> Void
+    let onInteractionChanged: (Bool) -> Void
+
+    @State private var isHovered = false
+    @FocusState private var isDismissFocused: Bool
 
     var body: some View {
         let color = banner.isError ? DeckBarTheme.amber : DeckBarTheme.green
@@ -460,6 +518,9 @@ private struct ProcessFeedbackPill: View {
                     .background(Color.primary.opacity(0.08), in: Circle())
             }
             .buttonStyle(.plain)
+            .focused($isDismissFocused)
+            .accessibilityLabel("关闭进程提示")
+            .help("关闭提示")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -468,6 +529,17 @@ private struct ProcessFeedbackPill: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(color.opacity(0.22), lineWidth: 0.7)
         )
+        .accessibilityElement(children: .contain)
+        .onHover { hovering in
+            isHovered = hovering
+            onInteractionChanged(hovering || isDismissFocused)
+        }
+        .onChange(of: isDismissFocused) { _, focused in
+            onInteractionChanged(isHovered || focused)
+        }
+        .onDisappear {
+            onInteractionChanged(false)
+        }
     }
 }
 #endif

@@ -135,8 +135,12 @@ struct ClipboardTabView: View {
             Spacer(minLength: 4)
 
             if let feedback = model.clipboardCopiedFeedback {
-                DeckBarPill(text: feedback, systemImage: DeckBarSymbols.checkmark, color: DeckBarTheme.green)
-                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                ClipboardFeedbackPill(
+                    text: feedback,
+                    onDismiss: model.clearClipboardCopiedFeedback,
+                    onInteractionChanged: model.setClipboardFeedbackPaused
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.92)))
             } else {
                 Text("\(model.clipboardEntries.count) 条")
                     .deckBarSecondaryDigitCaption2()
@@ -281,6 +285,56 @@ private struct ClipboardThumbnailView: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.7)
         )
+    }
+}
+
+private struct ClipboardFeedbackPill: View {
+    let text: String
+    let onDismiss: () -> Void
+    let onInteractionChanged: (Bool) -> Void
+
+    @State private var isHovered = false
+    @FocusState private var isDismissFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: DeckBarSymbols.checkmark)
+                .font(.system(size: 9, weight: .semibold))
+            Text(text)
+                .font(.caption2.weight(.semibold))
+                .monospacedDigit()
+            Button(action: onDismiss) {
+                Image(systemName: DeckBarSymbols.close)
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 13, height: 13)
+                    .background(Color.primary.opacity(0.10), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .focused($isDismissFocused)
+            .accessibilityLabel("关闭已复制提示")
+            .help("关闭提示")
+        }
+        .padding(.leading, 7)
+        .padding(.trailing, 4)
+        .padding(.vertical, 2.5)
+        .foregroundStyle(.primary)
+        .background(DeckBarTheme.green.opacity(0.16), in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(DeckBarTheme.green.opacity(0.22), lineWidth: 0.7)
+        )
+        .accessibilityElement(children: .contain)
+        .onHover { hovering in
+            isHovered = hovering
+            onInteractionChanged(hovering || isDismissFocused)
+        }
+        .onChange(of: isDismissFocused) { _, focused in
+            onInteractionChanged(isHovered || focused)
+        }
+        .onDisappear {
+            onInteractionChanged(false)
+        }
     }
 }
 #endif

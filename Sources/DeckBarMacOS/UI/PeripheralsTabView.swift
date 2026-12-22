@@ -81,25 +81,11 @@ struct PeripheralsTabView: View {
             }
 
             if let feedback = model.volumeFeedback {
-                let color: Color = feedback.isError ? DeckBarTheme.amber : DeckBarTheme.green
-                HStack(alignment: .top, spacing: 7) {
-                    Image(systemName: feedback.isError ? DeckBarSymbols.warningFill : DeckBarSymbols.checkmarkCircle)
-                        .font(.caption)
-                        .foregroundStyle(color)
-                    Text(feedback.message)
-                        .font(.caption)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 4)
-                    Button(action: model.clearVolumeFeedback) {
-                        Image(systemName: DeckBarSymbols.close)
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(9)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VolumeFeedbackBannerView(
+                    feedback: feedback,
+                    onDismiss: model.clearVolumeFeedback,
+                    onInteractionChanged: model.setVolumeFeedbackPaused
+                )
             }
 
             if model.externalVolumes.isEmpty {
@@ -388,6 +374,53 @@ private struct BluetoothBatteryRowView: View {
         case .low: DeckBarTheme.amber
         case .normal: DeckBarTheme.cyan
         case .unknown: .secondary
+        }
+    }
+}
+
+private struct VolumeFeedbackBannerView: View {
+    let feedback: DeckBarAppModel.VolumeFeedbackBanner
+    let onDismiss: () -> Void
+    let onInteractionChanged: (Bool) -> Void
+
+    @State private var isHovered = false
+    @FocusState private var isDismissFocused: Bool
+
+    var body: some View {
+        let color: Color = feedback.isError ? DeckBarTheme.amber : DeckBarTheme.green
+        HStack(alignment: .top, spacing: 7) {
+            Image(systemName: feedback.isError ? DeckBarSymbols.warningFill : DeckBarSymbols.checkmarkCircle)
+                .font(.caption)
+                .foregroundStyle(color)
+            Text(feedback.message)
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button(action: onDismiss) {
+                Image(systemName: DeckBarSymbols.close)
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 16)
+                    .background(Color.primary.opacity(0.08), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .focused($isDismissFocused)
+            .accessibilityLabel("关闭存储设备提示")
+            .help("关闭提示")
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .onHover { hovering in
+            isHovered = hovering
+            onInteractionChanged(hovering || isDismissFocused)
+        }
+        .onChange(of: isDismissFocused) { _, focused in
+            onInteractionChanged(isHovered || focused)
+        }
+        .onDisappear {
+            onInteractionChanged(false)
         }
     }
 }

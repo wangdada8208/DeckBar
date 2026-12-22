@@ -461,6 +461,12 @@ final class SystemProcessDrilldownController {
     @ObservationIgnored private let inspector: any ProcessInspecting
     @ObservationIgnored private let warmupInterval: Duration
     @ObservationIgnored private let steadyInterval: Duration
+    @ObservationIgnored private let announcementDispatcher: any AccessibilityAnnouncementDispatcher
+    @ObservationIgnored private let isVoiceOverEnabled: VoiceOverStatusProvider
+    @ObservationIgnored private let feedbackDuration: Duration
+    @ObservationIgnored private var autoDismissBanners: Bool
+    @ObservationIgnored private var isFeedbackPaused = false
+    @ObservationIgnored private var announcementFilter = StatusAnnouncementFilter()
     @ObservationIgnored private var isPopoverOpen = false
     @ObservationIgnored private var samplingTask: Task<Void, Never>?
     @ObservationIgnored private var drainingTask: Task<Void, Never>?
@@ -472,11 +478,19 @@ final class SystemProcessDrilldownController {
     init(
         inspector: any ProcessInspecting,
         warmupInterval: Duration = .milliseconds(650),
-        steadyInterval: Duration = .milliseconds(1800)
+        steadyInterval: Duration = .milliseconds(1800),
+        announcementDispatcher: (any AccessibilityAnnouncementDispatcher)? = nil,
+        isVoiceOverEnabled: VoiceOverStatusProvider? = nil,
+        autoDismissBanners: Bool = true,
+        feedbackDuration: Duration = .seconds(3.5)
     ) {
         self.inspector = inspector
         self.warmupInterval = warmupInterval
         self.steadyInterval = steadyInterval
+        self.announcementDispatcher = announcementDispatcher ?? MacAccessibilityAnnouncementDispatcher()
+        self.isVoiceOverEnabled = isVoiceOverEnabled ?? { NSWorkspace.shared.isVoiceOverEnabled }
+        self.autoDismissBanners = autoDismissBanners
+        self.feedbackDuration = feedbackDuration
     }
 
     var isSamplingActive: Bool {
@@ -508,7 +522,9 @@ final class SystemProcessDrilldownController {
         activeCategory = nil
         feedbackClearTask?.cancel()
         feedbackClearTask = nil
+        isFeedbackPaused = false
         feedbackBanner = nil
+        announcementFilter.resetDeduplication()
         reconcileSampling()
     }
 
@@ -557,7 +573,21 @@ final class SystemProcessDrilldownController {
     func clearFeedback() {
         feedbackClearTask?.cancel()
         feedbackClearTask = nil
+        isFeedbackPaused = false
         feedbackBanner = nil
+        announcementFilter.resetDeduplication()
+    }
+
+    func setAutoDismissBanners(_ enabled: Bool) {
+        guard autoDismissBanners != enabled else { return }
+        autoDismissBanners = enabled
+        scheduleFeedbackDismissalIfNeeded()
+    }
+
+    func setFeedbackPaused(_ paused: Bool) {
+        guard isFeedbackPaused != paused else { return }
+        isFeedbackPaused = paused
+        scheduleFeedbackDismissalIfNeeded()
     }
 
     func openActivityMonitor() {
@@ -687,11 +717,35 @@ final class SystemProcessDrilldownController {
 
     private func showFeedback(_ message: String, isError: Bool) {
         feedbackClearTask?.cancel()
+        feedbackClearTask = nil
         feedbackBanner = FeedbackBanner(message: message, isError: isError)
+        let priority: AccessibilityAnnouncementPriority = isError ? .high : .medium
+        if let announcement = announcementFilter.filter(
+            message: message,
+            priority: priority,
+            isPopoverVisible: isPopoverOpen,
+            requiresVisiblePopover: false
+        ) {
+            announcementDispatcher.announce(announcement.message, priority: announcement.priority)
+        }
+        scheduleFeedbackDismissalIfNeeded()
+    }
+
+    private func scheduleFeedbackDismissalIfNeeded() {
+        feedbackClearTask?.cancel()
+        feedbackClearTask = nil
+        guard feedbackBanner != nil else { return }
+        let policy = BannerAutoDismissPolicy(
+            autoDismissEnabled: autoDismissBanners,
+            isVoiceOverEnabled: isVoiceOverEnabled(),
+            isInteracting: isFeedbackPaused
+        )
+        guard policy.shouldAutoDismiss else { return }
+        let duration = feedbackDuration
         feedbackClearTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(3.5))
+            try? await Task.sleep(for: duration)
             guard !Task.isCancelled else { return }
-            self?.feedbackBanner = nil
+            self?.clearFeedback()
         }
     }
 }

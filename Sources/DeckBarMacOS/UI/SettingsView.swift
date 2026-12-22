@@ -23,6 +23,7 @@ struct SettingsView: View {
                     menuBarSection
                     protectionIndicatorSection
                     clipboardSection
+                    accessibilitySection
                     updateSection
                     helpSection
                     aboutSection
@@ -224,6 +225,16 @@ struct SettingsView: View {
                     }
                 }
             }
+        }
+    }
+
+    private var accessibilitySection: some View {
+        SettingsSection(title: "辅助功能与提示", systemImage: DeckBarSymbols.accessibility, color: DeckBarTheme.accent) {
+            DeckBarSettingToggle(
+                title: "自动关闭状态提示",
+                detail: "关闭后，提示横幅与进程确认会保持显示直至手动关闭；旁白开启时默认保持显示。",
+                isOn: Binding(get: { model.autoDismissBanners }, set: { model.setAutoDismissBanners($0) })
+            )
         }
     }
 
