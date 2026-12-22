@@ -208,7 +208,7 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         let sourceAppURL = rootURL.appendingPathComponent("source/DeckBar.app", isDirectory: true)
         try await makeFakeApp(at: sourceAppURL, marker: "quarantine-check")
         let customXattrName = "com.wangdada8208.deckbar.test-xattr"
-        let sourceMarkerURL = sourceAppURL.appendingPathComponent("Contents/Resources/marker.txt")
+        let sourceMarkerURL = sourceAppURL.appendingPathComponent("Contents/Resources/version-marker.txt")
         try await runCommand("/usr/bin/xattr", [
             "-w", customXattrName, "DeckBarTest", sourceMarkerURL.path
         ])
@@ -225,7 +225,7 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         try await runCommand("/usr/bin/ditto", ["-xk", archiveURL.path, probeExtractURL.path])
         let dittoPreservesXattr = (try? await MacCommandRunner.run(
             executablePath: "/usr/bin/xattr",
-            arguments: ["-p", customXattrName, probeExtractURL.appendingPathComponent("DeckBar.app/Contents/Resources/marker.txt").path],
+            arguments: ["-p", customXattrName, probeExtractURL.appendingPathComponent("DeckBar.app/Contents/Resources/version-marker.txt").path],
             timeout: .seconds(10)
         ))?.terminationStatus == 0
 
@@ -258,7 +258,7 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         if dittoPreservesXattr {
             let stagedXattrResult = try await MacCommandRunner.run(
                 executablePath: "/usr/bin/xattr",
-                arguments: ["-p", customXattrName, staged.stagedAppURL.appendingPathComponent("Contents/Resources/marker.txt").path],
+                arguments: ["-p", customXattrName, staged.stagedAppURL.appendingPathComponent("Contents/Resources/version-marker.txt").path],
                 timeout: .seconds(10)
             )
             XCTAssertEqual(stagedXattrResult.terminationStatus, 0, "Expected custom xattr to remain intact after verifyAndStage")
