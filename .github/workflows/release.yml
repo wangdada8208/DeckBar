@@ -177,6 +177,10 @@ jobs:
           DECKBAR_RELEASE_UPLOAD_URL: ${{ secrets.DECKBAR_RELEASE_UPLOAD_URL }}
           DECKBAR_RELEASE_ADMIN_TOKEN: ${{ secrets.DECKBAR_RELEASE_ADMIN_TOKEN }}
         run: |
+          if [[ -z "${DECKBAR_RELEASE_UPLOAD_URL:-}" || -z "${DECKBAR_RELEASE_ADMIN_TOKEN:-}" ]]; then
+            echo "::error::DECKBAR_RELEASE_UPLOAD_URL and DECKBAR_RELEASE_ADMIN_TOKEN must both be configured. Refusing to skip upload or publish binaries to GitHub." >&2
+            exit 1
+          fi
           DMG_PATH="dist/DeckBar-${VERSION}-arm64.dmg"
           ZIP_PATH="dist/DeckBar-${VERSION}-arm64.zip"
           SUMS_PATH="dist/SHA256SUMS.txt"
@@ -184,47 +188,29 @@ jobs:
           ZIP_SIZE="$(wc -c < "$ZIP_PATH" | tr -d ' ')"
           PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           python3 -c '
-import json, pathlib, sys
-manifest = {
-    "version": sys.argv[1].lstrip("v"),
-    "build": int(sys.argv[2]),
-    "publishedAt": sys.argv[3],
-    "releaseNotes": f"DeckBar {sys.argv[1]}",
-    "arm64": {
-        "dmgUrl": f"https://deckbar.wangdada8208.xyz/downloads/DeckBar-{sys.argv[1]}-arm64.dmg",
-        "zipUrl": f"https://deckbar.wangdada8208.xyz/downloads/DeckBar-{sys.argv[1]}-arm64.zip",
-        "sha256": sys.argv[4],
-        "size": int(sys.argv[5]),
-    },
-}
-pathlib.Path("dist/latest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-' "$VERSION" "$EXPECTED_BUILD" "$PUBLISHED_AT" "$ZIP_SHA256" "$ZIP_SIZE"
+          import json, pathlib, sys
+          manifest = {
+              "version": sys.argv[1].lstrip("v"),
+              "build": int(sys.argv[2]),
+              "publishedAt": sys.argv[3],
+              "releaseNotes": f"DeckBar {sys.argv[1]}",
+              "arm64": {
+                  "dmgUrl": f"https://deckbar.wangdada8208.xyz/downloads/DeckBar-{sys.argv[1]}-arm64.dmg",
+                  "zipUrl": f"https://deckbar.wangdada8208.xyz/downloads/DeckBar-{sys.argv[1]}-arm64.zip",
+                  "sha256": sys.argv[4],
+                  "size": int(sys.argv[5]),
+              },
+          }
+          pathlib.Path("dist/latest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          ' "$VERSION" "$EXPECTED_BUILD" "$PUBLISHED_AT" "$ZIP_SHA256" "$ZIP_SIZE"
 
-          if [[ -n "${DECKBAR_RELEASE_UPLOAD_URL:-}" && -n "${DECKBAR_RELEASE_ADMIN_TOKEN:-}" ]]; then
-            echo "Uploading verified artifacts and latest.json to private website release endpoint..."
-            curl --fail-with-body -sS -X POST "$DECKBAR_RELEASE_UPLOAD_URL" \
-              -H "Authorization: Bearer $DECKBAR_RELEASE_ADMIN_TOKEN" \
-              -F "version=$VERSION" \
-              -F "build=$EXPECTED_BUILD" \
-              -F "dmg=@$DMG_PATH" \
-              -F "zip=@$ZIP_PATH" \
-              -F "sums=@$SUMS_PATH" \
-              -F "manifest=@dist/latest.json"
-            echo "WEBSITE_UPLOAD_COMPLETED=true" >> "$GITHUB_ENV"
-            echo "Upload complete. No binary was published to public GitHub Releases."
-          else
-            echo "WEBSITE_UPLOAD_COMPLETED=false" >> "$GITHUB_ENV"
-            echo "::notice::DECKBAR_RELEASE_UPLOAD_URL or DECKBAR_RELEASE_ADMIN_TOKEN not configured. Skipping website upload; public GitHub Releases binaries are disabled by policy."
-          fi
-
-      - name: Save temporary build artifact (short retention, no public release)
-        if: ${{ env.WEBSITE_UPLOAD_COMPLETED != 'true' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: deckbar-release-${{ env.VERSION }}
-          retention-days: 3
-          path: |
-            dist/DeckBar-*-arm64.dmg
-            dist/DeckBar-*-arm64.zip
-            dist/SHA256SUMS.txt
-            dist/latest.json
+          echo "Uploading verified artifacts and latest.json to private website release endpoint..."
+          curl --fail-with-body -sS -X POST "$DECKBAR_RELEASE_UPLOAD_URL" \
+            -H "Authorization: Bearer $DECKBAR_RELEASE_ADMIN_TOKEN" \
+            -F "version=$VERSION" \
+            -F "build=$EXPECTED_BUILD" \
+            -F "dmg=@$DMG_PATH" \
+            -F "zip=@$ZIP_PATH" \
+            -F "sums=@$SUMS_PATH" \
+            -F "manifest=@dist/latest.json"
+          echo "Upload complete. No binary was published to public GitHub Releases."
