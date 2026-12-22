@@ -94,11 +94,11 @@ private final class MonitoredProcess: @unchecked Sendable {
         let drains = DispatchGroup()
         if let errorPipe {
             DispatchQueue.global(qos: .utility).async(group: drains) {
-                let output = errorPipe.fileHandleForReading.readDataToEndOfFile()
+                let output = (try? errorPipe.fileHandleForReading.readToEnd()) ?? Data()
                 self.lock.withLock { self.stderr = output }
             }
         }
-        let stdout = outputPipe.fileHandleForReading.readDataToEndOfFile()
+        let stdout = (try? outputPipe.fileHandleForReading.readToEnd()) ?? Data()
         process.waitUntilExit()
         drains.wait()
         return try lock.withLock {

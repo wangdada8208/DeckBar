@@ -33,6 +33,11 @@ final class MacMouseScrollController: @unchecked Sendable {
     private var smoothTimer: DispatchSourceTimer?
     private var smoothGeneration = 0
     private let timerQueue = DispatchQueue(label: "DeckBar.MouseScroll.SmoothTimer", qos: .userInteractive)
+    private let postEvent: @Sendable (CGEvent) -> Void
+
+    init(postEvent: @escaping @Sendable (CGEvent) -> Void = { $0.post(tap: .cgSessionEventTap) }) {
+        self.postEvent = postEvent
+    }
 
     /// Set once tearing down has begun. Written on the main actor, read
     /// from the tap callback (arbitrary install-time thread): every access
@@ -69,6 +74,7 @@ final class MacMouseScrollController: @unchecked Sendable {
         // invalidate the tap port so it can never fire again.
         setTornDown(true)
         stateLock.lock()
+        smoothGeneration &+= 1
         engine.reset()
         stopTimerLocked()
         stateLock.unlock()
@@ -118,6 +124,7 @@ final class MacMouseScrollController: @unchecked Sendable {
     func stop() {
         stateLock.lock()
         settings = MouseScrollSettings()
+        smoothGeneration &+= 1
         engine.reset()
         fractionalX = 0
         fractionalY = 0
@@ -190,7 +197,7 @@ final class MacMouseScrollController: @unchecked Sendable {
         eventTapPort
     }
 
-    fileprivate func handleScrollEvent(_ event: CGEvent) -> Unmanaged<CGEvent>? {
+    func handleScrollEvent(_ event: CGEvent) -> Unmanaged<CGEvent>? {
         let userData = event.getIntegerValueField(.eventSourceUserData)
         let isSynthetic = userData == ScrollWheelEventTag.syntheticMagic
         let isContinuous = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
@@ -303,10 +310,11 @@ final class MacMouseScrollController: @unchecked Sendable {
             return
         }
         syntheticEvent.setIntegerValueField(.eventSourceUserData, value: ScrollWheelEventTag.syntheticMagic)
-        stateLock.withLock {
-            if settings.smoothMouseScrollEnabled && smoothGeneration == generation {
-                syntheticEvent.post(tap: .cgSessionEventTap)
-            }
+        let shouldPost = stateLock.withLock {
+            settings.smoothMouseScrollEnabled && smoothGeneration == generation && !tornDown
+        }
+        if shouldPost {
+            postEvent(syntheticEvent)
         }
     }
 }

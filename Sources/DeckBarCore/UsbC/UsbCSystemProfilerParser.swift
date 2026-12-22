@@ -22,6 +22,9 @@ public enum UsbCSystemProfilerParser {
         if let powerSection = root["SPPowerDataType"] {
             input.powerAdapters = parsePowerSection(powerSection)
         }
+        if let displaysSection = root["SPDisplaysDataType"] {
+            input.displayPorts = parseDisplaysSection(displaysSection)
+        }
         return input
     }
 
@@ -198,5 +201,42 @@ public enum UsbCSystemProfilerParser {
             )
         }
         return adapters
+    }
+
+    static func parseDisplaysSection(_ object: Any) -> [UsbCExternalDisplayRecord] {
+        var displays: [UsbCExternalDisplayRecord] = []
+        for dictionary in UsbCValueExtractor.recursiveDictionaries(in: object) {
+            guard let ndrvs = dictionary["spdisplays_ndrvs"] as? [Any] else { continue }
+            for entry in ndrvs {
+                guard let display = entry as? [String: Any],
+                      let name = UsbCValueExtractor.string(display, keys: ["_name", "name"]) else {
+                    continue
+                }
+                let connectionType = UsbCValueExtractor.string(display, keys: ["spdisplays_connection_type"])?.lowercased() ?? ""
+                let displayType = UsbCValueExtractor.string(display, keys: ["spdisplays_display_type"])?.lowercased() ?? ""
+                let isInternal = connectionType == "spdisplays_internal" || displayType.contains("built-in")
+                if isInternal { continue }
+
+                let onlineValue = UsbCValueExtractor.string(display, keys: ["spdisplays_online"])?.lowercased()
+                let isOnline = onlineValue == nil || onlineValue == "spdisplays_yes" || onlineValue == "yes" || onlineValue == "true"
+                let productID: Int? = UsbCValueExtractor.string(display, keys: ["_spdisplays_display-product-id"]).flatMap { raw in
+                    let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let hexBody = cleaned.lowercased().hasPrefix("0x") ? String(cleaned.dropFirst(2)) : cleaned
+                    return Int(hexBody, radix: 16)
+                }
+                let resolutionText = UsbCValueExtractor.string(display, keys: ["_spdisplays_resolution", "spdisplays_resolution"])
+                let pixelsText = UsbCValueExtractor.string(display, keys: ["_spdisplays_pixels"])
+
+                displays.append(UsbCExternalDisplayRecord(
+                    name: name,
+                    productID: productID,
+                    resolutionText: resolutionText,
+                    pixelsText: pixelsText,
+                    isOnline: isOnline,
+                    isInternal: false
+                ))
+            }
+        }
+        return displays
     }
 }

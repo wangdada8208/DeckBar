@@ -9,6 +9,10 @@ public struct UsbCPortStatus: Identifiable, Equatable, Sendable, Codable {
     public let pdCurrentAmps: Double?
     public let pdPowerWatts: Double?
     public let dpAltModeActive: Bool
+    public let dpDisplayName: String?
+    public let dpLinkRateText: String?
+    public let dpLaneCount: Int?
+    public let dpResolutionText: String?
     public let bottleneckWarning: String?
     /// 结构化严重度，UI 不再嗅探 bottleneckWarning 文案。旧存档缺此字段时默认 .none。
     public let bottleneckSeverity: UsbCBottleneckSeverity
@@ -29,7 +33,11 @@ public struct UsbCPortStatus: Identifiable, Equatable, Sendable, Codable {
         bottleneckSeverity: UsbCBottleneckSeverity = .none,
         portKind: UsbCPortKind = .usbC,
         isPowerDeliveryActive: Bool = false,
-        realTimePowerWatts: Double? = nil
+        realTimePowerWatts: Double? = nil,
+        dpDisplayName: String? = nil,
+        dpLinkRateText: String? = nil,
+        dpLaneCount: Int? = nil,
+        dpResolutionText: String? = nil
     ) {
         self.id = id
         self.connectedDeviceName = connectedDeviceName
@@ -39,6 +47,10 @@ public struct UsbCPortStatus: Identifiable, Equatable, Sendable, Codable {
         self.pdCurrentAmps = pdCurrentAmps
         self.pdPowerWatts = pdPowerWatts
         self.dpAltModeActive = dpAltModeActive
+        self.dpDisplayName = dpDisplayName
+        self.dpLinkRateText = dpLinkRateText
+        self.dpLaneCount = dpLaneCount
+        self.dpResolutionText = dpResolutionText
         self.bottleneckWarning = bottleneckWarning
         self.bottleneckSeverity = bottleneckSeverity
         self.portKind = portKind
@@ -49,6 +61,7 @@ public struct UsbCPortStatus: Identifiable, Equatable, Sendable, Codable {
     private enum CodingKeys: String, CodingKey {
         case id, connectedDeviceName, linkProtocol, negotiatedSpeedMbps
         case pdVoltageVolts, pdCurrentAmps, pdPowerWatts, dpAltModeActive
+        case dpDisplayName, dpLinkRateText, dpLaneCount, dpResolutionText
         case bottleneckWarning, bottleneckSeverity
         case portKind, isPowerDeliveryActive, realTimePowerWatts
     }
@@ -63,6 +76,10 @@ public struct UsbCPortStatus: Identifiable, Equatable, Sendable, Codable {
         self.pdCurrentAmps = try container.decodeIfPresent(Double.self, forKey: .pdCurrentAmps)
         self.pdPowerWatts = try container.decodeIfPresent(Double.self, forKey: .pdPowerWatts)
         self.dpAltModeActive = try container.decode(Bool.self, forKey: .dpAltModeActive)
+        self.dpDisplayName = try container.decodeIfPresent(String.self, forKey: .dpDisplayName)
+        self.dpLinkRateText = try container.decodeIfPresent(String.self, forKey: .dpLinkRateText)
+        self.dpLaneCount = try container.decodeIfPresent(Int.self, forKey: .dpLaneCount)
+        self.dpResolutionText = try container.decodeIfPresent(String.self, forKey: .dpResolutionText)
         self.bottleneckWarning = try container.decodeIfPresent(String.self, forKey: .bottleneckWarning)
         self.bottleneckSeverity = try container.decodeIfPresent(UsbCBottleneckSeverity.self, forKey: .bottleneckSeverity) ?? .none
         self.portKind = try container.decodeIfPresent(UsbCPortKind.self, forKey: .portKind) ?? .usbC

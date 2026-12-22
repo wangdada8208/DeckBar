@@ -1,6 +1,10 @@
 #if os(macOS)
+import Darwin
+import DeckBarCore
 import DeckBarMacOS
 import Foundation
+import os
+import Security
 
 /// Caller gate for the privileged helper's Mach service (B2/B3).
 ///
@@ -11,16 +15,33 @@ import Foundation
 /// non-DeckBar callers out entirely.
 ///
 /// The gate uses the public macOS 13+ code-signing requirement API
-/// (`NSXPCListener.setConnectionCodeSigningRequirement`) instead of the
-/// previous hand-rolled audit-token/SecCode check, which relied on the
-/// non-public `NSXPCConnection.auditToken` SPI and misused
-/// `SecCodeCopyGuestWithAttributes` (both failed Swift 6 compilation).
-/// The requirement pins the caller bundle identifier; with a Developer
-/// ID signature it can additionally pin `anchor apple generic and
-/// certificate leaf[subject.CN] = "..."` when distribution signing is
-/// configured — ad-hoc builds have no team identity to pin, so the
-/// bundle identifier plus the 120s lease cap remain the hard bounds.
-private let deckBarCodeSigningRequirement = "identifier \"com.wangdada8208.deckbar\""
+/// (`NSXPCListener.setConnectionCodeSigningRequirement`). At startup, the
+/// helper inspects its own code signature via Security framework APIs and
+/// pins callers to both DeckBar's bundle identifier and an Apple-anchored
+/// Developer ID certificate matching the helper's own Team ID. Release
+/// builds fail closed if no valid Team ID is present; only `#if DEBUG`
+/// builds fall back to the bundle identifier alone for local ad-hoc runs.
+private func currentHelperTeamIdentifier() -> String? {
+    var selfCode: SecCode?
+    guard SecCodeCopySelf(SecCSFlags(), &selfCode) == errSecSuccess, let selfCode else {
+        return nil
+    }
+
+    var staticCode: SecStaticCode?
+    guard SecCodeCopyStaticCode(selfCode, SecCSFlags(), &staticCode) == errSecSuccess, let staticCode else {
+        return nil
+    }
+
+    var signingInfo: CFDictionary?
+    let flags = SecCSFlags(rawValue: UInt32(kSecCSSigningInformation))
+    guard SecCodeCopySigningInformation(staticCode, flags, &signingInfo) == errSecSuccess,
+          let info = signingInfo as? [String: Any]
+    else {
+        return nil
+    }
+
+    return info[kSecCodeInfoTeamIdentifier as String] as? String
+}
 
 final class PowerHelperListenerDelegate: NSObject, NSXPCListenerDelegate {
     private let helper = DeckBarPowerHelper()
@@ -37,6 +58,26 @@ final class PowerHelperListenerDelegate: NSObject, NSXPCListenerDelegate {
         connection.resume()
         return true
     }
+}
+
+#if DEBUG
+private let isDebugBuild = true
+#else
+private let isDebugBuild = false
+#endif
+
+private let logger = Logger(subsystem: "com.deckbar.power-helper", category: "CodeSigning")
+
+guard let deckBarCodeSigningRequirement = PowerHelperCodeSigningPolicy.connectionCodeSigningRequirement(
+    teamIdentifier: currentHelperTeamIdentifier(),
+    isDebugBuild: isDebugBuild
+) else {
+    let message = "DeckBarPowerHelper: refusing to start without a valid Developer ID Team ID code-signing requirement."
+    logger.error("\(message, privacy: .public)")
+    if let data = "\(message)\n".data(using: .utf8) {
+        FileHandle.standardError.write(data)
+    }
+    exit(EXIT_FAILURE)
 }
 
 let delegate = PowerHelperListenerDelegate()

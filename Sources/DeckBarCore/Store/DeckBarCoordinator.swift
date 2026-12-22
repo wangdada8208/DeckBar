@@ -72,7 +72,7 @@ public actor DeckBarCoordinator {
             state.displayError = nil
             try await applyBuiltInPanelPolicy()
         } catch {
-            state.displayError = String(describing: error)
+            state.displayError = DeckBarErrorFormatter.message(for: error, domain: .display)
         }
         return state.displays
     }
@@ -94,7 +94,7 @@ public actor DeckBarCoordinator {
             throw DeckBarError.displayNotFound(displayID)
         }
         guard display.supportsVolume else {
-            throw DeckBarError.unsupported("Volume control is not supported by \(display.name)")
+            throw DeckBarError.unsupported("显示器 \(display.name) 不支持音量调节")
         }
         try await displayBackend.setVolume(level, for: displayID)
         updateDisplay(displayID) { $0.volume = level }
@@ -174,7 +174,7 @@ public actor DeckBarCoordinator {
             state.telemetryError = nil
         } catch {
             guard !Task.isCancelled, generation == telemetryCaptureGeneration else { return }
-            state.telemetryError = String(describing: error)
+            state.telemetryError = DeckBarErrorFormatter.message(for: error, domain: .telemetry)
         }
     }
 
@@ -203,7 +203,7 @@ public actor DeckBarCoordinator {
     @discardableResult
     public func refreshUsbCPorts(force: Bool = false) async -> [UsbCPortStatus] {
         guard let usbCInspector else {
-            state.usbCError = "USB-C backend is not configured"
+            state.usbCError = DeckBarErrorFormatter.backendNotConfiguredMessage(for: .usbC)
             return []
         }
         await runSingleFlightRefresh(key: "usbC") { [usbCInspector] in
@@ -211,7 +211,7 @@ public actor DeckBarCoordinator {
                 self.state.usbCPorts = try await usbCInspector.inspect(force: force)
                 self.state.usbCError = nil
             } catch {
-                self.state.usbCError = String(describing: error)
+                self.state.usbCError = DeckBarErrorFormatter.message(for: error, domain: .usbC)
             }
         }
         return state.usbCPorts
@@ -310,7 +310,7 @@ public actor DeckBarCoordinator {
     @discardableResult
     public func installClamshellHelper() async -> ClamshellHelperStatus? {
         guard let clamshellBackend else {
-            state.clamshellError = "Clamshell backend is not configured"
+            state.clamshellError = DeckBarErrorFormatter.backendNotConfiguredMessage(for: .clamshell)
             return nil
         }
         let installationStatus = await Task.detached { clamshellBackend.installHelper() }.value
@@ -346,7 +346,7 @@ public actor DeckBarCoordinator {
 
     private func applyClamshellSafety(temperature: Double?, terminating: Bool, generation: Int) async -> ClamshellSafetyDecision? {
         guard let clamshellBackend else {
-            state.clamshellError = "Clamshell backend is not configured"
+            state.clamshellError = DeckBarErrorFormatter.backendNotConfiguredMessage(for: .clamshell)
             return nil
         }
         let status = await Task.detached { clamshellBackend.helperStatus() }.value
@@ -382,7 +382,12 @@ public actor DeckBarCoordinator {
         case .arm:
             let result = await clamshellBackend.setDisableSleep(true, leaseSeconds: 30)
             state.clamshellArmed = result.success
-            state.clamshellError = result.success ? nil : result.errorMessage
+            if !result.success, generation == clamshellRequestGeneration {
+                state.clamshellRequested = false
+            }
+            state.clamshellError = result.success
+                ? nil
+                : DeckBarErrorFormatter.clamshellFailureMessage(result.errorMessage, arming: true)
         case .disarm:
             let result = await clamshellBackend.setDisableSleep(false, leaseSeconds: 30)
             if result.success {
@@ -390,7 +395,7 @@ public actor DeckBarCoordinator {
                 if generation == clamshellRequestGeneration { state.clamshellRequested = false }
                 state.clamshellError = nil
             } else {
-                state.clamshellError = result.errorMessage
+                state.clamshellError = DeckBarErrorFormatter.clamshellFailureMessage(result.errorMessage, arming: false)
             }
         }
         return decision
@@ -399,7 +404,7 @@ public actor DeckBarCoordinator {
     @discardableResult
     public func refreshAgentQuota(force: Bool = false) async -> [AgentQuotaSnapshot] {
         guard let agentQuotaHub else {
-            state.agentQuotaError = "Agent quota hub is not configured"
+            state.agentQuotaError = DeckBarErrorFormatter.backendNotConfiguredMessage(for: .agentQuota)
             return []
         }
         let snapshots = await agentQuotaHub.refresh(force: force)
@@ -462,7 +467,7 @@ public actor DeckBarCoordinator {
             state.powerKeep.preventIdleSleep = .off
             state.powerError = nil
         } catch {
-            state.powerError = String(describing: error)
+            state.powerError = DeckBarErrorFormatter.message(for: error, domain: .power)
         }
         return reason
     }
@@ -490,8 +495,32 @@ public actor DeckBarCoordinator {
             state.batteryStatus = try await powerBackend.batteryStatus()
             state.powerError = nil
         } catch {
-            state.powerError = String(describing: error)
+            state.powerError = DeckBarErrorFormatter.message(for: error, domain: .power)
         }
+    }
+
+    public func clearDisplayError() {
+        state.displayError = nil
+    }
+
+    public func clearTelemetryError() {
+        state.telemetryError = nil
+    }
+
+    public func clearUsbCError() {
+        state.usbCError = nil
+    }
+
+    public func clearAgentQuotaError() {
+        state.agentQuotaError = nil
+    }
+
+    public func clearPowerError() {
+        state.powerError = nil
+    }
+
+    public func clearClamshellError() {
+        state.clamshellError = nil
     }
 
     /// Atomically pairs the revision with the state it belongs to. Reading

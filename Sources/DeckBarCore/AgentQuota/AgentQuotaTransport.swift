@@ -1,5 +1,15 @@
 import Foundation
 
+public struct QuotaFileEntry: Equatable, Sendable {
+    public let path: String
+    public let modificationDate: Date?
+
+    public init(path: String, modificationDate: Date?) {
+        self.path = path
+        self.modificationDate = modificationDate
+    }
+}
+
 public protocol QuotaFileSystem: Sendable {
     var homeDirectoryPath: String { get }
 
@@ -9,6 +19,11 @@ public protocol QuotaFileSystem: Sendable {
     func readTail(atPath path: String, maxBytes: Int) -> Data?
     func modificationDate(atPath path: String) -> Date?
     func filesRecursively(inDirectoryAtPath path: String, withExtension pathExtension: String?) -> [String]
+    func recentFilesRecursively(
+        inDirectoryAtPath path: String,
+        withExtension pathExtension: String?,
+        limit: Int
+    ) -> [QuotaFileEntry]
 }
 
 public extension QuotaFileSystem {
@@ -27,6 +42,41 @@ public extension QuotaFileSystem {
 
     func filesRecursively(inDirectoryAtPath path: String, withExtension pathExtension: String?) -> [String] {
         []
+    }
+
+    func recentFilesRecursively(
+        inDirectoryAtPath path: String,
+        withExtension pathExtension: String?,
+        limit: Int
+    ) -> [QuotaFileEntry] {
+        guard limit > 0 else { return [] }
+        let paths = filesRecursively(inDirectoryAtPath: path, withExtension: pathExtension)
+        var top: [QuotaFileEntry] = []
+        top.reserveCapacity(min(limit, paths.count))
+
+        for filePath in paths {
+            let entry = QuotaFileEntry(path: filePath, modificationDate: modificationDate(atPath: filePath))
+            if top.count == limit, !QuotaFileEntry.isOrderedBefore(entry, top[limit - 1]) {
+                continue
+            }
+            var insertIndex = top.count
+            while insertIndex > 0, QuotaFileEntry.isOrderedBefore(entry, top[insertIndex - 1]) {
+                insertIndex -= 1
+            }
+            top.insert(entry, at: insertIndex)
+            if top.count > limit {
+                top.removeLast()
+            }
+        }
+        return top
+    }
+}
+
+private extension QuotaFileEntry {
+    static func isOrderedBefore(_ lhs: QuotaFileEntry, _ rhs: QuotaFileEntry) -> Bool {
+        let leftDate = lhs.modificationDate ?? .distantPast
+        let rightDate = rhs.modificationDate ?? .distantPast
+        return leftDate != rightDate ? leftDate > rightDate : lhs.path > rhs.path
     }
 }
 
