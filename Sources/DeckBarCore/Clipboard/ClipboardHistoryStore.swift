@@ -234,6 +234,10 @@ public enum ClipboardHistoryPersistence {
         }
         do {
             try FileManager.default.moveItem(at: fileURL, to: candidate)
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: NSNumber(value: Int16(0o600))],
+                ofItemAtPath: candidate.path
+            )
             return candidate
         } catch {
             return nil
