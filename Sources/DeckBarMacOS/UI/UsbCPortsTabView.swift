@@ -10,9 +10,10 @@ struct UsbCPortsSectionView: View {
             if !model.isFeatureUnlocked(.usbCDiagnostics) {
                 ProFeatureLockCard(
                     feature: .usbCDiagnostics,
-                    detail: "查看 USB-C / 雷雳端口当前协商速率、PD 供电功率与 DP 视频通道瓶颈诊断。"
+                    detail: "查看 USB-C / 雷雳端口当前协商速率、PD 供电功率与 DP 视频通道瓶颈诊断。",
+                    onBuyPro: { model.openProPurchasePage() }
                 ) {
-                    model.requestOpenSettings()
+                    model.presentProPrompt(for: .usbCDiagnostics)
                 }
             } else {
                 InfoBanner(text: "这里只展示设备当前已经协商成功的真实规格，不推测线材或接口没有启用时的理论上限。")

@@ -153,10 +153,25 @@ struct DeckBarPopoverView: View {
                 .padding(.bottom, 16)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+
+            if let promptedFeature = model.promptedProFeature {
+                ProUnlockSheetView(
+                    model: model,
+                    feature: promptedFeature,
+                    onDismiss: {
+                        animate {
+                            model.dismissProPrompt()
+                        }
+                    }
+                )
+                .zIndex(10)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
         }
         .frame(width: DeckBarTheme.windowWidth, height: preferredHeight)
         .animation(reduceMotion ? nil : DeckBarTheme.spring, value: surface)
         .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: model.errorMessage)
+        .animation(reduceMotion ? nil : DeckBarTheme.spring, value: model.promptedProFeature)
         .onPreferenceChange(PopoverRegionHeightKey.self) { heights in
             let rounded = heights.mapValues { $0.rounded(.up) }
             if measuredHeights != rounded {
@@ -263,7 +278,7 @@ struct DeckBarPopoverView: View {
                     }
                 } else {
                     animate {
-                        surface = .settings
+                        model.presentProPrompt(for: .processDrilldown)
                     }
                 }
             }
@@ -468,6 +483,7 @@ private struct QuickActionsRow: View {
                             systemImage: tile.systemImage,
                             tint: tile.tint,
                             isActive: tile.isActive,
+                            isProLocked: tile.isProLocked,
                             help: tile.help,
                             action: tile.action
                         )
@@ -499,8 +515,13 @@ private struct QuickActionsRow: View {
         let systemImage: String
         let tint: Color
         let isActive: Bool
+        var isProLocked: Bool = false
         let help: String
         let action: () -> Void
+    }
+
+    private var isClamshellLocked: Bool {
+        !model.isFeatureUnlocked(.clamshellKeepAwake)
     }
 
     private var tiles: [QuickActionTile] {
@@ -512,11 +533,14 @@ private struct QuickActionsRow: View {
                             systemImage: keepAwakeIsOff ? DeckBarSymbols.keepAwakeOff : DeckBarSymbols.bolt,
                             tint: DeckBarTheme.amber, isActive: !keepAwakeIsOff || activePanel == .keepAwake,
                             help: "当前：\(model.keepAwakeDescription)。点按展开定时预设。") { togglePanel(.keepAwake) },
-            QuickActionTile(title: "合盖运行", subtitle: clamshellSubtitle,
+            QuickActionTile(title: "合盖运行", subtitle: isClamshellLocked ? "Pro 能力" : clamshellSubtitle,
                             systemImage: model.clamshellArmed ? DeckBarSymbols.laptopClosed : DeckBarSymbols.laptop,
                             tint: DeckBarTheme.violet,
-                            isActive: model.clamshellArmed || model.clamshellRequested || activePanel == .clamshell,
-                            help: model.clamshellSafetyExplanation ?? "合盖运行需要安装并授权系统助手；低电量或过热时会自动保护。") { handleClamshellTap() },
+                            isActive: !isClamshellLocked && (model.clamshellArmed || model.clamshellRequested || activePanel == .clamshell),
+                            isProLocked: isClamshellLocked,
+                            help: isClamshellLocked
+                                ? "合盖防休眠为 DeckBar Pro 能力，点按查看解锁方式。"
+                                : (model.clamshellSafetyExplanation ?? "合盖运行需要安装并授权系统助手；低电量或过热时会自动保护。")) { handleClamshellTap() },
         ]
     }
 
@@ -526,6 +550,7 @@ private struct QuickActionsRow: View {
         systemImage: String,
         tint: Color,
         isActive: Bool,
+        isProLocked: Bool,
         help: String,
         action: @escaping () -> Void
     ) -> some View {
@@ -535,7 +560,8 @@ private struct QuickActionsRow: View {
                 subtitle: subtitle,
                 systemImage: systemImage,
                 tint: tint,
-                isActive: isActive
+                isActive: isActive,
+                isProLocked: isProLocked
             )
         }
         .buttonStyle(DeckBarPressButtonStyle())
@@ -550,6 +576,12 @@ private struct QuickActionsRow: View {
     }
 
     private func handleClamshellTap() {
+        guard model.isFeatureUnlocked(.clamshellKeepAwake) else {
+            withAnimation(reduceMotion ? nil : DeckBarTheme.spring) {
+                model.presentProPrompt(for: .clamshellKeepAwake)
+            }
+            return
+        }
         if model.clamshellArmed || model.clamshellRequested || model.clamshellHelperStatus == .ready {
             model.toggleClamshell(enabled: !model.clamshellRequested)
         } else {
@@ -610,6 +642,7 @@ private struct QuickActionTileContent: View {
     let systemImage: String
     let tint: Color
     let isActive: Bool
+    var isProLocked: Bool = false
 
     var body: some View {
         HStack(spacing: 7) {
@@ -638,7 +671,15 @@ private struct QuickActionTileContent: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 8)
+        .padding(.top, isProLocked ? 10 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .topTrailing) {
+            if isProLocked {
+                DeckBarPill(text: "Pro", systemImage: DeckBarSymbols.lock, color: DeckBarTheme.amber, compact: true)
+                    .padding(.top, 5)
+                    .padding(.trailing, 5)
+            }
+        }
         .contentShape(RoundedRectangle(cornerRadius: DeckBarTheme.tileCornerRadius, style: .continuous))
         .deckBarNativeGlass(
             in: RoundedRectangle(cornerRadius: DeckBarTheme.tileCornerRadius, style: .continuous),

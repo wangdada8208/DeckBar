@@ -23,9 +23,10 @@ struct AgentQuotaTabView: View {
                 if !model.isFeatureUnlocked(.agentQuota) {
                     ProFeatureLockCard(
                         feature: .agentQuota,
-                        detail: "聚合 Claude Code、Codex、Cursor、Devin 与 Antigravity 的实时额度与低额提醒。"
+                        detail: "聚合 Claude Code、Codex、Cursor、Devin 与 Antigravity 的实时额度与低额提醒。",
+                        onBuyPro: { model.openProPurchasePage() }
                     ) {
-                        model.requestOpenSettings()
+                        model.presentProPrompt(for: .agentQuota)
                     }
                 } else if snapshots.isEmpty {
                     EmptyStateCard(
