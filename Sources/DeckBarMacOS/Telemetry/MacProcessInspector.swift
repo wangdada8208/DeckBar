@@ -446,13 +446,6 @@ final class SystemProcessDrilldownController {
         let isError: Bool
     }
 
-    private struct RunningAppMetadata {
-        let rawName: String
-        let localizedName: String?
-        let bundleIdentifier: String?
-        let icon: NSImage?
-    }
-
     private(set) var activeCategory: SystemMetricCategory?
     private(set) var snapshot: ProcessResourceSnapshot = .empty
     private(set) var isRefreshing = false
@@ -461,22 +454,33 @@ final class SystemProcessDrilldownController {
     @ObservationIgnored private let inspector: any ProcessInspecting
     @ObservationIgnored private let warmupInterval: Duration
     @ObservationIgnored private let steadyInterval: Duration
+    @ObservationIgnored private let clock: @MainActor () -> ContinuousClock.Instant
+    @ObservationIgnored private let metadataLookup: @MainActor (ProcessUsageEntry) -> ProcessAppMetadata<NSImage>
     @ObservationIgnored private var isPopoverOpen = false
     @ObservationIgnored private var samplingTask: Task<Void, Never>?
     @ObservationIgnored private var drainingTask: Task<Void, Never>?
     @ObservationIgnored private var feedbackClearTask: Task<Void, Never>?
-    @ObservationIgnored private var metadataCache: [Int32: RunningAppMetadata] = [:]
+    @ObservationIgnored private var metadataCache: ProcessMetadataCache<NSImage>
     @ObservationIgnored private var rawNamesByPID: [Int32: String] = [:]
+    @ObservationIgnored private var rankedEntriesCache: [SystemMetricCategory: [ProcessUsageEntry]] = [:]
+    @ObservationIgnored private(set) var rankingComputeCount = 0
     @ObservationIgnored private var isTestSeeded = false
 
     init(
         inspector: any ProcessInspecting,
         warmupInterval: Duration = .milliseconds(650),
-        steadyInterval: Duration = .milliseconds(1800)
+        steadyInterval: Duration = .milliseconds(1800),
+        metadataCacheCapacity: Int = ProcessMetadataCache<NSImage>.defaultCapacity,
+        metadataCacheTTL: Duration = ProcessMetadataCache<NSImage>.defaultTTL,
+        clock: (@MainActor () -> ContinuousClock.Instant)? = nil,
+        metadataLookup: (@MainActor (ProcessUsageEntry) -> ProcessAppMetadata<NSImage>)? = nil
     ) {
         self.inspector = inspector
         self.warmupInterval = warmupInterval
         self.steadyInterval = steadyInterval
+        self.metadataCache = ProcessMetadataCache(capacity: metadataCacheCapacity, ttl: metadataCacheTTL)
+        self.clock = clock ?? { .now }
+        self.metadataLookup = metadataLookup ?? Self.defaultMetadataLookup
     }
 
     var isSamplingActive: Bool {
@@ -521,11 +525,43 @@ final class SystemProcessDrilldownController {
     }
 
     func rankedEntries(for category: SystemMetricCategory) -> [ProcessUsageEntry] {
-        ProcessMetricsCalculator.rankedEntries(from: snapshot.entries, category: category)
+        // Read `snapshot` unconditionally so SwiftUI's `@Observable` tracking
+        // stays subscribed to snapshot changes even on memo cache hits.
+        let currentSnapshot = snapshot
+        if let cached = rankedEntriesCache[category] {
+            return cached
+        }
+
+        rankingComputeCount += 1
+        let computed: [ProcessUsageEntry]
+        if isTestSeeded {
+            computed = ProcessMetricsCalculator.rankedEntries(
+                from: currentSnapshot.entries,
+                category: category,
+                limit: ProcessMetricsCalculator.defaultTopLimit
+            )
+        } else {
+            let result = ProcessMetricsCalculator.rankAndEnrich(
+                from: currentSnapshot.entries,
+                category: category,
+                limit: ProcessMetricsCalculator.defaultTopLimit,
+                cache: &metadataCache,
+                now: clock()
+            ) { entry in
+                metadataLookup(entry)
+            }
+            for (pid, rawName) in result.rawNamesByPID {
+                rawNamesByPID[pid] = rawName
+            }
+            computed = result.entries
+        }
+
+        rankedEntriesCache[category] = computed
+        return computed
     }
 
     func icon(for pid: Int32) -> NSImage? {
-        metadataCache[pid]?.icon
+        metadataCache.icon(for: pid, now: clock())
     }
 
     func canTerminate(_ entry: ProcessUsageEntry) -> Bool {
@@ -568,6 +604,7 @@ final class SystemProcessDrilldownController {
     func seedForTesting(snapshot: ProcessResourceSnapshot) {
         isTestSeeded = true
         rawNamesByPID = Dictionary(uniqueKeysWithValues: snapshot.entries.map { ($0.pid, $0.name) })
+        rankedEntriesCache.removeAll(keepingCapacity: true)
         self.snapshot = snapshot
     }
 
@@ -577,8 +614,9 @@ final class SystemProcessDrilldownController {
             stopSampling()
             isRefreshing = false
             if !isTestSeeded {
-                metadataCache.removeAll()
+                metadataCache.pruneExpired(now: clock())
                 rawNamesByPID.removeAll()
+                rankedEntriesCache.removeAll()
                 snapshot = .empty
             }
             return
@@ -625,63 +663,20 @@ final class SystemProcessDrilldownController {
         defer { isRefreshing = false }
 
         let sampled = await inspector.sample(includeNetwork: includeNetwork)
-        guard !Task.isCancelled, isPopoverOpen, activeCategory != nil else { return }
+        guard !Task.isCancelled, isPopoverOpen, let category = activeCategory else { return }
 
-        snapshot = enrichSnapshotWithRunningApplications(sampled)
+        rawNamesByPID.removeAll(keepingCapacity: true)
+        rankedEntriesCache.removeAll(keepingCapacity: true)
+        snapshot = sampled
+        _ = rankedEntries(for: category)
     }
 
-    private func enrichSnapshotWithRunningApplications(_ rawSnapshot: ProcessResourceSnapshot) -> ProcessResourceSnapshot {
-        var nextRawNames: [Int32: String] = [:]
-        nextRawNames.reserveCapacity(rawSnapshot.entries.count)
-        var activePIDs = Set<Int32>()
-        activePIDs.reserveCapacity(rawSnapshot.entries.count)
-
-        var enrichedEntries: [ProcessUsageEntry] = []
-        enrichedEntries.reserveCapacity(rawSnapshot.entries.count)
-
-        for entry in rawSnapshot.entries {
-            activePIDs.insert(entry.pid)
-            nextRawNames[entry.pid] = entry.name
-
-            let metadata: RunningAppMetadata
-            if let cached = metadataCache[entry.pid], cached.rawName == entry.name {
-                metadata = cached
-            } else {
-                let app = NSRunningApplication(processIdentifier: entry.pid)
-                let newMeta = RunningAppMetadata(
-                    rawName: entry.name,
-                    localizedName: app?.localizedName,
-                    bundleIdentifier: app?.bundleIdentifier ?? entry.bundleIdentifier,
-                    icon: app?.icon
-                )
-                metadataCache[entry.pid] = newMeta
-                metadata = newMeta
-            }
-
-            let displayName = metadata.localizedName.flatMap { $0.isEmpty ? nil : $0 } ?? entry.name
-            let bundleID = metadata.bundleIdentifier ?? entry.bundleIdentifier
-            if displayName != entry.name || bundleID != entry.bundleIdentifier {
-                enrichedEntries.append(entry.replacingMetadata(name: displayName, bundleIdentifier: bundleID))
-            } else {
-                enrichedEntries.append(entry)
-            }
-        }
-
-        rawNamesByPID = nextRawNames
-        // Collect first, then delete: mutating while iterating keys
-        // relies on copy-on-write subtleties.
-        let stalePIDs = metadataCache.keys.filter { !activePIDs.contains($0) }
-        for cachedPID in stalePIDs {
-            metadataCache.removeValue(forKey: cachedPID)
-        }
-
-        return ProcessResourceSnapshot(
-            timestamp: rawSnapshot.timestamp,
-            entries: enrichedEntries,
-            hasRateBaseline: rawSnapshot.hasRateBaseline,
-            networkStatus: rawSnapshot.networkStatus,
-            isPartialVisibility: rawSnapshot.isPartialVisibility,
-            logicalCPUCount: rawSnapshot.logicalCPUCount
+    private static func defaultMetadataLookup(for entry: ProcessUsageEntry) -> ProcessAppMetadata<NSImage> {
+        let app = NSRunningApplication(processIdentifier: entry.pid)
+        return ProcessAppMetadata(
+            localizedName: app?.localizedName,
+            bundleIdentifier: app?.bundleIdentifier ?? entry.bundleIdentifier,
+            icon: app?.icon
         )
     }
 
