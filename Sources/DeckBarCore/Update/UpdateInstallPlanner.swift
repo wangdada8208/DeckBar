@@ -12,20 +12,11 @@ public struct UpdateBundleFacts: Equatable, Sendable {
     }
 }
 
-public enum UpdateReplacementStep: Equatable, Sendable {
-    case copyNewVersionBesideCurrentApp
-    case exchangeCurrentAndIncomingApps
-    case removeTemporaryFiles
-    case relaunchApp
-}
-
 public struct UpdateInstallPlan: Equatable, Sendable {
     public let targetAppPath: String
     public let incomingAppPath: String
     public let backupAppPath: String
     public let processID: Int32
-    public let steps: [UpdateReplacementStep]
-
 }
 
 public enum UpdateInstallPlanner {
@@ -53,13 +44,7 @@ public enum UpdateInstallPlanner {
             targetAppPath: normalized,
             incomingAppPath: (parentPath as NSString).appendingPathComponent(".DeckBar.app.incoming.\(processID)"),
             backupAppPath: (parentPath as NSString).appendingPathComponent(".DeckBar.app.backup.\(processID)"),
-            processID: processID,
-            steps: [
-                .copyNewVersionBesideCurrentApp,
-                .exchangeCurrentAndIncomingApps,
-                .removeTemporaryFiles,
-                .relaunchApp
-            ]
+            processID: processID
         )
     }
 
@@ -70,15 +55,6 @@ public enum UpdateInstallPlanner {
     /// `.DeckBar.app.incoming.<pid>` staging pattern (pid decimal, no leading zeroes except single 0).
     public static func isIncomingAppName(_ name: String) -> Bool {
         let prefix = ".DeckBar.app.incoming."
-        guard name.hasPrefix(prefix) else { return false }
-        let pid = String(name.dropFirst(prefix.count))
-        guard !pid.isEmpty, pid.allSatisfy({ $0.isNumber }) else { return false }
-        if pid.count > 1 && pid.hasPrefix("0") { return false }
-        return Int32(pid) != nil
-    }
-
-    public static func isBackupAppName(_ name: String) -> Bool {
-        let prefix = ".DeckBar.app.backup."
         guard name.hasPrefix(prefix) else { return false }
         let pid = String(name.dropFirst(prefix.count))
         guard !pid.isEmpty, pid.allSatisfy({ $0.isNumber }) else { return false }

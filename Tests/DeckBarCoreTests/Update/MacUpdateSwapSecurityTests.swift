@@ -6,40 +6,6 @@ import XCTest
 
 final class MacUpdateSwapSecurityTests: XCTestCase {
 
-    // MARK: swap shape gate (pure)
-
-    func testSwapShapeAcceptsPlannerPaths() {
-        XCTAssertTrue(MacUpdateInstallerBackend.swapShapeIsValid(
-            incomingPath: "/Applications/.DeckBar.app.incoming.4242",
-            targetPath: "/Applications/DeckBar.app"
-        ))
-    }
-
-    func testSwapShapeRejectsNonDeckBarTarget() {
-        XCTAssertFalse(MacUpdateInstallerBackend.swapShapeIsValid(
-            incomingPath: "/Applications/.DeckBar.app.incoming.4242",
-            targetPath: "/Applications/Evil.app"
-        ))
-    }
-
-    func testSwapShapeRejectsForeignIncomingName() {
-        XCTAssertFalse(MacUpdateInstallerBackend.swapShapeIsValid(
-            incomingPath: "/Applications/.evil.app",
-            targetPath: "/Applications/DeckBar.app"
-        ))
-        XCTAssertFalse(MacUpdateInstallerBackend.swapShapeIsValid(
-            incomingPath: "/Applications/DeckBar.app",
-            targetPath: "/Applications/DeckBar.app"
-        ))
-    }
-
-    func testSwapShapeRejectsDifferentParents() {
-        XCTAssertFalse(MacUpdateInstallerBackend.swapShapeIsValid(
-            incomingPath: "/tmp/.DeckBar.app.incoming.4242",
-            targetPath: "/Applications/DeckBar.app"
-        ))
-    }
-
     // MARK: bundle plist gate
 
     func testHasValidDeckBarPlist() throws {
@@ -66,10 +32,38 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
 
     func testSwapCommandRejectsBadShapesWithoutRename() {
         // Malformed / foreign shapes return 1 before any rename attempt.
+        XCTAssertEqual(MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app", "/Applications/.DeckBar.app.incoming.4242", "/Applications/Evil.app"]), 1)
+        XCTAssertEqual(MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app", "/Applications/.evil.app", "/Applications/DeckBar.app"]), 1)
+        XCTAssertEqual(MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app", "/Applications/DeckBar.app", "/Applications/DeckBar.app"]), 1)
+        XCTAssertEqual(MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app", "/tmp/.DeckBar.app.incoming.4242", "/Applications/DeckBar.app"]), 1)
         XCTAssertEqual(MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app", "/tmp/.evil.app", "/tmp/DeckBar.app"]), 1)
         XCTAssertEqual(MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app", "relative", "/tmp/DeckBar.app"]), 1)
         XCTAssertEqual(MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app"]), 1)
         XCTAssertNil(MacUpdateInstallerBackend.runSwapCommand(["--not-the-swap-command"]))
+    }
+
+    func testFetchLatestReleaseThrowsInvalidReleasePayloadWhenManifestURLMissingOrMalformed() async throws {
+        try XCTSkipIf(
+            ProcessInfo.processInfo.environment[AppUpdateConfig.manifestURLEnvironmentKey]?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .isEmpty == false,
+            "Skipped when DECKBAR_UPDATE_MANIFEST_URL is set"
+        )
+        let backend = MacUpdateNetworkBackend()
+        let invalidConfigs = [
+            AppUpdateConfig(manifestURL: nil),
+            AppUpdateConfig(manifestURL: "   "),
+            AppUpdateConfig(manifestURL: "not a valid url"),
+            AppUpdateConfig(manifestURL: "://bad")
+        ]
+        for config in invalidConfigs {
+            do {
+                _ = try await backend.fetchLatestRelease(config: config, authentication: .none)
+                XCTFail("Expected invalidReleasePayload for manifestURL=\(String(describing: config.manifestURL))")
+            } catch {
+                XCTAssertEqual(error as? UpdateFailure, .invalidReleasePayload)
+            }
+        }
     }
 
     // MARK: file token store
