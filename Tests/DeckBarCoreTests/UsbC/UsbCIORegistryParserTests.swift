@@ -93,6 +93,86 @@ final class UsbCIORegistryParserTests: XCTestCase {
         XCTAssertEqual(adapter.currentAmps, 1.67)
     }
 
+    func testNormalizedDictionaryPrefersExactKeyOverCollidingNormalizedKey() {
+        let query = KeyQuery(["PortNumber", "port_number"])
+        XCTAssertEqual(query.normalizedKeys, ["portnumber"])
+
+        let dict = NormalizedDictionary([
+            "PORT-NUMBER": 9,
+            "PortNumber": 2
+        ])
+        XCTAssertEqual(dict.int(for: query), 2)
+        XCTAssertTrue(dict.containsNormalizedKey("portnumber"))
+        XCTAssertFalse(dict.containsNormalizedKey("missingkey"))
+    }
+
+    func testNormalizedDictionaryFallsBackToCaseAndPunctuationInsensitiveKeys() {
+        let parsed = UsbCIORegistryParser.parseProperties([
+            [
+                "io-service-class": "AppleARMPMUCharger",
+                "PORT-NUMBER": "3",
+                "ADAPTER-DETAILS": [
+                    "ADAPTER-WATTS": 96,
+                    "ADAPTER-VOLTAGE": 20000,
+                    "ADAPTER-CURRENT": 4800,
+                    "DESCRIPTION": "96W Normalized Adapter",
+                    "IS-WIRELESS": "false"
+                ]
+            ],
+            [
+                "io-service-class": "IOUSBHostDevice",
+                "USB-Product-Name": "Normalized NVMe Enclosure",
+                "DEVICE-SPEED": 4,
+                "LOCATION-ID": 0x02200000,
+                "ID-VENDOR": "0x0bda",
+                "ID-PRODUCT": "0x9210"
+            ],
+            [
+                "io-service-class": "IOThunderboltPort",
+                "RECEPTACLE-ID": "4",
+                "CURRENT-SPEED-KEY": "40Gb/s",
+                "LINK-STATUS": "connected",
+                "DEVICE-NAME": "Normalized TB4 Dock",
+                "ThunderboltVersion": "Thunderbolt 4"
+            ]
+        ])
+
+        XCTAssertEqual(parsed.powerAdapters.count, 1)
+        XCTAssertEqual(parsed.powerAdapters.first?.watts, 96)
+        XCTAssertEqual(parsed.powerAdapters.first?.voltageVolts, 20)
+        XCTAssertEqual(parsed.powerAdapters.first?.currentAmps, 4.8)
+        XCTAssertEqual(parsed.powerAdapters.first?.physicalPortKey, "port-3")
+
+        XCTAssertEqual(parsed.usbDevices.count, 1)
+        XCTAssertEqual(parsed.usbDevices.first?.name, "Normalized NVMe Enclosure")
+        XCTAssertEqual(parsed.usbDevices.first?.speedMbps, 10_000)
+        XCTAssertEqual(parsed.usbDevices.first?.physicalPortKey, "port-2")
+
+        XCTAssertEqual(parsed.thunderboltPorts.count, 1)
+        XCTAssertEqual(parsed.thunderboltPorts.first?.receptacleID, "4")
+        XCTAssertEqual(parsed.thunderboltPorts.first?.deviceName, "Normalized TB4 Dock")
+        XCTAssertEqual(parsed.thunderboltPorts.first?.currentSpeedMbps, 40_000)
+    }
+
+    func testIORegistryParserExactKeyPrecedenceOverCollidingNormalizedKey() throws {
+        let parsed = UsbCIORegistryParser.parseProperties([
+            [
+                "IOServiceClass": "AppleARMPMUCharger",
+                "PORT_NUMBER": 9,
+                "port_number": 1,
+                "AdapterDetails": [
+                    "WATTS": 140,
+                    "Watts": 67,
+                    "Description": "67W Exact Key Adapter"
+                ]
+            ]
+        ])
+
+        let adapter = try XCTUnwrap(parsed.powerAdapters.first)
+        XCTAssertEqual(adapter.watts, 67)
+        XCTAssertEqual(adapter.physicalPortKey, "port-1")
+    }
+
     private func parseIORegistryFixture() throws -> UsbCInspectionInput {
         let plist = """
         <?xml version="1.0" encoding="UTF-8"?>

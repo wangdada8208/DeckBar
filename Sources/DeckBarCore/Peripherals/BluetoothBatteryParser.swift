@@ -23,40 +23,70 @@ public enum BluetoothBatteryParser {
         var keptOwnIdentity = false
     }
 
+    private enum Keys {
+        static let transport = KeyQuery(["Transport", "transport"])
+        static let bluetoothDevice = KeyQuery(["BluetoothDevice"])
+        static let batteryPercent = KeyQuery(["BatteryPercent", "BatteryLevel", "battery_percent"])
+        static let productName = KeyQuery(["Product", "DeviceName", "IORegistryEntryName", "Name"])
+        static let address = KeyQuery(["DeviceAddress", "BD_ADDR", "SerialNumber", "Address"])
+        static let usagePage = KeyQuery(["PrimaryUsagePage", "DeviceUsagePage"])
+        static let usage = KeyQuery(["PrimaryUsage", "DeviceUsage"])
+        static let batteryStatusFlags = KeyQuery(["BatteryStatusFlags", "battery_status_flags"])
+        static let charging = KeyQuery(["Charging", "IsCharging", "is_charging"])
+
+        static let profilerName = KeyQuery(["_name", "name"])
+        static let profilerAddress = KeyQuery(["device_address", "address"])
+        static let profilerMinorClass = KeyQuery(["device_minorType", "device_minorClassOfDevice", "minor_type"])
+        static let profilerBatteryMain = KeyQuery(["device_batteryLevelMain", "device_batteryLevel", "battery_level"])
+        static let profilerBatteryLeft = KeyQuery(["device_batteryLevelLeft"])
+        static let profilerBatteryRight = KeyQuery(["device_batteryLevelRight"])
+        static let profilerBatteryCase = KeyQuery(["device_batteryLevelCase"])
+        static let profilerCharging = KeyQuery(["device_charging", "charging"])
+    }
+
     public static func parseIOKitHIDDevices(_ dictionaries: [[String: Any]]) -> [BluetoothPeripheralBattery] {
         var entries: [MergeEntry] = []
 
         for dict in dictionaries {
-            let transport = UsbCValueExtractor.string(dict, keys: ["Transport", "transport"])
-            let address = UsbCValueExtractor.string(dict, keys: ["DeviceAddress", "BD_ADDR", "SerialNumber", "Address"])
-            let name = UsbCValueExtractor.string(dict, keys: ["Product", "DeviceName", "IORegistryEntryName", "Name"])
-                ?? "蓝牙外设"
-            let usagePage = UsbCValueExtractor.int(dict, keys: ["PrimaryUsagePage", "DeviceUsagePage"])
-            let usage = UsbCValueExtractor.int(dict, keys: ["PrimaryUsage", "DeviceUsage"])
+            let wrapped = NormalizedDictionary(dict)
+
+            // Explicit USB wins over a serial number that resembles a Bluetooth address.
+            let transport = wrapped.string(for: Keys.transport)
+            let link = transport?.lowercased()
+            guard link?.contains("usb") != true else { continue }
+
+            let explicitBluetooth = link?.contains("bluetooth") == true
+                || wrapped.bool(for: Keys.bluetoothDevice) == true
+            guard explicitBluetooth || link == nil else { continue }
+
+            let batteryPercent = wrapped.int(for: Keys.batteryPercent)
+            // B-03: reject sentinel percents instead of clamping them
+            // into a fake 0% / 100% reading.
+            if let batteryPercent, validPercent(batteryPercent) == nil { continue }
+            guard batteryPercent != nil || explicitBluetooth else { continue }
+
+            let name = wrapped.string(for: Keys.productName) ?? "蓝牙外设"
+            if batteryPercent == nil && name == "蓝牙外设" { continue }
+            if !explicitBluetooth && name.lowercased().contains("usb") { continue }
+
+            let address = wrapped.string(for: Keys.address)
+            let usagePage = wrapped.int(for: Keys.usagePage)
+            let usage = wrapped.int(for: Keys.usage)
             let category = BluetoothPeripheralClassifier.classify(
                 name: name,
                 minorClass: nil,
                 hidUsagePage: usagePage,
                 hidUsage: usage
             )
-            let batteryPercent = UsbCValueExtractor.int(dict, keys: ["BatteryPercent", "BatteryLevel", "battery_percent"])
-            let statusFlags = UsbCValueExtractor.int(dict, keys: ["BatteryStatusFlags", "battery_status_flags"])
-            let explicitCharging = UsbCValueExtractor.bool(dict, keys: ["Charging", "IsCharging", "is_charging"])
+
+            if !explicitBluetooth {
+                let inferredHID = isBluetoothAddress(address) || category != .other
+                guard inferredHID else { continue }
+            }
+
+            let statusFlags = wrapped.int(for: Keys.batteryStatusFlags)
+            let explicitCharging = wrapped.bool(for: Keys.charging)
             let isCharging = explicitCharging ?? (statusFlags.map { ($0 & 0x01) != 0 } ?? false)
-
-            // Explicit USB wins over a serial number that resembles a Bluetooth address.
-            let link = transport?.lowercased()
-            guard link?.contains("usb") != true else { continue }
-            let explicitBluetooth = link?.contains("bluetooth") == true
-                || UsbCValueExtractor.bool(dict, keys: ["BluetoothDevice"]) == true
-            let inferredHID = link == nil && !name.lowercased().contains("usb")
-                && (isBluetoothAddress(address) || (batteryPercent != nil && category != .other))
-            guard explicitBluetooth || inferredHID else { continue }
-
-            // B-03: reject sentinel percents instead of clamping them
-            // into a fake 0% / 100% reading.
-            if let batteryPercent, validPercent(batteryPercent) == nil { continue }
-            guard batteryPercent != nil || (explicitBluetooth && name != "蓝牙外设") else { continue }
 
             let addressKey = normalizeAddress(address)
             let nameKey = normalizeName(name)
@@ -98,14 +128,15 @@ public enum BluetoothBatteryParser {
             }
             for itemAny in connectedArray {
                 guard let itemDict = itemAny as? [String: Any] else { continue }
-                if let explicitName = UsbCValueExtractor.string(itemDict, keys: ["_name", "name"]) {
-                    if let parsed = parseProfilerDevice(name: explicitName, attributes: itemDict) {
+                let wrappedItem = NormalizedDictionary(itemDict)
+                if let explicitName = wrappedItem.string(for: Keys.profilerName) {
+                    if let parsed = parseProfilerDevice(name: explicitName, attributes: wrappedItem) {
                         upsert(parsed, into: &entries)
                     }
                 } else {
                     for (deviceName, value) in itemDict {
                         guard let attributes = value as? [String: Any] else { continue }
-                        if let parsed = parseProfilerDevice(name: deviceName, attributes: attributes) {
+                        if let parsed = parseProfilerDevice(name: deviceName, attributes: NormalizedDictionary(attributes)) {
                             upsert(parsed, into: &entries)
                         }
                     }
@@ -161,15 +192,17 @@ public enum BluetoothBatteryParser {
         return BluetoothPeripheralClassifier.sort(entries.map(\.device))
     }
 
-    private static func parseProfilerDevice(name: String, attributes: [String: Any]) -> MergeEntry? {
-        let address = UsbCValueExtractor.string(attributes, keys: ["device_address", "address"])
-        let minorClass = UsbCValueExtractor.string(attributes, keys: ["device_minorType", "device_minorClassOfDevice", "minor_type"])
+    private static func parseProfilerDevice(name: String, attributes: NormalizedDictionary) -> MergeEntry? {
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+
+        let address = attributes.string(for: Keys.profilerAddress)
+        let minorClass = attributes.string(for: Keys.profilerMinorClass)
         let category = BluetoothPeripheralClassifier.classify(name: name, minorClass: minorClass)
 
-        let mainPercent = parsePercent(UsbCValueExtractor.value(attributes, keys: ["device_batteryLevelMain", "device_batteryLevel", "battery_level"]))
-        let leftPercent = parsePercent(UsbCValueExtractor.value(attributes, keys: ["device_batteryLevelLeft"]))
-        let rightPercent = parsePercent(UsbCValueExtractor.value(attributes, keys: ["device_batteryLevelRight"]))
-        let casePercent = parsePercent(UsbCValueExtractor.value(attributes, keys: ["device_batteryLevelCase"]))
+        let mainPercent = parsePercent(attributes.value(for: Keys.profilerBatteryMain))
+        let leftPercent = parsePercent(attributes.value(for: Keys.profilerBatteryLeft))
+        let rightPercent = parsePercent(attributes.value(for: Keys.profilerBatteryRight))
+        let casePercent = parsePercent(attributes.value(for: Keys.profilerBatteryCase))
 
         var subBatteries: [BluetoothSubBattery] = []
         if let leftPercent { subBatteries.append(BluetoothSubBattery(label: "左耳", percent: leftPercent)) }
@@ -177,11 +210,9 @@ public enum BluetoothBatteryParser {
         if let casePercent { subBatteries.append(BluetoothSubBattery(label: "充电盒", percent: casePercent)) }
 
         let effectivePercent = mainPercent ?? [leftPercent, rightPercent].compactMap { $0 }.min()
-        let chargingText = UsbCValueExtractor.string(attributes, keys: ["device_charging", "charging"])?.lowercased()
-        let isCharging = UsbCValueExtractor.bool(attributes, keys: ["device_charging", "charging"])
-            ?? (chargingText?.contains("yes") == true)
-
-        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let rawCharging = attributes.value(for: Keys.profilerCharging)
+        let isCharging = UsbCValueExtractor.bool(from: rawCharging)
+            ?? (UsbCValueExtractor.string(from: rawCharging)?.lowercased().contains("yes") == true)
 
         let addressKey = normalizeAddress(address)
         let nameKey = normalizeName(name)

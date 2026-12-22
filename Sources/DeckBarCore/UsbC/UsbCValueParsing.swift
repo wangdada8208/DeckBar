@@ -339,9 +339,109 @@ public enum UsbCPhysicalPortKey {
     }
 }
 
+struct KeyQuery: Sendable {
+    let exactKeys: [String]
+    let normalizedKeys: [String]
+
+    init(_ keys: [String]) {
+        self.exactKeys = keys
+        var seen: Set<String> = []
+        var normalized: [String] = []
+        normalized.reserveCapacity(keys.count)
+        for key in keys {
+            let normalizedKey = UsbCValueExtractor.normalizedKey(key)
+            if seen.insert(normalizedKey).inserted {
+                normalized.append(normalizedKey)
+            }
+        }
+        self.normalizedKeys = normalized
+    }
+}
+
+final class NormalizedDictionary {
+    let raw: [String: Any]
+    private var normalizedMap: [String: Any]?
+
+    init(_ raw: [String: Any]) {
+        self.raw = raw
+    }
+
+    func containsNormalizedKey(_ normalizedKey: String) -> Bool {
+        guard !raw.isEmpty else { return false }
+        return normalizedIndex()[normalizedKey] != nil
+    }
+
+    func value(for query: KeyQuery) -> Any? {
+        for key in query.exactKeys {
+            if let value = raw[key] { return value }
+        }
+        guard !raw.isEmpty else { return nil }
+        let index = normalizedIndex()
+        for key in query.normalizedKeys {
+            if let value = index[key] { return value }
+        }
+        return nil
+    }
+
+    func string(for query: KeyQuery) -> String? {
+        UsbCValueExtractor.string(from: value(for: query))
+    }
+
+    func int(for query: KeyQuery) -> Int? {
+        UsbCValueExtractor.int(from: value(for: query))
+    }
+
+    func double(for query: KeyQuery) -> Double? {
+        UsbCValueExtractor.double(from: value(for: query))
+    }
+
+    func bool(for query: KeyQuery) -> Bool? {
+        UsbCValueExtractor.bool(from: value(for: query))
+    }
+
+    private func normalizedIndex() -> [String: Any] {
+        if let normalizedMap { return normalizedMap }
+        var map = [String: Any](minimumCapacity: raw.count)
+        for (key, value) in raw {
+            let normalized = UsbCValueExtractor.normalizedKey(key)
+            if map[normalized] == nil {
+                map[normalized] = value
+            }
+        }
+        normalizedMap = map
+        return map
+    }
+}
+
 enum UsbCValueExtractor {
     static func normalizedKey(_ key: String) -> String {
-        key.lowercased().filter { $0.isLetter || $0.isNumber }
+        let utf8 = key.utf8
+        var bytes: [UInt8] = []
+        var needsTransform = false
+        var index = utf8.startIndex
+        while index < utf8.endIndex {
+            let byte = utf8[index]
+            if byte >= 128 {
+                return key.lowercased().filter { $0.isLetter || $0.isNumber }
+            }
+            let isLowerOrDigit = (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57)
+            if isLowerOrDigit {
+                if needsTransform {
+                    bytes.append(byte)
+                }
+            } else {
+                if !needsTransform {
+                    needsTransform = true
+                    bytes.reserveCapacity(utf8.count)
+                    bytes.append(contentsOf: utf8[..<index])
+                }
+                if byte >= 65 && byte <= 90 {
+                    bytes.append(byte + 32)
+                }
+            }
+            utf8.formIndex(after: &index)
+        }
+        return needsTransform ? String(decoding: bytes, as: UTF8.self) : key
     }
 
     private static func matchedValue(_ dictionary: [String: Any], keys: [String]) -> Any? {
@@ -356,7 +456,10 @@ enum UsbCValueExtractor {
     }
 
     static func string(_ dictionary: [String: Any], keys: [String]) -> String? {
-        guard let value = matchedValue(dictionary, keys: keys) else { return nil }
+        string(from: matchedValue(dictionary, keys: keys))
+    }
+
+    static func string(from value: Any?) -> String? {
         if let string = value as? String, !string.isEmpty { return string }
         if let number = value as? NSNumber { return number.stringValue }
         return nil

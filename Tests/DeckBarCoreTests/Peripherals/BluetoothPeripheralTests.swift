@@ -448,4 +448,74 @@ extension BluetoothPeripheralTests {
         ])
         XCTAssertEqual(devices.map(\.name).sorted(), ["A", "B", "C", "D"])
     }
+
+    func testHIDParserExactKeyPrecedenceAndNormalizedFallback() throws {
+        let devices = BluetoothBatteryParser.parseIOKitHIDDevices([
+            [
+                "TRANSPORT": "USB",
+                "Transport": "Bluetooth",
+                "PRODUCT": "Wrong Name",
+                "Product": "Exact Mouse",
+                "BATTERY_PERCENT": 99,
+                "BatteryPercent": 42,
+                "DeviceAddress": "AA:BB:CC:DD:EE:11"
+            ],
+            [
+                "TRANSPORT-TYPE": "ignored",
+                "T-R-A-N-S-P-O-R-T": "Bluetooth Low Energy",
+                "P-R-O-D-U-C-T": "Normalized Keyboard",
+                "BATTERY-PERCENT": 77,
+                "IS-CHARGING": "true",
+                "DEVICE-ADDRESS": "AA:BB:CC:DD:EE:22"
+            ]
+        ])
+
+        XCTAssertEqual(devices.count, 2)
+        let exact = try XCTUnwrap(devices.first { $0.name == "Exact Mouse" })
+        XCTAssertEqual(exact.batteryPercent, 42)
+        XCTAssertEqual(exact.id, "aabbccddee11")
+
+        let normalized = try XCTUnwrap(devices.first { $0.name == "Normalized Keyboard" })
+        XCTAssertEqual(normalized.batteryPercent, 77)
+        XCTAssertTrue(normalized.isCharging)
+        XCTAssertEqual(normalized.id, "aabbccddee22")
+    }
+
+    func testHIDParserPreservesExplicitBluetoothOnUnexpectedNonUSBTransportAndRejectsUSBOverride() {
+        let devices = BluetoothBatteryParser.parseIOKitHIDDevices([
+            [
+                "Transport": "SPI",
+                "BluetoothDevice": true,
+                "Product": "Bridge Bluetooth Mouse",
+                "BatteryPercent": 58
+            ],
+            [
+                "Transport": "USB",
+                "BluetoothDevice": true,
+                "Product": "Wired USB Mouse",
+                "BatteryPercent": 90
+            ],
+            [
+                "Transport": "I2C",
+                "Product": "Internal Touchbar",
+                "BatteryPercent": 100
+            ],
+            [
+                "Product": "Transportless Sentinel Mouse",
+                "PrimaryUsagePage": 0x01,
+                "PrimaryUsage": 0x02,
+                "BatteryPercent": 255
+            ],
+            [
+                "Product": "Transportless Keyboard",
+                "PrimaryUsagePage": 0x01,
+                "PrimaryUsage": 0x06,
+                "BatteryPercent": 84
+            ]
+        ])
+
+        XCTAssertEqual(devices.map(\.name), ["Bridge Bluetooth Mouse", "Transportless Keyboard"])
+        XCTAssertEqual(devices.first { $0.name == "Bridge Bluetooth Mouse" }?.batteryPercent, 58)
+        XCTAssertEqual(devices.first { $0.name == "Transportless Keyboard" }?.category, .keyboard)
+    }
 }

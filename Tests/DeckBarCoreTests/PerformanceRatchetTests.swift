@@ -25,6 +25,23 @@ final class PerformanceRatchetTests: XCTestCase, @unchecked Sendable {
         }
     }
 
+    func testIORegistryAndHIDParserHotPaths() throws {
+        let ioRegistryTree = Self.makeLargeIORegistryTree()
+        let hidDevices = Self.makeLargeHIDDeviceList()
+
+        try measurePath("ioreg-parse", count: 10, limit: .milliseconds(500), expected: 10 * 13) { _ in
+            let parsed = UsbCIORegistryParser.parseProperties(ioRegistryTree)
+            return parsed.powerAdapters.count
+                + parsed.usbDevices.count
+                + parsed.typeCPhys.count
+                + parsed.thunderboltPorts.count
+        }
+
+        try measurePath("hid-parse", count: 80, limit: .milliseconds(500), expected: 80 * 4) { _ in
+            BluetoothBatteryParser.parseIOKitHIDDevices(hidDevices).count
+        }
+    }
+
     @MainActor
     func testBrightnessRespondsWhileUSBAndQuotaAreCollecting() async throws {
         let display = sampleDisplay()
@@ -161,6 +178,153 @@ final class PerformanceRatchetTests: XCTestCase, @unchecked Sendable {
         XCTAssertLessThan(elapsed, limit, name)
         let parts = elapsed.components
         print("PERF \(name) \(Double(parts.seconds) * 1000 + Double(parts.attoseconds) / 1e15) \(checksum)")
+    }
+
+    private static func makeLargeIORegistryTree() -> [[String: Any]] {
+        var nodes: [[String: Any]] = [
+            [
+                "IOServiceClass": "AppleARMPMUCharger",
+                "PortNumber": 1,
+                "AdapterDetails": [
+                    "Watts": 100,
+                    "Voltage": 20000,
+                    "Current": 5000,
+                    "Description": "100W USB-C Power Adapter",
+                    "IsWireless": false
+                ]
+            ]
+        ]
+
+        for port in 1...4 {
+            nodes.append([
+                "IOServiceClass": "IOUSBHostDevice",
+                "USB Product Name": "USB-C External SSD \(port)",
+                "Device Speed": 4,
+                "locationID": (port << 20) | 0x00100000,
+                "idVendor": "0x04e8",
+                "idProduct": "0x61f\(port)",
+                "bcdDevice": 256,
+                "bDeviceClass": 0,
+                "bMaxPacketSize0": 9,
+                "kUSBCurrentConfiguration": 1
+            ])
+            nodes.append([
+                "IOServiceClass": "AppleT8132TypeCPhy",
+                "IORegistryEntryName": "AppleT8132TypeCPhy@\(port - 1)",
+                "SupportedProtocols": "USB4, Thunderbolt 4",
+                "PowerRole": port == 1 ? "Source" : "Sink",
+                "IOMatchCategory": "IODefaultMatchCategory",
+                "IOProviderClass": "AppleARMIODevice"
+            ])
+            nodes.append([
+                "IOServiceClass": "IOThunderboltPort",
+                "receptacle_id": "\(port)",
+                "current_speed_key": "40Gb/s",
+                "link_status": "connected",
+                "device_name": "Thunderbolt Dock \(port)",
+                "ThunderboltVersion": "Thunderbolt 4",
+                "Adapter Type": 1
+            ])
+        }
+
+        for index in 0..<80 {
+            var dict: [String: Any] = [
+                "IOServiceClass": "IOPlatformExpertDevice",
+                "IORegistryEntryName": "UnrelatedNode\(index)",
+                "IOProviderClass": "IOService",
+                "IOMatchCategory": "IODefaultMatchCategory",
+                "CFBundleIdentifier": "com.apple.driver.AppleSynthetic\(index)",
+                "IOProbeScore": 1000 + index,
+                "IORegistryEntryID": 4_294_967_296 + index
+            ]
+            for prop in 0..<18 {
+                dict["SyntheticProperty_\(prop)_Key"] = "value-\(index)-\(prop)"
+            }
+            nodes.append(dict)
+        }
+
+        return nodes
+    }
+
+    private static func makeLargeHIDDeviceList() -> [[String: Any]] {
+        var devices: [[String: Any]] = [
+            [
+                "Product": "Magic Mouse",
+                "Transport": "Bluetooth",
+                "DeviceAddress": "AA-BB-CC-DD-EE-01",
+                "BatteryPercent": 72,
+                "BatteryStatusFlags": 0,
+                "PrimaryUsagePage": 0x01,
+                "PrimaryUsage": 0x02
+            ],
+            [
+                "Product": "Magic Keyboard",
+                "Transport": "Bluetooth Low Energy",
+                "DeviceAddress": "AA-BB-CC-DD-EE-02",
+                "BatteryPercent": 45,
+                "BatteryStatusFlags": 1,
+                "PrimaryUsagePage": 0x01,
+                "PrimaryUsage": 0x06
+            ],
+            [
+                "Product": "Magic Trackpad",
+                "Transport": "Bluetooth",
+                "DeviceAddress": "AA-BB-CC-DD-EE-03",
+                "BatteryPercent": 88,
+                "Charging": false,
+                "PrimaryUsagePage": 0x0D,
+                "PrimaryUsage": 0x05
+            ],
+            [
+                "Product": "TrackBall",
+                "SerialNumber": "SN-9X2-QP11",
+                "BatteryPercent": 61,
+                "PrimaryUsagePage": 0x01,
+                "PrimaryUsage": 0x02
+            ]
+        ]
+
+        for index in 0..<40 {
+            var usbDict: [String: Any] = [
+                "Transport": "USB",
+                "Product": "USB Receiver \(index)",
+                "VendorID": 0x046d,
+                "ProductID": 0xc52b + index,
+                "LocationID": 0x14100000 + index,
+                "PrimaryUsagePage": 0x01,
+                "PrimaryUsage": 0x06,
+                "SerialNumber": "001122334455",
+                "BatteryPercent": 90
+            ]
+            for prop in 0..<14 {
+                usbDict["HIDReportDescriptorProp_\(prop)"] = prop * index
+            }
+            devices.append(usbDict)
+        }
+
+        for index in 0..<30 {
+            var internalDict: [String: Any] = [
+                "Transport": index.isMultiple(of: 2) ? "SPI" : "I2C",
+                "Product": "Apple Internal Sensor \(index)",
+                "Built-In": true,
+                "PrimaryUsagePage": 0xFF00,
+                "PrimaryUsage": index + 1
+            ]
+            for prop in 0..<14 {
+                internalDict["InternalHIDAttribute_\(prop)"] = "attr-\(prop)"
+            }
+            devices.append(internalDict)
+        }
+
+        for index in 0..<10 {
+            devices.append([
+                "Product": index.isMultiple(of: 2) ? "USB Dock Audio \(index)" : "Generic HID \(index)",
+                "SerialNumber": "SN-\(index)-ZZ",
+                "BatteryPercent": index.isMultiple(of: 2) ? 80 : 255
+            ])
+        }
+
+        return devices
     }
 }
 
