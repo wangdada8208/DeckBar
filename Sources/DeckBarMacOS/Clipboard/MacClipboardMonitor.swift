@@ -38,8 +38,9 @@ final class MacClipboardMonitor {
         onHistoryChanged: @escaping @MainActor ([ClipboardEntry]) -> Void
     ) {
         let fm = FileManager.default
-        let resolvedCacheDir = cacheDirectory ?? fm.urls(for: .cachesDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("DeckBar/Clipboard", isDirectory: true)
+        let resolvedCacheDir = (cacheDirectory ?? fm.urls(for: .cachesDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("DeckBar/Clipboard", isDirectory: true))
+            .resolvingSymlinksInPath()
         let resolvedSupportDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             .appendingPathComponent("DeckBar", isDirectory: true)
         self.cacheDirectory = resolvedCacheDir
@@ -248,20 +249,21 @@ final class MacClipboardMonitor {
 
         let generation = captureGeneration
         let target = cacheDirectory.appendingPathComponent("\(UUID().uuidString).png")
-        inFlightThumbnails.insert(target.path)
+        let normalizedTargetPath = Self.normalizedPath(for: target)
+        inFlightThumbnails.insert(normalizedTargetPath)
         let generated = await Task.detached(priority: .utility) {
             Self.createImageThumbnail(from: imageData, at: target)
         }.value
-        inFlightThumbnails.remove(target.path)
+        inFlightThumbnails.remove(normalizedTargetPath)
 
         guard generation == captureGeneration, !Task.isCancelled, let generated else {
-            deleteFiles([target.path])
+            deleteFiles([normalizedTargetPath])
             return
         }
 
         let input = ClipboardSnapshotInput(
             content: .image(
-                thumbnailPath: target.path,
+                thumbnailPath: normalizedTargetPath,
                 width: generated.width,
                 height: generated.height,
                 byteSize: imageData.count
@@ -356,17 +358,27 @@ final class MacClipboardMonitor {
         }
     }
 
+    private nonisolated static func normalizedPath(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+    }
+
+    private nonisolated static func normalizedPath(for url: URL) -> String {
+        url.resolvingSymlinksInPath().path
+    }
+
     private func deleteFiles(_ paths: [String]) {
         guard !paths.isEmpty else { return }
-        pendingUnlinks.formUnion(paths)
+        pendingUnlinks.formUnion(paths.map(Self.normalizedPath))
         flushPendingUnlinks()
     }
 
     private func flushPendingUnlinks() {
-        let active = Set(store.entries.compactMap(\.content.thumbnailPath)).union(inFlightThumbnails)
+        let active = Set(store.entries.compactMap(\.content.thumbnailPath).map(Self.normalizedPath))
+            .union(inFlightThumbnails.map(Self.normalizedPath))
         for path in pendingUnlinks {
+            let normalized = Self.normalizedPath(path)
             do {
-                if !active.contains(path) { try FileManager.default.removeItem(atPath: path) }
+                if !active.contains(normalized) { try FileManager.default.removeItem(atPath: normalized) }
                 pendingUnlinks.remove(path)
             } catch let error as CocoaError where error.code == .fileNoSuchFile {
                 pendingUnlinks.remove(path)
@@ -391,13 +403,15 @@ final class MacClipboardMonitor {
             at: cacheDirectory, includingPropertiesForKeys: Array(keys)
         ) else { return }
         let references = Dictionary(grouping: store.entries.compactMap { entry in
-            entry.content.thumbnailPath.map { (path: $0, entry: entry) }
+            entry.content.thumbnailPath.map { (path: Self.normalizedPath($0), entry: entry) }
         }, by: \.path)
+        let inFlight = Set(inFlightThumbnails.map(Self.normalizedPath))
 
         var total = 0
         var candidates: [(path: String, size: Int, modified: Date)] = []
-        for file in files where !inFlightThumbnails.contains(file.path) {
-            let path = file.path
+        for file in files {
+            let path = Self.normalizedPath(for: file)
+            guard !inFlight.contains(path) else { continue }
             let entries = references[path] ?? []
             let values = try? file.resourceValues(forKeys: keys)
             if values?.isRegularFile == true {

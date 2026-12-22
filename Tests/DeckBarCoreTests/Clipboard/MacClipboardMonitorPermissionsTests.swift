@@ -50,6 +50,7 @@ final class MacClipboardMonitorPermissionsTests: XCTestCase {
     func testWriteRestrictedHistoryDataEnforcesPermissionsOnNewAndExistingPaths() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory
+            .resolvingSymlinksInPath()
             .appendingPathComponent("DeckBarClipboardHistoryPerms-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: root) }
 
@@ -90,6 +91,7 @@ final class MacClipboardMonitorPermissionsTests: XCTestCase {
     func testCreateImageThumbnailEnforcesPermissionsOnNewAndExistingCacheDirectories() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory
+            .resolvingSymlinksInPath()
             .appendingPathComponent("DeckBarClipboardThumbPerms-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: root) }
 
@@ -128,6 +130,7 @@ final class MacClipboardMonitorPermissionsTests: XCTestCase {
     func testStartupTightensExistingHistoryAndCachedThumbnailPermissions() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory
+            .resolvingSymlinksInPath()
             .appendingPathComponent("DeckBarClipboardStartupPerms-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: root) }
 
@@ -181,6 +184,7 @@ final class MacClipboardMonitorPermissionsTests: XCTestCase {
     func testStartupQuarantinesCorruptHistoryWithOwnerOnlyPermissions() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory
+            .resolvingSymlinksInPath()
             .appendingPathComponent("DeckBarClipboardCorruptPerms-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: root) }
 
@@ -207,6 +211,51 @@ final class MacClipboardMonitorPermissionsTests: XCTestCase {
         let backupMode = try posixMode(of: backupURL)
         XCTAssertEqual(backupMode, 0o600)
         XCTAssertEqual(backupMode & 0o077, 0)
+    }
+
+    @MainActor
+    func testStartupPreservesThumbnailReferencedViaSymlinkedCacheDirectory() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory
+            .resolvingSymlinksInPath()
+            .appendingPathComponent("DeckBarClipboardSymlinkPerms-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let realRoot = root.appendingPathComponent("Real", isDirectory: true)
+        let symlinkRoot = root.appendingPathComponent("Link", isDirectory: true)
+        let supportDir = realRoot.appendingPathComponent("Support/DeckBar", isDirectory: true)
+        let realCacheDir = realRoot.appendingPathComponent("Caches/DeckBar/Clipboard", isDirectory: true)
+        try fm.createDirectory(at: supportDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: realCacheDir, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: symlinkRoot, withDestinationURL: realRoot)
+
+        let symlinkCacheDir = symlinkRoot.appendingPathComponent("Caches/DeckBar/Clipboard", isDirectory: true)
+        let symlinkThumbnailURL = symlinkCacheDir.appendingPathComponent("existing.png", isDirectory: false)
+        let realThumbnailURL = realCacheDir.appendingPathComponent("existing.png", isDirectory: false)
+        try Self.makeSamplePNGData().write(to: realThumbnailURL)
+        try fm.setAttributes([.posixPermissions: NSNumber(value: Int16(0o644))], ofItemAtPath: realThumbnailURL.path)
+
+        let historyURL = supportDir.appendingPathComponent("clipboard-history.json", isDirectory: false)
+        let entry = ClipboardEntry(
+            content: .image(thumbnailPath: symlinkThumbnailURL.path, width: 4, height: 4, byteSize: 64),
+            copiedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        try JSONEncoder().encode([entry]).write(to: historyURL)
+
+        var observedEntries: [ClipboardEntry] = []
+        let monitor = MacClipboardMonitor(
+            cacheDirectory: symlinkCacheDir,
+            historyFileURL: historyURL
+        ) { entries in
+            observedEntries = entries
+        }
+        defer { monitor.stop() }
+
+        XCTAssertEqual(observedEntries.count, 1)
+        XCTAssertTrue(fm.fileExists(atPath: realThumbnailURL.path))
+        let thumbMode = try posixMode(of: realThumbnailURL)
+        XCTAssertEqual(thumbMode, 0o600)
+        XCTAssertEqual(thumbMode & 0o077, 0)
     }
 }
 #endif
