@@ -40,6 +40,47 @@ jobs:
       - name: Verify official distribution build disables source-build bypass
         run: swift test -Xswiftc -DDECKBAR_OFFICIAL_DISTRIBUTION --filter testSourceBuildBypassEnvironmentPrecedence
 
+  tla-verification:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      TLA_VERSION: "v1.7.4"
+      TLA_SHA256: "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Cache tla2tools.jar
+        id: tla-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/tla2tools/tla2tools.jar
+          key: tla2tools-${{ env.TLA_VERSION }}-${{ env.TLA_SHA256 }}
+      - name: Download tla2tools.jar
+        if: steps.tla-cache.outputs.cache-hit != 'true'
+        env:
+          TLA2TOOLS_JAR: ${{ runner.temp }}/tla2tools/tla2tools.jar
+        shell: bash
+        run: |
+          mkdir -p "$(dirname "$TLA2TOOLS_JAR")"
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/tlaplus/tlaplus/releases/download/${TLA_VERSION}/tla2tools.jar" \
+            -o "$TLA2TOOLS_JAR"
+      - name: Verify tla2tools.jar SHA-256
+        env:
+          TLA2TOOLS_JAR: ${{ runner.temp }}/tla2tools/tla2tools.jar
+        shell: bash
+        run: |
+          printf '%s  %s\n' "$TLA_SHA256" "$TLA2TOOLS_JAR" | sha256sum -c -
+      - name: Run TLA+ invariant checks
+        env:
+          TLA2TOOLS_JAR: ${{ runner.temp }}/tla2tools/tla2tools.jar
+        shell: bash
+        run: verification/run-tlc.sh
+
   macos-build-and-test:
     strategy:
       fail-fast: false
