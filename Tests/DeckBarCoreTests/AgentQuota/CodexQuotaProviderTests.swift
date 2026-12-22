@@ -145,6 +145,101 @@ final class CodexQuotaProviderTests: XCTestCase, @unchecked Sendable {
         XCTAssertNil(snapshot.remainingPercent)
     }
 
+    func testLocalFallbackInspectsOnlySixNewestSessionFiles() async {
+        var files = authFiles()
+        var modificationDates: [String: Date] = [:]
+        for index in 1...10 {
+            let path = String(format: "/home/tester/.codex/sessions/2026/session-%02d.jsonl", index)
+            let date = TestClock.now.addingTimeInterval(TimeInterval(-index * 60))
+            modificationDates[path] = date
+            if index <= 6 {
+                files[path] = "{\"type\":\"other\"}"
+            } else {
+                files[path] = sessionLine(used: 40, observedAt: date)
+            }
+        }
+
+        let countingFS = CountingQuotaFileSystem(
+            base: FakeQuotaFileSystem(files: files, modificationDates: modificationDates)
+        )
+        let http = MockQuotaHTTPClient(result: .failure(.unreachable))
+        let unavailable = await CodexQuotaProvider(fileSystem: countingFS, httpClient: http, now: { TestClock.now }).fetchQuota()
+
+        XCTAssertEqual(unavailable.status, .unavailable)
+        XCTAssertEqual(countingFS.readTailCallCount, 6)
+
+        let sixthPath = "/home/tester/.codex/sessions/2026/session-06.jsonl"
+        let sixthDate = modificationDates[sixthPath]!
+        files[sixthPath] = sessionLine(used: 75, observedAt: sixthDate)
+        let sixthFS = CountingQuotaFileSystem(
+            base: FakeQuotaFileSystem(files: files, modificationDates: modificationDates)
+        )
+        let snapshot = await CodexQuotaProvider(fileSystem: sixthFS, httpClient: http, now: { TestClock.now }).fetchQuota()
+
+        XCTAssertEqual(snapshot.status, .ok)
+        XCTAssertEqual(snapshot.remainingPercent ?? -1, 25, accuracy: 0.001)
+        XCTAssertEqual(snapshot.updatedAt, sixthDate)
+        XCTAssertEqual(sixthFS.readTailCallCount, 6)
+    }
+
+    func testLocalFallbackBreaksEqualModificationDateTiesByPathDescending() async {
+        let sharedDate = TestClock.now.addingTimeInterval(-120)
+        var files = authFiles()
+        let pathA = "/home/tester/.codex/sessions/2026/a.jsonl"
+        let pathZ = "/home/tester/.codex/sessions/2026/z.jsonl"
+        files[pathA] = sessionLine(used: 20, observedAt: sharedDate)
+        files[pathZ] = sessionLine(used: 85, observedAt: sharedDate)
+
+        let tiedFS = FakeQuotaFileSystem(
+            files: files,
+            modificationDates: [pathA: sharedDate, pathZ: sharedDate]
+        )
+        let http = MockQuotaHTTPClient(result: .failure(.unreachable))
+        let tiedSnapshot = await CodexQuotaProvider(fileSystem: tiedFS, httpClient: http, now: { TestClock.now }).fetchQuota()
+
+        XCTAssertEqual(tiedSnapshot.status, .warning)
+        XCTAssertEqual(tiedSnapshot.remainingPercent ?? -1, 15, accuracy: 0.001)
+
+        let nilDateFS = FakeQuotaFileSystem(files: files)
+        let nilDateSnapshot = await CodexQuotaProvider(fileSystem: nilDateFS, httpClient: http, now: { TestClock.now }).fetchQuota()
+
+        XCTAssertEqual(nilDateSnapshot.status, .warning)
+        XCTAssertEqual(nilDateSnapshot.remainingPercent ?? -1, 15, accuracy: 0.001)
+    }
+
+    func testLocalFallbackStatsEachSessionFileAtMostOnceAndReusesModificationDate() async {
+        let totalFiles = 500
+        var files = authFiles()
+        var modificationDates: [String: Date] = [:]
+        let newestDate = TestClock.now.addingTimeInterval(-60)
+
+        for index in 0..<totalFiles {
+            let path = String(format: "/home/tester/.codex/sessions/2026/session-%04d.jsonl", index)
+            let date = newestDate.addingTimeInterval(TimeInterval(-index * 10))
+            modificationDates[path] = date
+            if index == 0 {
+                let reset = Int(TestClock.date(secondsFromNow: 2 * 3600).timeIntervalSince1970)
+                files[path] = """
+                {"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":82,"window_minutes":300,"resets_at":\(reset)}}}}
+                """
+            } else {
+                files[path] = sessionLine(used: 10, observedAt: date)
+            }
+        }
+
+        let countingFS = CountingQuotaFileSystem(
+            base: FakeQuotaFileSystem(files: files, modificationDates: modificationDates)
+        )
+        let http = MockQuotaHTTPClient(result: .failure(.unreachable))
+        let snapshot = await CodexQuotaProvider(fileSystem: countingFS, httpClient: http, now: { TestClock.now }).fetchQuota()
+
+        XCTAssertEqual(snapshot.status, .warning)
+        XCTAssertEqual(snapshot.remainingPercent ?? -1, 18, accuracy: 0.001)
+        XCTAssertEqual(snapshot.updatedAt, newestDate)
+        XCTAssertEqual(countingFS.modificationDateCallCount, totalFiles)
+        XCTAssertEqual(countingFS.readTailCallCount, 1)
+    }
+
     func testUsageSummaryNeverContainsAccessToken() async {
         let http = MockQuotaHTTPClient(result: .success(quotaResponse()))
         let snapshot = await makeProvider(http: http).fetchQuota()
@@ -230,5 +325,52 @@ final class CodexQuotaProviderTests: XCTestCase, @unchecked Sendable {
         return """
         {"timestamp":"\(iso8601String(observedAt))","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":\(used),"window_minutes":300,"resets_at":\(reset)},"seven_day":{"remaining_percent":90,"window_minutes":10080,"reset_after_seconds":345600}}}}
         """
+    }
+}
+
+private final class CountingQuotaFileSystem: QuotaFileSystem, @unchecked Sendable {
+    private let base: FakeQuotaFileSystem
+    private let lock = NSLock()
+    private var _modificationDateCallCount = 0
+    private var _readTailCallCount = 0
+
+    init(base: FakeQuotaFileSystem) {
+        self.base = base
+    }
+
+    var homeDirectoryPath: String { base.homeDirectoryPath }
+
+    var modificationDateCallCount: Int {
+        lock.withLock { _modificationDateCallCount }
+    }
+
+    var readTailCallCount: Int {
+        lock.withLock { _readTailCallCount }
+    }
+
+    func fileExists(atPath path: String) -> Bool {
+        base.fileExists(atPath: path)
+    }
+
+    func directoryExists(atPath path: String) -> Bool {
+        base.directoryExists(atPath: path)
+    }
+
+    func readFile(atPath path: String, maxBytes: Int) -> Data? {
+        base.readFile(atPath: path, maxBytes: maxBytes)
+    }
+
+    func readTail(atPath path: String, maxBytes: Int) -> Data? {
+        lock.withLock { _readTailCallCount += 1 }
+        return base.readTail(atPath: path, maxBytes: maxBytes)
+    }
+
+    func modificationDate(atPath path: String) -> Date? {
+        lock.withLock { _modificationDateCallCount += 1 }
+        return base.modificationDate(atPath: path)
+    }
+
+    func filesRecursively(inDirectoryAtPath path: String, withExtension pathExtension: String?) -> [String] {
+        base.filesRecursively(inDirectoryAtPath: path, withExtension: pathExtension)
     }
 }
