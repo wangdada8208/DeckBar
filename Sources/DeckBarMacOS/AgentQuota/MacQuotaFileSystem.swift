@@ -30,7 +30,7 @@ public struct MacQuotaFileSystem: QuotaFileSystem {
 
     public func readFile(atPath path: String, maxBytes: Int) -> Data? {
         guard maxBytes > 0 else { return Data() }
-        return withHandle(atPath: path) { $0.readData(ofLength: maxBytes) }
+        return withHandle(atPath: path) { try $0.read(upToCount: maxBytes) ?? Data() }
     }
 
     public func readTail(atPath path: String, maxBytes: Int) -> Data? {

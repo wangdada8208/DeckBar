@@ -58,4 +58,19 @@ final class MacAdapterTests: XCTestCase {
         XCTAssertNil(fs.readTail(atPath: "/definitely/missing/file.json", maxBytes: 100))
         XCTAssertFalse(fs.fileExists(atPath: "/definitely/missing/file.json"))
     }
+
+    func testReadFileReturnsEmptyDataForZeroByteFileAndNilForMissingFile() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("deckbar-v3-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let emptyFile = root.appendingPathComponent("empty.jsonl")
+        try Data().write(to: emptyFile)
+        let missingFile = root.appendingPathComponent("missing.jsonl")
+
+        let fs = MacQuotaFileSystem(homeDirectoryPath: root.path)
+        XCTAssertTrue(fs.fileExists(atPath: emptyFile.path))
+        XCTAssertEqual(fs.readFile(atPath: emptyFile.path, maxBytes: 100), Data())
+        XCTAssertNil(fs.readFile(atPath: missingFile.path, maxBytes: 100))
+    }
 }
