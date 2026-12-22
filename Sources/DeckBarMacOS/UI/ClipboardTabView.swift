@@ -63,21 +63,13 @@ struct ClipboardTabView: View {
                     .font(.caption)
                     .focused($isSearchFocused)
                 if !searchText.isEmpty {
-                    Button {
+                    DeckBarDismissButton(helpText: "清空搜索") {
                         searchText = ""
-                    } label: {
-                        Image(systemName: DeckBarSymbols.close)
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 16, height: 16)
-                            .background(Color.primary.opacity(0.08), in: Circle())
                     }
-                    .buttonStyle(.plain)
-                    .help("清空搜索")
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.vertical, 5)
             .frame(height: 30)
             .deckBarGlass(in: Capsule())
 
@@ -174,10 +166,12 @@ private struct ClipboardEntryCardView: View {
                         entryContentPreview
                         Spacer(minLength: 0)
                     }
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 3)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DeckBarPressButtonStyle(pressScale: 0.988, hoverEffect: .surface(cornerRadius: 8)))
                 .help("点按复制到剪贴板")
 
                 HStack(spacing: 4) {

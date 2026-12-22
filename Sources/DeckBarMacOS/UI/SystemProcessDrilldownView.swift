@@ -322,6 +322,7 @@ private struct ProcessUsageRow: View {
     let onArmTerminate: () -> Void
     let onConfirmTerminate: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     var body: some View {
@@ -392,7 +393,7 @@ private struct ProcessUsageRow: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.14)) {
+            withAnimation(DeckBarTheme.hoverAnimation(isHovering: hovering, reduceMotion: reduceMotion)) {
                 isHovered = hovering
             }
         }
@@ -452,14 +453,7 @@ private struct ProcessFeedbackPill: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 4)
-            Button(action: dismiss) {
-                Image(systemName: DeckBarSymbols.close)
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 16, height: 16)
-                    .background(Color.primary.opacity(0.08), in: Circle())
-            }
-            .buttonStyle(.plain)
+            DeckBarDismissButton(helpText: "关闭提示", action: dismiss)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)

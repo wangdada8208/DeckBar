@@ -43,12 +43,17 @@ struct OnboardingView: View {
 
             Spacer()
 
-            Button("跳过") {
+            Button {
                 finish()
+            } label: {
+                Text("跳过")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .contentShape(Capsule())
             }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
-            .buttonStyle(.plain)
+            .buttonStyle(DeckBarPressButtonStyle(hoverEffect: .surface(cornerRadius: 12)))
         }
         .frame(height: 24)
     }
@@ -164,8 +169,9 @@ struct OnboardingView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 35)
                         .background(Color.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DeckBarPressButtonStyle(pressScale: 0.98))
             }
 
             Button {
@@ -190,8 +196,9 @@ struct OnboardingView: View {
                         ),
                         in: RoundedRectangle(cornerRadius: 11, style: .continuous)
                     )
+                    .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DeckBarPressButtonStyle(pressScale: 0.98))
         }
     }
 

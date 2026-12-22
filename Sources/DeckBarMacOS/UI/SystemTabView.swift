@@ -197,14 +197,21 @@ private struct BentoMetricCard<Content: View>: View {
     let tint: Color
     var action: (() -> Void)? = nil
     @ViewBuilder let content: Content
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
+
+    private var effectiveHovered: Bool {
+        action != nil && isEnabled && isHovered
+    }
 
     var body: some View {
         if let action {
             Button(action: action) {
                 cardBody
             }
-            .buttonStyle(DeckBarPressButtonStyle())
+            .buttonStyle(DeckBarPressButtonStyle(pressScale: 0.98, hoverEffect: .none))
             .help("点击查看 \(title) 占用进程")
         } else {
             cardBody
@@ -226,7 +233,7 @@ private struct BentoMetricCard<Content: View>: View {
                 if action != nil {
                     Image(systemName: DeckBarSymbols.forward)
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(isHovered ? Color.primary.opacity(0.72) : Color.secondary.opacity(0.55))
+                        .foregroundStyle(effectiveHovered ? Color.primary.opacity(0.72) : Color.secondary.opacity(0.55))
                 }
             }
             content
@@ -236,17 +243,23 @@ private struct BentoMetricCard<Content: View>: View {
         .contentShape(RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous))
         .deckBarGlass(
             in: RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous),
-            tint: tint.opacity(isHovered ? 0.55 : 0.35),
-            interactive: action != nil && isHovered
+            tint: tint.opacity(effectiveHovered ? 0.55 : 0.35),
+            interactive: effectiveHovered
         )
         .overlay(
             RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous)
-                .strokeBorder(tint.opacity(isHovered && action != nil ? 0.32 : 0), lineWidth: 1)
+                .strokeBorder(tint.opacity(effectiveHovered ? 0.32 : 0), lineWidth: 1)
         )
         .onHover { hovering in
             guard action != nil else { return }
-            withAnimation(.easeOut(duration: 0.14)) {
-                isHovered = hovering
+            let nextHover = isEnabled ? hovering : false
+            withAnimation(DeckBarTheme.hoverAnimation(isHovering: nextHover, reduceMotion: reduceMotion)) {
+                isHovered = nextHover
+            }
+        }
+        .onChange(of: isEnabled) { _, enabled in
+            if !enabled {
+                isHovered = false
             }
         }
     }

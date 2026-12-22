@@ -119,6 +119,8 @@ private struct CompactCapsuleToggle: View {
     let isOn: Bool
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
@@ -141,8 +143,8 @@ private struct CompactCapsuleToggle: View {
             .contentShape(Capsule())
             .deckBarGlass(in: Capsule(), interactive: true)
         }
-        .buttonStyle(.plain)
-        .animation(.easeInOut(duration: 0.16), value: isOn)
+        .buttonStyle(DeckBarPressButtonStyle())
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: isOn)
     }
 }
 

@@ -23,6 +23,15 @@ enum DeckBarTheme {
 
     static let spring = Animation.spring(response: 0.34, dampingFraction: 0.72)
     static let quickSpring = Animation.spring(response: 0.28, dampingFraction: 0.76)
+    static let hoverInDuration: Double = 0.13
+    static let hoverOutDuration: Double = 0.23
+    static let hoverIn = Animation.easeOut(duration: hoverInDuration)
+    static let hoverOut = Animation.easeOut(duration: hoverOutDuration)
+
+    static func hoverAnimation(isHovering: Bool, reduceMotion: Bool) -> Animation? {
+        guard !reduceMotion else { return nil }
+        return isHovering ? hoverIn : hoverOut
+    }
 }
 
 struct VisualEffectBackground: NSViewRepresentable {
@@ -138,13 +147,144 @@ struct DeckBarGlassEffectContainer<Content: View>: View {
 }
 
 struct DeckBarPressButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    enum HoverEffect: Equatable, Sendable {
+        case lift
+        case surface(cornerRadius: CGFloat = 8)
+        case none
+    }
+
+    let pressScale: CGFloat
+    let pressedOpacity: Double
+    let hoverEffect: HoverEffect
+
+    init(
+        pressScale: CGFloat = 0.965,
+        pressedOpacity: Double = 0.86,
+        hoverEffect: HoverEffect = .lift
+    ) {
+        self.pressScale = pressScale
+        self.pressedOpacity = pressedOpacity
+        self.hoverEffect = hoverEffect
+    }
 
     func makeBody(configuration: Configuration) -> some View {
+        DeckBarPressButtonBody(
+            configuration: configuration,
+            pressScale: pressScale,
+            pressedOpacity: pressedOpacity,
+            hoverEffect: hoverEffect
+        )
+    }
+}
+
+private struct DeckBarPressButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    let pressScale: CGFloat
+    let pressedOpacity: Double
+    let hoverEffect: DeckBarPressButtonStyle.HoverEffect
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+
+    private var effectivePressed: Bool {
+        isEnabled && configuration.isPressed
+    }
+
+    private var effectiveHovered: Bool {
+        isEnabled && isHovered
+    }
+
+    private var hoverBrightness: Double {
+        guard effectiveHovered, !effectivePressed, hoverEffect == .lift else { return 0 }
+        return colorScheme == .dark ? 0.06 : -0.045
+    }
+
+    var body: some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.965 : 1)
-            .opacity(configuration.isPressed ? 0.86 : 1)
-            .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: configuration.isPressed)
+            .background {
+                if case .surface(let cornerRadius) = hoverEffect {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(Color.primary.opacity(effectiveHovered ? 0.065 : 0))
+                }
+            }
+            .brightness(hoverBrightness)
+            .scaleEffect(effectivePressed && !reduceMotion ? pressScale : 1)
+            .opacity(effectivePressed ? pressedOpacity : 1)
+            .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: effectivePressed)
+            .onHover { hovering in
+                let nextHover = isEnabled ? hovering : false
+                withAnimation(DeckBarTheme.hoverAnimation(isHovering: nextHover, reduceMotion: reduceMotion)) {
+                    isHovered = nextHover
+                }
+            }
+            .onChange(of: isEnabled) { _, enabled in
+                if !enabled {
+                    isHovered = false
+                }
+            }
+    }
+}
+
+struct DeckBarDismissButton: View {
+    static let minimumHitTargetSize: CGFloat = 20
+
+    let size: CGFloat
+    let iconSize: CGFloat
+    let helpText: String
+    let action: () -> Void
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    init(
+        size: CGFloat = minimumHitTargetSize,
+        iconSize: CGFloat = 8.5,
+        helpText: String = "关闭",
+        action: @escaping () -> Void
+    ) {
+        self.size = size
+        self.iconSize = iconSize
+        self.helpText = helpText
+        self.action = action
+    }
+
+    private var effectiveSize: CGFloat {
+        max(Self.minimumHitTargetSize, size)
+    }
+
+    private var effectiveHovered: Bool {
+        isEnabled && isHovered
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: DeckBarSymbols.close)
+                .font(.system(size: iconSize, weight: .bold))
+                .foregroundStyle(effectiveHovered ? Color.primary : Color.secondary)
+                .frame(width: effectiveSize, height: effectiveSize)
+                .background(
+                    Color.primary.opacity(effectiveHovered ? 0.16 : 0.08),
+                    in: Circle()
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(DeckBarPressButtonStyle(hoverEffect: .none))
+        .onHover { hovering in
+            let nextHover = isEnabled ? hovering : false
+            withAnimation(DeckBarTheme.hoverAnimation(isHovering: nextHover, reduceMotion: reduceMotion)) {
+                isHovered = nextHover
+            }
+        }
+        .onChange(of: isEnabled) { _, enabled in
+            if !enabled {
+                isHovered = false
+            }
+        }
+        .accessibilityLabel(helpText)
+        .help(helpText)
     }
 }
 

@@ -90,12 +90,7 @@ struct PeripheralsTabView: View {
                         .font(.caption)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
-                    Button(action: model.clearVolumeFeedback) {
-                        Image(systemName: DeckBarSymbols.close)
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
+                    DeckBarDismissButton(helpText: "关闭提示", action: model.clearVolumeFeedback)
                 }
                 .padding(9)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -384,4 +384,63 @@ final class PopoverFittingSizeTests: XCTestCase {
         }
     }
 }
+
+final class DeckBarButtonStyleTests: XCTestCase {
+    func testHoverTimingIsAsymmetricAndRespectsReduceMotion() {
+        XCTAssertGreaterThanOrEqual(DeckBarTheme.hoverInDuration, 0.12)
+        XCTAssertLessThanOrEqual(DeckBarTheme.hoverInDuration, 0.15)
+        XCTAssertGreaterThanOrEqual(DeckBarTheme.hoverOutDuration, 0.22)
+        XCTAssertLessThanOrEqual(DeckBarTheme.hoverOutDuration, 0.25)
+        XCTAssertLessThan(DeckBarTheme.hoverInDuration, DeckBarTheme.hoverOutDuration)
+
+        XCTAssertNotNil(DeckBarTheme.hoverAnimation(isHovering: true, reduceMotion: false))
+        XCTAssertNotNil(DeckBarTheme.hoverAnimation(isHovering: false, reduceMotion: false))
+        XCTAssertNil(DeckBarTheme.hoverAnimation(isHovering: true, reduceMotion: true))
+        XCTAssertNil(DeckBarTheme.hoverAnimation(isHovering: false, reduceMotion: true))
+    }
+
+    func testPressButtonStyleDefaultsAndCustomConfigurations() {
+        let defaultStyle = DeckBarPressButtonStyle()
+        XCTAssertEqual(defaultStyle.pressScale, 0.965, accuracy: 0.0001)
+        XCTAssertEqual(defaultStyle.pressedOpacity, 0.86, accuracy: 0.0001)
+        XCTAssertEqual(defaultStyle.hoverEffect, .lift)
+
+        let cardStyle = DeckBarPressButtonStyle(pressScale: 0.988, hoverEffect: .surface(cornerRadius: 8))
+        XCTAssertEqual(cardStyle.pressScale, 0.988, accuracy: 0.0001)
+        XCTAssertEqual(cardStyle.hoverEffect, .surface(cornerRadius: 8))
+
+        let noneStyle = DeckBarPressButtonStyle(pressScale: 0.98, hoverEffect: .none)
+        XCTAssertEqual(noneStyle.pressScale, 0.98, accuracy: 0.0001)
+        XCTAssertEqual(noneStyle.hoverEffect, .none)
+    }
+
+    @MainActor
+    func testDismissButtonEnforcesMinimumTwentyPointCircularTarget() {
+        XCTAssertEqual(DeckBarDismissButton.minimumHitTargetSize, 20)
+
+        for requestedSize in [CGFloat(12), CGFloat(20), CGFloat(24)] {
+            let view = DeckBarDismissButton(size: requestedSize, helpText: "关闭", action: {})
+                .fixedSize()
+            let fitting = NSHostingView(rootView: view).fittingSize
+            let expected = max(DeckBarDismissButton.minimumHitTargetSize, requestedSize)
+            XCTAssertEqual(fitting.width, expected, accuracy: 0.5)
+            XCTAssertEqual(fitting.height, expected, accuracy: 0.5)
+        }
+    }
+
+    @MainActor
+    func testPressButtonStyleRendersInLightAndDarkSchemes() {
+        for scheme in [ColorScheme.light, .dark] {
+            for hoverEffect in [DeckBarPressButtonStyle.HoverEffect.lift, .surface(cornerRadius: 8), .none] {
+                let view = Button("Action") {}
+                    .buttonStyle(DeckBarPressButtonStyle(hoverEffect: hoverEffect))
+                    .environment(\.colorScheme, scheme)
+                    .fixedSize()
+                let fitting = NSHostingView(rootView: view).fittingSize
+                XCTAssertGreaterThan(fitting.width, 0)
+                XCTAssertGreaterThan(fitting.height, 0)
+            }
+        }
+    }
+}
 #endif

@@ -419,15 +419,9 @@ private struct UpdateBannerView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
             .tint(DeckBarTheme.accent)
-            Button(action: { model.dismissUpdateBanner() }) {
-                Image(systemName: DeckBarSymbols.close)
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 19, height: 19)
-                    .background(Color.primary.opacity(0.08), in: Circle())
+            DeckBarDismissButton(helpText: "暂时隐藏此版本提示") {
+                model.dismissUpdateBanner()
             }
-            .buttonStyle(.plain)
-            .help("暂时隐藏此版本提示")
         }
     }
 
@@ -825,15 +819,7 @@ private struct ErrorToast: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .help(message)
             Spacer(minLength: 4)
-            Button(action: dismiss) {
-                Image(systemName: DeckBarSymbols.close)
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20)
-                    .background(Color.primary.opacity(0.09), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .help("关闭提示")
+            DeckBarDismissButton(helpText: "关闭提示", action: dismiss)
         }
         .padding(10)
         .deckBarGlass(in: RoundedRectangle(cornerRadius: 13, style: .continuous), tint: DeckBarTheme.amber)
