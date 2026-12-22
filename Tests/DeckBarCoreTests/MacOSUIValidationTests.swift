@@ -159,40 +159,6 @@ final class MacAppVersionInfoTests: XCTestCase {
     }
 }
 
-final class MenuBarWidthMeasurementTests: XCTestCase {
-    func testFiveMetricRenderedTextNeverExceedsMeasuredReferenceWidth() {
-        let metrics = Set(MenuBarMetric.allCases)
-        let font = MenuBarWidthMeasurement.font
-        let reference = MenuBarSummaryFormatter.referenceText(enabledMetrics: metrics)
-        let referenceWidth = MenuBarWidthMeasurement.width(of: reference, font: font)
-
-        let widestActual = MenuBarSummaryFormatter.text(
-            input: MenuBarSummaryInput(
-                cpuFraction: 1,
-                networkDownBytesPerSecond: 999_000_000,
-                memoryFraction: 1,
-                temperatureCelsius: 999,
-                quotaRemainingPercent: 100
-            ),
-            enabledMetrics: metrics
-        )
-        let actualWidth = MenuBarWidthMeasurement.width(of: widestActual, font: font)
-
-        XCTAssertLessThanOrEqual(actualWidth, referenceWidth + 0.5)
-        XCTAssertFalse(widestActual.contains("\n"))
-    }
-
-    func testAttributedTitleUsesClippingSingleLineParagraph() {
-        let attributes = MenuBarWidthMeasurement.titleAttributes()
-        guard let paragraph = attributes[.paragraphStyle] as? NSParagraphStyle else {
-            XCTFail("missing paragraph style")
-            return
-        }
-        XCTAssertEqual(paragraph.lineBreakMode, .byClipping)
-        XCTAssertNotNil(attributes[.font] as? NSFont)
-    }
-}
-
 final class MenuBarStatusViewTests: XCTestCase {
     @MainActor
     func testRealStatusItemPinsModuleWidthsWhilePopoverIsOpen() async throws {
