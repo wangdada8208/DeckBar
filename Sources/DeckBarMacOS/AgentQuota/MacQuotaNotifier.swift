@@ -9,18 +9,40 @@ public protocol QuotaAlertSending: Sendable {
 import UserNotifications
 
 public actor MacQuotaNotifier: QuotaAlertSending {
+    private enum AuthorizationState: Sendable {
+        case authorized
+        case notDetermined
+        case other
+    }
+
     private let center: UNUserNotificationCenter
 
     public init(center: UNUserNotificationCenter = .current()) {
         self.center = center
     }
 
+    private func authorizationState() async -> AuthorizationState {
+        await withCheckedContinuation { continuation in
+            center.getNotificationSettings { settings in
+                let state: AuthorizationState
+                switch settings.authorizationStatus {
+                case .authorized, .provisional:
+                    state = .authorized
+                case .notDetermined:
+                    state = .notDetermined
+                default:
+                    state = .other
+                }
+                continuation.resume(returning: state)
+            }
+        }
+    }
+
     /// Explicit, user-initiated authorization only (e.g. enabling alerts in Settings).
     /// The background poll path must never call this.
     public func requestAuthorizationIfNeeded() async -> Bool {
-        let status = await center.notificationSettings().authorizationStatus
-        switch status {
-        case .authorized, .provisional:
+        switch await authorizationState() {
+        case .authorized:
             return true
         case .notDetermined:
             do {
@@ -28,7 +50,7 @@ public actor MacQuotaNotifier: QuotaAlertSending {
             } catch {
                 return false
             }
-        default:
+        case .other:
             return false
         }
     }
@@ -36,8 +58,7 @@ public actor MacQuotaNotifier: QuotaAlertSending {
     public func send(_ alert: QuotaAlert) async -> Bool {
         // Check status first: only post when already authorized. Never prompt
         // from the background quota poll.
-        let status = await center.notificationSettings().authorizationStatus
-        guard status == .authorized || status == .provisional else { return false }
+        guard await authorizationState() == .authorized else { return false }
 
         let content = UNMutableNotificationContent()
         content.title = alert.title
