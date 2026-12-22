@@ -3,17 +3,96 @@ import AppKit
 import DeckBarCore
 import SwiftUI
 
+struct ProcessTerminationIdentity: Equatable, Sendable {
+    let pid: Int32
+    let startAbsTime: UInt64?
+
+    init(pid: Int32, startAbsTime: UInt64?) {
+        self.pid = pid
+        self.startAbsTime = startAbsTime
+    }
+
+    init(entry: ProcessUsageEntry) {
+        self.pid = entry.pid
+        self.startAbsTime = entry.startAbsTime
+    }
+}
+
+struct ProcessTerminationArmingState: Equatable, Sendable {
+    /// Armed identity is `(pid, startAbsTime)`, never a bare PID: a
+    /// reused PID (new instance) must not inherit the armed state.
+    private(set) var armedIdentity: ProcessTerminationIdentity?
+
+    init(armedIdentity: ProcessTerminationIdentity? = nil) {
+        self.armedIdentity = armedIdentity
+    }
+
+    func isArmed(for entry: ProcessUsageEntry) -> Bool {
+        armedIdentity == ProcessTerminationIdentity(entry: entry)
+    }
+
+    mutating func arm(_ entry: ProcessUsageEntry) {
+        armedIdentity = ProcessTerminationIdentity(entry: entry)
+    }
+
+    mutating func disarm() {
+        armedIdentity = nil
+    }
+
+    mutating func confirm(_ entry: ProcessUsageEntry) -> Bool {
+        guard isArmed(for: entry) else { return false }
+        armedIdentity = nil
+        return true
+    }
+
+    mutating func handleEscapeKey() -> Bool {
+        guard armedIdentity != nil else { return false }
+        armedIdentity = nil
+        return true
+    }
+
+    mutating func handleCategoryChange() {
+        armedIdentity = nil
+    }
+
+    /// A re-sampled row with the same PID but a new startAbsTime is a
+    /// different instance: drop any armed state immediately.
+    mutating func reconcile(entries: [ProcessUsageEntry]) {
+        guard let armed = armedIdentity else { return }
+        let stillSameInstance = entries.contains {
+            ProcessTerminationIdentity(entry: $0) == armed
+        }
+        if !stillSameInstance {
+            armedIdentity = nil
+        }
+    }
+}
+
 struct SystemProcessDrilldownView: View {
     let model: DeckBarAppModel
     let category: SystemMetricCategory
     let onBack: () -> Void
     let onSelectCategory: (SystemMetricCategory) -> Void
 
-    /// Armed identity is `(pid, startAbsTime)`, never a bare PID: a
-    /// reused PID (new instance) must not inherit the armed state.
-    @State private var armedTerminationIdentity: (pid: Int32, startAbsTime: UInt64?)?
+    @State private var terminationState: ProcessTerminationArmingState
     @Namespace private var categoryAnimation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(
+        model: DeckBarAppModel,
+        category: SystemMetricCategory,
+        initialArmedTermination: ProcessTerminationIdentity? = nil,
+        onBack: @escaping () -> Void,
+        onSelectCategory: @escaping (SystemMetricCategory) -> Void
+    ) {
+        self.model = model
+        self.category = category
+        self.onBack = onBack
+        self.onSelectCategory = onSelectCategory
+        self._terminationState = State(
+            initialValue: ProcessTerminationArmingState(armedIdentity: initialArmedTermination)
+        )
+    }
 
     private var controller: SystemProcessDrilldownController {
         model.processDrilldown
@@ -62,28 +141,19 @@ struct SystemProcessDrilldownView: View {
             }
         }
         .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: controller.feedbackBanner)
-        .task(id: armedTerminationIdentity?.pid) {
-            guard let armed = armedTerminationIdentity else { return }
-            try? await Task.sleep(for: .seconds(3.5))
-            guard !Task.isCancelled else { return }
-            if armedTerminationIdentity?.pid == armed.pid,
-               armedTerminationIdentity?.startAbsTime == armed.startAbsTime {
-                armedTerminationIdentity = nil
+        .onKeyPress(.escape) {
+            guard terminationState.handleEscapeKey() else {
+                return .ignored
             }
+            return .handled
         }
         // A re-sampled row with the same PID but a new startAbsTime is a
         // different instance: drop any armed state immediately.
         .onChange(of: rankedEntries) { _, newEntries in
-            guard let armed = armedTerminationIdentity else { return }
-            let stillSameInstance = newEntries.contains {
-                $0.pid == armed.pid && $0.startAbsTime == armed.startAbsTime
-            }
-            if !stillSameInstance {
-                disarmTermination()
-            }
+            terminationState.reconcile(entries: newEntries)
         }
         .onChange(of: category) { _, _ in
-            disarmTermination()
+            terminationState.handleCategoryChange()
         }
         .onDisappear {
             disarmTermination()
@@ -164,13 +234,13 @@ struct SystemProcessDrilldownView: View {
                                 category: category
                             ),
                             canTerminate: controller.canTerminate(entry),
-                            isArmed: armedTerminationIdentity?.pid == entry.pid
-                                && armedTerminationIdentity?.startAbsTime == entry.startAbsTime,
+                            isArmed: terminationState.isArmed(for: entry),
                             onArmTerminate: { armTermination(for: entry) },
                             onConfirmTerminate: {
-                                disarmTermination()
+                                guard terminationState.confirm(entry) else { return }
                                 controller.terminate(entry)
-                            }
+                            },
+                            onCancelTerminate: { disarmTermination() }
                         )
                     }
                 }
@@ -236,11 +306,11 @@ struct SystemProcessDrilldownView: View {
     }
 
     private func armTermination(for entry: ProcessUsageEntry) {
-        armedTerminationIdentity = (pid: entry.pid, startAbsTime: entry.startAbsTime)
+        terminationState.arm(entry)
     }
 
     private func disarmTermination() {
-        armedTerminationIdentity = nil
+        terminationState.disarm()
     }
 }
 
@@ -311,7 +381,12 @@ private struct CategorySwitcherBar: View {
     }
 }
 
-private struct ProcessUsageRow: View {
+struct ProcessUsageRow: View {
+    private enum ControlFocus: Hashable {
+        case terminate
+        case cancel
+    }
+
     let entry: ProcessUsageEntry
     let category: SystemMetricCategory
     let tint: Color
@@ -321,8 +396,27 @@ private struct ProcessUsageRow: View {
     let isArmed: Bool
     let onArmTerminate: () -> Void
     let onConfirmTerminate: () -> Void
+    let onCancelTerminate: () -> Void
 
     @State private var isHovered = false
+    @FocusState private var focusedControl: ControlFocus?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isControlFocused: Bool {
+        focusedControl != nil
+    }
+
+    private var isActionProminent: Bool {
+        isHovered || isArmed || isControlFocused
+    }
+
+    nonisolated static func terminateAccessibilityLabel(for entry: ProcessUsageEntry, isArmed: Bool) -> String {
+        isArmed ? "确认结束进程 \(entry.name)" : "结束进程 \(entry.name)"
+    }
+
+    nonisolated static func cancelAccessibilityLabel(for entry: ProcessUsageEntry) -> String {
+        "取消结束进程 \(entry.name)"
+    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -338,24 +432,72 @@ private struct ProcessUsageRow: View {
 
                     Spacer(minLength: 4)
 
-                    if canTerminate && (isHovered || isArmed) {
-                        Button(isArmed ? "确认结束" : "结束") {
+                    if canTerminate {
+                        HStack(spacing: 4) {
                             if isArmed {
-                                onConfirmTerminate()
-                            } else {
-                                onArmTerminate()
+                                Button("取消") {
+                                    onCancelTerminate()
+                                }
+                                .buttonStyle(DeckBarPressButtonStyle())
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(
+                                    focusedControl == .cancel || isHovered
+                                        ? Color.primary.opacity(0.88)
+                                        : Color.secondary
+                                )
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: true)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Color.primary.opacity(focusedControl == .cancel || isHovered ? 0.14 : 0.08),
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(
+                                            DeckBarTheme.accent.opacity(focusedControl == .cancel ? 0.9 : 0),
+                                            lineWidth: 1.5
+                                        )
+                                )
+                                .focused($focusedControl, equals: .cancel)
+                                .accessibilityLabel(Self.cancelAccessibilityLabel(for: entry))
                             }
+
+                            Button(isArmed ? "确认结束" : "结束") {
+                                if isArmed {
+                                    onConfirmTerminate()
+                                } else {
+                                    onArmTerminate()
+                                }
+                            }
+                            .buttonStyle(DeckBarPressButtonStyle())
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(
+                                isArmed
+                                    ? Color.white
+                                    : (isActionProminent ? Color.primary.opacity(0.86) : Color.secondary.opacity(0.68))
+                            )
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: true)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                isArmed
+                                    ? DeckBarTheme.red
+                                    : Color.primary.opacity(isActionProminent ? 0.12 : 0.05),
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(
+                                        DeckBarTheme.accent.opacity(focusedControl == .terminate ? 0.9 : 0),
+                                        lineWidth: 1.5
+                                    )
+                            )
+                            .focused($focusedControl, equals: .terminate)
+                            .accessibilityLabel(Self.terminateAccessibilityLabel(for: entry, isArmed: isArmed))
                         }
-                        .buttonStyle(DeckBarPressButtonStyle())
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(isArmed ? .white : .secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            isArmed ? DeckBarTheme.red : Color.primary.opacity(0.10),
-                            in: Capsule()
-                        )
-                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
                     }
 
                     Text(ProcessMetricFormatter.metricValue(for: entry, category: category))
@@ -388,11 +530,11 @@ private struct ProcessUsageRow: View {
         .padding(.vertical, 6)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                .fill(isActionProminent ? Color.primary.opacity(0.06) : Color.clear)
         )
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.14)) {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
                 isHovered = hovering
             }
         }

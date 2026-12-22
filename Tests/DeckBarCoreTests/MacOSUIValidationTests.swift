@@ -383,5 +383,214 @@ final class PopoverFittingSizeTests: XCTestCase {
             XCTAssertEqual(size.height, preferredHeight, accuracy: 0.5, page)
         }
     }
+
+    @MainActor
+    func testProcessDrilldownFitsWhenTerminateAndCancelButtonsAreMounted() throws {
+        _ = NSApplication.shared
+        let model = makeUIModel(isGateEnforced: false)
+        let sampleEntries: [ProcessUsageEntry] = (1...12).map { index in
+            let descending = Double(13 - index)
+            return ProcessUsageEntry(
+                pid: Int32(3000 + index),
+                name: "VeryLongProcessApplicationNameExample Helper (Renderer) #\(index)",
+                bundleIdentifier: "com.example.worker\(index)",
+                startAbsTime: UInt64(10_000 + index),
+                cpuPercent: Double(80 - index * 4),
+                memoryBytes: UInt64(13 - index) * 250_000_000,
+                diskReadBytesPerSec: descending * 2_400_000,
+                diskWriteBytesPerSec: descending * 650_000,
+                networkDownBytesPerSec: descending * 85_000,
+                networkUpBytesPerSec: descending * 14_000,
+                isCurrentUserOwned: index > 2
+            )
+        }
+        model.processDrilldown.seedForTesting(
+            snapshot: ProcessResourceSnapshot(
+                timestamp: Date(),
+                entries: sampleEntries,
+                hasRateBaseline: true,
+                networkStatus: .ready,
+                isPartialVisibility: true,
+                logicalCPUCount: 8
+            )
+        )
+
+        let armedEntry = try XCTUnwrap(sampleEntries.first(where: { $0.isCurrentUserOwned }))
+        let rowBudgetWidth = DeckBarTheme.windowWidth - DeckBarTheme.outerPadding * 2 - 12
+
+        for category in SystemMetricCategory.allCases {
+            for (canTerminate, isArmed) in [(false, false), (true, false), (true, true)] {
+                let row = ProcessUsageRow(
+                    entry: armedEntry,
+                    category: category,
+                    tint: DeckBarTheme.accent,
+                    icon: nil,
+                    fraction: 0.75,
+                    canTerminate: canTerminate,
+                    isArmed: isArmed,
+                    onArmTerminate: {},
+                    onConfirmTerminate: {},
+                    onCancelTerminate: {}
+                )
+                .frame(width: rowBudgetWidth)
+                let size = NSHostingView(rootView: row).fittingSize
+                XCTAssertLessThanOrEqual(
+                    size.width,
+                    rowBudgetWidth + 0.5,
+                    "Row overflowed for \(category) canTerminate=\(canTerminate) isArmed=\(isArmed)"
+                )
+                XCTAssertGreaterThan(size.height, 0)
+            }
+        }
+
+        for (appearance, colorScheme) in [(NSAppearance.Name.darkAqua, ColorScheme.dark), (.aqua, .light)] {
+            for category in SystemMetricCategory.allCases {
+                let drilldown = SystemProcessDrilldownView(
+                    model: model,
+                    category: category,
+                    initialArmedTermination: ProcessTerminationIdentity(entry: armedEntry),
+                    onBack: {},
+                    onSelectCategory: { _ in }
+                )
+                .padding(DeckBarTheme.outerPadding)
+                .frame(width: DeckBarTheme.windowWidth, height: DeckBarTheme.defaultWindowHeight)
+                .environment(\.colorScheme, colorScheme)
+
+                let hosting = NSHostingView(rootView: drilldown)
+                let window = NSWindow(
+                    contentRect: NSRect(
+                        x: 0,
+                        y: 0,
+                        width: DeckBarTheme.windowWidth,
+                        height: DeckBarTheme.defaultWindowHeight
+                    ),
+                    styleMask: [.borderless],
+                    backing: .buffered,
+                    defer: false
+                )
+                window.isReleasedWhenClosed = false
+                window.appearance = try XCTUnwrap(NSAppearance(named: appearance))
+                window.contentView = hosting
+                defer { window.close() }
+
+                hosting.layoutSubtreeIfNeeded()
+                let size = hosting.fittingSize
+                let label = "armed \(appearance.rawValue) \(category.rawValue)"
+                XCTAssertEqual(size.width, DeckBarTheme.windowWidth, accuracy: 0.5, label)
+                XCTAssertEqual(size.height, DeckBarTheme.defaultWindowHeight, accuracy: 0.5, label)
+            }
+        }
+    }
+}
+
+final class ProcessTerminationAccessibilityTests: XCTestCase {
+    func testArmConfirmAndCancelWorkWithoutAutoDisarmTimer() {
+        let entryA = ProcessUsageEntry(
+            pid: 4101,
+            name: "WorkerAlpha",
+            startAbsTime: 1000,
+            cpuPercent: 25,
+            isCurrentUserOwned: true
+        )
+        let entryB = ProcessUsageEntry(
+            pid: 4102,
+            name: "WorkerBeta",
+            startAbsTime: 2000,
+            cpuPercent: 18,
+            isCurrentUserOwned: true
+        )
+
+        var state = ProcessTerminationArmingState()
+        XCTAssertNil(state.armedIdentity)
+        XCTAssertFalse(state.isArmed(for: entryA))
+        XCTAssertFalse(state.confirm(entryA))
+        XCTAssertFalse(state.handleEscapeKey())
+
+        // Arming marks only the target process instance as armed.
+        state.arm(entryA)
+        XCTAssertTrue(state.isArmed(for: entryA))
+        XCTAssertFalse(state.isArmed(for: entryB))
+
+        // Confirming a different entry must fail without disarming the armed entry.
+        XCTAssertFalse(state.confirm(entryB))
+        XCTAssertTrue(state.isArmed(for: entryA))
+
+        // Explicit cancel disarms immediately.
+        state.disarm()
+        XCTAssertNil(state.armedIdentity)
+        XCTAssertFalse(state.confirm(entryA))
+
+        // Escape key disarms when armed and ignores when already disarmed.
+        state.arm(entryA)
+        XCTAssertTrue(state.handleEscapeKey())
+        XCTAssertNil(state.armedIdentity)
+        XCTAssertFalse(state.handleEscapeKey())
+
+        // Confirming the armed entry succeeds and disarms.
+        state.arm(entryA)
+        XCTAssertTrue(state.confirm(entryA))
+        XCTAssertNil(state.armedIdentity)
+    }
+
+    func testArmedTerminationDisarmsOnCategorySwitchProcessExitAndPIDReuse() {
+        let original = ProcessUsageEntry(
+            pid: 5200,
+            name: "RenderHelper",
+            startAbsTime: 11_111,
+            cpuPercent: 40,
+            isCurrentUserOwned: true
+        )
+        let reusedPID = ProcessUsageEntry(
+            pid: 5200,
+            name: "RenderHelper",
+            startAbsTime: 22_222,
+            cpuPercent: 12,
+            isCurrentUserOwned: true
+        )
+
+        var state = ProcessTerminationArmingState()
+        state.arm(original)
+
+        // Re-sampling the exact same process instance keeps it armed.
+        state.reconcile(entries: [original])
+        XCTAssertTrue(state.isArmed(for: original))
+
+        // PID reuse (same PID, different startAbsTime) disarms immediately.
+        state.reconcile(entries: [reusedPID])
+        XCTAssertNil(state.armedIdentity)
+        XCTAssertFalse(state.isArmed(for: reusedPID))
+
+        // Process exit (entry disappears from ranked entries) disarms immediately.
+        state.arm(original)
+        state.reconcile(entries: [])
+        XCTAssertNil(state.armedIdentity)
+
+        // Category switch disarms immediately.
+        state.arm(original)
+        state.handleCategoryChange()
+        XCTAssertNil(state.armedIdentity)
+    }
+
+    func testAccessibilityLabelsIncludeProcessName() {
+        let entry = ProcessUsageEntry(
+            pid: 6300,
+            name: "DemoRenderWorker",
+            startAbsTime: 33_333,
+            cpuPercent: 30,
+            isCurrentUserOwned: true
+        )
+
+        let armLabel = ProcessUsageRow.terminateAccessibilityLabel(for: entry, isArmed: false)
+        XCTAssertTrue(armLabel.contains("DemoRenderWorker"))
+        XCTAssertTrue(armLabel.contains("结束"))
+
+        let confirmLabel = ProcessUsageRow.terminateAccessibilityLabel(for: entry, isArmed: true)
+        XCTAssertTrue(confirmLabel.contains("DemoRenderWorker"))
+        XCTAssertTrue(confirmLabel.contains("确认结束"))
+
+        let cancelLabel = ProcessUsageRow.cancelAccessibilityLabel(for: entry)
+        XCTAssertTrue(cancelLabel.contains("DemoRenderWorker"))
+        XCTAssertTrue(cancelLabel.contains("取消"))
+    }
 }
 #endif
