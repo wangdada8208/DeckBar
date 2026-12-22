@@ -298,9 +298,9 @@ private struct HeaderView: View {
             Spacer()
             DeckBarGlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
-                    DeckBarIconButton(systemImage: DeckBarSymbols.help, nativeGlass: true, helpText: "使用引导", action: onShowOnboarding)
-                    DeckBarIconButton(systemImage: DeckBarSymbols.settings, nativeGlass: true, helpText: "设置", action: onShowSettings)
-                    DeckBarIconButton(systemImage: DeckBarSymbols.power, nativeGlass: true, helpText: "退出 DeckBar") {
+                    DeckBarIconButton(systemImage: DeckBarSymbols.help, accessibilityLabel: "使用引导", style: .glass(native: true), action: onShowOnboarding)
+                    DeckBarIconButton(systemImage: DeckBarSymbols.settings, accessibilityLabel: "设置", style: .glass(native: true), action: onShowSettings)
+                    DeckBarIconButton(systemImage: DeckBarSymbols.power, accessibilityLabel: "退出 DeckBar", style: .glass(native: true)) {
                         NSApp.terminate(nil)
                     }
                 }
@@ -419,15 +419,13 @@ private struct UpdateBannerView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
             .tint(DeckBarTheme.accent)
-            Button(action: { model.dismissUpdateBanner() }) {
-                Image(systemName: DeckBarSymbols.close)
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 19, height: 19)
-                    .background(Color.primary.opacity(0.08), in: Circle())
+            DeckBarIconButton(
+                systemImage: DeckBarSymbols.close,
+                accessibilityLabel: "暂时隐藏此版本提示",
+                style: .dismiss(size: 19, iconSize: 8)
+            ) {
+                model.dismissUpdateBanner()
             }
-            .buttonStyle(.plain)
-            .help("暂时隐藏此版本提示")
         }
     }
 
@@ -825,15 +823,12 @@ private struct ErrorToast: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .help(message)
             Spacer(minLength: 4)
-            Button(action: dismiss) {
-                Image(systemName: DeckBarSymbols.close)
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20)
-                    .background(Color.primary.opacity(0.09), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .help("关闭提示")
+            DeckBarIconButton(
+                systemImage: DeckBarSymbols.close,
+                accessibilityLabel: "关闭提示",
+                style: .dismiss(size: 20, iconSize: 9, fill: Color.primary.opacity(0.09)),
+                action: dismiss
+            )
         }
         .padding(10)
         .deckBarGlass(in: RoundedRectangle(cornerRadius: 13, style: .continuous), tint: DeckBarTheme.amber)

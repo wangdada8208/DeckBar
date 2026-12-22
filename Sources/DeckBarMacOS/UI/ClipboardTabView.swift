@@ -58,22 +58,21 @@ struct ClipboardTabView: View {
                 Image(systemName: DeckBarSymbols.search)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
-                TextField("搜索剪贴板或来源应用…", text: $searchText)
-                    .textFieldStyle(.plain)
-                    .font(.caption)
-                    .focused($isSearchFocused)
+                    .accessibilityHidden(true)
+                DeckBarLabeledField(label: "搜索剪贴板历史", showsVisibleLabel: false) {
+                    TextField("搜索剪贴板或来源应用…", text: $searchText)
+                        .textFieldStyle(.plain)
+                        .font(.caption)
+                        .focused($isSearchFocused)
+                }
                 if !searchText.isEmpty {
-                    Button {
+                    DeckBarIconButton(
+                        systemImage: DeckBarSymbols.close,
+                        accessibilityLabel: "清空搜索",
+                        style: .dismiss(size: 16, iconSize: 8)
+                    ) {
                         searchText = ""
-                    } label: {
-                        Image(systemName: DeckBarSymbols.close)
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 16, height: 16)
-                            .background(Color.primary.opacity(0.08), in: Circle())
                     }
-                    .buttonStyle(.plain)
-                    .help("清空搜索")
                 }
             }
             .padding(.horizontal, 10)
@@ -81,32 +80,24 @@ struct ClipboardTabView: View {
             .frame(height: 30)
             .deckBarGlass(in: Capsule())
 
-            Button {
+            DeckBarIconButton(
+                systemImage: model.clipboardSettings.isRecordingEnabled ? DeckBarSymbols.pauseCircle : DeckBarSymbols.playCircle,
+                accessibilityLabel: model.clipboardSettings.isRecordingEnabled ? "暂停记录剪贴板" : "恢复记录剪贴板",
+                style: .glass(size: 30, iconSize: 12),
+                foregroundColor: model.clipboardSettings.isRecordingEnabled ? Color.primary.opacity(0.86) : DeckBarTheme.amber
+            ) {
                 model.setClipboardRecordingEnabled(!model.clipboardSettings.isRecordingEnabled)
-            } label: {
-                Image(systemName: model.clipboardSettings.isRecordingEnabled ? DeckBarSymbols.pauseCircle : DeckBarSymbols.playCircle)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(model.clipboardSettings.isRecordingEnabled ? Color.primary.opacity(0.86) : DeckBarTheme.amber)
-                    .frame(width: 30, height: 30)
-                    .contentShape(Circle())
-                    .deckBarGlass(in: Circle(), interactive: true)
             }
-            .buttonStyle(DeckBarPressButtonStyle())
-            .help(model.clipboardSettings.isRecordingEnabled ? "暂停记录剪贴板" : "恢复记录剪贴板")
 
-            Button {
+            DeckBarIconButton(
+                systemImage: DeckBarSymbols.trash,
+                accessibilityLabel: "清空未置顶条目",
+                style: .glass(size: 30, iconSize: 11.5),
+                foregroundColor: hasUnpinnedEntries ? Color.primary.opacity(0.86) : Color.secondary.opacity(0.45),
+                disabled: !hasUnpinnedEntries
+            ) {
                 model.clearUnpinnedClipboardEntries()
-            } label: {
-                Image(systemName: DeckBarSymbols.trash)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(hasUnpinnedEntries ? Color.primary.opacity(0.86) : Color.secondary.opacity(0.45))
-                    .frame(width: 30, height: 30)
-                    .contentShape(Circle())
-                    .deckBarGlass(in: Circle(), interactive: true)
             }
-            .buttonStyle(DeckBarPressButtonStyle())
-            .disabled(!hasUnpinnedEntries)
-            .help("清空未置顶条目")
         }
     }
 
@@ -181,28 +172,25 @@ private struct ClipboardEntryCardView: View {
                 .help("点按复制到剪贴板")
 
                 HStack(spacing: 4) {
-                    Button(action: onTogglePin) {
-                        Image(systemName: entry.isPinned ? DeckBarSymbols.pinFill : DeckBarSymbols.pin)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(entry.isPinned ? DeckBarTheme.accent : .secondary)
-                            .frame(width: 24, height: 24)
-                            .background(
-                                (entry.isPinned ? DeckBarTheme.accent.opacity(0.14) : Color.primary.opacity(0.06)),
-                                in: Circle()
-                            )
-                    }
-                    .buttonStyle(DeckBarPressButtonStyle())
-                    .help(entry.isPinned ? "取消置顶" : "置顶")
+                    DeckBarIconButton(
+                        systemImage: entry.isPinned ? DeckBarSymbols.pinFill : DeckBarSymbols.pin,
+                        accessibilityLabel: entry.isPinned ? "取消置顶" : "置顶",
+                        style: .compact(
+                            size: 24,
+                            iconSize: 10,
+                            fill: entry.isPinned ? DeckBarTheme.accent.opacity(0.14) : Color.primary.opacity(0.06)
+                        ),
+                        foregroundColor: entry.isPinned ? DeckBarTheme.accent : .secondary,
+                        action: onTogglePin
+                    )
 
-                    Button(action: onDelete) {
-                        Image(systemName: DeckBarSymbols.trash)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 24, height: 24)
-                            .background(Color.primary.opacity(0.06), in: Circle())
-                    }
-                    .buttonStyle(DeckBarPressButtonStyle())
-                    .help("删除")
+                    DeckBarIconButton(
+                        systemImage: DeckBarSymbols.trash,
+                        accessibilityLabel: "删除",
+                        style: .compact(size: 24, iconSize: 10),
+                        foregroundColor: .secondary,
+                        action: onDelete
+                    )
                 }
             }
         }

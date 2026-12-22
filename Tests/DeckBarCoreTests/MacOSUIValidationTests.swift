@@ -383,5 +383,35 @@ final class PopoverFittingSizeTests: XCTestCase {
             XCTAssertEqual(size.height, preferredHeight, accuracy: 0.5, page)
         }
     }
+
+    @MainActor
+    func testAccessibleThemePrimitivesMeasureNonZeroFittingSize() {
+        _ = NSApplication.shared
+        let container = VStack(alignment: .leading, spacing: 8) {
+            DeckBarSwitch(accessibilityLabel: "测试开关", accessibilityHint: "开关说明", isOn: .constant(true))
+            DeckBarSettingToggle(title: "测试设置", detail: "设置说明", isOn: .constant(false))
+            HStack(spacing: 6) {
+                DeckBarIconButton(systemImage: DeckBarSymbols.refresh, accessibilityLabel: "刷新") {}
+                DeckBarIconButton(systemImage: DeckBarSymbols.refresh, accessibilityLabel: "刷新中", isBusy: true) {}
+                DeckBarIconButton(systemImage: DeckBarSymbols.pin, accessibilityLabel: "置顶", style: .compact()) {}
+                DeckBarIconButton(systemImage: DeckBarSymbols.close, accessibilityLabel: "关闭提示", style: .dismiss()) {}
+            }
+            DeckBarLabeledSlider(
+                title: "顺滑度",
+                formattedValue: "标准 1.0×",
+                value: .constant(1.0),
+                range: 0.5...1.6
+            )
+            DeckBarLabeledField(label: "测试输入") {
+                TextField("输入内容", text: .constant(""))
+                    .textFieldStyle(.roundedBorder)
+            }
+        }
+        .frame(width: DeckBarTheme.windowWidth - 28)
+
+        let size = NSHostingView(rootView: container).fittingSize
+        XCTAssertGreaterThan(size.width, 0)
+        XCTAssertGreaterThan(size.height, 0)
+    }
 }
 #endif

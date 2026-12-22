@@ -116,18 +116,14 @@ private struct DisplayControlCard: View {
                             }
                         )
 
-                        Button {
+                        DeckBarIconButton(
+                            systemImage: display.isMuted ? DeckBarSymbols.speakerMuted : DeckBarSymbols.speaker,
+                            accessibilityLabel: display.isMuted ? "取消静音" : "静音",
+                            style: .glass(size: 28, iconSize: 12, iconWeight: .bold),
+                            foregroundColor: display.isMuted ? DeckBarTheme.red : .secondary
+                        ) {
                             model.setMuted(displayID: display.id, muted: !display.isMuted)
-                        } label: {
-                            Image(systemName: display.isMuted ? DeckBarSymbols.speakerMuted : DeckBarSymbols.speaker)
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(display.isMuted ? DeckBarTheme.red : .secondary)
-                                .frame(width: 28, height: 28)
-                                .contentShape(Circle())
-                                .deckBarGlass(in: Circle(), interactive: true)
                         }
-                        .buttonStyle(DeckBarPressButtonStyle())
-                        .help(display.isMuted ? "取消静音" : "静音")
                     }
                 }
             }
@@ -175,7 +171,11 @@ private struct ExternalOnlyCard: View {
                         Text("内置屏一键黑屏")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
-                        DeckBarSwitch(isOn: Binding(get: { model.externalOnlyModeRequested }, set: { model.setExternalOnlyMode(enabled: $0) }))
+                        DeckBarSwitch(
+                            accessibilityLabel: "内置屏一键黑屏",
+                            accessibilityHint: "关闭内置屏背光，只使用外接屏。拔掉外接屏或退出 DeckBar 时会自动恢复。",
+                            isOn: Binding(get: { model.externalOnlyModeRequested }, set: { model.setExternalOnlyMode(enabled: $0) })
+                        )
                     }
                     Text("关闭内置屏背光，只使用外接屏。拔掉外接屏或退出 DeckBar 时会自动恢复。")
                         .deckBarSecondaryCaption()

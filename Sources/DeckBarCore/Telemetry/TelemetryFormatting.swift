@@ -35,4 +35,17 @@ public enum TelemetryFormatting {
         guard fraction.isFinite else { return "--" }
         return "\(Int((min(1, max(0, fraction)) * 100).rounded()))%"
     }
+
+    public static func memoryBreakdown(_ details: MemoryBreakdown?) -> String {
+        guard let details else { return "" }
+        return "应用 \(byteCount(details.appBytes)) · 固定 \(byteCount(details.wiredBytes)) · 压缩 \(byteCount(details.compressedBytes)) · 缓存 \(byteCount(details.cachedFileBytes))"
+    }
+
+    public static func diskBreakdown(_ telemetry: SystemSnapshot) -> String {
+        guard let immediate = telemetry.diskImmediatelyAvailableBytes else {
+            return "系统估计可供重要用途使用的空间"
+        }
+        let difference = telemetry.diskFreeBytes > immediate ? telemetry.diskFreeBytes - immediate : 0
+        return "立即可用 \(byteCount(immediate)) · 预计额外可用 \(byteCount(difference))"
+    }
 }

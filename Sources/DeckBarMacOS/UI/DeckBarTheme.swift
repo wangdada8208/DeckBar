@@ -166,13 +166,21 @@ struct DeckBarCard<Content: View>: View {
 }
 
 struct DeckBarSwitch: View {
+    let accessibilityLabel: String
+    var accessibilityHint: String? = nil
     let isOn: Binding<Bool>
 
     var body: some View {
-        Toggle("", isOn: isOn)
+        let toggle = Toggle(accessibilityLabel, isOn: isOn)
             .labelsHidden()
             .toggleStyle(.switch)
             .controlSize(.small)
+            .accessibilityLabel(accessibilityLabel)
+        if let accessibilityHint, !accessibilityHint.isEmpty {
+            toggle.accessibilityHint(accessibilityHint)
+        } else {
+            toggle
+        }
     }
 }
 
@@ -188,6 +196,7 @@ struct DeckBarSettingToggle: View {
         HStack(spacing: compact ? 8 : 10) {
             if compact {
                 DeckBarTextPair(title: title, detail: detail)
+                    .accessibilityHidden(true)
             } else {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -196,9 +205,65 @@ struct DeckBarSettingToggle: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                .accessibilityHidden(true)
             }
             Spacer(minLength: compact ? 4 : 0)
-            DeckBarSwitch(isOn: isOn)
+            DeckBarSwitch(accessibilityLabel: title, accessibilityHint: detail, isOn: isOn)
+        }
+    }
+}
+
+struct DeckBarLabeledSlider: View {
+    let title: String
+    let formattedValue: String
+    let value: Binding<Double>
+    let range: ClosedRange<Double>
+    var step: Double = 0.1
+    var tint: Color = DeckBarTheme.accent
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(formattedValue)
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(tint)
+            }
+            .accessibilityHidden(true)
+
+            Slider(value: value, in: range, step: step) {
+                Text(title)
+            }
+            .labelsHidden()
+            .controlSize(.small)
+            .tint(tint)
+            .accessibilityLabel(title)
+            .accessibilityValue(formattedValue)
+        }
+    }
+}
+
+struct DeckBarLabeledField<Field: View>: View {
+    let label: String
+    var showsVisibleLabel: Bool = true
+    @ViewBuilder let field: () -> Field
+
+    var body: some View {
+        if showsVisibleLabel {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(label)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                field()
+                    .accessibilityLabel(label)
+            }
+        } else {
+            field()
+                .accessibilityLabel(label)
         }
     }
 }
@@ -436,26 +501,80 @@ struct DeckBarMiniBadge: View {
 }
 
 struct DeckBarIconButton: View {
+    enum Style {
+        case glass(native: Bool = false, size: CGFloat = 29, iconSize: CGFloat = 12, iconWeight: Font.Weight = .semibold)
+        case compact(size: CGFloat = 24, iconSize: CGFloat = 10, fill: Color = Color.primary.opacity(0.06))
+        case dismiss(size: CGFloat = 18, iconSize: CGFloat = 8, fill: Color = Color.primary.opacity(0.08))
+    }
+
     let systemImage: String
-    var nativeGlass = false
-    let helpText: String
+    let accessibilityLabel: String
+    var helpText: String? = nil
+    var style: Style = .glass()
+    var foregroundColor: Color? = nil
+    var isBusy: Bool = false
+    var disabled: Bool = false
     let action: () -> Void
+
+    @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
-            let icon = Image(systemName: systemImage)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color.primary.opacity(0.86))
-                .frame(width: 29, height: 29)
-                .contentShape(Circle())
-            if nativeGlass {
-                icon.deckBarNativeGlass(in: Circle(), interactive: true)
-            } else {
-                icon.deckBarGlass(in: Circle(), interactive: true)
-            }
+            buttonSurface
         }
         .buttonStyle(DeckBarPressButtonStyle())
-        .help(helpText)
+        .disabled(disabled || isBusy)
+        .help(helpText ?? accessibilityLabel)
+        .accessibilityLabel(accessibilityLabel)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+
+    @ViewBuilder
+    private var buttonSurface: some View {
+        switch style {
+        case .glass(let native, let size, let iconSize, let iconWeight):
+            let resolvedForeground = foregroundColor ?? Color.primary.opacity(0.86)
+            let content = ZStack {
+                if isBusy {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.72)
+                } else {
+                    Image(systemName: systemImage)
+                        .font(.system(size: iconSize, weight: iconWeight))
+                        .foregroundStyle(resolvedForeground)
+                }
+            }
+            .frame(width: size, height: size)
+            .contentShape(Circle())
+            if native {
+                content.deckBarNativeGlass(in: Circle(), interactive: true)
+            } else {
+                content.deckBarGlass(in: Circle(), interactive: true)
+            }
+
+        case .compact(let size, let iconSize, let fill):
+            let resolvedForeground = foregroundColor ?? .secondary
+            Image(systemName: systemImage)
+                .font(.system(size: iconSize, weight: .semibold))
+                .foregroundStyle(resolvedForeground)
+                .frame(width: size, height: size)
+                .background(fill, in: Circle())
+                .overlay(Circle().fill(Color.primary.opacity(isHovered ? 0.06 : 0)))
+                .contentShape(Circle())
+
+        case .dismiss(let size, let iconSize, let fill):
+            let resolvedForeground = foregroundColor ?? .secondary
+            Image(systemName: systemImage)
+                .font(.system(size: iconSize, weight: .bold))
+                .foregroundStyle(isHovered ? Color.primary.opacity(0.85) : resolvedForeground)
+                .frame(width: size, height: size)
+                .background(fill, in: Circle())
+                .overlay(Circle().fill(Color.primary.opacity(isHovered ? 0.06 : 0)))
+                .contentShape(Circle())
+        }
     }
 }
 

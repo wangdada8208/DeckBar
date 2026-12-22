@@ -35,21 +35,14 @@ struct PeripheralsTabView: View {
                     .lineLimit(2)
             }
             Spacer()
-            Button(action: model.refreshPeripheralsTab) {
-                ZStack {
-                    if isAnyRefreshing {
-                        ProgressView().controlSize(.small).scaleEffect(0.72)
-                    } else {
-                        Image(systemName: DeckBarSymbols.refresh).font(.system(size: 12, weight: .bold))
-                    }
-                }
-                .frame(width: 28, height: 28)
-                .contentShape(Circle())
-                .deckBarGlass(in: Circle(), interactive: true)
-            }
-            .buttonStyle(DeckBarPressButtonStyle())
-            .disabled(isAnyRefreshing)
-            .help("刷新外接存储、安装包镜像、蓝牙外设与 USB-C 接口")
+            DeckBarIconButton(
+                systemImage: DeckBarSymbols.refresh,
+                accessibilityLabel: "刷新外设与接口",
+                helpText: "刷新外接存储、安装包镜像、蓝牙外设与 USB-C 接口",
+                style: .glass(size: 28, iconSize: 12, iconWeight: .bold),
+                isBusy: isAnyRefreshing,
+                action: model.refreshPeripheralsTab
+            )
         }
     }
 
@@ -90,12 +83,12 @@ struct PeripheralsTabView: View {
                         .font(.caption)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
-                    Button(action: model.clearVolumeFeedback) {
-                        Image(systemName: DeckBarSymbols.close)
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
+                    DeckBarIconButton(
+                        systemImage: DeckBarSymbols.close,
+                        accessibilityLabel: "关闭提示",
+                        style: .dismiss(size: 16, iconSize: 8),
+                        action: model.clearVolumeFeedback
+                    )
                 }
                 .padding(9)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -185,25 +178,17 @@ struct PeripheralsTabView: View {
                     )
 
                     if model.mouseScrollSettings.smoothMouseScrollEnabled {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text("顺滑度").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-                                Spacer()
-                                Text(smoothnessLabel)
-                                    .font(.caption2.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(DeckBarTheme.violet)
-                            }
-                            Slider(
-                                value: Binding(
-                                    get: { model.mouseScrollSettings.smoothScrollStrength },
-                                    set: { model.setSmoothScrollStrength($0) }
-                                ),
-                                in: MouseScrollSettings.minimumStrength...MouseScrollSettings.maximumStrength,
-                                step: 0.1
-                            )
-                            .controlSize(.small)
-                            .tint(DeckBarTheme.violet)
-                        }
+                        DeckBarLabeledSlider(
+                            title: "顺滑度",
+                            formattedValue: smoothnessLabel,
+                            value: Binding(
+                                get: { model.mouseScrollSettings.smoothScrollStrength },
+                                set: { model.setSmoothScrollStrength($0) }
+                            ),
+                            range: MouseScrollSettings.minimumStrength...MouseScrollSettings.maximumStrength,
+                            step: 0.1,
+                            tint: DeckBarTheme.violet
+                        )
                     }
 
                     if model.mouseScrollTapStatus == .needsAccessibilityPermission {

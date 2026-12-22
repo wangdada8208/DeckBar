@@ -97,7 +97,11 @@ struct OnboardingView: View {
                         DeckBarIconBadge(systemImage: DeckBarSymbols.power, color: DeckBarTheme.green, size: 30)
                         DeckBarTextPair(title: "开机自动启动", detail: "登录 Mac 后自动常驻菜单栏。", prominent: true)
                         Spacer()
-                        DeckBarSwitch(isOn: Binding(get: { model.launchAtLogin }, set: { model.toggleLaunchAtLogin($0) }))
+                        DeckBarSwitch(
+                            accessibilityLabel: "开机自动启动",
+                            accessibilityHint: "登录 Mac 后自动常驻菜单栏。",
+                            isOn: Binding(get: { model.launchAtLogin }, set: { model.toggleLaunchAtLogin($0) })
+                        )
                     }
                 }
 
@@ -107,7 +111,11 @@ struct OnboardingView: View {
                             DeckBarIconBadge(systemImage: DeckBarSymbols.appMenuBar, color: DeckBarTheme.accent, size: 30)
                             DeckBarTextPair(title: "菜单栏实时信息", detail: "选择要常驻显示的指标。", prominent: true)
                             Spacer()
-                            DeckBarSwitch(isOn: Binding(get: { model.showsMenuBarSummary }, set: { model.setShowsMenuBarSummary($0) }))
+                            DeckBarSwitch(
+                                accessibilityLabel: "菜单栏实时信息",
+                                accessibilityHint: "选择要常驻显示的指标。",
+                                isOn: Binding(get: { model.showsMenuBarSummary }, set: { model.setShowsMenuBarSummary($0) })
+                            )
                         }
 
                         Divider()

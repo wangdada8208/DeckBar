@@ -66,34 +66,25 @@ struct AgentQuotaTabView: View {
                     .deckBarSecondaryDigitCaption2()
             }
             Spacer()
-            CompactCapsuleToggle(isOn: showUninstalled) {
-                updateShowUninstalled(!showUninstalled)
-            }
+            CompactCapsuleToggle(
+                title: "显示未安装",
+                isOn: Binding(
+                    get: { showUninstalled },
+                    set: { updateShowUninstalled($0) }
+                )
+            )
             refreshButton
         }
     }
 
     private var refreshButton: some View {
-        Button {
-            refreshNow()
-        } label: {
-            ZStack {
-                if isRefreshing {
-                    ProgressView()
-                        .controlSize(.small)
-                        .scaleEffect(0.72)
-                } else {
-                    Image(systemName: DeckBarSymbols.refresh)
-                        .font(.system(size: 12, weight: .bold))
-                }
-            }
-            .frame(width: 28, height: 28)
-            .contentShape(Circle())
-            .deckBarGlass(in: Circle(), interactive: true)
-        }
-        .buttonStyle(DeckBarPressButtonStyle())
-        .disabled(isRefreshing)
-        .help("刷新全部额度")
+        DeckBarIconButton(
+            systemImage: DeckBarSymbols.refresh,
+            accessibilityLabel: "刷新全部额度",
+            style: .glass(size: 28, iconSize: 12, iconWeight: .bold),
+            isBusy: isRefreshing,
+            action: refreshNow
+        )
     }
 
     private func refreshNow() {
@@ -116,18 +107,29 @@ struct AgentQuotaTabView: View {
 }
 
 private struct CompactCapsuleToggle: View {
-    let isOn: Bool
-    let action: () -> Void
+    let title: String
+    let isOn: Binding<Bool>
 
     var body: some View {
-        Button(action: action) {
+        Toggle(title, isOn: isOn)
+            .toggleStyle(CompactCapsuleToggleStyle())
+    }
+}
+
+private struct CompactCapsuleToggleStyle: ToggleStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
             HStack(spacing: 5) {
-                Text("显示未安装")
+                configuration.label
                     .font(.caption2.weight(.medium))
-                    .foregroundStyle(isOn ? .primary : .secondary)
-                ZStack(alignment: isOn ? .trailing : .leading) {
+                    .foregroundStyle(configuration.isOn ? .primary : .secondary)
+                ZStack(alignment: configuration.isOn ? .trailing : .leading) {
                     Capsule()
-                        .fill(isOn ? DeckBarTheme.accent.opacity(0.75) : Color.primary.opacity(0.14))
+                        .fill(configuration.isOn ? DeckBarTheme.accent.opacity(0.75) : Color.primary.opacity(0.14))
                         .frame(width: 26, height: 16)
                     Circle()
                         .fill(.white)
@@ -142,7 +144,12 @@ private struct CompactCapsuleToggle: View {
             .deckBarGlass(in: Capsule(), interactive: true)
         }
         .buttonStyle(.plain)
-        .animation(.easeInOut(duration: 0.16), value: isOn)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: configuration.isOn)
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) {
+                configuration.label
+            }
+        }
     }
 }
 

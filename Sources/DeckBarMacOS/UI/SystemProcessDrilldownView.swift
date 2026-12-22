@@ -42,6 +42,16 @@ struct SystemProcessDrilldownView: View {
             )
             .fixedSize(horizontal: false, vertical: true)
 
+            if let breakdownSummary = breakdownCaption {
+                Text(breakdownSummary)
+                    .deckBarSecondaryDigitCaption2()
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if let banner = controller.feedbackBanner {
                 ProcessFeedbackPill(banner: banner) {
                     controller.clearFeedback()
@@ -125,15 +135,15 @@ struct SystemProcessDrilldownView: View {
                 HStack(spacing: 6) {
                     DeckBarIconButton(
                         systemImage: DeckBarSymbols.refresh,
-                        nativeGlass: true,
-                        helpText: "立即刷新"
+                        accessibilityLabel: "立即刷新",
+                        style: .glass(native: true)
                     ) {
                         controller.refreshNow()
                     }
                     DeckBarIconButton(
                         systemImage: DeckBarSymbols.waveform,
-                        nativeGlass: true,
-                        helpText: "打开活动监视器"
+                        accessibilityLabel: "打开活动监视器",
+                        style: .glass(native: true)
                     ) {
                         controller.openActivityMonitor()
                     }
@@ -226,6 +236,19 @@ struct SystemProcessDrilldownView: View {
         }
     }
 
+    private var breakdownCaption: String? {
+        guard let telemetry = model.telemetry.snapshot else { return nil }
+        switch category {
+        case .memory:
+            let details = TelemetryFormatting.memoryBreakdown(telemetry.memoryBreakdown)
+            return details.isEmpty ? nil : details
+        case .disk:
+            return TelemetryFormatting.diskBreakdown(telemetry)
+        case .cpu, .network:
+            return nil
+        }
+    }
+
     private func categoryTint(_ category: SystemMetricCategory) -> Color {
         switch category {
         case .cpu: DeckBarTheme.accent
@@ -237,6 +260,16 @@ struct SystemProcessDrilldownView: View {
 
     private func armTermination(for entry: ProcessUsageEntry) {
         armedTerminationIdentity = (pid: entry.pid, startAbsTime: entry.startAbsTime)
+        if let app = NSApp {
+            NSAccessibility.post(
+                element: app,
+                notification: .announcementRequested,
+                userInfo: [
+                    .announcement: "已准备结束 \(entry.name)，请再次激活确认结束",
+                    .priority: NSAccessibilityPriorityLevel.high.rawValue
+                ]
+            )
+        }
     }
 
     private func disarmTermination() {
@@ -338,7 +371,7 @@ private struct ProcessUsageRow: View {
 
                     Spacer(minLength: 4)
 
-                    if canTerminate && (isHovered || isArmed) {
+                    if canTerminate {
                         Button(isArmed ? "确认结束" : "结束") {
                             if isArmed {
                                 onConfirmTerminate()
@@ -348,14 +381,21 @@ private struct ProcessUsageRow: View {
                         }
                         .buttonStyle(DeckBarPressButtonStyle())
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(isArmed ? .white : .secondary)
+                        .foregroundStyle(isArmed ? .white : (isHovered ? Color.primary.opacity(0.86) : Color.secondary.opacity(0.82)))
+                        .fixedSize()
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(
-                            isArmed ? DeckBarTheme.red : Color.primary.opacity(0.10),
+                            isArmed ? DeckBarTheme.red : Color.primary.opacity(isHovered ? 0.12 : 0.06),
                             in: Capsule()
                         )
-                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.primary.opacity(isArmed ? 0 : (isHovered ? 0.14 : 0.08)), lineWidth: 0.6)
+                        )
+                        .help(isArmed ? "点击确认结束 \(entry.name)" : "结束 \(entry.name)")
+                        .accessibilityLabel(isArmed ? "确认结束 \(entry.name)" : "结束 \(entry.name)")
+                        .accessibilityHint(isArmed ? "再次激活以立即结束进程" : "激活后需在 3.5 秒内再次确认")
                     }
 
                     Text(ProcessMetricFormatter.metricValue(for: entry, category: category))
@@ -452,14 +492,12 @@ private struct ProcessFeedbackPill: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 4)
-            Button(action: dismiss) {
-                Image(systemName: DeckBarSymbols.close)
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 16, height: 16)
-                    .background(Color.primary.opacity(0.08), in: Circle())
-            }
-            .buttonStyle(.plain)
+            DeckBarIconButton(
+                systemImage: DeckBarSymbols.close,
+                accessibilityLabel: "关闭提示",
+                style: .dismiss(size: 16, iconSize: 8),
+                action: dismiss
+            )
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)

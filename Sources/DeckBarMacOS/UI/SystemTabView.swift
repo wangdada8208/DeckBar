@@ -88,10 +88,16 @@ struct SystemTabView: View {
 
     private func memoryCard(_ telemetry: SystemSnapshot) -> some View {
         let ratio = memoryRatio(telemetry)
+        let usageSummary = "\(TelemetryFormatting.byteCount(telemetry.memoryUsedBytes)) / \(TelemetryFormatting.byteCount(telemetry.memoryTotalBytes))"
+        let breakdown = TelemetryFormatting.memoryBreakdown(telemetry.memoryBreakdown)
+        let accessibilitySummary = breakdown.isEmpty
+            ? "\(TelemetryFormatting.percent(ratio))，\(memoryPressureLabel(telemetry.memoryPressure))，\(usageSummary)"
+            : "\(TelemetryFormatting.percent(ratio))，\(memoryPressureLabel(telemetry.memoryPressure))，\(usageSummary)，\(breakdown)"
         return BentoMetricCard(
             title: "内存",
             systemImage: DeckBarSymbols.memory,
             tint: DeckBarTheme.violet,
+            accessibilityValueText: accessibilitySummary,
             action: categoryAction(.memory)
         ) {
             HStack(alignment: .firstTextBaseline) {
@@ -102,27 +108,29 @@ struct SystemTabView: View {
                 DeckBarPill(text: memoryPressureLabel(telemetry.memoryPressure), color: memoryPressureColor(telemetry.memoryPressure))
             }
             DeckBarProgressBar(value: ratio, color: memoryPressureColor(telemetry.memoryPressure), height: 7)
-            Text("\(TelemetryFormatting.byteCount(telemetry.memoryUsedBytes)) / \(TelemetryFormatting.byteCount(telemetry.memoryTotalBytes))")
-                .help(memoryDetails(telemetry.memoryBreakdown))
+            Text(usageSummary)
                 .deckBarSecondaryDigitCaption2()
                 .lineLimit(1)
         }
     }
 
     private func diskCard(_ telemetry: SystemSnapshot) -> some View {
-        BentoMetricCard(
+        let freeText = TelemetryFormatting.byteCount(telemetry.diskFreeBytes)
+        let breakdown = TelemetryFormatting.diskBreakdown(telemetry)
+        let accessibilitySummary = "\(freeText) 剩余可用，\(breakdown)，读 \(TelemetryFormatting.bytesPerSecond(telemetry.diskReadBytesPerSec))，写 \(TelemetryFormatting.bytesPerSecond(telemetry.diskWriteBytesPerSec))"
+        return BentoMetricCard(
             title: "磁盘",
             systemImage: DeckBarSymbols.disk,
             tint: DeckBarTheme.amber,
+            accessibilityValueText: accessibilitySummary,
             action: categoryAction(.disk)
         ) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(TelemetryFormatting.byteCount(telemetry.diskFreeBytes))
+                Text(freeText)
                     .font(.system(size: 22, weight: .bold, design: .rounded))
                     .monospacedDigit()
                 Text("剩余可用")
                     .deckBarSecondaryCaption2()
-                    .help(diskDetails(telemetry))
             }
             Spacer(minLength: 0)
             HStack {
@@ -148,18 +156,6 @@ struct SystemTabView: View {
     private func categoryAction(_ category: SystemMetricCategory) -> (() -> Void)? {
         guard let onSelectCategory else { return nil }
         return { onSelectCategory(category) }
-    }
-
-    private func memoryDetails(_ details: MemoryBreakdown?) -> String {
-        guard let details else { return "" }
-        let bytes = TelemetryFormatting.byteCount
-        return "应用 \(bytes(details.appBytes)) · 固定 \(bytes(details.wiredBytes)) · 压缩 \(bytes(details.compressedBytes)) · 缓存 \(bytes(details.cachedFileBytes))"
-    }
-
-    private func diskDetails(_ telemetry: SystemSnapshot) -> String {
-        guard let immediate = telemetry.diskImmediatelyAvailableBytes else { return "系统估计可供重要用途使用的空间" }
-        let difference = telemetry.diskFreeBytes > immediate ? telemetry.diskFreeBytes - immediate : 0
-        return "立即可用 \(TelemetryFormatting.byteCount(immediate)) · 预计额外可用 \(TelemetryFormatting.byteCount(difference))"
     }
 
     private func memoryRatio(_ telemetry: SystemSnapshot) -> Double {
@@ -195,17 +191,30 @@ private struct BentoMetricCard<Content: View>: View {
     let title: String
     let systemImage: String
     let tint: Color
+    var accessibilityValueText: String? = nil
     var action: (() -> Void)? = nil
     @ViewBuilder let content: Content
     @State private var isHovered = false
 
     var body: some View {
         if let action {
-            Button(action: action) {
+            let button = Button(action: action) {
                 cardBody
             }
             .buttonStyle(DeckBarPressButtonStyle())
             .help("点击查看 \(title) 占用进程")
+            if let accessibilityValueText, !accessibilityValueText.isEmpty {
+                button
+                    .accessibilityLabel(title)
+                    .accessibilityValue(accessibilityValueText)
+            } else {
+                button
+            }
+        } else if let accessibilityValueText, !accessibilityValueText.isEmpty {
+            cardBody
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(title)
+                .accessibilityValue(accessibilityValueText)
         } else {
             cardBody
         }

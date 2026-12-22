@@ -92,10 +92,12 @@ struct SettingsView: View {
                         }
                     }
                 } else {
-                    TextField("粘贴 DECKBAR-PRO- 密钥", text: $licenseKeyInput)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.caption.monospaced())
-                        .onSubmit(activateLicense)
+                    DeckBarLabeledField(label: "DeckBar Pro 密钥") {
+                        TextField("粘贴 DECKBAR-PRO- 密钥", text: $licenseKeyInput)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.caption.monospaced())
+                            .onSubmit(activateLicense)
+                    }
 
                     if let error = model.licenseController.activationError {
                         Text(error)
@@ -321,10 +323,12 @@ struct SettingsView: View {
 
                     DisclosureGroup(isExpanded: $showsTokenEditor) {
                         VStack(alignment: .leading, spacing: 7) {
-                            SecureField("粘贴个人访问令牌", text: $gitHubTokenInput)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.caption)
-                                .onSubmit(saveGitHubToken)
+                            DeckBarLabeledField(label: "GitHub 个人访问令牌") {
+                                SecureField("粘贴个人访问令牌", text: $gitHubTokenInput)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.caption)
+                                    .onSubmit(saveGitHubToken)
+                            }
                             HStack(spacing: 8) {
                                 Button("保存到钥匙串", action: saveGitHubToken)
                                 .buttonStyle(.bordered)
