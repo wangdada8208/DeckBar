@@ -248,57 +248,27 @@ private struct CategorySwitcherBar: View {
     let selection: SystemMetricCategory
     let namespaceID: Namespace.ID
     let onSelect: (SystemMetricCategory) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(SystemMetricCategory.allCases) { category in
-                let isSelected = selection == category
-                Button {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.88)) {
-                        onSelect(category)
-                    }
-                } label: {
-                    ZStack {
-                        if isSelected {
-                            Capsule()
-                                .fill(Color.primary.opacity(0.14))
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(
-                                            LinearGradient(
-                                                colors: [.white.opacity(0.30), .white.opacity(0.07)],
-                                                startPoint: .top,
-                                                endPoint: .bottom
-                                            ),
-                                            lineWidth: 0.8
-                                        )
-                                )
-                                .deckBarNativeGlass(in: Capsule(), tint: categoryTint(category).opacity(0.35))
-                                .matchedGeometryEffect(id: "selected-process-category", in: namespaceID)
-                        }
-                        HStack(spacing: 4) {
-                            Image(systemName: category.symbolName)
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(isSelected ? categoryTint(category) : .secondary)
-                            Text(category.shortTitle)
-                                .font(.system(size: 11, weight: .semibold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                        }
-                        .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.64))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 5)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(DeckBarPressButtonStyle())
-            }
-        }
-        .padding(3)
-        .deckBarGlass(in: Capsule())
-        .frame(height: 30)
+        DeckBarSegmentedControl(
+            options: SystemMetricCategory.allCases,
+            selection: selection,
+            namespaceID: namespaceID,
+            matchedGeometryID: "selected-process-category",
+            height: 30,
+            itemSpacing: 4,
+            iconSize: 10,
+            horizontalPadding: 6,
+            verticalPadding: 5,
+            unselectedOpacity: 0.64,
+            title: \.shortTitle,
+            systemImage: \.symbolName,
+            selectedTint: { categoryTint($0).opacity(0.35) },
+            iconColor: { category, isSelected in
+                isSelected ? categoryTint(category) : Color.secondary
+            },
+            onSelect: onSelect
+        )
     }
 
     private func categoryTint(_ category: SystemMetricCategory) -> Color {

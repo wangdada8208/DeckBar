@@ -66,9 +66,13 @@ struct AgentQuotaTabView: View {
                     .deckBarSecondaryDigitCaption2()
             }
             Spacer()
-            CompactCapsuleToggle(isOn: showUninstalled) {
-                updateShowUninstalled(!showUninstalled)
-            }
+            CompactCapsuleToggle(
+                title: "显示未安装",
+                isOn: Binding(
+                    get: { showUninstalled },
+                    set: { updateShowUninstalled($0) }
+                )
+            )
             refreshButton
         }
     }
@@ -112,37 +116,6 @@ struct AgentQuotaTabView: View {
             await model.agentQuotaHub.setShowUninstalled(newValue)
             refreshNow()
         }
-    }
-}
-
-private struct CompactCapsuleToggle: View {
-    let isOn: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Text("显示未安装")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(isOn ? .primary : .secondary)
-                ZStack(alignment: isOn ? .trailing : .leading) {
-                    Capsule()
-                        .fill(isOn ? DeckBarTheme.accent.opacity(0.75) : Color.primary.opacity(0.14))
-                        .frame(width: 26, height: 16)
-                    Circle()
-                        .fill(.white)
-                        .frame(width: 12, height: 12)
-                        .padding(2)
-                        .shadow(color: .black.opacity(0.15), radius: 1, x: 0, y: 0.5)
-                }
-            }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 5)
-            .contentShape(Capsule())
-            .deckBarGlass(in: Capsule(), interactive: true)
-        }
-        .buttonStyle(.plain)
-        .animation(.easeInOut(duration: 0.16), value: isOn)
     }
 }
 
@@ -209,7 +182,7 @@ private struct AgentQuotaCardView: View {
                     .foregroundStyle(color)
                     .frame(minWidth: 43, alignment: .trailing)
             }
-            DeckBarProgressBar(value: remaining / 100, color: color, height: 5)
+            DeckBarProgressBar(value: remaining / 100, color: color, height: 5, isDecorative: true)
             if let detail = window.detail {
                 Text(detail).font(.caption2).foregroundStyle(.secondary)
             }

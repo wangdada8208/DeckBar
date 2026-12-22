@@ -299,7 +299,12 @@ private struct ExternalVolumeCardView: View {
                         .deckBarSecondaryDigitCaption2()
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
-                        DeckBarProgressBar(value: volume.usedFraction, color: volume.isSlowUSB2 ? DeckBarTheme.amber : DeckBarTheme.cyan, height: 5)
+                        DeckBarProgressBar(
+                            value: volume.usedFraction,
+                            color: volume.isSlowUSB2 ? DeckBarTheme.amber : DeckBarTheme.cyan,
+                            height: 5,
+                            accessibilityLabel: "已用空间"
+                        )
                         HStack {
                             Text("可用 \(ExternalVolumePolicy.formatCapacity(volume.availableBytes)) / 共 \(ExternalVolumePolicy.formatCapacity(volume.totalBytes))")
                                 .deckBarSecondaryDigitCaption2()
@@ -359,7 +364,7 @@ private struct BluetoothBatteryRowView: View {
             }
 
             if let percent = device.batteryPercent {
-                DeckBarProgressBar(value: Double(percent) / 100, color: accentColor, height: 4.5)
+                DeckBarProgressBar(value: Double(percent) / 100, color: accentColor, height: 4.5, isDecorative: true)
             }
 
             if !device.subBatteries.isEmpty {

@@ -757,55 +757,23 @@ private struct ClamshellHelpPanel: View {
 private struct SegmentedTabBar: View {
     @Binding var selection: DeckBarPopoverTabKind
     let namespaceID: Namespace.ID
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(DeckBarPopoverTabKind.allCases, id: \.self) { tab in
-                Button {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.88)) {
-                        selection = tab
-                    }
-                } label: {
-                    ZStack {
-                        if selection == tab {
-                            Capsule()
-                                .fill(Color.primary.opacity(0.14))
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(
-                                            LinearGradient(
-                                                colors: [.white.opacity(0.30), .white.opacity(0.07)],
-                                                startPoint: .top,
-                                                endPoint: .bottom
-                                            ),
-                                            lineWidth: 0.8
-                                        )
-                                )
-                                .deckBarNativeGlass(in: Capsule())
-                                .matchedGeometryEffect(id: "selected-tab", in: namespaceID)
-                        }
-                        HStack(spacing: 3) {
-                            Image(systemName: tab.systemImage)
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text(tab.title)
-                                .font(.system(size: 11, weight: .semibold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                        }
-                        .foregroundStyle(selection == tab ? Color.primary : Color.primary.opacity(0.62))
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 6)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(DeckBarPressButtonStyle())
-            }
-        }
-        .padding(3)
-        .deckBarGlass(in: Capsule())
-        .frame(height: 32)
+        DeckBarSegmentedControl(
+            options: DeckBarPopoverTabKind.allCases,
+            selection: selection,
+            namespaceID: namespaceID,
+            matchedGeometryID: "selected-tab",
+            height: 32,
+            itemSpacing: 3,
+            iconSize: 10.5,
+            horizontalPadding: 4,
+            verticalPadding: 6,
+            unselectedOpacity: 0.62,
+            title: \.title,
+            systemImage: \.systemImage,
+            onSelect: { selection = $0 }
+        )
     }
 }
 

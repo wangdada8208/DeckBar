@@ -203,6 +203,171 @@ struct DeckBarSettingToggle: View {
     }
 }
 
+struct DeckBarCapsuleToggleStyle: ToggleStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack(spacing: 5) {
+                configuration.label
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(configuration.isOn ? .primary : .secondary)
+                ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+                    Capsule()
+                        .fill(configuration.isOn ? DeckBarTheme.accent.opacity(0.75) : Color.primary.opacity(0.14))
+                        .frame(width: 26, height: 16)
+                    Circle()
+                        .fill(.white)
+                        .frame(width: 12, height: 12)
+                        .padding(2)
+                        .shadow(color: .black.opacity(0.15), radius: 1, x: 0, y: 0.5)
+                }
+                .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
+            .contentShape(Capsule())
+            .deckBarGlass(in: Capsule(), interactive: true)
+        }
+        .buttonStyle(.plain)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: configuration.isOn)
+        .accessibilityRemoveTraits(.isButton)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(configuration.isOn ? "开" : "关")
+    }
+}
+
+struct CompactCapsuleToggle: View {
+    let title: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(title, isOn: $isOn)
+            .toggleStyle(DeckBarCapsuleToggleStyle())
+    }
+}
+
+struct DeckBarSegmentedControl<Option: Hashable>: View {
+    let options: [Option]
+    let selection: Option
+    let namespaceID: Namespace.ID
+    let matchedGeometryID: String
+    let height: CGFloat
+    let itemSpacing: CGFloat
+    let iconSize: CGFloat
+    let horizontalPadding: CGFloat
+    let verticalPadding: CGFloat
+    let unselectedOpacity: Double
+    let title: (Option) -> String
+    let systemImage: (Option) -> String
+    let selectedTint: (Option) -> Color?
+    let iconColor: (Option, Bool) -> Color?
+    let onSelect: (Option) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(
+        options: [Option],
+        selection: Option,
+        namespaceID: Namespace.ID,
+        matchedGeometryID: String,
+        height: CGFloat = 32,
+        itemSpacing: CGFloat = 3,
+        iconSize: CGFloat = 10.5,
+        horizontalPadding: CGFloat = 4,
+        verticalPadding: CGFloat = 6,
+        unselectedOpacity: Double = 0.62,
+        title: @escaping (Option) -> String,
+        systemImage: @escaping (Option) -> String,
+        selectedTint: @escaping (Option) -> Color? = { _ in nil },
+        iconColor: @escaping (Option, Bool) -> Color? = { _, _ in nil },
+        onSelect: @escaping (Option) -> Void
+    ) {
+        self.options = options
+        self.selection = selection
+        self.namespaceID = namespaceID
+        self.matchedGeometryID = matchedGeometryID
+        self.height = height
+        self.itemSpacing = itemSpacing
+        self.iconSize = iconSize
+        self.horizontalPadding = horizontalPadding
+        self.verticalPadding = verticalPadding
+        self.unselectedOpacity = unselectedOpacity
+        self.title = title
+        self.systemImage = systemImage
+        self.selectedTint = selectedTint
+        self.iconColor = iconColor
+        self.onSelect = onSelect
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.self) { option in
+                let isSelected = selection == option
+                Button {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.88)) {
+                        onSelect(option)
+                    }
+                } label: {
+                    ZStack {
+                        if isSelected {
+                            Capsule()
+                                .fill(Color.primary.opacity(0.14))
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(
+                                            LinearGradient(
+                                                colors: [.white.opacity(0.30), .white.opacity(0.07)],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            ),
+                                            lineWidth: 0.8
+                                        )
+                                )
+                                .deckBarNativeGlass(in: Capsule(), tint: selectedTint(option))
+                                .matchedGeometryEffect(id: matchedGeometryID, in: namespaceID)
+                        }
+                        HStack(spacing: itemSpacing) {
+                            segmentIcon(for: option, isSelected: isSelected)
+                            Text(title(option))
+                                .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(unselectedOpacity))
+                        .padding(.horizontal, horizontalPadding)
+                        .padding(.vertical, verticalPadding)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(DeckBarPressButtonStyle())
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
+            }
+        }
+        .padding(3)
+        .deckBarGlass(in: Capsule())
+        .frame(height: height)
+    }
+
+    @ViewBuilder
+    private func segmentIcon(for option: Option, isSelected: Bool) -> some View {
+        if let tint = iconColor(option, isSelected) {
+            Image(systemName: systemImage(option))
+                .font(.system(size: iconSize, weight: .semibold))
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: systemImage(option))
+                .font(.system(size: iconSize, weight: .semibold))
+                .accessibilityHidden(true)
+        }
+    }
+}
+
 
 struct DeckBarTextPair: View {
     let title: String
@@ -254,9 +419,11 @@ struct DeckBarSectionTitle: View {
     var body: some View {
         HStack(spacing: 5) {
             DeckBarIconBadge(systemImage: systemImage, color: tint, size: 19, iconSize: 10)
+                .accessibilityHidden(true)
             Text(title)
                 .font(.caption.weight(.bold))
                 .foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
         }
     }
 }
@@ -592,6 +759,7 @@ struct LiveAreaChart: View {
     let values: [Double]
     let color: Color
     var height: CGFloat = 34
+    var accessibilitySummary: String? = nil
 
     var body: some View {
         Canvas { context, size in
@@ -635,6 +803,22 @@ struct LiveAreaChart: View {
         }
         .frame(height: height)
         .background(color.opacity(0.055), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .modifier(LiveAreaChartAccessibilityModifier(accessibilitySummary: accessibilitySummary))
+    }
+}
+
+private struct LiveAreaChartAccessibilityModifier: ViewModifier {
+    let accessibilitySummary: String?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let accessibilitySummary, !accessibilitySummary.isEmpty {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(accessibilitySummary))
+        } else {
+            content.accessibilityHidden(true)
+        }
     }
 }
 
@@ -642,6 +826,16 @@ struct DeckBarProgressBar: View {
     let value: Double
     let color: Color
     var height: CGFloat = 7
+    var accessibilityLabel: String? = nil
+    var isDecorative: Bool = false
+
+    private var clampedValue: Double {
+        value.isFinite ? min(1, max(0, value)) : 0
+    }
+
+    private var percentageText: String {
+        "\(Int((clampedValue * 100).rounded()))%"
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -656,7 +850,7 @@ struct DeckBarProgressBar: View {
                             endPoint: .trailing
                         )
                     )
-                    .frame(width: geometry.size.width * CGFloat(min(1, max(0, value))))
+                    .frame(width: geometry.size.width * CGFloat(clampedValue))
                     .overlay(alignment: .top) {
                         Capsule()
                             .fill(.white.opacity(0.24))
@@ -666,6 +860,33 @@ struct DeckBarProgressBar: View {
             }
         }
         .frame(height: height)
+        .modifier(ProgressBarAccessibilityModifier(
+            accessibilityLabel: accessibilityLabel,
+            percentageText: percentageText,
+            isDecorative: isDecorative
+        ))
+    }
+}
+
+private struct ProgressBarAccessibilityModifier: ViewModifier {
+    let accessibilityLabel: String?
+    let percentageText: String
+    let isDecorative: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isDecorative {
+            content.accessibilityHidden(true)
+        } else if let accessibilityLabel {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(accessibilityLabel))
+                .accessibilityValue(Text(percentageText))
+        } else {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityValue(Text(percentageText))
+        }
     }
 }
 

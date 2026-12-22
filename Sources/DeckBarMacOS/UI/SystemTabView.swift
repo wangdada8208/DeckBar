@@ -101,7 +101,7 @@ struct SystemTabView: View {
                 Spacer()
                 DeckBarPill(text: memoryPressureLabel(telemetry.memoryPressure), color: memoryPressureColor(telemetry.memoryPressure))
             }
-            DeckBarProgressBar(value: ratio, color: memoryPressureColor(telemetry.memoryPressure), height: 7)
+            DeckBarProgressBar(value: ratio, color: memoryPressureColor(telemetry.memoryPressure), height: 7, isDecorative: true)
             Text("\(TelemetryFormatting.byteCount(telemetry.memoryUsedBytes)) / \(TelemetryFormatting.byteCount(telemetry.memoryTotalBytes))")
                 .help(memoryDetails(telemetry.memoryBreakdown))
                 .deckBarSecondaryDigitCaption2()

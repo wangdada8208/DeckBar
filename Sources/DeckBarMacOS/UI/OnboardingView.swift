@@ -63,6 +63,7 @@ struct OnboardingView: View {
                 VStack(spacing: 6) {
                     Text("欢迎使用 DeckBar")
                         .font(.system(size: 24, weight: .bold, design: .rounded))
+                        .accessibilityAddTraits(.isHeader)
                     Text("显示器、外设、剪贴板、系统状态和 Agent 额度，都收进一个清爽的菜单栏控制中心。")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -88,6 +89,7 @@ struct OnboardingView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("先调成你喜欢的样子")
                         .font(.system(size: 21, weight: .bold, design: .rounded))
+                        .accessibilityAddTraits(.isHeader)
                     Text("这些设置以后随时可以在齿轮页里修改。")
                         .deckBarSecondaryCaption()
                 }
@@ -134,6 +136,7 @@ struct OnboardingView: View {
                         .foregroundStyle(DeckBarTheme.green)
                     Text("权限与小贴士")
                         .font(.system(size: 22, weight: .bold, design: .rounded))
+                        .accessibilityAddTraits(.isHeader)
                     Text("DeckBar 默认只做必要的事，并把敏感操作说清楚。")
                         .deckBarSecondaryCaption()
                         .multilineTextAlignment(.center)
