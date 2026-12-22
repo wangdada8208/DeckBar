@@ -18,6 +18,6 @@ public extension ClamshellBackend {
     func heartbeatClamshellLease(leaseSeconds: Int) async -> Bool { false }
 
     func installHelper() -> ClamshellHelperStatus {
-        .unavailable("当前后端不支持安装特权助手。")
+        .unavailable(CoreL10n.clamshellHelperInstallUnsupported)
     }
 }

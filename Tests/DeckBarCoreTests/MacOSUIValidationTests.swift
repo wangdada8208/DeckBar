@@ -149,6 +149,37 @@ final class AppModelLifecycleTests: XCTestCase {
         await model.publishState()
         XCTAssertEqual(model.lastAppliedRevision, applied)
     }
+
+    @MainActor
+    func testAppLanguageSwitchingUpdatesLocalizationAndPersists() {
+        let key = DeckBarLocalization.userDefaultsKey
+        let previousSaved = UserDefaults.standard.string(forKey: key)
+        let previousOverride = DeckBarLocalization.overrideLanguage
+        defer {
+            if let previousSaved {
+                UserDefaults.standard.set(previousSaved, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+            DeckBarLocalization.overrideLanguage = previousOverride
+        }
+
+        UserDefaults.standard.removeObject(forKey: key)
+        let model = makeUIModel()
+        XCTAssertEqual(model.appLanguage, .system)
+
+        model.setAppLanguage(.simplifiedChinese)
+        XCTAssertEqual(model.appLanguage, .simplifiedChinese)
+        XCTAssertEqual(DeckBarLocalization.overrideLanguage, .simplifiedChinese)
+        XCTAssertEqual(UserDefaults.standard.string(forKey: key), DeckBarLanguage.simplifiedChinese.rawValue)
+        XCTAssertEqual(L10n.tabDisplay, "显示")
+
+        model.setAppLanguage(.english)
+        XCTAssertEqual(model.appLanguage, .english)
+        XCTAssertEqual(DeckBarLocalization.overrideLanguage, .english)
+        XCTAssertEqual(UserDefaults.standard.string(forKey: key), DeckBarLanguage.english.rawValue)
+        XCTAssertEqual(L10n.tabDisplay, "Display")
+    }
 }
 
 final class MacAppVersionInfoTests: XCTestCase {

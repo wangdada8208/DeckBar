@@ -18,7 +18,7 @@ final class AntigravityQuotaProviderTests: XCTestCase {
 
         XCTAssertEqual(snapshot.status, .warning)
         XCTAssertEqual(snapshot.remainingPercent ?? -1, 18, accuracy: 0.001)
-        XCTAssertTrue(snapshot.usageSummary.contains("本地缓存"))
+        XCTAssertTrue(snapshot.usageSummary.contains("Local Cache"))
         XCTAssertTrue(snapshot.usageSummary.contains("claude-and-gpt"))
     }
 
@@ -116,7 +116,7 @@ final class AntigravityQuotaProviderTests: XCTestCase {
         let fs = credentialFileSystem(expiresAt: TestClock.now.addingTimeInterval(-60), includeRefreshToken: true)
         let snapshot = await AntigravityQuotaProvider(fileSystem: fs, now: { TestClock.now }).fetchQuota()
         XCTAssertEqual(snapshot.status, .unavailable)
-        XCTAssertTrue(snapshot.usageSummary.contains("访问令牌已过期"))
+        XCTAssertTrue(snapshot.usageSummary.contains("access token expired"))
     }
 
     func testExpiredAccessTokenWithoutRefreshTokenReturnsSignedOut() async {
@@ -135,7 +135,7 @@ final class AntigravityQuotaProviderTests: XCTestCase {
         let http = MockQuotaHTTPClient(result: .failure(.timeout))
         let snapshot = await AntigravityQuotaProvider(fileSystem: credentialFileSystem(), httpClient: http, now: { TestClock.now }).fetchQuota()
         XCTAssertEqual(snapshot.status, .unavailable)
-        XCTAssertTrue(snapshot.usageSummary.contains("超时"))
+        XCTAssertTrue(snapshot.usageSummary.contains("timed out"))
     }
 
     func testLiveRequestIsReadOnlyPostAndDoesNotLeakToken() async {

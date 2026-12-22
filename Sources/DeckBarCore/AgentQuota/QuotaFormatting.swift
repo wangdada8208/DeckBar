@@ -80,13 +80,13 @@ public enum QuotaFormatting {
 
     public static func resetCountdown(from now: Date, to resetDate: Date) -> String {
         let interval = resetDate.timeIntervalSince(now)
-        guard interval > 0 else { return "即将重置" }
+        guard interval > 0 else { return CoreL10n.quotaResetSoon }
         let totalMinutes = Int((interval / 60).rounded(.up))
         let (days, remainder) = totalMinutes.quotientAndRemainder(dividingBy: 24 * 60)
         let (hours, minutes) = remainder.quotientAndRemainder(dividingBy: 60)
-        if days > 0 { return hours > 0 ? "\(days) 天 \(hours) 小时后重置" : "\(days) 天后重置" }
-        if hours > 0 { return minutes > 0 ? "\(hours) 小时 \(minutes) 分钟后重置" : "\(hours) 小时后重置" }
-        return "\(max(1, minutes)) 分钟后重置"
+        if days > 0 { return hours > 0 ? CoreL10n.quotaResetDaysHours(days, hours) : CoreL10n.quotaResetDays(days) }
+        if hours > 0 { return minutes > 0 ? CoreL10n.quotaResetHoursMinutes(hours, minutes) : CoreL10n.quotaResetHours(hours) }
+        return CoreL10n.quotaResetMinutes(max(1, minutes))
     }
 
     public static func summary(
@@ -95,7 +95,7 @@ public enum QuotaFormatting {
         prefix: String? = nil,
         note: String? = nil
     ) -> String {
-        var parts = [prefix, "最紧张：\(window.label)", "已用 \(percentString(window.usedPercent))"] as [String?]
+        var parts = [prefix, CoreL10n.quotaSummaryTightest(window.label), CoreL10n.quotaSummaryUsed(percentString(window.usedPercent))] as [String?]
         if let resetsAt = window.resetsAt { parts.append(resetCountdown(from: now, to: resetsAt)) }
         parts.append(note)
         return parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")

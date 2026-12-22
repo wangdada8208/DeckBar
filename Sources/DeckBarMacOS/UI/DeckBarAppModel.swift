@@ -66,6 +66,7 @@ final class DeckBarAppModel {
     private(set) var updateAuthSource: UpdateAuthSource = .none
     private(set) var autoCheckUpdates: Bool
     private(set) var dismissedUpdateTagName: String?
+    private(set) var appLanguage: DeckBarLanguage
     var hasCompletedOnboarding: Bool {
         didSet {
             UserDefaults.standard.set(hasCompletedOnboarding, forKey: "app.hasCompletedOnboarding")
@@ -162,6 +163,14 @@ final class DeckBarAppModel {
         openSettingsRequestID &+= 1
     }
 
+    func setAppLanguage(_ language: DeckBarLanguage) {
+        guard appLanguage != language else { return }
+        appLanguage = language
+        UserDefaults.standard.set(language.rawValue, forKey: DeckBarLocalization.userDefaultsKey)
+        DeckBarLocalization.overrideLanguage = language
+        onMenuBarChange?()
+    }
+
     var visibleClipboardEntries: [ClipboardEntry] {
         let maxCount = featureGate.maxClipboardEntries
         if clipboardEntries.count <= maxCount {
@@ -239,6 +248,10 @@ final class DeckBarAppModel {
         hasCompletedOnboarding = defaults.object(forKey: "app.hasCompletedOnboarding") as? Bool ?? false
         autoCheckUpdates = defaults.object(forKey: "updates.autoCheckEnabled") as? Bool ?? true
         dismissedUpdateTagName = defaults.string(forKey: "updates.dismissedTagName")
+        let savedLanguage = defaults.string(forKey: DeckBarLocalization.userDefaultsKey)
+            .flatMap(DeckBarLanguage.init(rawValue:)) ?? .system
+        appLanguage = savedLanguage
+        DeckBarLocalization.overrideLanguage = savedLanguage
 
         mouseScrollSettings = MouseScrollSettings(
             reverseExternalMouseScroll: Self.boolDefault(defaults, "mouseScroll.reverseExternal", fallback: false),
@@ -537,7 +550,7 @@ final class DeckBarAppModel {
             guard !results.isEmpty else { return }
             let failures = results.filter { !$0.succeeded }
             if failures.isEmpty {
-                showVolumeFeedback(message: "已安全推出全部 \(results.count) 个卷", isError: false)
+                showVolumeFeedback(message: L10n.peripheralsVolumeEjectedAll(results.count), isError: false)
             } else if let firstFailure = failures.first {
                 showVolumeFeedback(message: firstFailure.message, isError: true)
             }
@@ -624,7 +637,7 @@ final class DeckBarAppModel {
 
     func selectClipboardEntry(_ entry: ClipboardEntry) {
         clipboardMonitor?.copyEntryToPasteboard(entry)
-        showClipboardCopiedFeedback("已复制")
+        showClipboardCopiedFeedback(L10n.clipboardFeedbackCopied)
         if isFeatureUnlocked(.clipboardProFeatures),
            clipboardSettings.pasteOnSelectEnabled,
            enablesLiveHardwareMonitors,
@@ -803,14 +816,14 @@ final class DeckBarAppModel {
     var keepAwakeDescription: String {
         switch powerKeep.preventIdleSleep {
         case .off:
-            return "关闭"
+            return L10n.commonOff
         case .indefinite:
-            return "永久"
+            return L10n.commonIndefinite
         case .timed(let until):
             let minutes = max(0, Int(until.timeIntervalSinceNow / 60))
-            return "\(minutes) 分钟"
+            return L10n.commonMinutes(minutes)
         case .untilBatteryBelow(let percent):
-            return "电量高于 \(percent.value)%"
+            return L10n.keepAwakeBatteryAbove(percent.value)
         }
     }
 
@@ -1372,10 +1385,10 @@ extension MenuBarMetric {
     var title: String {
         switch self {
         case .cpu: "CPU"
-        case .network: "网速"
-        case .memory: "内存"
-        case .temperature: "温度"
-        case .quota: "额度"
+        case .network: L10n.metricNetwork
+        case .memory: L10n.metricMemory
+        case .temperature: L10n.metricTemperature
+        case .quota: L10n.metricQuota
         }
     }
 }

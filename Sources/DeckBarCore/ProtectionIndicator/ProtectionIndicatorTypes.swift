@@ -100,12 +100,12 @@ public enum ProtectionIndicatorStatus: Equatable, Sendable {
 
     public var badgeText: String {
         switch self {
-        case .unsupported: "仅 macOS 27.3+"
-        case .needsAuthorization: "需授权"
-        case .ready: "已就绪"
-        case .active: "已隐藏"
-        case .restored: "已恢复"
-        case .error: "需关注"
+        case .unsupported: CoreL10n.protectionBadgeUnsupported
+        case .needsAuthorization: CoreL10n.protectionBadgeNeedsAuth
+        case .ready: CoreL10n.protectionBadgeReady
+        case .active: CoreL10n.protectionBadgeActive
+        case .restored: CoreL10n.protectionBadgeRestored
+        case .error: CoreL10n.protectionBadgeError
         }
     }
 
@@ -241,33 +241,33 @@ public enum ProtectionIndicatorError: Error, LocalizedError, Equatable, Sendable
     public var errorDescription: String? {
         switch self {
         case .unrecognizedTrackedApplications:
-            "无法识别控制中心的菜单栏列表格式，已停止修改以避免影响其他图标。"
+            CoreL10n.protectionErrorUnrecognizedAllowlist
         case .duplicateTrackedTarget:
-            "检测到重复的 AXVisualSupportAgent 条目，已跳过修改。"
+            CoreL10n.protectionErrorDuplicateAXEntry
         case .invalidSnapshot:
-            "已保存的原始菜单栏快照无效，无法自动还原。"
+            CoreL10n.protectionErrorInvalidSnapshot
         case .malformedLiveActivityFormat:
-            "无法识别系统的实时活动偏好格式，已跳过修改。"
+            CoreL10n.protectionErrorUnrecognizedLiveActivity
         case .controlCenterAccessDenied:
-            "尚未获得控制中心偏好目录访问权限，请先完成授权。"
+            CoreL10n.protectionErrorMissingControlCenterAuth
         case .controlCenterMissing:
-            "未找到控制中心偏好文件，请先在系统设置中打开“菜单栏”后重试。"
+            CoreL10n.protectionErrorControlCenterPlistMissing
         case .controlCenterReadFailed:
-            "无法读取控制中心菜单栏设置。"
+            CoreL10n.protectionErrorControlCenterReadFailed
         case .controlCenterWriteFailed:
-            "无法写入控制中心菜单栏设置，请确认已授权 Preferences 目录。"
+            CoreL10n.protectionErrorControlCenterWriteFailed
         case .universalAccessAccessDenied:
-            "尚未获得 com.apple.universalaccess.plist 写入权限，请先完成授权。"
+            CoreL10n.protectionErrorMissingUniversalAccessAuth
         case .universalAccessReadFailed:
-            "无法读取系统实时活动设置。"
+            CoreL10n.protectionErrorLiveActivityReadFailed
         case .universalAccessVerificationFailed:
-            "写入实时活动设置后未能验证生效。"
+            CoreL10n.protectionErrorLiveActivityVerifyFailed
         case .privateAPIUnavailable:
-            "当前 macOS 版本不包含实时活动控制接口，已自动跳过。"
+            CoreL10n.protectionErrorLiveActivityUnsupported
         case .visibilityFormatUnexpected:
-            "检测到未知的菜单栏可见性键值格式，已停止修改。"
+            CoreL10n.protectionErrorUnknownVisibilityFormat
         case .verificationFailed:
-            "修改控制中心菜单栏设置后未能验证生效。"
+            CoreL10n.protectionErrorControlCenterVerifyFailed
         }
     }
 }

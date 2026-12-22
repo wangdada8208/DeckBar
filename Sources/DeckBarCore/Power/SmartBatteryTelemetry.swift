@@ -205,31 +205,37 @@ public enum SmartBatteryTelemetryParser {
 }
 
 public enum BatteryFormatting {
-    public static func durationChinese(minutes: Int) -> String {
-        guard minutes > 0 else { return "即将充满" }
+    public static func duration(minutes: Int) -> String {
+        guard minutes > 0 else { return CoreL10n.batteryAlmostFull }
         let hours = minutes / 60
         let remainingMinutes = minutes % 60
         if hours > 0, remainingMinutes > 0 {
-            return "\(hours) 小时 \(remainingMinutes) 分钟"
+            return CoreL10n.batteryDurationHoursMinutes(hours, remainingMinutes)
         }
         if hours > 0 {
-            return "\(hours) 小时"
+            return CoreL10n.batteryDurationHours(hours)
         }
-        return "\(remainingMinutes) 分钟"
+        return CoreL10n.batteryDurationMinutes(remainingMinutes)
+    }
+
+    public static func durationChinese(minutes: Int) -> String {
+        DeckBarLocalization.withLanguage(.simplifiedChinese) {
+            duration(minutes: minutes)
+        }
     }
 
     public static func timeEstimateSummary(for battery: BatteryStatus) -> String? {
         if battery.isFullyCharged && battery.isOnACPower {
-            return "已充满"
+            return CoreL10n.batteryFullyCharged
         }
         if battery.isCharging, let minutes = battery.timeToFullMinutes {
-            return "约 \(durationChinese(minutes: minutes))充满"
+            return CoreL10n.batteryTimeToFull(duration(minutes: minutes))
         }
         if battery.isCharging {
-            return "正在计算充满时间"
+            return CoreL10n.batteryCalculatingTimeToFull
         }
         if !battery.isOnACPower, let minutes = battery.timeToEmptyMinutes {
-            return "预计可用 \(durationChinese(minutes: minutes))"
+            return CoreL10n.batteryTimeRemaining(duration(minutes: minutes))
         }
         return nil
     }

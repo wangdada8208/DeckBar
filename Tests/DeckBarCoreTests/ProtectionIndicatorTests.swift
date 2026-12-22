@@ -36,8 +36,8 @@ final class ProtectionIndicatorTests: XCTestCase {
         XCTAssertTrue(ProtectionIndicatorStatus.active.isAuthorized)
         XCTAssertTrue(ProtectionIndicatorStatus.restored.isAuthorized)
         XCTAssertTrue(ProtectionIndicatorStatus.error(message: "err").isAuthorized)
-        XCTAssertEqual(ProtectionIndicatorStatus.active.badgeText, "已隐藏")
-        XCTAssertEqual(ProtectionIndicatorStatus.restored.badgeText, "已恢复")
+        XCTAssertEqual(ProtectionIndicatorStatus.active.badgeText, "Hidden")
+        XCTAssertEqual(ProtectionIndicatorStatus.restored.badgeText, "Restored")
     }
 
     func testTrackedTableModifiesOnlyTargetAndPreservesOtherAppsAndUnknownFields() throws {

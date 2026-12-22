@@ -1,0 +1,298 @@
+/* Language */
+"language.system" = "System";
+
+/* Features */
+"feature.basic_telemetry" = "Menu Bar Telemetry";
+"feature.software_dimming" = "Software Brightness Dimming";
+"feature.clipboard_history" = "Clipboard History (20 Items)";
+"feature.bluetooth_peripheral_list" = "Bluetooth Peripheral List";
+"feature.external_volume_eject" = "Safe External Volume Eject";
+"feature.keep_awake_display" = "Keep Display Awake";
+"feature.auto_update" = "One-Click In-App Updates";
+"feature.agent_quota" = "AI Coding Quota Hub & Alerts";
+"feature.bluetooth_mic_routing" = "Headset Hi-Fi Audio & Mic Routing";
+"feature.usbc_diagnostics" = "USB-C Cable & Port Diagnostics";
+"feature.process_drilldown" = "Process Activity Drilldown";
+"feature.ddc_hardware_brightness" = "External Display DDC Brightness";
+"feature.clamshell_keep_awake" = "Clamshell Keep-Awake";
+"feature.smooth_mouse_scroll" = "Smooth Mouse Scrolling";
+"feature.clipboard_pro_features" = "Clipboard Pinning, Images & Auto-Paste";
+
+/* License Errors */
+"license.error.invalid_format" = "Invalid license format. Expected DECKBAR-PRO-<payload>.<signature>.";
+"license.error.invalid_prefix" = "Invalid license prefix. Make sure you pasted the full DeckBar Pro key.";
+"license.error.invalid_encoding" = "Corrupted license encoding. Copy the full key and try again.";
+"license.error.invalid_payload" = "Unable to parse license payload. Check for extra or missing characters.";
+"license.error.unsupported_version" = "Unsupported license version (v%lld). Update DeckBar and try again.";
+"license.error.unsupported_tier" = "Unsupported license tier (%@).";
+"license.error.missing_field" = "License is missing a required field (%@).";
+"license.error.invalid_signature" = "License signature verification failed. Check that the key was not altered.";
+"license.error.invalid_public_key" = "Built-in public key is invalid and cannot verify licenses.";
+
+/* Process Activity */
+"process.category.cpu.short" = "CPU";
+"process.category.cpu.detail" = "CPU Usage";
+"process.category.cpu.sampling" = "Sampling CPU usage…";
+"process.category.cpu.empty_title" = "No Significant CPU Usage";
+"process.category.cpu.empty_message" = "All readable processes are currently near 0% CPU usage.";
+
+"process.category.network.short" = "Network";
+"process.category.network.detail" = "Live Network";
+"process.category.network.sampling" = "Sampling live network activity…";
+"process.category.network.empty_title" = "No Active Network Traffic";
+"process.category.network.empty_message" = "No active upload or download traffic detected for running processes.";
+
+"process.category.memory.short" = "Memory";
+"process.category.memory.detail" = "Memory Usage";
+"process.category.memory.sampling" = "Reading process memory…";
+"process.category.memory.empty_title" = "No Readable Process Memory";
+"process.category.memory.empty_message" = "No processes with readable physical memory usage were found.";
+
+"process.category.disk.short" = "Disk";
+"process.category.disk.detail" = "Disk Activity";
+"process.category.disk.sampling" = "Sampling disk I/O…";
+"process.category.disk.empty_title" = "No Active Disk I/O";
+"process.category.disk.empty_message" = "No active disk read or write activity detected for running processes.";
+
+"process.disk.read_write" = "R %@ · W %@";
+"process.disk.read" = "R %@";
+"process.disk.write" = "W %@";
+
+/* Agent Quota */
+"quota.query_timeout" = "Request timed out; quota unavailable";
+"quota.alert.critical_title" = "%@ quota almost depleted";
+"quota.alert.low_title" = "%@ quota is low";
+"quota.alert.remaining_body" = "%@ remaining";
+
+"quota.reset.soon" = "Resets soon";
+"quota.reset.days_hours" = "Resets in %lldd %lldh";
+"quota.reset.days" = "Resets in %lldd";
+"quota.reset.hours_minutes" = "Resets in %lldh %lldm";
+"quota.reset.hours" = "Resets in %lldh";
+"quota.reset.minutes" = "Resets in %lldm";
+"quota.summary.tightest" = "Tightest: %@";
+"quota.summary.used" = "%@ used";
+
+"quota.provider.credentials_not_found" = "%@ credentials not found. Please sign in first.";
+"quota.provider.credentials_expired" = "%@ credentials expired. Please sign in again.";
+"quota.provider.not_installed" = "%@ local installation not detected.";
+"quota.provider.session_expired" = "%@ session expired. Please sign in again.";
+"quota.provider.access_denied" = "Current %@ account cannot access the usage endpoint.";
+"quota.provider.http_status" = "%@ usage endpoint temporarily unavailable (HTTP %lld).";
+"quota.provider.response_unrecognized" = "%@ usage endpoint returned an unrecognized format";
+"quota.provider.rate_limited" = "%@ usage endpoint is temporarily rate-limited";
+"quota.provider.timeout_suffix_default" = "; please refresh later";
+"quota.provider.timeout_with_suffix" = "%@ usage query timed out%@";
+"quota.provider.network_unreachable" = "Network unreachable; unable to check %@ quota.";
+"quota.provider.query_cancelled" = "%@ usage query cancelled.";
+"quota.provider.endpoint_unavailable" = "%@ usage endpoint temporarily unavailable.";
+
+"quota.local_cache" = "Local Cache";
+"quota.local_cache_corrupted_suffix" = ", and the local quota cache is corrupted";
+"quota.antigravity.token_expired" = "Antigravity / Gemini access token expired; waiting for client refresh.";
+"quota.antigravity.no_network_no_cache" = "Read-only network lookup is not configured and no local quota cache is available%@";
+"quota.window.five_hour_window" = "5h Window";
+"quota.window.weekly_window" = "Weekly Window";
+"quota.window.model_group" = "Model Group Window";
+
+"quota.claude.no_network" = "Read-only network lookup is not configured; unable to fetch Claude Code quota.";
+"quota.claude.rate_limited" = "Claude Code usage endpoint is temporarily rate-limited; please refresh later.";
+"quota.window.five_hour" = "5h Quota";
+"quota.window.weekly" = "Weekly Quota";
+"quota.window.opus_weekly" = "Opus Weekly Quota";
+"quota.window.sonnet_weekly" = "Sonnet Weekly Quota";
+
+"quota.no_readonly_network" = "Read-only network lookup is not configured";
+"quota.codex.local_session_snapshot" = "Recent Local Session";
+"quota.codex.unavailable_fallback" = "Codex quota temporarily unavailable";
+"quota.no_local_snapshot" = "%@, and no local quota snapshot is available";
+"quota.window.current" = "Current Window";
+"quota.additional_model" = "Additional Model";
+
+"quota.cursor.credentials_expired_short" = "Cursor credentials expired";
+"quota.cursor.unavailable_fallback" = "Cursor quota temporarily unavailable";
+"quota.window.account" = "Account Quota";
+"quota.window.plan" = "Plan Quota";
+"quota.window.gpt4" = "GPT-4 Requests";
+"quota.window.gpt4o" = "GPT-4o Requests";
+"quota.window.named" = "%@ Quota";
+
+"quota.devin.no_endpoint_no_cache" = "Devin quota endpoint is not configured and no local cache is available%@";
+"quota.devin.unlimited_plan" = "Unlimited plan";
+"quota.window.daily" = "Daily Quota";
+"quota.window.weekly_quota" = "Weekly Quota";
+"quota.window.acu_balance" = "ACU Balance";
+"quota.window.extra_balance" = "Extra Quota Balance";
+"quota.devin.free_model_note" = "%@ is currently free and does not count toward plan quota";
+"quota.devin.swe_promo_note" = "SWE-2.1 does not count toward plan quota during the promotion";
+"quota.devin.plan_prefix" = "Plan: %@";
+"quota.devin.no_percentage" = "Devin did not return a usable quota percentage";
+
+/* Clamshell */
+"clamshell.helper_install_unsupported" = "The current backend does not support installing the privileged helper.";
+"clamshell.app_terminating_disarm" = "App is quitting; restoring normal clamshell sleep.";
+"clamshell.app_terminating_block" = "App is quitting; clamshell keep-awake cannot be enabled.";
+"clamshell.lease_expired_disarm" = "Main app heartbeat lease expired; restoring normal clamshell sleep.";
+"clamshell.lease_expired_block" = "Main app heartbeat lease expired; cannot enable clamshell keep-awake.";
+"clamshell.temperature_disarm" = "Temperature reached %@°C; restoring clamshell sleep regardless of AC power.";
+"clamshell.temperature_block" = "Temperature reached the safety threshold; clamshell keep-awake is blocked.";
+"clamshell.battery_disarm" = "On battery at %lld%%; restoring normal clamshell sleep.";
+"clamshell.battery_block" = "On battery below the safety threshold; clamshell keep-awake is blocked.";
+"clamshell.user_disabled" = "Clamshell keep-awake was turned off.";
+"clamshell.currently_off" = "Clamshell keep-awake is off.";
+"clamshell.armed_normal" = "Clamshell keep-awake is active with normal safety conditions.";
+"clamshell.ready_to_arm" = "Safety conditions met; ready to enable clamshell keep-awake.";
+
+/* Clipboard */
+"clipboard.image_dimensions_size" = "Image %lld×%lld (%@)";
+"clipboard.image_size" = "Image (%@)";
+
+/* AirPods High Stereo */
+"airpods.badge.off" = "Off";
+"airpods.badge.unavailable" = "Routing Only";
+"airpods.badge.standard_audio" = "Standard Bluetooth";
+"airpods.badge.no_headset" = "No Supported Headset";
+"airpods.badge.awaiting_reconnect" = "Manual Start";
+"airpods.badge.waiting_for_playback" = "Waiting for Pause";
+"airpods.badge.waiting_for_mic" = "Waiting for Mic";
+"airpods.badge.preparing" = "Switching Audio";
+"airpods.badge.mic_ready" = "Mic Ready";
+"airpods.badge.high_stereo" = "48 kHz Hi-Fi Stereo";
+"airpods.badge.low_stereo" = "24 kHz Low Stereo";
+"airpods.badge.mono" = "≤16 kHz Mono";
+"airpods.badge.transition_failed" = "Switch Failed";
+"airpods.badge.blocked_by_hid" = "Blocked by BT HID";
+"airpods.badge.paused_for_idle" = "Paused (Idle)";
+"airpods.badge.paused_for_sleep" = "Paused (Sleep)";
+"airpods.badge.paused_for_lock" = "Paused (Locked)";
+
+"airpods.detail.waiting_for_playback" = "Pause playback briefly so the headset can switch to 48 kHz.";
+"airpods.detail.waiting_for_mic" = "End the current call or close apps using the headset microphone to retry automatically.";
+"airpods.detail.blocked_by_hid_generic" = "macOS temporarily blocks Hi-Fi mic mode. Disconnect Bluetooth keyboards, mice, trackpads, or controllers to retry automatically.";
+"airpods.detail.list_separator" = ", ";
+"airpods.detail.blocked_by_hid_named" = "macOS temporarily blocks Hi-Fi mic mode. Disconnect these Bluetooth devices to retry automatically: %@.";
+"airpods.detail.degraded" = "Headset audio quality dropped. Pause playback and stop microphone use to restore it.";
+"airpods.detail.transition_failed" = "Reconnect your headset or toggle Hi-Fi Mic off and on again.";
+"airpods.detail.awaiting_reconnect" = "Auto-enable on connect is off. Toggle the switch back on to use it.";
+
+/* Bluetooth Peripherals */
+"bluetooth.default_name" = "Bluetooth Device";
+"bluetooth.sub_battery.left" = "Left";
+"bluetooth.sub_battery.right" = "Right";
+"bluetooth.sub_battery.case" = "Case";
+
+/* External Volumes */
+"volume.disk_image_readonly" = "Disk Image · Read-Only";
+"volume.disk_image" = "Disk Image";
+"volume.external_unknown_speed" = "External Drive · Unknown Speed";
+"volume.readonly_image_capacity" = "Image Size %@ · Read-Only";
+"volume.count.drive_singular" = "%lld External Drive";
+"volume.count.drives" = "%lld External Drives";
+"volume.count.image_singular" = "%lld Disk Image";
+"volume.count.images" = "%lld Disk Images";
+"volume.section.external_drives" = "External Drives";
+"volume.section.disk_images" = "Disk Images";
+"volume.section.drives_and_images" = "External Drives & Images";
+"volume.eject.identity_changed" = "Volume changed; eject cancelled. This mount point now belongs to another volume—refresh and try again.";
+"volume.protocol.thunderbolt5" = "Thunderbolt 5";
+"volume.protocol.thunderbolt_usb4" = "Thunderbolt / USB4";
+"volume.protocol.thunderbolt" = "Thunderbolt";
+"volume.protocol.sd_card" = "SD Card Reader";
+"volume.eject.busy" = "Unable to eject \"%@\": an app is using files on this volume. Close them and try again.";
+"volume.eject.permission" = "Unable to eject \"%@\": insufficient system permissions.";
+"volume.eject.detail" = "Unable to eject \"%@\": %@";
+"volume.eject.generic" = "Unable to eject \"%@\": make sure no files are in use and try again.";
+
+/* Battery */
+"battery.almost_full" = "Almost Full";
+"battery.duration.hours_minutes" = "%lldh %lldm";
+"battery.duration.hours" = "%lldh";
+"battery.duration.minutes" = "%lldm";
+"battery.fully_charged" = "Fully Charged";
+"battery.time_to_full" = "%@ until full";
+"battery.calculating_time_to_full" = "Calculating time to full";
+"battery.time_remaining" = "%@ remaining";
+
+/* Protection Indicator */
+"protection.badge.unsupported" = "macOS 27.3+ Only";
+"protection.badge.needs_auth" = "Auth Required";
+"protection.badge.ready" = "Ready";
+"protection.badge.active" = "Hidden";
+"protection.badge.restored" = "Restored";
+"protection.badge.error" = "Attention";
+
+"protection.error.unrecognized_allowlist" = "Unrecognized Control Center menu bar list format. Stopped to avoid affecting other icons.";
+"protection.error.duplicate_ax_entry" = "Duplicate AXVisualSupportAgent entry detected; skipped modification.";
+"protection.error.invalid_snapshot" = "Saved menu bar snapshot is invalid and cannot be restored automatically.";
+"protection.error.unrecognized_live_activity" = "Unrecognized Live Activity preferences format; skipped modification.";
+"protection.error.missing_control_center_auth" = "Access to the Control Center Preferences folder is not authorized yet.";
+"protection.error.control_center_plist_missing" = "Control Center preferences file not found. Open Menu Bar in System Settings and try again.";
+"protection.error.control_center_read_failed" = "Unable to read Control Center menu bar settings.";
+"protection.error.control_center_write_failed" = "Unable to write Control Center menu bar settings. Confirm Preferences folder access.";
+"protection.error.missing_universal_access_auth" = "Write access to com.apple.universalaccess.plist is not authorized yet.";
+"protection.error.live_activity_read_failed" = "Unable to read system Live Activity settings.";
+"protection.error.live_activity_verify_failed" = "Live Activity settings change could not be verified.";
+"protection.error.live_activity_unsupported" = "This macOS version does not expose Live Activity controls; skipped automatically.";
+"protection.error.unknown_visibility_format" = "Unknown menu bar visibility value format detected; stopped modification.";
+"protection.error.control_center_verify_failed" = "Control Center menu bar settings change could not be verified.";
+
+/* Updates */
+"update.error.invalid_release_payload" = "Invalid release metadata. Try again later or download manually from the releases page.";
+"update.error.unsupported_tag" = "Unrecognized release version %@. Download manually from the releases page.";
+"update.error.missing_asset" = "No installer package found for %@. Download manually from the releases page.";
+"update.error.missing_checksum_asset" = "Release is missing its checksum file. Update stopped to protect your Mac.";
+"update.error.missing_checksum_entry" = "Checksum file has no fingerprint for %@. Update stopped to protect your Mac.";
+"update.error.malformed_checksum_file" = "Checksum file is corrupted. Update stopped to protect your Mac.";
+"update.error.checksum_mismatch" = "Downloaded package failed integrity verification. File removed and update stopped.";
+"update.error.unauthorized" = "Unauthorized to access private repository updates. Run `gh auth login` or save a personal access token in Settings.";
+"update.error.release_not_found" = "No available release found. For private repositories, run `gh auth login` or save a personal access token in Settings.";
+"update.error.rate_limited" = "GitHub temporarily rate-limited update checks. Please try again later.";
+"update.error.unexpected_http_status" = "GitHub returned an unexpected status (%lld). Please try again later.";
+"update.error.network_failure" = "Unable to connect to GitHub. Check your network and try again.";
+"update.error.download_failed" = "Update download failed. Check your network and try again.";
+"update.error.invalid_token" = "Personal access token is empty or invalid. Please re-enter it.";
+"update.error.keychain_save_failed" = "Unable to save token to Keychain. Please try again later.";
+"update.error.keychain_delete_failed" = "Unable to remove token from Keychain. Please try again later.";
+"update.error.local_file_save_failed" = "Unable to save token to local file. Please try again later.";
+"update.error.read_only_volume" = "DeckBar is running from a read-only disk image and cannot self-update. Drag DeckBar.app to Applications first.";
+"update.error.unsafe_install_location" = "Current install location is not safe for in-place updates.";
+"update.error.unknown_bundle_id" = "unknown";
+"update.error.bundle_id_mismatch" = "Update bundle identity mismatch (expected %@, got %@). Update stopped to protect your Mac.";
+"update.error.missing_executable" = "Update package is missing the main executable. Update stopped to protect your Mac.";
+"update.error.invalid_code_signature" = "Update package code signature is invalid. Update stopped to protect your Mac.";
+"update.error.extraction_failed" = "Failed to extract update package. Please download again.";
+"update.error.install_failed_generic" = "Update failed. Please try again later.";
+"update.error.install_failed_detail" = "Update failed. %@";
+
+/* USB-C */
+"usbc.honesty_note" = "Shows only the currently negotiated specs for connected devices; does not guess unnegotiated cable ratings.";
+"usbc.not_connected" = "Not Connected";
+"usbc.magsafe_charging" = "MagSafe Charging";
+"usbc.pd_charging" = "USB PD Charging";
+"usbc.unknown_speed" = "Unknown Speed";
+"usbc.thunderbolt_usb4_speed" = "Thunderbolt / USB4 (%@)";
+"usbc.speed_not_reported" = "USB-C (Speed Not Reported)";
+"usbc.abnormal_speed" = "Abnormal Speed";
+"usbc.warning.limited_high_speed" = "High-speed port negotiated only %@. This may be the device's own limit or a cable, enclosure, or dock bottleneck; reflects currently negotiated specs only.";
+"usbc.warning.no_capability_evidence" = " (port capability not reported)";
+"usbc.warning.usb2_suspected" = "High-speed port negotiated only 480 Mbps (USB 2.0). An external %@ usually needs higher bandwidth; suspected charging or USB 2.0 cable%@. Reflects negotiated specs only.";
+"usbc.voltage_not_reported" = "Voltage N/A";
+"usbc.current_not_reported" = "Current N/A";
+"usbc.power_not_reported" = "Power N/A";
+"usbc.pd.emarker_5a" = "5A E-Marker cable negotiated";
+"usbc.pd.low_power" = "Low negotiated power";
+"usbc.pd.annotation_separator" = ", ";
+"usbc.pd.summary_annotated" = "%@ (%@)";
+
+"usbc.device.external_storage" = "drive";
+"usbc.device.display" = "display";
+"usbc.device.dock" = "dock";
+"usbc.device.network_adapter" = "network adapter";
+"usbc.device.hub" = "hub";
+"usbc.device.charger" = "charger";
+"usbc.device.hid" = "input device";
+"usbc.device.audio" = "audio device";
+"usbc.device.other" = "device";
+
+"usbc.default_magsafe_charger" = "MagSafe 3 Power Adapter";
+"usbc.default_usbc_charger" = "USB-C Power Adapter";

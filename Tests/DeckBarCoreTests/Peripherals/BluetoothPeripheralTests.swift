@@ -152,7 +152,7 @@ final class BluetoothPeripheralTests: XCTestCase {
         XCTAssertEqual(airpods.category, .headphones)
         XCTAssertEqual(airpods.batteryPercent, 18)
         XCTAssertTrue(airpods.isLowBattery)
-        XCTAssertEqual(airpods.subBatteries.map(\.label), ["左耳", "右耳", "充电盒"])
+        XCTAssertEqual(airpods.subBatteries.map(\.label), ["Left", "Right", "Case"])
         XCTAssertEqual(airpods.subBatteries.map(\.percent), [18, 88, 64])
 
         let mouse = try XCTUnwrap(parsed.first { $0.name == "MX Master 3S" })
@@ -212,7 +212,7 @@ final class BluetoothPeripheralTests: XCTestCase {
         """
         let profiler = try BluetoothBatteryParser.parseSystemProfilerBluetooth(data: Data(profilerJSON.utf8))
         let airpods = try XCTUnwrap(profiler.first)
-        XCTAssertEqual(airpods.subBatteries.map(\.label), ["充电盒"])
+        XCTAssertEqual(airpods.subBatteries.map(\.label), ["Case"])
         XCTAssertEqual(airpods.subBatteries.map(\.percent), [50])
         // Only the case reported a valid reading; the headline percent
         // must stay unknown rather than adopting the case value.

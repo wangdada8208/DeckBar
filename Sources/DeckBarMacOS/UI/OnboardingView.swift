@@ -43,7 +43,7 @@ struct OnboardingView: View {
 
             Spacer()
 
-            Button("跳过") {
+            Button(L10n.onboardingSkip) {
                 finish()
             }
             .font(.caption.weight(.medium))
@@ -61,9 +61,9 @@ struct OnboardingView: View {
                 OnboardingAppIcon()
 
                 VStack(spacing: 6) {
-                    Text("欢迎使用 DeckBar")
+                    Text(L10n.onboardingStep1Title)
                         .font(.system(size: 24, weight: .bold, design: .rounded))
-                    Text("显示器、外设、剪贴板、系统状态和 Agent 额度，都收进一个清爽的菜单栏控制中心。")
+                    Text(L10n.onboardingStep1Detail)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -86,16 +86,16 @@ struct OnboardingView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("先调成你喜欢的样子")
+                    Text(L10n.onboardingStep2Title)
                         .font(.system(size: 21, weight: .bold, design: .rounded))
-                    Text("这些设置以后随时可以在齿轮页里修改。")
+                    Text(L10n.onboardingStep2Detail)
                         .deckBarSecondaryCaption()
                 }
 
                 DeckBarCard {
                     HStack(spacing: 10) {
                         DeckBarIconBadge(systemImage: DeckBarSymbols.power, color: DeckBarTheme.green, size: 30)
-                        DeckBarTextPair(title: "开机自动启动", detail: "登录 Mac 后自动常驻菜单栏。", prominent: true)
+                        DeckBarTextPair(title: L10n.onboardingStep2LaunchTitle, detail: L10n.onboardingStep2LaunchDetail, prominent: true)
                         Spacer()
                         DeckBarSwitch(isOn: Binding(get: { model.launchAtLogin }, set: { model.toggleLaunchAtLogin($0) }))
                     }
@@ -105,7 +105,7 @@ struct OnboardingView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 10) {
                             DeckBarIconBadge(systemImage: DeckBarSymbols.appMenuBar, color: DeckBarTheme.accent, size: 30)
-                            DeckBarTextPair(title: "菜单栏实时信息", detail: "选择要常驻显示的指标。", prominent: true)
+                            DeckBarTextPair(title: L10n.onboardingStep2MetricsTitle, detail: L10n.onboardingStep2MetricsDetail, prominent: true)
                             Spacer()
                             DeckBarSwitch(isOn: Binding(get: { model.showsMenuBarSummary }, set: { model.setShowsMenuBarSummary($0) }))
                         }
@@ -132,9 +132,9 @@ struct OnboardingView: View {
                     Image(systemName: DeckBarSymbols.verified)
                         .font(.system(size: 34, weight: .semibold))
                         .foregroundStyle(DeckBarTheme.green)
-                    Text("权限与小贴士")
+                    Text(L10n.onboardingStep3Title)
                         .font(.system(size: 22, weight: .bold, design: .rounded))
-                    Text("DeckBar 默认只做必要的事，并把敏感操作说清楚。")
+                    Text(L10n.onboardingStep3Detail)
                         .deckBarSecondaryCaption()
                         .multilineTextAlignment(.center)
                 }
@@ -159,7 +159,7 @@ struct OnboardingView: View {
                         step -= 1
                     }
                 } label: {
-                    Text("上一步")
+                    Text(L10n.onboardingPrevious)
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .frame(height: 35)
@@ -177,7 +177,7 @@ struct OnboardingView: View {
                     finish()
                 }
             } label: {
-                Text(step < 2 ? "下一步" : "开始使用")
+                Text(step < 2 ? L10n.onboardingNext : L10n.onboardingFinish)
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -197,7 +197,7 @@ struct OnboardingView: View {
 
     private var menuBarPreview: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("状态栏预览")
+            Text(L10n.onboardingPreviewTitle)
                 .deckBarSecondaryCaption2()
             HStack {
                 Image(systemName: DeckBarSymbols.appMenuBar)
@@ -223,7 +223,7 @@ struct OnboardingView: View {
     }
 
     static func previewPlaceholder(for metrics: Set<MenuBarMetric>) -> String {
-        guard !metrics.isEmpty else { return "未选择常驻指标" }
+        guard !metrics.isEmpty else { return L10n.onboardingPreviewNone }
         return MenuBarSummaryFormatter.text(
             input: .init(cpuFraction: 0.12, networkDownBytesPerSecond: 128_000,
                          memoryFraction: 0.46, temperatureCelsius: 52, quotaRemainingPercent: 86),
@@ -253,7 +253,7 @@ private struct MenuBarHint: View {
                 .foregroundStyle(DeckBarTheme.accent)
             HStack(spacing: 5) {
                 Spacer()
-                Text("我常驻在右上角菜单栏")
+                Text(L10n.onboardingPreviewLocation)
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.secondary)
                 Image(systemName: DeckBarSymbols.appMenuBar)
@@ -273,12 +273,14 @@ private struct CapabilityTile: View {
     let systemImage: String
     let color: Color
 
-    static let defaults = [
-        CapabilityTile(title: "显示控制", detail: "亮度、音量、息屏", systemImage: DeckBarSymbols.display, color: DeckBarTheme.accent),
-        CapabilityTile(title: "外设与接口", detail: "硬盘推出、蓝牙、滚轮", systemImage: DeckBarSymbols.ports, color: DeckBarTheme.violet),
-        CapabilityTile(title: "轻量剪贴板", detail: "⌘⇧V 呼出、隐私过滤", systemImage: DeckBarSymbols.clipboard, color: DeckBarTheme.cyan),
-        CapabilityTile(title: "系统与额度", detail: "性能遥测、Agent 余量", systemImage: DeckBarSymbols.quota, color: DeckBarTheme.amber)
-    ]
+    static var defaults: [CapabilityTile] {
+        [
+            CapabilityTile(title: L10n.onboardingTileDisplayTitle, detail: L10n.onboardingTileDisplayDetail, systemImage: DeckBarSymbols.display, color: DeckBarTheme.accent),
+            CapabilityTile(title: L10n.onboardingTilePeripheralsTitle, detail: L10n.onboardingTilePeripheralsDetail, systemImage: DeckBarSymbols.ports, color: DeckBarTheme.violet),
+            CapabilityTile(title: L10n.onboardingTileClipboardTitle, detail: L10n.onboardingTileClipboardDetail, systemImage: DeckBarSymbols.clipboard, color: DeckBarTheme.cyan),
+            CapabilityTile(title: L10n.onboardingTileSystemTitle, detail: L10n.onboardingTileSystemDetail, systemImage: DeckBarSymbols.quota, color: DeckBarTheme.amber)
+        ]
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -302,11 +304,13 @@ private struct PermissionRow: View {
     let systemImage: String
     let color: Color
 
-    static let defaults = [
-        PermissionRow(title: "亮度、音量和息屏", detail: "开箱即用。外接屏优先走硬件控制，不支持时才会用软件调光。", systemImage: DeckBarSymbols.brightness, color: DeckBarTheme.amber),
-        PermissionRow(title: "合盖运行", detail: "需要安装并授权系统助手。低电量或过热时会自动解除保护。", systemImage: DeckBarSymbols.laptop, color: DeckBarTheme.violet),
-        PermissionRow(title: "Agent 额度", detail: "只读取本地客户端公开显示的额度信息，不读取、不上传任何密钥。", systemImage: DeckBarSymbols.lock, color: DeckBarTheme.green)
-    ]
+    static var defaults: [PermissionRow] {
+        [
+            PermissionRow(title: L10n.onboardingPermDisplayTitle, detail: L10n.onboardingPermDisplayDetail, systemImage: DeckBarSymbols.brightness, color: DeckBarTheme.amber),
+            PermissionRow(title: L10n.onboardingPermClamshellTitle, detail: L10n.onboardingPermClamshellDetail, systemImage: DeckBarSymbols.laptop, color: DeckBarTheme.violet),
+            PermissionRow(title: L10n.onboardingPermQuotaTitle, detail: L10n.onboardingPermQuotaDetail, systemImage: DeckBarSymbols.lock, color: DeckBarTheme.green)
+        ]
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 9) {

@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "DeckBar",
+    defaultLocalization: "en",
     platforms: [
         .macOS(.v14)
     ],
@@ -14,12 +15,18 @@ let package = Package(
     targets: [
         .target(
             name: "DeckBarCore",
-            path: "Sources/DeckBarCore"
+            path: "Sources/DeckBarCore",
+            resources: [
+                .process("Resources")
+            ]
         ),
         .target(
             name: "DeckBarMacOS",
             dependencies: ["DeckBarCore"],
-            path: "Sources/DeckBarMacOS"
+            path: "Sources/DeckBarMacOS",
+            resources: [
+                .process("Resources")
+            ]
         ),
         .executableTarget(
             name: "DeckBar",

@@ -73,18 +73,18 @@ final class ExternalVolumeTests: XCTestCase {
         let image = try XCTUnwrap(ExternalVolumePolicy.normalizeAndSort([input]).first)
         XCTAssertEqual(image.kind, .diskImage)
         XCTAssertTrue(image.isReadOnly)
-        XCTAssertEqual(image.subtitle, "安装包镜像 · 只读")
-        XCTAssertEqual(image.readOnlyImageCapacity, "镜像大小 18 MB · 只读")
+        XCTAssertEqual(image.subtitle, "Disk Image · Read-Only")
+        XCTAssertEqual(image.readOnlyImageCapacity, "Image Size 18 MB · Read-Only")
         XCTAssertFalse(image.isSlowUSB2)
     }
 
     func testWritableImageAndExternalDriveDisplay() {
         let image = makeVolume(id: "image", kind: .diskImage)
-        XCTAssertEqual(image.subtitle, "安装包镜像")
+        XCTAssertEqual(image.subtitle, "Disk Image")
         XCTAssertNil(image.readOnlyImageCapacity)
 
         let drive = makeVolume(id: "drive", kind: .externalDrive)
-        XCTAssertEqual(drive.subtitle, "外接存储 · 速率未知")
+        XCTAssertEqual(drive.subtitle, "External Drive · Unknown Speed")
         XCTAssertNil(drive.readOnlyImageCapacity)
     }
 
@@ -92,10 +92,10 @@ final class ExternalVolumeTests: XCTestCase {
         let drives = [makeVolume(id: "drive1", kind: .externalDrive), makeVolume(id: "drive2", kind: .externalDrive)]
         let images = [makeVolume(id: "image", kind: .diskImage)]
         let cases: [([ExternalVolumeInfo], String, String)] = [
-            ([], "0 个外接存储", "外接存储"),
-            (drives, "2 个外接存储", "外接存储"),
-            (images, "1 个安装包镜像", "安装包镜像"),
-            (drives + images, "2 个外接存储 · 1 个安装包镜像", "外接存储与镜像")
+            ([], "0 External Drives", "External Drives"),
+            (drives, "2 External Drives", "External Drives"),
+            (images, "1 Disk Image", "Disk Images"),
+            (drives + images, "2 External Drives · 1 Disk Image", "External Drives & Images")
         ]
 
         for (volumes, subtitle, sectionTitle) in cases {
@@ -153,8 +153,8 @@ final class ExternalVolumeTests: XCTestCase {
         XCTAssertEqual(ExternalVolumePolicy.protocolDisplayName(busKind: .usb, speedMbps: 5_000), "USB 3.0")
         XCTAssertEqual(ExternalVolumePolicy.protocolDisplayName(busKind: .usb, speedMbps: 10_000), "USB 3.1")
         XCTAssertEqual(ExternalVolumePolicy.protocolDisplayName(busKind: .usb, speedMbps: 20_000), "USB 3.2")
-        XCTAssertEqual(ExternalVolumePolicy.protocolDisplayName(busKind: .thunderbolt, speedMbps: 40_000), "雷雳 / USB4")
-        XCTAssertEqual(ExternalVolumePolicy.protocolDisplayName(busKind: .sdCard, speedMbps: nil), "SD 读卡器")
+        XCTAssertEqual(ExternalVolumePolicy.protocolDisplayName(busKind: .thunderbolt, speedMbps: 40_000), "Thunderbolt / USB4")
+        XCTAssertEqual(ExternalVolumePolicy.protocolDisplayName(busKind: .sdCard, speedMbps: nil), "SD Card Reader")
         XCTAssertNil(ExternalVolumePolicy.protocolDisplayName(busKind: .usb, speedMbps: nil))
         XCTAssertNil(ExternalVolumePolicy.protocolDisplayName(busKind: .unknown, speedMbps: nil))
     }
@@ -244,7 +244,7 @@ final class ExternalVolumeTests: XCTestCase {
             posixCode: 16
         )
         XCTAssertTrue(busy.contains("Backup"))
-        XCTAssertTrue(busy.contains("占用"))
+        XCTAssertTrue(busy.contains("using files"))
 
         let denied = ExternalVolumePolicy.friendlyEjectErrorMessage(
             volumeName: "WorkDisk",
@@ -252,7 +252,7 @@ final class ExternalVolumeTests: XCTestCase {
             posixCode: 1
         )
         XCTAssertTrue(denied.contains("WorkDisk"))
-        XCTAssertTrue(denied.contains("权限"))
+        XCTAssertTrue(denied.contains("permissions"))
     }
 
     // E-02: pre-eject identity re-check. A same-named replacement volume
@@ -275,7 +275,7 @@ final class ExternalVolumeTests: XCTestCase {
         XCTAssertTrue(ExternalVolumePolicy.ejectIdentityMatches(
             listedBSDName: nil, listedVolumeUUID: nil,
             currentBSDName: "disk7s1", currentVolumeUUID: nil))
-        XCTAssertTrue(ExternalVolumePolicy.ejectIdentityChangedMessage.contains("已变更"))
+        XCTAssertTrue(ExternalVolumePolicy.ejectIdentityChangedMessage.contains("Volume changed"))
     }
 
     func testCoordinatorRefreshesAndEjectsVolumes() async {

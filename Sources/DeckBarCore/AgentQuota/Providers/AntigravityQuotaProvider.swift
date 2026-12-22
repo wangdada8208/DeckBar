@@ -45,21 +45,21 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
                for: self,
                windows: windows,
                now: now(),
-               prefix: "本地缓存",
+               prefix: CoreL10n.quotaLocalCache,
                updatedAt: cache.observedAt ?? now()
            ) {
             return cached
         }
-        let cacheDiagnostic = cache.windows == nil && cache.sawUnreadable ? "，且本地额度缓存损坏" : ""
+        let cacheDiagnostic = cache.windows == nil && cache.sawUnreadable ? CoreL10n.quotaLocalCacheCorruptedSuffix : ""
 
         let loaded = loadCredentials()
         if loaded?.isExpired(now: currentTime) == true, loaded?.refreshTokenPresent == true {
-            return snapshot(status: .unavailable, summary: "Antigravity / Gemini 访问令牌已过期，等待客户端自行刷新", updatedAt: currentTime)
+            return snapshot(status: .unavailable, summary: CoreL10n.quotaAntigravityTokenExpired, updatedAt: currentTime)
         }
         if let blocked = QuotaProviderSupport.guardSnapshot(for: self, credentials: loaded, now: currentTime) { return blocked }
         let credentials = loaded!
         guard let httpClient else {
-            return snapshot(status: .unavailable, summary: "当前未配置只读网络查询，且本地没有可用额度缓存" + cacheDiagnostic, updatedAt: currentTime)
+            return snapshot(status: .unavailable, summary: CoreL10n.quotaAntigravityNoNetworkNoCache(cacheDiagnostic), updatedAt: currentTime)
         }
 
         let body = loadProjectID().flatMap { try? JSONSerialization.data(withJSONObject: ["project": $0]) } ?? Data("{}".utf8)
@@ -125,12 +125,12 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
         let subject = QuotaJSON.firstString(in: object, keys: ["group", "model", "modelId", "model_id", "tier"])
         let kind = QuotaJSON.firstString(in: object, keys: ["type", "cycle", "window", "limitType"])
         let localized: String? = switch kind?.lowercased() {
-        case "five_hour", "fivehour", "session", "5h": "5 小时窗口"
-        case "weekly", "week", "7d": "周窗口"
+        case "five_hour", "fivehour", "session", "5h": CoreL10n.quotaWindowFiveHourWindow
+        case "weekly", "week", "7d": CoreL10n.quotaWindowWeeklyWindow
         default: kind
         }
         let joined = [subject, localized].compactMap { $0 }.joined(separator: " ")
-        return joined.isEmpty ? "模型组窗口" : joined
+        return joined.isEmpty ? CoreL10n.quotaWindowModelGroup : joined
     }
 
     private var geminiDirectoryPath: String {

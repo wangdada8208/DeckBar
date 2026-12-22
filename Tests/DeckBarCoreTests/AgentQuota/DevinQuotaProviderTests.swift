@@ -14,7 +14,7 @@ final class DevinQuotaProviderTests: XCTestCase {
         XCTAssertEqual(snapshot.status, .ok)
         XCTAssertEqual(snapshot.remainingPercent ?? -1, 40, accuracy: 0.001)
         XCTAssertTrue(snapshot.usageSummary.contains("ACU"))
-        XCTAssertTrue(snapshot.usageSummary.contains("套餐：Pro"))
+        XCTAssertTrue(snapshot.usageSummary.contains("Plan: Pro"))
     }
 
     func testLowACURemainingMapsToWarning() async {
@@ -44,7 +44,7 @@ final class DevinQuotaProviderTests: XCTestCase {
         XCTAssertEqual(snapshot.status, .ok)
         XCTAssertNil(snapshot.remainingPercent)
         XCTAssertTrue(snapshot.usageSummary.contains("SWE-2.1"))
-        XCTAssertTrue(snapshot.usageSummary.contains("不计入套餐额度"))
+        XCTAssertTrue(snapshot.usageSummary.contains("does not count toward plan quota"))
     }
 
     func testFreeModelAnnotationAndPaidACUCanCoexist() async {
@@ -72,7 +72,7 @@ final class DevinQuotaProviderTests: XCTestCase {
         let snapshot = await DevinQuotaProvider(fileSystem: fs, now: { TestClock.now }).fetchQuota()
 
         XCTAssertEqual(snapshot.status, .ok)
-        XCTAssertTrue(snapshot.usageSummary.contains("促销期内"))
+        XCTAssertTrue(snapshot.usageSummary.contains("during the promotion"))
     }
 
     func testCorruptCacheDoesNotBlockLiveQuery() async {
@@ -112,7 +112,7 @@ final class DevinQuotaProviderTests: XCTestCase {
         let fs = authFileSystem()
         let snapshot = await DevinQuotaProvider(fileSystem: fs, now: { TestClock.now }).fetchQuota()
         XCTAssertEqual(snapshot.status, .unavailable)
-        XCTAssertTrue(snapshot.usageSummary.contains("未配置"))
+        XCTAssertTrue(snapshot.usageSummary.contains("not configured"))
     }
 
     func testDocumentedCreditBalanceShapeProducesRemainingPercent() async {
@@ -130,7 +130,7 @@ final class DevinQuotaProviderTests: XCTestCase {
 
         XCTAssertEqual(snapshot.status, .ok)
         XCTAssertEqual(snapshot.remainingPercent ?? -1, 65, accuracy: 0.001)
-        XCTAssertTrue(snapshot.usageSummary.contains("附加额度"))
+        XCTAssertTrue(snapshot.usageSummary.contains("Extra Quota"))
     }
 
     func testCodeiumServiceKeyEndpointUsesReadOnlyPostBody() async {
@@ -181,7 +181,7 @@ final class DevinQuotaProviderTests: XCTestCase {
 
         XCTAssertEqual(snapshot.status, .warning)
         XCTAssertEqual(snapshot.remainingPercent ?? -1, 16, accuracy: 0.001)
-        XCTAssertTrue(snapshot.usageSummary.contains("每周") || snapshot.usageSummary.contains("weekly"))
+        XCTAssertTrue(snapshot.usageSummary.contains("Weekly") || snapshot.usageSummary.contains("weekly"))
     }
 
     func testBadLiveJSONReturnsUnavailable() async {
@@ -206,7 +206,7 @@ final class DevinQuotaProviderTests: XCTestCase {
             now: { TestClock.now }
         ).fetchQuota()
         XCTAssertEqual(snapshot.status, .unavailable)
-        XCTAssertTrue(snapshot.usageSummary.contains("超时"))
+        XCTAssertTrue(snapshot.usageSummary.contains("timed out"))
     }
 
     func testLiveSummaryDoesNotLeakToken() async {

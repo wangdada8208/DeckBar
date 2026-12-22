@@ -49,7 +49,7 @@ final class CursorQuotaProviderTests: XCTestCase {
 
         XCTAssertEqual(snapshot.status, .ok)
         XCTAssertEqual(snapshot.remainingPercent ?? -1, 75, accuracy: 0.001)
-        XCTAssertTrue(snapshot.usageSummary.contains("套餐"))
+        XCTAssertTrue(snapshot.usageSummary.contains("Plan"))
     }
 
     func testDirectAPIPercentUsedIsAccepted() async {
@@ -83,7 +83,7 @@ final class CursorQuotaProviderTests: XCTestCase {
 
         XCTAssertEqual(snapshot.status, .warning)
         XCTAssertEqual(snapshot.remainingPercent ?? -1, 10, accuracy: 0.001)
-        XCTAssertTrue(snapshot.usageSummary.contains("本地缓存"))
+        XCTAssertTrue(snapshot.usageSummary.contains("Local Cache"))
     }
 
     func testMalformedCacheReturnsUnavailableInsteadOfFabricatingQuota() async {
@@ -109,7 +109,7 @@ final class CursorQuotaProviderTests: XCTestCase {
         let http = MockQuotaHTTPClient(result: .failure(.timeout))
         let snapshot = await makeProvider(http: http).fetchQuota()
         XCTAssertEqual(snapshot.status, .unavailable)
-        XCTAssertTrue(snapshot.usageSummary.contains("超时"))
+        XCTAssertTrue(snapshot.usageSummary.contains("timed out"))
     }
 
     func testUsageSummaryNeverContainsAccessToken() async {

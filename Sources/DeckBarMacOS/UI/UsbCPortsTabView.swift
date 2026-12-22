@@ -10,25 +10,25 @@ struct UsbCPortsSectionView: View {
             if !model.isFeatureUnlocked(.usbCDiagnostics) {
                 ProFeatureLockCard(
                     feature: .usbCDiagnostics,
-                    detail: "查看 USB-C / 雷雳端口当前协商速率、PD 供电功率与 DP 视频通道瓶颈诊断。"
+                    detail: L10n.usbcLockDetail
                 ) {
                     model.requestOpenSettings()
                 }
             } else {
-                InfoBanner(text: "这里只展示设备当前已经协商成功的真实规格，不推测线材或接口没有启用时的理论上限。")
+                InfoBanner(text: L10n.usbcHonestyBanner)
 
                 if let error = model.usbCError {
-                    InfoBanner(text: "接口信息暂时不可用：\(error)", systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
+                    InfoBanner(text: L10n.usbcErrorBanner(error), systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
                 }
 
                 if model.isRefreshingUsbC && model.usbCPorts.isEmpty {
                     scanningState
                 } else if !model.isRefreshingUsbC && model.usbCPorts.isEmpty {
                     EmptyStateCard(
-                        title: "已完成扫描",
-                        message: "当前未检测到外接 Type-C 设备。接入扩展坞、硬盘、显示器或充电器后，可重新扫描。",
+                        title: L10n.usbcEmptyTitle,
+                        message: L10n.usbcEmptyMessage,
                         systemImage: DeckBarSymbols.ports,
-                        buttonTitle: "重新扫描"
+                        buttonTitle: L10n.usbcEmptyButton
                     ) {
                         model.refreshUsbCPorts()
                     }
@@ -47,9 +47,9 @@ struct UsbCPortsSectionView: View {
                 ProgressView()
                     .controlSize(.small)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("正在读取接口信息")
+                    Text(L10n.usbcLoadingTitle)
                         .font(.subheadline.weight(.semibold))
-                    Text("检测在后台进行，不会卡住整个面板。")
+                    Text(L10n.usbcLoadingDetail)
                         .deckBarSecondaryCaption()
                 }
                 Spacer()
@@ -76,7 +76,7 @@ struct UsbCPortCardView: View {
                         Text(portTitle)
                             .font(.caption.weight(.medium).monospacedDigit())
                             .foregroundStyle(.secondary)
-                        Text(port.connectedDeviceName ?? "未连接设备")
+                        Text(port.connectedDeviceName ?? L10n.usbcDeviceUnconnected)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(2)
                     }
@@ -90,19 +90,19 @@ struct UsbCPortCardView: View {
                 }
 
                 VStack(spacing: 7) {
-                    metricRow(title: "协商速率", value: speedText, systemImage: DeckBarSymbols.speed)
-                    metricRow(title: "PD 供电", value: powerText, systemImage: DeckBarSymbols.bolt)
+                    metricRow(title: L10n.usbcMetricSpeed, value: speedText, systemImage: DeckBarSymbols.speed)
+                    metricRow(title: L10n.usbcMetricPower, value: powerText, systemImage: DeckBarSymbols.bolt)
                     if isChargingOnlyPort {
                         HStack(spacing: 7) {
                             Image(systemName: DeckBarSymbols.bolt)
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 18)
-                            Text("供电状态")
+                            Text(L10n.usbcMetricPowerStatus)
                                 .deckBarSecondaryCaption()
                             Spacer()
                             DeckBarPill(
-                                text: "供电中",
+                                text: L10n.usbcMetricPowerActive,
                                 systemImage: DeckBarSymbols.checkmark,
                                 color: DeckBarTheme.green
                             )
@@ -113,11 +113,11 @@ struct UsbCPortCardView: View {
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 18)
-                            Text("视频通道")
+                            Text(L10n.usbcMetricVideo)
                                 .deckBarSecondaryCaption()
                             Spacer()
                             DeckBarPill(
-                                text: port.dpAltModeActive ? "DP 已启用" : (port.connectedDeviceName == nil ? "未连接" : "未启用"),
+                                text: port.dpAltModeActive ? L10n.usbcVideoDPActive : (port.connectedDeviceName == nil ? L10n.usbcVideoUnconnected : L10n.usbcVideoInactive),
                                 systemImage: port.dpAltModeActive ? DeckBarSymbols.checkmark : nil,
                                 color: port.dpAltModeActive ? DeckBarTheme.green : .gray
                             )
@@ -142,7 +142,7 @@ struct UsbCPortCardView: View {
         if let speed = UsbCSpeedParser.displaySpeed(port.negotiatedSpeedMbps) {
             return speed
         }
-        return isChargingOnlyPort ? "仅供电" : "未报告"
+        return isChargingOnlyPort ? L10n.usbcSpeedChargingOnly : L10n.usbcSpeedUnreported
     }
 
     private var portTitle: String {
@@ -150,9 +150,9 @@ struct UsbCPortCardView: View {
             return "MagSafe 3"
         }
         if port.id.hasPrefix("port-"), let number = Int(port.id.dropFirst(5)) {
-            return "USB-C 接口 \(number)"
+            return L10n.usbcPortNumbered(number)
         }
-        return "接口 \(port.id)"
+        return L10n.usbcPortGeneric(port.id)
     }
 
     private var deviceIcon: String {
@@ -182,7 +182,7 @@ struct UsbCPortCardView: View {
 
     private var protocolColor: Color {
         let value = port.linkProtocol.lowercased()
-        if value.contains("充电") || port.isPowerDeliveryActive && port.negotiatedSpeedMbps == nil {
+        if value.contains("charging") || value.contains("充电") || port.isPowerDeliveryActive && port.negotiatedSpeedMbps == nil {
             return DeckBarTheme.green
         }
         if value.contains("thunderbolt") || value.contains("雷雳") || value.contains("usb4") {
@@ -191,7 +191,7 @@ struct UsbCPortCardView: View {
         if value.contains("usb 3") || value.contains("usb3") || value.contains("superspeed") {
             return DeckBarTheme.cyan
         }
-        if value.contains("usb 2") || value.contains("usb2") || value.contains("480") || value == "未连接" {
+        if value.contains("usb 2") || value.contains("usb2") || value.contains("480") || value == "not connected" || value == "未连接" {
             return .gray
         }
         return DeckBarTheme.accent
@@ -215,9 +215,9 @@ struct UsbCPortCardView: View {
     private var powerText: String {
         guard let watts = port.pdPowerWatts else {
             if port.pdVoltageVolts != nil || port.pdCurrentAmps != nil {
-                return "已报告电压电流"
+                return L10n.usbcPowerVoltageCurrentReported
             }
-            return "未报告"
+            return L10n.usbcPowerUnreported
         }
         return "\(UsbCSpeedParser.formatNumber(watts)) W"
     }
@@ -235,10 +235,10 @@ struct UsbCPortCardView: View {
             parts.append("\(UsbCSpeedParser.formatNumber(watts)) W")
         }
         if !parts.isEmpty {
-            segments.append("供电档位 " + parts.joined(separator: " × "))
+            segments.append(L10n.usbcPowerProfile(parts.joined(separator: " × ")))
         }
         if let realTimeWatts = port.realTimePowerWatts {
-            segments.append("实时输入 \(TelemetryFormatting.power(realTimeWatts))")
+            segments.append(L10n.usbcPowerRealtimeInput(TelemetryFormatting.power(realTimeWatts)))
         }
         return segments.isEmpty ? nil : segments.joined(separator: " · ")
     }

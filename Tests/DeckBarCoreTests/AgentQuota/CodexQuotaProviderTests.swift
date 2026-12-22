@@ -12,8 +12,8 @@ final class CodexQuotaProviderTests: XCTestCase, @unchecked Sendable {
 
         XCTAssertEqual(snapshot.status, .warning)
         XCTAssertEqual(snapshot.remainingPercent ?? -1, 19, accuracy: 0.001)
-        XCTAssertTrue(snapshot.usageSummary.contains("周额度"))
-        XCTAssertEqual(snapshot.windows.map(\.label), ["5 小时额度", "周额度"])
+        XCTAssertTrue(snapshot.usageSummary.contains("Weekly Quota"))
+        XCTAssertEqual(snapshot.windows.map(\.label), ["5h Quota", "Weekly Quota"])
         XCTAssertEqual(snapshot.windows.map(\.remainingPercent), [80, 19])
         XCTAssertEqual(snapshot.windows.map(\.resetsAt), [
             TestClock.date(secondsFromNow: 3600), TestClock.date(secondsFromNow: 7 * 24 * 3600)
@@ -96,9 +96,9 @@ final class CodexQuotaProviderTests: XCTestCase, @unchecked Sendable {
 
         XCTAssertEqual(snapshot.status, .warning)
         XCTAssertEqual(snapshot.remainingPercent ?? -1, 12, accuracy: 0.001)
-        XCTAssertTrue(snapshot.usageSummary.contains("本地最近会话快照"))
+        XCTAssertTrue(snapshot.usageSummary.contains("Recent Local Session"))
         XCTAssertEqual(snapshot.updatedAt, observedAt)
-        XCTAssertEqual(snapshot.windows.map(\.label), ["5 小时额度", "周额度"])
+        XCTAssertEqual(snapshot.windows.map(\.label), ["5h Quota", "Weekly Quota"])
         XCTAssertEqual(snapshot.windows.map(\.remainingPercent), [12, 90])
         XCTAssertEqual(snapshot.windows.map(\.resetsAt), [
             TestClock.date(secondsFromNow: 2 * 3600), observedAt.addingTimeInterval(4 * 24 * 3600)
@@ -171,7 +171,7 @@ final class CodexQuotaProviderTests: XCTestCase, @unchecked Sendable {
             let provider = makeProvider(http: MockQuotaHTTPClient(result: .success(response)))
             let snapshot = await provider.fetchQuota()
             let remaining = [primary, secondary].map { Double(min(100, max(0, 100 - $0))) }
-            return snapshot.windows.map(\.label) == ["5 小时额度", "周额度"]
+            return snapshot.windows.map(\.label) == ["5h Quota", "Weekly Quota"]
                 && snapshot.windows.map(\.remainingPercent) == remaining
                 && snapshot.windows.map(\.resetsAt) == [TestClock.date(secondsFromNow: 3600),
                                                        TestClock.date(secondsFromNow: 604800)]

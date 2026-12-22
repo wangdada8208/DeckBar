@@ -595,11 +595,11 @@ final class MacProtectionIndicatorController {
         self.isSupported = versionSupported
         self.config = Self.loadConfig(from: defaults)
         if !versionSupported {
-            self.status = .unsupported(reason: "需要 macOS 27.3 或更高版本。")
-            self.statusDetail = "当前系统低于 macOS 27.3，无需隐藏保护覆盖图标。"
+            self.status = .unsupported(reason: L10n.protectionStatusUnsupportedReason)
+            self.statusDetail = L10n.protectionStatusUnsupportedDetail
         } else {
             self.status = .needsAuthorization(controlCenterGranted: false, universalAccessGranted: false)
-            self.statusDetail = "首次使用请先授权控制中心与通用辅助功能偏好文件。"
+            self.statusDetail = L10n.protectionStatusFirstTimeDetail
         }
     }
 
@@ -655,7 +655,7 @@ final class MacProtectionIndicatorController {
             do {
                 try bridge.controlCenterGrant.authorize(picked)
             } catch {
-                lastError = "未选择正确的控制中心 Preferences 目录。"
+                lastError = L10n.protectionErrorWrongPrefsDir
                 status = .error(message: lastError!)
                 statusDetail = lastError!
                 return
@@ -671,7 +671,7 @@ final class MacProtectionIndicatorController {
             do {
                 try bridge.universalAccessGrant.authorize(picked)
             } catch {
-                lastError = "未选择正确的 com.apple.universalaccess.plist 文件。"
+                lastError = L10n.protectionErrorWrongUAPlist
                 status = .error(message: lastError!)
                 statusDetail = lastError!
                 return
@@ -743,8 +743,8 @@ final class MacProtectionIndicatorController {
 
     private func updateDisplayedStatus() {
         guard isSupported else {
-            status = .unsupported(reason: "需要 macOS 27.3 或更高版本。")
-            statusDetail = "当前系统低于 macOS 27.3，无需隐藏保护覆盖图标。"
+            status = .unsupported(reason: L10n.protectionStatusUnsupportedReason)
+            statusDetail = L10n.protectionStatusUnsupportedDetail
             return
         }
         if let lastError {
@@ -758,25 +758,25 @@ final class MacProtectionIndicatorController {
                 universalAccessGranted: universalAccessAuthorized
             )
             if !controlCenterAuthorized && !universalAccessAuthorized {
-                statusDetail = "需要授权 Preferences 目录与 com.apple.universalaccess.plist。"
+                statusDetail = L10n.protectionStatusNeedsBoth
             } else if !controlCenterAuthorized {
-                statusDetail = "还需授权控制中心 Preferences 目录。"
+                statusDetail = L10n.protectionStatusNeedsPrefsDir
             } else {
-                statusDetail = "还需授权 com.apple.universalaccess.plist。"
+                statusDetail = L10n.protectionStatusNeedsUAPlist
             }
             return
         }
         if config.isEnabled {
             status = .active
             statusDetail = bridge.isPrivateAPIAvailable
-                ? "已隐藏实时活动药丸与常驻图标，系统唤醒后自动保持。"
-                : "已隐藏常驻图标（当前系统无实时活动私有接口）。"
+                ? L10n.protectionStatusActiveFull
+                : L10n.protectionStatusActiveIconOnly
         } else if justRestored {
             status = .restored
-            statusDetail = "已恢复系统默认显示。"
+            statusDetail = L10n.protectionStatusRestored
         } else {
             status = .ready
-            statusDetail = "已授权，开启开关即可原生隐藏保护覆盖图标。"
+            statusDetail = L10n.protectionStatusReady
         }
     }
 
@@ -791,13 +791,13 @@ final class MacProtectionIndicatorController {
         panel.canCreateDirectories = false
         panel.showsHiddenFiles = true
         panel.directoryURL = target
-        panel.prompt = "授权"
+        panel.prompt = L10n.protectionPanelPrompt
         if forControlCenter {
-            panel.title = "授权控制中心菜单栏偏好目录"
-            panel.message = "点击“授权”确认此 Preferences 目录。DeckBar 仅读写 AXVisualSupportAgent 条目。"
+            panel.title = L10n.protectionPanelPrefsTitle
+            panel.message = L10n.protectionPanelPrefsMessage
         } else {
-            panel.title = "授权实时活动偏好文件"
-            panel.message = "选择 com.apple.universalaccess.plist 后点击“授权”，用于隐藏与恢复实时活动药丸。"
+            panel.title = L10n.protectionPanelUATitle
+            panel.message = L10n.protectionPanelUAMessage
         }
         let result = withExtendedLifetime(delegate) {
             panel.runModal()

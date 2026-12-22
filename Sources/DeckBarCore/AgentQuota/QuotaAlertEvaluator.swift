@@ -56,8 +56,8 @@ public struct QuotaAlertEvaluator: Equatable, Sendable {
         // Bound growth: older cycles' keys become unreachable once prune runs.
         pruneExpiredKeys(now: now, currentResetsAt: snapshot.resetsAt)
 
-        let title = level == .critical ? "\(snapshot.displayName) 额度即将耗尽" : "\(snapshot.displayName) 额度偏低"
-        var bodyParts = ["剩余 \(QuotaFormatting.percentString(percent))"]
+        let title = level == .critical ? CoreL10n.quotaAlertCriticalTitle(snapshot.displayName) : CoreL10n.quotaAlertLowTitle(snapshot.displayName)
+        var bodyParts = [CoreL10n.quotaAlertRemainingBody(QuotaFormatting.percentString(percent))]
         if let resetsAt = snapshot.resetsAt { bodyParts.append(QuotaFormatting.resetCountdown(from: now, to: resetsAt)) }
 
         return QuotaAlert(

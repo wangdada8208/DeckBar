@@ -54,7 +54,7 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
                 executablePath: "/usr/bin/xattr",
                 arguments: ["-cr", stagedAppURL.path],
                 timeout: 30,
-                failure: .installFailed("无法清理更新包的隔离标记。为保护您的 Mac，已停止更新。")
+                failure: .installFailed(L10n.installerErrorQuarantine)
             )
 
             return UpdateStagedInstallation(
@@ -95,7 +95,7 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         }
         guard let replacementExecutable,
               try currentAppURL.resourceValues(forKeys: [.volumeSupportsSwapRenamingKey]).volumeSupportsSwapRenaming == true else {
-            throw UpdateFailure.installFailed("安装位置不支持原子交换。请手动更新 DeckBar。")
+            throw UpdateFailure.installFailed(L10n.installerErrorNoAtomicSwap)
         }
 
         do {
@@ -112,13 +112,13 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
                 executablePath: "/usr/bin/ditto",
                 arguments: [stagedInstallation.stagedAppURL.path, incomingURL.path],
                 timeout: 90,
-                failure: .installFailed("无法把新版本复制到安装目录。请检查“应用程序”文件夹的写入权限。")
+                failure: .installFailed(L10n.installerErrorCopyFailed)
             )
             try await runCheckedCommand(
                 executablePath: "/usr/bin/xattr",
                 arguments: ["-cr", incomingURL.path],
                 timeout: 30,
-                failure: .installFailed("无法清理更新包的隔离标记。为保护您的 Mac，已停止更新。")
+                failure: .installFailed(L10n.installerErrorQuarantine)
             )
 
             let scriptURL = stagedInstallation.stagingDirectoryURL.appendingPathComponent("install-update.sh")
@@ -314,7 +314,7 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         guard fileManager.fileExists(atPath: appURL.path),
               let infoPlistData = try? Data(contentsOf: infoPlistURL),
               let preliminaryFacts = UpdateInstallPlanner.bundleFacts(infoPlistData: infoPlistData, mainExecutableExists: false) else {
-            throw UpdateFailure.installFailed("更新包信息文件损坏。为保护您的 Mac，已停止更新。")
+            throw UpdateFailure.installFailed(L10n.installerErrorCorruptedPlist)
         }
 
         let executablePath = appURL
@@ -386,7 +386,7 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         do {
             try process.run()
         } catch {
-            throw UpdateFailure.installFailed("无法启动后台安装程序。新版本尚未替换当前应用，请重试。")
+            throw UpdateFailure.installFailed(L10n.installerErrorLaunchFailed)
         }
     }
 

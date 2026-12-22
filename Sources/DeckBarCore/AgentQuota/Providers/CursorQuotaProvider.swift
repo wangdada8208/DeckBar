@@ -55,7 +55,7 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
         if let credentials {
             if credentials.isExpired(now: currentTime) {
                 credentialProblem = true
-                onlineProblem = "Cursor 登录凭证已过期"
+                onlineProblem = CoreL10n.quotaCursorCredentialsExpiredShort
             } else if let httpClient {
                 let request = QuotaHTTPRequest(
                     url: usageEndpoint,
@@ -63,7 +63,7 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
                 )
                 let result = await httpClient.send(request)
                 if case .success(let response) = result, response.statusCode == 401 {
-                    return snapshot(status: .signedOut, summary: "Cursor 登录状态已过期，请重新登录", updatedAt: now())
+                    return snapshot(status: .signedOut, summary: CoreL10n.quotaSessionExpired(displayName), updatedAt: now())
                 }
                 let online = QuotaProviderSupport.onlineProblem(result: result, providerName: displayName) {
                     Self.parseUsageWindows(from: $0)
@@ -73,7 +73,7 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
                 }
                 onlineProblem = online.problem
             } else {
-                onlineProblem = "当前未配置只读网络查询"
+                onlineProblem = CoreL10n.quotaNoReadOnlyNetwork
             }
         }
 
@@ -85,20 +85,20 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
                for: self,
                windows: windows,
                now: now(),
-               prefix: "本地缓存",
+               prefix: CoreL10n.quotaLocalCache,
                updatedAt: cache.observedAt ?? now()
            ) {
             return cached
         }
         if credentialProblem {
-            return snapshot(status: .signedOut, summary: "Cursor 登录凭证已过期，请重新登录", updatedAt: now())
+            return snapshot(status: .signedOut, summary: CoreL10n.quotaCredentialsExpired(displayName), updatedAt: now())
         }
         if credentials == nil {
-            return snapshot(status: .signedOut, summary: "未找到 Cursor 登录凭证，请先登录", updatedAt: currentTime)
+            return snapshot(status: .signedOut, summary: CoreL10n.quotaCredentialsNotFound(displayName), updatedAt: currentTime)
         }
 
-        let summary = (onlineProblem ?? "Cursor 暂时无法查询额度") + "，且本地没有可用额度快照"
-            + (cache.windows == nil && cache.sawUnreadable ? "，且本地额度缓存损坏" : "")
+        let summary = CoreL10n.quotaNoLocalSnapshot(onlineProblem ?? CoreL10n.quotaCursorUnavailableFallback)
+            + (cache.windows == nil && cache.sawUnreadable ? CoreL10n.quotaLocalCacheCorruptedSuffix : "")
         return snapshot(status: .unavailable, summary: summary, updatedAt: now())
     }
 
@@ -151,12 +151,12 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
         if let explicit = QuotaJSON.firstString(in: object, keys: ["label", "title", "name", "displayName"]) {
             return explicit
         }
-        guard let keyHint, !keyHint.isEmpty else { return "账号额度" }
+        guard let keyHint, !keyHint.isEmpty else { return CoreL10n.quotaWindowAccount }
         switch keyHint {
-        case "planUsage", "plan_usage": return "套餐额度"
-        case "gpt-4": return "GPT-4 请求"
-        case "gpt-4o": return "GPT-4o 请求"
-        default: return "\(keyHint) 额度"
+        case "planUsage", "plan_usage": return CoreL10n.quotaWindowPlan
+        case "gpt-4": return CoreL10n.quotaWindowGPT4
+        case "gpt-4o": return CoreL10n.quotaWindowGPT4o
+        default: return CoreL10n.quotaWindowNamed(keyHint)
         }
     }
 

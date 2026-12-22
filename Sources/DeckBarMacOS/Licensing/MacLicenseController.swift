@@ -45,7 +45,7 @@ public final class MacLicenseController {
             currentLicense = try verifier.verify(savedKey)
         } catch {
             currentLicense = nil
-            activationError = (error as? LicenseValidationError)?.description ?? "已保存的授权密钥无效。"
+            activationError = (error as? LicenseValidationError)?.description ?? L10n.licenseErrorSavedInvalid
         }
     }
 
@@ -53,7 +53,7 @@ public final class MacLicenseController {
     public func activate(key: String) -> Bool {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            activationError = "请输入完整的 DeckBar Pro 密钥。"
+            activationError = L10n.licenseErrorEmptyKey
             return false
         }
         do {
@@ -66,7 +66,7 @@ public final class MacLicenseController {
             activationError = error.description
             return false
         } catch {
-            activationError = "无法保存授权文件，请检查磁盘权限后重试。"
+            activationError = L10n.licenseErrorSaveFailed
             return false
         }
     }

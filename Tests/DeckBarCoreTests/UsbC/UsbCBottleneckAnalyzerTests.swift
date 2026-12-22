@@ -12,8 +12,8 @@ final class UsbCBottleneckAnalyzerTests: XCTestCase {
 
         XCTAssertEqual(result.bottleneckSeverity, .critical)
         XCTAssertEqual(result.linkProtocol, "USB 2.0")
-        XCTAssertTrue(result.bottleneckWarning?.contains("疑似充电线或 USB 2.0 低速线") == true)
-        XCTAssertTrue(result.bottleneckWarning?.contains("当前协商规格") == true)
+        XCTAssertTrue(result.bottleneckWarning?.contains("suspected charging or USB 2.0 cable") == true)
+        XCTAssertTrue(result.bottleneckWarning?.contains("negotiated specs") == true)
     }
 
     func testDockAt480MbpsOnThunderboltPortProducesCableWarning() {
@@ -25,7 +25,7 @@ final class UsbCBottleneckAnalyzerTests: XCTestCase {
         )
 
         XCTAssertEqual(result.bottleneckSeverity, .critical)
-        XCTAssertTrue(result.bottleneckWarning?.contains("外接扩展坞") == true)
+        XCTAssertTrue(result.bottleneckWarning?.contains("external dock") == true)
     }
 
     func testBandwidthSensitiveChildDeviceBehindHubStillTriggersWarning() {
@@ -41,7 +41,7 @@ final class UsbCBottleneckAnalyzerTests: XCTestCase {
         let result = UsbCBottleneckAnalyzer.analyze(input)
 
         XCTAssertEqual(result.bottleneckSeverity, .critical)
-        XCTAssertTrue(result.bottleneckWarning?.contains("外接硬盘") == true)
+        XCTAssertTrue(result.bottleneckWarning?.contains("external drive") == true)
     }
 
     // P2-2: negotiatedSpeed == 0 is the "not reported" sentinel, not a
@@ -56,7 +56,7 @@ final class UsbCBottleneckAnalyzerTests: XCTestCase {
         )
         XCTAssertNil(result.bottleneckWarning)
         XCTAssertEqual(result.bottleneckSeverity, .none)
-        XCTAssertTrue(result.linkProtocol.contains("速率未报告"))
+        XCTAssertTrue(result.linkProtocol.contains("Speed Not Reported"))
     }
 
     func testUSB2MouseDoesNotProduceFalseCableWarning() {
@@ -79,10 +79,10 @@ final class UsbCBottleneckAnalyzerTests: XCTestCase {
         )
         let result = UsbCBottleneckAnalyzer.analyze(input)
 
-        XCTAssertEqual(result.linkProtocol, "未连接")
+        XCTAssertEqual(result.linkProtocol, "Not Connected")
         XCTAssertNil(result.bottleneckWarning)
         XCTAssertNil(result.powerDeliverySummary)
-        XCTAssertTrue(result.honestyNote.contains("当前协商规格"))
+        XCTAssertTrue(result.honestyNote.contains("currently negotiated specs"))
     }
 
     func testLowSpeedUnknownDeviceDoesNotInventCableLimit() {
@@ -105,8 +105,8 @@ final class UsbCBottleneckAnalyzerTests: XCTestCase {
         )
 
         XCTAssertEqual(result.bottleneckSeverity, .warning)
-        XCTAssertTrue(result.bottleneckWarning?.contains("可能是设备本身上限") == true)
-        XCTAssertTrue(result.bottleneckWarning?.contains("仅表示当前协商规格") == true)
+        XCTAssertTrue(result.bottleneckWarning?.contains("device's own limit") == true)
+        XCTAssertTrue(result.bottleneckWarning?.contains("currently negotiated specs only") == true)
     }
 
     func testNetworkAdapterAt480MbpsProducesCableWarning() {
@@ -120,7 +120,7 @@ final class UsbCBottleneckAnalyzerTests: XCTestCase {
         let result = UsbCBottleneckAnalyzer.analyze(input)
 
         XCTAssertEqual(result.bottleneckSeverity, .critical)
-        XCTAssertTrue(result.bottleneckWarning?.contains("外接网卡") == true)
+        XCTAssertTrue(result.bottleneckWarning?.contains("external network adapter") == true)
     }
 
     func testThunderbolt4LinkRecognition() {
@@ -199,28 +199,28 @@ final class UsbCBottleneckAnalyzerTests: XCTestCase {
     func testPD100WSummaryMentions5AEMarkerCable() {
         XCTAssertEqual(
             UsbCBottleneckAnalyzer.powerDeliverySummary(voltageVolts: 20, currentAmps: 5, watts: 100),
-            "PD 20V × 5A = 100W（已协商 5A E-Marker 线材）"
+            "PD 20V × 5A = 100W (5A E-Marker cable negotiated)"
         )
     }
 
     func testPD140WSummaryMentionsEPRAndEMarkerCable() {
         XCTAssertEqual(
             UsbCBottleneckAnalyzer.powerDeliverySummary(voltageVolts: 28, currentAmps: 5, watts: 140),
-            "PD 28V × 5A = 140W（PD 3.1 EPR，已协商 5A E-Marker 线材）"
+            "PD 28V × 5A = 140W (PD 3.1 EPR, 5A E-Marker cable negotiated)"
         )
     }
 
     func testPD240WSummaryMentionsEPRAndEMarkerCable() {
         XCTAssertEqual(
             UsbCBottleneckAnalyzer.powerDeliverySummary(voltageVolts: 48, currentAmps: 5, watts: 240),
-            "PD 48V × 5A = 240W（PD 3.1 EPR，已协商 5A E-Marker 线材）"
+            "PD 48V × 5A = 240W (PD 3.1 EPR, 5A E-Marker cable negotiated)"
         )
     }
 
     func testLowNegotiatedPowerIsMarkedAsCurrentAndLow() {
         XCTAssertEqual(
             UsbCBottleneckAnalyzer.powerDeliverySummary(voltageVolts: 5, currentAmps: 2.4, watts: 12),
-            "PD 5V × 2.4A = 12W（当前协商功率较低）"
+            "PD 5V × 2.4A = 12W (Low negotiated power)"
         )
     }
 
@@ -247,7 +247,7 @@ final class UsbCBottleneckAnalyzerTests: XCTestCase {
         )
         let result = UsbCBottleneckAnalyzer.analyze(input)
         XCTAssertEqual(result.bottleneckSeverity, .critical)
-        XCTAssertTrue(result.bottleneckWarning?.contains("未取得端口能力证据") == true)
+        XCTAssertTrue(result.bottleneckWarning?.contains("port capability not reported") == true)
     }
 
     func testZeroOrNegativeWattsFallsBackToVoltageTimesCurrent() {
@@ -261,7 +261,7 @@ final class UsbCBottleneckAnalyzerTests: XCTestCase {
         // 3.1A 不得标 5A E-Marker 线材。
         XCTAssertEqual(
             UsbCBottleneckAnalyzer.powerDeliverySummary(voltageVolts: 5, currentAmps: 3.1, watts: 15.5),
-            "PD 5V × 3.1A = 15.5W（当前协商功率较低）"
+            "PD 5V × 3.1A = 15.5W (Low negotiated power)"
         )
     }
 
@@ -269,9 +269,9 @@ final class UsbCBottleneckAnalyzerTests: XCTestCase {
         func protocolFor(_ speed: Int) -> String {
             UsbCBottleneckAnalyzer.analyze(UsbCAnalysisInput(isConnected: true, negotiatedSpeedMbps: speed)).linkProtocol
         }
-        XCTAssertEqual(protocolFor(0), "USB-C（速率未报告）")
-        XCTAssertEqual(protocolFor(-1), "速率异常")
-        XCTAssertEqual(protocolFor(200_000), "速率异常")
+        XCTAssertEqual(protocolFor(0), "USB-C (Speed Not Reported)")
+        XCTAssertEqual(protocolFor(-1), "Abnormal Speed")
+        XCTAssertEqual(protocolFor(200_000), "Abnormal Speed")
     }
 
     private func analyze(

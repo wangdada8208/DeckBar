@@ -35,23 +35,23 @@ public enum LicenseValidationError: Error, Equatable, Sendable, CustomStringConv
     public var description: String {
         switch self {
         case .invalidFormat:
-            "密钥格式不正确，应为 DECKBAR-PRO-<载荷>.<签名>。"
+            CoreL10n.licenseErrorInvalidFormat
         case .invalidPrefix:
-            "密钥前缀不正确，请确认粘贴的是完整的 DeckBar Pro 密钥。"
+            CoreL10n.licenseErrorInvalidPrefix
         case .invalidBase64:
-            "密钥编码损坏，请重新复制完整密钥。"
+            CoreL10n.licenseErrorInvalidEncoding
         case .invalidPayload:
-            "密钥载荷无法解析，请确认没有多余字符或截断。"
+            CoreL10n.licenseErrorInvalidPayload
         case .unsupportedVersion(let version):
-            "不支持的密钥版本（v\(version)），请更新 DeckBar 后重试。"
+            CoreL10n.licenseErrorUnsupportedVersion(version)
         case .unsupportedTier(let tier):
-            "不支持的授权等级（\(tier)）。"
+            CoreL10n.licenseErrorUnsupportedTier(tier)
         case .missingRequiredField(let field):
-            "密钥缺少必要字段（\(field)）。"
+            CoreL10n.licenseErrorMissingField(field)
         case .invalidSignature:
-            "密钥签名校验失败，请确认密钥未被篡改。"
+            CoreL10n.licenseErrorInvalidSignature
         case .invalidPublicKey:
-            "内置公钥无效，无法校验授权。"
+            CoreL10n.licenseErrorInvalidPublicKey
         }
     }
 }

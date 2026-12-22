@@ -52,7 +52,7 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
             let request = QuotaHTTPRequest(url: usageEndpoint, headers: headers)
             let result = await httpClient.send(request)
             if case .success(let response) = result, response.statusCode == 401 {
-                return snapshot(status: .signedOut, summary: "Codex 登录状态已过期，请重新登录", updatedAt: now())
+                return snapshot(status: .signedOut, summary: CoreL10n.quotaSessionExpired(displayName), updatedAt: now())
             }
             let online = QuotaProviderSupport.onlineProblem(result: result, providerName: displayName) {
                 Self.parseUsageWindows(from: $0, now: now())
@@ -62,7 +62,7 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
             }
             onlineProblem = online.problem
         } else {
-            onlineProblem = "当前未配置只读网络查询"
+            onlineProblem = CoreL10n.quotaNoReadOnlyNetwork
         }
 
         if let localSnapshot = loadLatestLocalRateSnapshot(),
@@ -71,14 +71,14 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
                for: self,
                windows: localSnapshot.windows,
                now: now(),
-               prefix: "本地最近会话快照",
+               prefix: CoreL10n.quotaCodexLocalSessionSnapshot,
                secrets: credentials.secrets,
                updatedAt: localSnapshot.observedAt
            ) {
             return cached
         }
 
-        let summary = (onlineProblem ?? "Codex 暂时无法查询额度") + "，且本地没有可用额度快照"
+        let summary = CoreL10n.quotaNoLocalSnapshot(onlineProblem ?? CoreL10n.quotaCodexUnavailableFallback)
         return snapshot(status: .unavailable, summary: summary, updatedAt: now())
     }
 
@@ -88,11 +88,11 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
         let rateLimit = QuotaJSON.dictionary(root["rate_limit"] ?? root["rateLimit"] ?? root["rate_limits"]) ?? root
         appendWindows(from: rateLimit, now: now, into: &windows)
         if windows.isEmpty, QuotaJSON.bool(rateLimit["limit_reached"] ?? rateLimit["limitReached"]) == true {
-            windows.append(AgentQuotaWindow(label: "当前窗口", remainingPercent: 0, resetsAt: nil))
+            windows.append(AgentQuotaWindow(label: CoreL10n.quotaWindowCurrent, remainingPercent: 0, resetsAt: nil))
         }
         for item in QuotaJSON.array(root["additional_rate_limits"] ?? root["additionalRateLimits"]) ?? [] {
             guard let limit = QuotaJSON.dictionary(item) else { continue }
-            let title = QuotaJSON.firstString(in: limit, keys: ["title", "limit_name", "limitName", "id"]) ?? "附加模型"
+            let title = QuotaJSON.firstString(in: limit, keys: ["title", "limit_name", "limitName", "id"]) ?? CoreL10n.quotaAdditionalModel
             let nested = QuotaJSON.dictionary(limit["rate_limit"] ?? limit["rateLimit"]) ?? limit
             appendWindows(from: nested, prefix: title, now: now, into: &windows)
         }
@@ -117,8 +117,8 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
         from limits: [String: Any], prefix: String? = nil, now: Date, into windows: inout [AgentQuotaWindow]
     ) {
         let specs: [(fallback: String, aliases: [String])] = [
-            ("5 小时额度", ["primary_window", "primaryWindow", "primary", "five_hour", "fiveHour"]),
-            ("周额度", ["secondary_window", "secondaryWindow", "secondary", "seven_day", "sevenDay"])
+            (CoreL10n.quotaWindowFiveHour, ["primary_window", "primaryWindow", "primary", "five_hour", "fiveHour"]),
+            (CoreL10n.quotaWindowWeekly, ["secondary_window", "secondaryWindow", "secondary", "seven_day", "sevenDay"])
         ]
         for spec in specs {
             guard let object = spec.aliases.lazy.compactMap({ QuotaJSON.dictionary(limits[$0]) }).first,
@@ -153,8 +153,8 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
     private static func label(for object: [String: Any], fallback: String) -> String {
         let seconds = QuotaJSON.firstNumber(in: object, keys: ["limit_window_seconds", "limitWindowSeconds"])
         let minutes = QuotaJSON.firstNumber(in: object, keys: ["window_minutes", "windowMinutes"]) ?? seconds.map { $0 / 60 }
-        if minutes == 300 { return "5 小时额度" }
-        if minutes == 10080 { return "周额度" }
+        if minutes == 300 { return CoreL10n.quotaWindowFiveHour }
+        if minutes == 10080 { return CoreL10n.quotaWindowWeekly }
         return fallback
     }
 

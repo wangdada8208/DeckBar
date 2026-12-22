@@ -575,7 +575,7 @@ struct ControlCenterSlider: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(systemImage.contains("speaker") ? "音量" : "亮度")
+        .accessibilityLabel(systemImage.contains("speaker") ? L10n.accessibilitySliderVolume : L10n.accessibilitySliderBrightness)
         .accessibilityValue(Text("\(Int((shownLevel * 100).rounded()))%"))
         .accessibilityAdjustableAction { direction in
             let step = 0.05

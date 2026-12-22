@@ -26,16 +26,16 @@ enum QuotaProviderSupport {
         now: Date
     ) -> AgentQuotaSnapshot? {
         if credentials == nil {
-            return provider.snapshot(status: .signedOut, summary: "未找到 \(provider.displayName) 登录凭证，请先登录", updatedAt: now)
+            return provider.snapshot(status: .signedOut, summary: CoreL10n.quotaCredentialsNotFound(provider.displayName), updatedAt: now)
         }
         if credentials!.isExpired(now: now) {
-            return provider.snapshot(status: .signedOut, summary: "\(provider.displayName) 登录凭证已过期，请重新登录", updatedAt: now)
+            return provider.snapshot(status: .signedOut, summary: CoreL10n.quotaCredentialsExpired(provider.displayName), updatedAt: now)
         }
         return nil
     }
 
     static func unavailableSnapshot(for provider: any AgentQuotaProvider, now: Date) -> AgentQuotaSnapshot {
-        provider.snapshot(status: .unavailable, summary: "未检测到 \(provider.displayName) 本地安装", updatedAt: now)
+        provider.snapshot(status: .unavailable, summary: CoreL10n.quotaNotInstalled(provider.displayName), updatedAt: now)
     }
 
     static func credential(
@@ -120,15 +120,15 @@ enum QuotaProviderSupport {
     ) -> (status: QuotaStatus, summary: String)? {
         if (200..<300).contains(statusCode) { return nil }
         if statusCode == 401 {
-            return (.signedOut, "\(providerName) 登录状态已过期，请重新登录")
+            return (.signedOut, CoreL10n.quotaSessionExpired(providerName))
         }
         if statusCode == 403 {
-            return (.unavailable, "当前 \(providerName) 账号无权访问用量接口")
+            return (.unavailable, CoreL10n.quotaAccessDenied(providerName))
         }
         if statusCode == 429, let rateLimitedSummary {
             return (.unavailable, rateLimitedSummary)
         }
-        return (.unavailable, "\(providerName) 用量接口暂时不可用（HTTP \(statusCode)）")
+        return (.unavailable, CoreL10n.quotaEndpointHTTPStatus(providerName, statusCode))
     }
 
     /// Terminal online snapshot for providers without a local fallback (Claude/Antigravity/Devin):
@@ -158,7 +158,7 @@ enum QuotaProviderSupport {
             if let live = snapshot(for: provider, windows: windows, now: now, secrets: secrets, updatedAt: now) {
                 return live
             }
-            return provider.snapshot(status: .unavailable, summary: "\(provider.displayName) 用量接口返回格式无法识别" + suffix, updatedAt: now)
+            return provider.snapshot(status: .unavailable, summary: CoreL10n.quotaResponseUnrecognized(provider.displayName) + suffix, updatedAt: now)
         }
     }
 
@@ -175,27 +175,27 @@ enum QuotaProviderSupport {
             if let problem = responseProblem(
                 statusCode: response.statusCode,
                 providerName: providerName,
-                rateLimitedSummary: "\(providerName) 用量接口暂时限流"
+                rateLimitedSummary: CoreL10n.quotaRateLimited(providerName)
             ) {
                 return ([], problem.summary)
             }
             let windows = parseWindows(response.data)
-            return windows.isEmpty ? ([], "\(providerName) 用量接口返回格式无法识别") : (windows, nil)
+            return windows.isEmpty ? ([], CoreL10n.quotaResponseUnrecognized(providerName)) : (windows, nil)
         case let .failure(error):
             return ([], failureSummary(error, providerName: providerName, timeoutSuffix: ""))
         }
     }
 
-    static func failureSummary(_ error: QuotaHTTPFailure, providerName: String, timeoutSuffix: String = "，请稍后刷新") -> String {
+    static func failureSummary(_ error: QuotaHTTPFailure, providerName: String, timeoutSuffix: String? = nil) -> String {
         switch error {
         case .timeout:
-            "\(providerName) 用量查询超时\(timeoutSuffix)"
+            CoreL10n.quotaTimeoutWithSuffix(providerName, timeoutSuffix ?? CoreL10n.quotaTimeoutSuffixDefault)
         case .unreachable:
-            "网络不可达，暂时无法查询 \(providerName) 额度"
+            CoreL10n.quotaNetworkUnreachable(providerName)
         case .cancelled:
-            "\(providerName) 用量查询已取消"
+            CoreL10n.quotaQueryCancelled(providerName)
         case .invalidURL, .invalidResponse, .transportFailure:
-            "\(providerName) 用量接口暂时不可用"
+            CoreL10n.quotaEndpointUnavailable(providerName)
         }
     }
 

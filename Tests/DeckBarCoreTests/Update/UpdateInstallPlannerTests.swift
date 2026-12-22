@@ -8,7 +8,7 @@ final class UpdateInstallPlannerTests: XCTestCase {
             processID: 123
         )) { error in
             XCTAssertEqual(error as? UpdateFailure, .runningFromReadOnlyVolume)
-            XCTAssertTrue(String(describing: error).contains("拖入“应用程序”文件夹"))
+            XCTAssertTrue(String(describing: error).contains("Drag DeckBar.app to Applications"))
         }
     }
 

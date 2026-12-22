@@ -7,14 +7,14 @@ final class QuotaAlertEvaluatorTests: XCTestCase {
         var evaluator = QuotaAlertEvaluator()
         let alert = evaluator.evaluate(snapshot(percent: 20), now: TestClock.now)
         XCTAssertEqual(alert?.level, .warning)
-        XCTAssertTrue(alert?.title.contains("额度偏低") == true)
+        XCTAssertTrue(alert?.title.contains("quota is low") == true)
     }
 
     func testExactlyFivePercentProducesCritical() {
         var evaluator = QuotaAlertEvaluator()
         let alert = evaluator.evaluate(snapshot(percent: 5), now: TestClock.now)
         XCTAssertEqual(alert?.level, .critical)
-        XCTAssertTrue(alert?.title.contains("即将耗尽") == true)
+        XCTAssertTrue(alert?.title.contains("almost depleted") == true)
     }
 
     func testAboveWarningThresholdProducesNoAlert() {
@@ -97,8 +97,8 @@ final class QuotaAlertEvaluatorTests: XCTestCase {
         var evaluator = QuotaAlertEvaluator()
         let reset = TestClock.date(secondsFromNow: 90 * 60)
         let alert = evaluator.evaluate(snapshot(percent: 12, resetsAt: reset), now: TestClock.now)
-        XCTAssertTrue(alert?.body.contains("剩余 12%") == true)
-        XCTAssertTrue(alert?.body.contains("重置") == true)
+        XCTAssertTrue(alert?.body.contains("12% remaining") == true)
+        XCTAssertTrue(alert?.body.contains("Resets") == true)
     }
 
     func testSecretRedactorHidesExactSecretsAndBearerValues() {
@@ -122,7 +122,7 @@ final class QuotaAlertEvaluatorTests: XCTestCase {
         XCTAssertEqual(QuotaFormatting.percentString(74.25), "74.3%")
         XCTAssertEqual(
             QuotaFormatting.resetCountdown(from: TestClock.now, to: TestClock.date(secondsFromNow: 90 * 60)),
-            "1 小时 30 分钟后重置"
+            "Resets in 1h 30m"
         )
     }
 

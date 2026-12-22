@@ -139,7 +139,7 @@ final class IntegratedCoordinatorTests: XCTestCase {
         let result = await coordinator.installClamshellHelper()
         let state = await coordinator.state
 
-        XCTAssertEqual(result, .unavailable("当前后端不支持安装特权助手。"))
+        XCTAssertEqual(result, .unavailable("The current backend does not support installing the privileged helper."))
         XCTAssertEqual(state.clamshellHelperStatus, .ready)
     }
 

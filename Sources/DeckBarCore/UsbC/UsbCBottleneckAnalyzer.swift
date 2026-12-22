@@ -35,7 +35,7 @@ public struct UsbCAnalysisResult: Equatable, Sendable, Codable {
 }
 
 public enum UsbCBottleneckAnalyzer {
-    public static let honestyNote = "仅显示已连接设备的当前协商规格，不推断未触发线材档位的标称上限。"
+    public static var honestyNote: String { CoreL10n.usbcHonestyNote }
 
     public static func analyze(_ input: UsbCAnalysisInput) -> UsbCAnalysisResult {
         let bottleneck = bottleneckWarning(for: input)
@@ -53,10 +53,10 @@ public enum UsbCBottleneckAnalyzer {
     }
 
     public static func linkProtocol(for input: UsbCAnalysisInput) -> String {
-        guard input.isConnected else { return "未连接" }
+        guard input.isConnected else { return CoreL10n.usbcNotConnected }
 
         if input.isChargingOnly {
-            return input.isMagSafe ? "MagSafe 充电" : "USB PD 充电"
+            return input.isMagSafe ? CoreL10n.usbcMagSafeCharging : CoreL10n.usbcPDCharging
         }
 
         if input.usesThunderboltLink {
@@ -64,22 +64,22 @@ public enum UsbCBottleneckAnalyzer {
                 return "Thunderbolt \(generation)"
             }
             if let speed = input.negotiatedSpeedMbps {
-                let speedText = UsbCSpeedParser.displaySpeed(speed) ?? "未知速率"
-                return "Thunderbolt / USB4（\(speedText)）"
+                let speedText = UsbCSpeedParser.displaySpeed(speed) ?? CoreL10n.usbcUnknownSpeed
+                return CoreL10n.usbcThunderboltUSB4Speed(speedText)
             }
             return "Thunderbolt / USB4"
         }
 
         guard let speed = input.negotiatedSpeedMbps else {
             if input.dpAltModeActive { return "USB-C DisplayPort Alt Mode" }
-            return "USB-C（速率未报告）"
+            return CoreL10n.usbcSpeedNotReported
         }
 
         switch speed {
         case ..<0:
-            return "速率异常"
+            return CoreL10n.usbcAbnormalSpeed
         case 0:
-            return "USB-C（速率未报告）"
+            return CoreL10n.usbcSpeedNotReported
         case 1..<480:
             return "USB 2.0 Low/Full Speed"
         case 480..<5_000:
@@ -98,7 +98,7 @@ public enum UsbCBottleneckAnalyzer {
         case 80_000..<120_001:
             return input.hasUSB4Capability ? "USB4 v2（80 Gb/s）" : "Thunderbolt（80 Gb/s）"
         default:
-            return "速率异常"
+            return CoreL10n.usbcAbnormalSpeed
         }
     }
 
@@ -117,7 +117,7 @@ public enum UsbCBottleneckAnalyzer {
         guard hasCapabilityEvidence || negotiatedSpeed <= 480 else {
             if negotiatedSpeed <= 5_000, capability != nil, capability! >= 20_000, (effectiveKind == .externalStorage || effectiveKind == .dock) {
                 return (
-                    "高速接口当前仅协商 \(UsbCSpeedParser.displaySpeed(negotiatedSpeed) ?? "\(negotiatedSpeed) Mbps")。这可能是设备本身上限，也可能是线材、硬盘盒或扩展坞链路限制；仅表示当前协商规格。",
+                    CoreL10n.usbcWarningLimitedHighSpeed(UsbCSpeedParser.displaySpeed(negotiatedSpeed) ?? "\(negotiatedSpeed) Mbps"),
                     .warning
                 )
             }
@@ -126,16 +126,16 @@ public enum UsbCBottleneckAnalyzer {
 
         let deviceLabel = deviceKindLabel(effectiveKind)
         if negotiatedSpeed <= 480 {
-            let evidenceNote = hasCapabilityEvidence ? "" : "（未取得端口能力证据）"
+            let evidenceNote = hasCapabilityEvidence ? "" : CoreL10n.usbcWarningNoCapabilityEvidence
             return (
-                "高速接口当前仅协商 480 Mbps（USB 2.0）。外接\(deviceLabel)通常需要更高带宽，疑似充电线或 USB 2.0 低速线\(evidenceNote)；这是当前协商规格，不代表线材标称上限。",
+                CoreL10n.usbcWarningUSB2Suspected(deviceLabel, evidenceNote),
                 .critical
             )
         }
 
         if negotiatedSpeed <= 5_000, let capability, capability >= 20_000, (effectiveKind == .externalStorage || effectiveKind == .dock) {
             return (
-                "高速接口当前仅协商 \(UsbCSpeedParser.displaySpeed(negotiatedSpeed) ?? "\(negotiatedSpeed) Mbps")。这可能是设备本身上限，也可能是线材、硬盘盒或扩展坞链路限制；仅表示当前协商规格。",
+                CoreL10n.usbcWarningLimitedHighSpeed(UsbCSpeedParser.displaySpeed(negotiatedSpeed) ?? "\(negotiatedSpeed) Mbps"),
                 .warning
             )
         }
@@ -146,8 +146,8 @@ public enum UsbCBottleneckAnalyzer {
     public static func powerDeliverySummary(voltageVolts: Double?, currentAmps: Double?, watts: Double?) -> String? {
         guard voltageVolts != nil || currentAmps != nil || watts != nil else { return nil }
 
-        let voltageText = voltageVolts.map { "\(UsbCSpeedParser.formatNumber($0))V" } ?? "电压未报告"
-        let currentText = currentAmps.map { "\(UsbCSpeedParser.formatNumber($0))A" } ?? "电流未报告"
+        let voltageText = voltageVolts.map { "\(UsbCSpeedParser.formatNumber($0))V" } ?? CoreL10n.usbcVoltageNotReported
+        let currentText = currentAmps.map { "\(UsbCSpeedParser.formatNumber($0))A" } ?? CoreL10n.usbcCurrentNotReported
         let computedWatts: Double?
         if let watts, watts > 0, watts.isFinite {
             computedWatts = watts
@@ -156,23 +156,24 @@ public enum UsbCBottleneckAnalyzer {
         } else {
             computedWatts = nil
         }
-        let wattsText = computedWatts.map { "\(UsbCSpeedParser.formatNumber($0))W" } ?? "功率未报告"
+        let wattsText = computedWatts.map { "\(UsbCSpeedParser.formatNumber($0))W" } ?? CoreL10n.usbcPowerNotReported
 
         var annotations: [String] = []
         if let voltageVolts, voltageVolts >= 28, (computedWatts ?? 0) > 100 {
             annotations.append("PD 3.1 EPR")
         }
         if let currentAmps, currentAmps >= 4.5, (computedWatts ?? 0) > 60 {
-            annotations.append("已协商 5A E-Marker 线材")
+            annotations.append(CoreL10n.usbcPD5AEMarker)
         }
         if let computedWatts, computedWatts < 20, voltageVolts != nil, currentAmps != nil {
-            annotations.append("当前协商功率较低")
+            annotations.append(CoreL10n.usbcPDLowPower)
         }
 
+        let base = "PD \(voltageText) × \(currentText) = \(wattsText)"
         if annotations.isEmpty {
-            return "PD \(voltageText) × \(currentText) = \(wattsText)"
+            return base
         }
-        return "PD \(voltageText) × \(currentText) = \(wattsText)（\(annotations.joined(separator: "，"))）"
+        return CoreL10n.usbcPDSummaryAnnotated(base, annotations.joined(separator: CoreL10n.usbcPDAnnotationSeparator))
     }
 
     public static func effectiveDeviceKind(primary: UsbCDeviceKind, downstreamDeviceNames: [String]) -> UsbCDeviceKind {
@@ -203,15 +204,15 @@ public enum UsbCBottleneckAnalyzer {
 
     static func deviceKindLabel(_ kind: UsbCDeviceKind) -> String {
         switch kind {
-        case .externalStorage: return "硬盘"
-        case .display: return "显示器"
-        case .dock: return "扩展坞"
-        case .networkAdapter: return "网卡"
-        case .hub: return "集线器"
-        case .charger: return "充电器"
-        case .humanInterface: return "键鼠设备"
-        case .audio: return "音频设备"
-        case .other, .unknown: return "设备"
+        case .externalStorage: return CoreL10n.usbcDeviceExternalStorage
+        case .display: return CoreL10n.usbcDeviceDisplay
+        case .dock: return CoreL10n.usbcDeviceDock
+        case .networkAdapter: return CoreL10n.usbcDeviceNetworkAdapter
+        case .hub: return CoreL10n.usbcDeviceHub
+        case .charger: return CoreL10n.usbcDeviceCharger
+        case .humanInterface: return CoreL10n.usbcDeviceHID
+        case .audio: return CoreL10n.usbcDeviceAudio
+        case .other, .unknown: return CoreL10n.usbcDeviceOther
         }
     }
 }

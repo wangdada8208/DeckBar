@@ -23,16 +23,16 @@ struct AgentQuotaTabView: View {
                 if !model.isFeatureUnlocked(.agentQuota) {
                     ProFeatureLockCard(
                         feature: .agentQuota,
-                        detail: "聚合 Claude Code、Codex、Cursor、Devin 与 Antigravity 的实时额度与低额提醒。"
+                        detail: L10n.quotaLockDetail
                     ) {
                         model.requestOpenSettings()
                     }
                 } else if snapshots.isEmpty {
                     EmptyStateCard(
-                        title: "未检测到本地 Agent",
-                        message: "安装并登录 Claude Code、Codex、Gemini、Devin 或 Cursor 后，这里会自动显示额度。打开“显示未安装”也能查看未安装项。",
+                        title: L10n.quotaEmptyTitle,
+                        message: L10n.quotaEmptyMessage,
                         systemImage: DeckBarSymbols.quota,
-                        buttonTitle: "立即刷新"
+                        buttonTitle: L10n.quotaEmptyButton
                     ) {
                         refreshNow()
                     }
@@ -60,9 +60,9 @@ struct AgentQuotaTabView: View {
     private var header: some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("额度中心")
+                Text(L10n.quotaHeaderTitle)
                     .font(.subheadline.weight(.bold))
-                Text("已检测 \(snapshots.count) 个")
+                Text(L10n.quotaHeaderDetectedCount(snapshots.count))
                     .deckBarSecondaryDigitCaption2()
             }
             Spacer()
@@ -93,7 +93,7 @@ struct AgentQuotaTabView: View {
         }
         .buttonStyle(DeckBarPressButtonStyle())
         .disabled(isRefreshing)
-        .help("刷新全部额度")
+        .help(L10n.quotaRefreshAllHelp)
     }
 
     private func refreshNow() {
@@ -122,7 +122,7 @@ private struct CompactCapsuleToggle: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Text("显示未安装")
+                Text(L10n.quotaShowUninstalled)
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(isOn ? .primary : .secondary)
                 ZStack(alignment: isOn ? .trailing : .leading) {
@@ -165,7 +165,7 @@ private struct AgentQuotaCardView: View {
                 }
 
                 if snapshot.windows.isEmpty, let remainingPercent = snapshot.remainingPercent {
-                    quotaRow(AgentQuotaWindow(label: "剩余额度", remainingPercent: remainingPercent, resetsAt: snapshot.resetsAt))
+                    quotaRow(AgentQuotaWindow(label: L10n.quotaRemainingLabel, remainingPercent: remainingPercent, resetsAt: snapshot.resetsAt))
                 } else {
                     ForEach(Array(snapshot.windows.enumerated()), id: \.offset) { _, window in
                         quotaRow(window)
@@ -178,7 +178,7 @@ private struct AgentQuotaCardView: View {
 
                 HStack {
                     Spacer()
-                    Text("更新于 \(snapshot.updatedAt.formatted(date: .omitted, time: .shortened))")
+                    Text(L10n.quotaUpdatedAt(snapshot.updatedAt.formatted(date: .omitted, time: .shortened)))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.tertiary)
                 }
@@ -232,15 +232,15 @@ private struct AgentQuotaCardView: View {
     private var statusText: String {
         switch snapshot.status {
         case .ok:
-            return "正常"
+            return L10n.quotaBadgeNormal
         case .warning:
-            return "偏低"
+            return L10n.quotaBadgeLow
         case .exhausted:
-            return "耗尽"
+            return L10n.quotaBadgeExhausted
         case .signedOut:
-            return "未登录"
+            return L10n.quotaBadgeUnauthenticated
         case .unavailable:
-            return "不可用"
+            return L10n.quotaBadgeUnavailable
         }
     }
 }

@@ -24,11 +24,11 @@ enum DeckBarPopoverTabKind: CaseIterable {
 
     var title: String {
         switch self {
-        case .display: "显示"
-        case .peripherals: "外设"
-        case .clipboard: "剪贴板"
-        case .system: "系统"
-        case .quota: "额度"
+        case .display: L10n.tabDisplay
+        case .peripherals: L10n.tabPeripherals
+        case .clipboard: L10n.tabClipboard
+        case .system: L10n.tabSystem
+        case .quota: L10n.tabQuota
         }
     }
 
@@ -94,66 +94,70 @@ struct DeckBarPopoverView: View {
         ZStack {
             VisualEffectBackground()
 
-            switch surface {
-            case .onboarding:
-                OnboardingView(model: model) {
-                    animate {
-                        surface = .main
-                    }
-                }
-                .padding(DeckBarTheme.outerPadding)
-                .transition(.opacity.combined(with: .scale(scale: 0.98)))
-            case .settings:
-                SettingsView(
-                    model: model,
-                    onBack: {
+            Group {
+                switch surface {
+                case .onboarding:
+                    OnboardingView(model: model) {
                         animate {
                             surface = .main
                         }
-                    },
-                    onShowOnboarding: {
-                        animate {
-                            surface = .onboarding
-                        }
                     }
-                )
-                .padding(DeckBarTheme.outerPadding)
-                .transition(.opacity.combined(with: .move(edge: .trailing)))
-            case .main:
-                mainSurface
                     .padding(DeckBarTheme.outerPadding)
-                    .transition(.opacity)
-            case .processDrilldown(let category):
-                SystemProcessDrilldownView(
-                    model: model,
-                    category: category,
-                    onBack: {
-                        animate {
-                            surface = .main
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                case .settings:
+                    SettingsView(
+                        model: model,
+                        onBack: {
+                            animate {
+                                surface = .main
+                            }
+                        },
+                        onShowOnboarding: {
+                            animate {
+                                surface = .onboarding
+                            }
                         }
-                    },
-                    onSelectCategory: { nextCategory in
-                        animate {
-                            surface = .processDrilldown(nextCategory)
+                    )
+                    .padding(DeckBarTheme.outerPadding)
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
+                case .main:
+                    mainSurface
+                        .padding(DeckBarTheme.outerPadding)
+                        .transition(.opacity)
+                case .processDrilldown(let category):
+                    SystemProcessDrilldownView(
+                        model: model,
+                        category: category,
+                        onBack: {
+                            animate {
+                                surface = .main
+                            }
+                        },
+                        onSelectCategory: { nextCategory in
+                            animate {
+                                surface = .processDrilldown(nextCategory)
+                            }
                         }
-                    }
-                )
-                .padding(DeckBarTheme.outerPadding)
-                .transition(.opacity.combined(with: .move(edge: .trailing)))
-            }
-
-            if let errorMessage = model.errorMessage {
-                VStack {
-                    Spacer()
-                    ErrorToast(message: errorMessage) {
-                        model.clearError()
-                    }
+                    )
+                    .padding(DeckBarTheme.outerPadding)
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 16)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+
+                if let errorMessage = model.errorMessage {
+                    VStack {
+                        Spacer()
+                        ErrorToast(message: errorMessage) {
+                            model.clearError()
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .id(model.appLanguage)
         }
+        .environment(\.locale, model.appLanguage.locale)
         .frame(width: DeckBarTheme.windowWidth, height: preferredHeight)
         .animation(reduceMotion ? nil : DeckBarTheme.spring, value: surface)
         .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: model.errorMessage)
@@ -298,9 +302,9 @@ private struct HeaderView: View {
             Spacer()
             DeckBarGlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
-                    DeckBarIconButton(systemImage: DeckBarSymbols.help, nativeGlass: true, helpText: "使用引导", action: onShowOnboarding)
-                    DeckBarIconButton(systemImage: DeckBarSymbols.settings, nativeGlass: true, helpText: "设置", action: onShowSettings)
-                    DeckBarIconButton(systemImage: DeckBarSymbols.power, nativeGlass: true, helpText: "退出 DeckBar") {
+                    DeckBarIconButton(systemImage: DeckBarSymbols.help, nativeGlass: true, helpText: L10n.popoverHelpOnboarding, action: onShowOnboarding)
+                    DeckBarIconButton(systemImage: DeckBarSymbols.settings, nativeGlass: true, helpText: L10n.popoverHelpSettings, action: onShowSettings)
+                    DeckBarIconButton(systemImage: DeckBarSymbols.power, nativeGlass: true, helpText: L10n.popoverHelpQuit) {
                         NSApp.terminate(nil)
                     }
                 }
@@ -336,16 +340,17 @@ private struct BatteryCapsule: View {
             values.append(estimate)
         }
         if let adapter = BatteryFormatting.adapterSpecSummary(for: battery) {
-            values.append("适配器 \(adapter)")
+            values.append(L10n.popoverBatteryAdapter(adapter))
         }
         if let input = battery.inputPowerWatts {
-            values.append("输入 \(TelemetryFormatting.power(input))")
+            values.append(L10n.popoverBatteryInput(TelemetryFormatting.power(input)))
         }
         if let watts = battery.powerWatts, abs(watts) >= 0.1 {
-            values.append((battery.isCharging ? "充入 " : "放电 ") + TelemetryFormatting.power(abs(watts)))
+            let power = TelemetryFormatting.power(abs(watts))
+            values.append(battery.isCharging ? L10n.popoverBatteryChargingFlow(power) : L10n.popoverBatteryDischargingFlow(power))
         }
         if let health = battery.healthFraction {
-            values.append("电池健康 \((health * 100).formatted(.number.precision(.fractionLength(1))))%")
+            values.append(L10n.popoverBatteryHealth((health * 100).formatted(.number.precision(.fractionLength(1)))))
         }
         return values.joined(separator: " · ")
     }
@@ -368,19 +373,19 @@ private struct UpdateBannerView: View {
                 availableBanner(update)
             } else if case .downloading(_, let progress) = model.updateState {
                 progressBanner(
-                    title: "正在下载 \(Int((progress * 100).rounded()))%",
+                    title: L10n.popoverUpdateDownloading(Int((progress * 100).rounded())),
                     systemImage: DeckBarSymbols.download,
                     progress: progress
                 )
             } else if case .verifying = model.updateState {
                 progressBanner(
-                    title: "正在校验文件完整性…",
+                    title: L10n.popoverUpdateVerifying,
                     systemImage: DeckBarSymbols.verified,
                     progress: nil
                 )
             } else if case .installing = model.updateState {
                 progressBanner(
-                    title: "正在安装并重启…",
+                    title: L10n.popoverUpdateInstalling,
                     systemImage: DeckBarSymbols.updateInProgress,
                     progress: nil
                 )
@@ -405,15 +410,15 @@ private struct UpdateBannerView: View {
     private func availableBanner(_ update: AvailableUpdate) -> some View {
         bannerShell(tint: DeckBarTheme.accent, systemImage: DeckBarSymbols.updateAvailable) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("发现新版本 v\(update.version)")
+                Text(L10n.popoverUpdateAvailableTitle(update.version))
                     .font(.caption.weight(.bold))
                     .lineLimit(1)
-                Text("更新后会自动校验并重启")
+                Text(L10n.popoverUpdateAvailableDetail)
                     .deckBarSecondaryCaption2()
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
-            Button("一键更新") {
+            Button(L10n.popoverUpdateButton) {
                 model.installAvailableUpdate()
             }
             .buttonStyle(.borderedProminent)
@@ -427,7 +432,7 @@ private struct UpdateBannerView: View {
                     .background(Color.primary.opacity(0.08), in: Circle())
             }
             .buttonStyle(.plain)
-            .help("暂时隐藏此版本提示")
+            .help(L10n.popoverUpdateDismissHelp)
         }
     }
 
@@ -505,18 +510,18 @@ private struct QuickActionsRow: View {
 
     private var tiles: [QuickActionTile] {
         [
-            QuickActionTile(title: "一键息屏", subtitle: "熄屏不停机", systemImage: DeckBarSymbols.sleepDisplays,
+            QuickActionTile(title: L10n.quickSleepTitle, subtitle: L10n.quickSleepSubtitle, systemImage: DeckBarSymbols.sleepDisplays,
                             tint: DeckBarTheme.cyan, isActive: false,
-                            help: "熄灭屏幕，同时保持系统继续运行") { model.sleepDisplaysKeepingSystemAwake() },
-            QuickActionTile(title: "永不休眠", subtitle: keepAwakeSubtitle,
+                            help: L10n.quickSleepHelp) { model.sleepDisplaysKeepingSystemAwake() },
+            QuickActionTile(title: L10n.quickKeepAwakeTitle, subtitle: keepAwakeSubtitle,
                             systemImage: keepAwakeIsOff ? DeckBarSymbols.keepAwakeOff : DeckBarSymbols.bolt,
                             tint: DeckBarTheme.amber, isActive: !keepAwakeIsOff || activePanel == .keepAwake,
-                            help: "当前：\(model.keepAwakeDescription)。点按展开定时预设。") { togglePanel(.keepAwake) },
-            QuickActionTile(title: "合盖运行", subtitle: clamshellSubtitle,
+                            help: L10n.quickKeepAwakeHelp(model.keepAwakeDescription)) { togglePanel(.keepAwake) },
+            QuickActionTile(title: L10n.quickClamshellTitle, subtitle: clamshellSubtitle,
                             systemImage: model.clamshellArmed ? DeckBarSymbols.laptopClosed : DeckBarSymbols.laptop,
                             tint: DeckBarTheme.violet,
                             isActive: model.clamshellArmed || model.clamshellRequested || activePanel == .clamshell,
-                            help: model.clamshellSafetyExplanation ?? "合盖运行需要安装并授权系统助手；低电量或过热时会自动保护。") { handleClamshellTap() },
+                            help: model.clamshellSafetyExplanation ?? L10n.quickClamshellHelpDefault) { handleClamshellTap() },
         ]
     }
 
@@ -567,20 +572,20 @@ private struct QuickActionsRow: View {
     private var keepAwakeSubtitle: String {
         switch model.powerKeep.preventIdleSleep {
         case .off:
-            return "已关闭"
+            return L10n.quickStatusOff
         case .indefinite:
-            return "永久"
+            return L10n.commonIndefinite
         case .timed(let until):
             let minutes = max(0, Int((until.timeIntervalSinceNow / 60).rounded(.up)))
             if minutes >= 60 {
                 let hours = minutes / 60
                 let remainder = minutes % 60
                 if remainder == 0 {
-                    return "\(hours) 小时"
+                    return L10n.commonHours(hours)
                 }
-                return "\(hours) 小时 \(remainder) 分"
+                return L10n.commonHoursMinutes(hours, remainder)
             }
-            return "\(minutes) 分钟"
+            return L10n.commonMinutes(minutes)
         case .untilBatteryBelow(let percent):
             return "> \(percent.value)%"
         }
@@ -588,18 +593,18 @@ private struct QuickActionsRow: View {
 
     private var clamshellSubtitle: String {
         if model.clamshellArmed {
-            return "运行中"
+            return L10n.quickStatusActive
         }
         if model.clamshellRequested {
-            return "正在启用"
+            return L10n.quickStatusArming
         }
         switch model.clamshellHelperStatus {
         case .notInstalled, .needsApproval:
-            return "需授权"
+            return L10n.quickStatusNeedsApproval
         case .unavailable:
-            return "点按查看"
+            return L10n.quickStatusTapToView
         case .ready, .none:
-            return "已关闭"
+            return L10n.quickStatusOff
         }
     }
 }
@@ -652,14 +657,16 @@ private struct KeepAwakePresetBar: View {
     let model: DeckBarAppModel
     let close: () -> Void
 
-    private let presets: [(title: String, action: (DeckBarAppModel) -> Void)] = [
-        ("关闭", { $0.setKeepAwakeOff() }),
-        ("15分", { $0.setKeepAwakeMinutes(15) }),
-        ("1小时", { $0.setKeepAwakeMinutes(60) }),
-        ("4小时", { $0.setKeepAwakeMinutes(240) }),
-        ("永久", { $0.setKeepAwakeIndefinite() }),
-        (">20%", { $0.setKeepAwakeUntilBatteryBelow(20) })
-    ]
+    private var presets: [(title: String, action: (DeckBarAppModel) -> Void)] {
+        [
+            (L10n.quickPresetOff, { $0.setKeepAwakeOff() }),
+            (L10n.quickPreset15m, { $0.setKeepAwakeMinutes(15) }),
+            (L10n.quickPreset1h, { $0.setKeepAwakeMinutes(60) }),
+            (L10n.quickPreset4h, { $0.setKeepAwakeMinutes(240) }),
+            (L10n.quickPresetIndefinite, { $0.setKeepAwakeIndefinite() }),
+            (">20%", { $0.setKeepAwakeUntilBatteryBelow(20) })
+        ]
+    }
 
     var body: some View {
         HStack(spacing: 5) {
@@ -702,17 +709,17 @@ private struct ClamshellHelpPanel: View {
                 Text(statusTitle)
                     .font(.caption.weight(.bold))
                     .fixedSize(horizontal: false, vertical: true)
-                Text("插电并接外接屏时，macOS 原生支持合盖运行。不插电合盖需要授权 DeckBar 特权助手。")
+                Text(L10n.quickClamshellGuide)
                     .deckBarSecondaryCaption2()
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
-                    helpButton(title: "重试检测", systemImage: DeckBarSymbols.refresh) {
+                    helpButton(title: L10n.quickClamshellRetryCheck, systemImage: DeckBarSymbols.refresh) {
                         model.retryClamshellHelperDetection()
                     }
-                    helpButton(title: "安装助手", systemImage: DeckBarSymbols.verified) {
+                    helpButton(title: L10n.quickClamshellInstallHelper, systemImage: DeckBarSymbols.verified) {
                         model.installClamshellHelper()
                     }
-                    helpButton(title: "登录项设置", systemImage: DeckBarSymbols.settings) {
+                    helpButton(title: L10n.quickClamshellLoginItems, systemImage: DeckBarSymbols.settings) {
                         model.openLoginItemsSettings()
                     }
                 }
@@ -727,13 +734,13 @@ private struct ClamshellHelpPanel: View {
     private var statusTitle: String {
         switch model.clamshellHelperStatus {
         case .needsApproval:
-            return "助手已安装，等待系统批准"
+            return L10n.quickClamshellStatusAwaitingApproval
         case .notInstalled:
-            return "尚未安装合盖运行助手"
+            return L10n.quickClamshellStatusNotInstalled
         case .unavailable(let message):
-            return "助手暂不可用：\(message)"
+            return L10n.quickClamshellStatusUnavailable(message)
         case .ready, .none:
-            return "合盖运行助手尚未启用"
+            return L10n.quickClamshellStatusNotEnabled
         }
     }
 
@@ -833,7 +840,7 @@ private struct ErrorToast: View {
                     .background(Color.primary.opacity(0.09), in: Circle())
             }
             .buttonStyle(.plain)
-            .help("关闭提示")
+            .help(L10n.commonCloseNotice)
         }
         .padding(10)
         .deckBarGlass(in: RoundedRectangle(cornerRadius: 13, style: .continuous), tint: DeckBarTheme.amber)

@@ -54,7 +54,7 @@ struct SystemProcessDrilldownView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
             if controller.snapshot.isPartialVisibility {
-                Text("仅统计当前可读取的进程")
+                Text(L10n.processReadableOnlyNote)
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary.opacity(0.85))
                     .lineLimit(1)
@@ -96,7 +96,7 @@ struct SystemProcessDrilldownView: View {
                 HStack(spacing: 4) {
                     Image(systemName: DeckBarSymbols.back)
                         .font(.system(size: 10, weight: .bold))
-                    Text("返回")
+                    Text(L10n.commonBack)
                         .font(.caption.weight(.semibold))
                 }
                 .fixedSize()
@@ -111,7 +111,7 @@ struct SystemProcessDrilldownView: View {
                 Text(category.detailTitle)
                     .font(.subheadline.weight(.bold))
                     .lineLimit(1)
-                    .fixedSize()
+                    .minimumScaleFactor(0.85)
                 if let summary = summaryBadgeText {
                     DeckBarPill(text: summary, color: tint)
                         .lineLimit(1)
@@ -126,14 +126,14 @@ struct SystemProcessDrilldownView: View {
                     DeckBarIconButton(
                         systemImage: DeckBarSymbols.refresh,
                         nativeGlass: true,
-                        helpText: "立即刷新"
+                        helpText: L10n.processRefreshHelp
                     ) {
                         controller.refreshNow()
                     }
                     DeckBarIconButton(
                         systemImage: DeckBarSymbols.waveform,
                         nativeGlass: true,
-                        helpText: "打开活动监视器"
+                        helpText: L10n.processActivityMonitorHelp
                     ) {
                         controller.openActivityMonitor()
                     }
@@ -183,10 +183,10 @@ struct SystemProcessDrilldownView: View {
             switch controller.snapshot.networkStatus {
             case .unavailable(let reason):
                 EmptyStateCard(
-                    title: "实时网速暂不可用",
+                    title: L10n.processNetworkUnavailableTitle,
                     message: reason,
                     systemImage: category.symbolName,
-                    buttonTitle: "重试"
+                    buttonTitle: L10n.commonRetry
                 ) {
                     controller.refreshNow()
                 }
@@ -222,7 +222,7 @@ struct SystemProcessDrilldownView: View {
         case .disk:
             let read = TelemetryFormatting.bytesPerSecond(telemetry.diskReadBytesPerSec)
             let write = TelemetryFormatting.bytesPerSecond(telemetry.diskWriteBytesPerSec)
-            return "读 \(read) · 写 \(write)"
+            return L10n.processDiskRW(read, write)
         }
     }
 
@@ -339,7 +339,7 @@ private struct ProcessUsageRow: View {
                     Spacer(minLength: 4)
 
                     if canTerminate && (isHovered || isArmed) {
-                        Button(isArmed ? "确认结束" : "结束") {
+                        Button(isArmed ? L10n.processConfirmKill : L10n.processKill) {
                             if isArmed {
                                 onConfirmTerminate()
                             } else {

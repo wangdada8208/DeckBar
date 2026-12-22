@@ -135,7 +135,7 @@ public struct UsbCInspectorService: Sendable {
             }
             let effectivePowerAdapter = powerAdapter
             let isChargingOnly = isConnected && !hasDataConnection && (effectivePowerAdapter != nil || isChargingVerified)
-            let defaultChargerName = portKind == .magSafe ? "MagSafe 3 电源适配器" : "USB-C 电源适配器"
+            let defaultChargerName = portKind == .magSafe ? CoreL10n.usbcDefaultMagSafeCharger : CoreL10n.usbcDefaultUSBCharger
             let downstreamNames = usbDevice?.childDeviceNames ?? []
             let primaryKind = isChargingOnly ? .charger : (usbDevice?.deviceKind ?? UsbCDeviceKind.infer(fromDeviceName: deviceName))
             let capability = inferredPhysicalCapability(thunderbolt: thunderbolt, phy: phy)

@@ -42,6 +42,14 @@ rm -rf "$APP_PATH"
 mkdir -p "$APP_PATH/Contents/MacOS" "$APP_PATH/Contents/Resources"
 cp "$EXECUTABLE" "$APP_PATH/Contents/MacOS/DeckBar"
 chmod +x "$APP_PATH/Contents/MacOS/DeckBar"
+for resource_bundle in DeckBar_DeckBarCore.bundle DeckBar_DeckBarMacOS.bundle; do
+  BUNDLE_SOURCE="$BIN_DIR/$resource_bundle"
+  if [[ ! -d "$BUNDLE_SOURCE" ]]; then
+    echo "error: SwiftPM resource bundle not found at $BUNDLE_SOURCE" >&2
+    exit 1
+  fi
+  cp -R "$BUNDLE_SOURCE" "$APP_PATH/Contents/Resources/$resource_bundle"
+done
 HELPER_EXECUTABLE="$BIN_DIR/DeckBarPowerHelper"
 if [[ -x "$HELPER_EXECUTABLE" ]]; then
   mkdir -p "$APP_PATH/Contents/Library/LaunchDaemons" "$APP_PATH/Contents/Resources"
@@ -129,7 +137,7 @@ cat > "$APP_PATH/Contents/Info.plist" <<PLIST
   <key>LSUIElement</key>
   <true/>
   <key>NSMicrophoneUsageDescription</key>
-  <string>仅在你手动开启 AirPods 极速开麦时，DeckBar 才会访问麦克风以空载预热连接。DeckBar 不会录音或存储任何音频。</string>
+  <string>DeckBar only accesses the microphone to warm up your AirPods connection when you manually enable Instant Mic. DeckBar never records or stores any audio.</string>
   <key>NSUserNotificationAlertStyle</key>
   <string>alert</string>
   <key>NSHumanReadableCopyright</key>
@@ -138,7 +146,20 @@ cat > "$APP_PATH/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+mkdir -p "$APP_PATH/Contents/Resources/en.lproj" "$APP_PATH/Contents/Resources/zh-Hans.lproj"
+cat > "$APP_PATH/Contents/Resources/en.lproj/InfoPlist.strings" <<'ENPLIST'
+"NSMicrophoneUsageDescription" = "DeckBar only accesses the microphone to warm up your AirPods connection when you manually enable Instant Mic. DeckBar never records or stores any audio.";
+ENPLIST
+
+cat > "$APP_PATH/Contents/Resources/zh-Hans.lproj/InfoPlist.strings" <<'ZHPLIST'
+"NSMicrophoneUsageDescription" = "仅在你手动开启 AirPods 极速开麦时，DeckBar 才会访问麦克风以空载预热连接。DeckBar 不会录音或存储任何音频。";
+ZHPLIST
+
 plutil -lint "$APP_PATH/Contents/Info.plist" >/dev/null
+plutil -lint "$APP_PATH/Contents/Resources/en.lproj/InfoPlist.strings" >/dev/null
+plutil -lint "$APP_PATH/Contents/Resources/zh-Hans.lproj/InfoPlist.strings" >/dev/null
+test -d "$APP_PATH/Contents/Resources/DeckBar_DeckBarCore.bundle"
+test -d "$APP_PATH/Contents/Resources/DeckBar_DeckBarMacOS.bundle"
 test -f "$APP_PATH/Contents/Resources/AppIcon.icns"
 test -x "$APP_PATH/Contents/MacOS/DeckBar"
 test -x "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"

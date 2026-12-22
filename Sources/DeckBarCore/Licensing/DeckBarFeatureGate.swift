@@ -44,21 +44,21 @@ public enum DeckBarFeature: String, Equatable, Sendable, CaseIterable {
 
     public var displayName: String {
         switch self {
-        case .basicTelemetry: "菜单栏基础监控"
-        case .softwareDimming: "软件亮度调节"
-        case .clipboardHistory: "剪贴板历史（20 条）"
-        case .bluetoothPeripheralList: "蓝牙外设查看"
-        case .externalVolumeEject: "外接硬盘安全推出"
-        case .keepAwakeDisplay: "亮屏防休眠"
-        case .autoUpdate: "应用内一键自动更新"
-        case .agentQuota: "AI 编程额度聚合与提醒"
-        case .bluetoothMicRouting: "耳机高音质保护与麦克风调度"
-        case .usbCDiagnostics: "USB-C 线缆与端口瓶颈诊断"
-        case .processDrilldown: "系统进程占用下钻与管理"
-        case .ddcHardwareBrightness: "外接屏 DDC 硬件亮度同步"
-        case .clamshellKeepAwake: "合盖防休眠"
-        case .smoothMouseScroll: "鼠标平滑滚动"
-        case .clipboardProFeatures: "剪贴板置顶 / 大图 / 自动粘贴"
+        case .basicTelemetry: CoreL10n.featureBasicTelemetry
+        case .softwareDimming: CoreL10n.featureSoftwareDimming
+        case .clipboardHistory: CoreL10n.featureClipboardHistory
+        case .bluetoothPeripheralList: CoreL10n.featureBluetoothPeripheralList
+        case .externalVolumeEject: CoreL10n.featureExternalVolumeEject
+        case .keepAwakeDisplay: CoreL10n.featureKeepAwakeDisplay
+        case .autoUpdate: CoreL10n.featureAutoUpdate
+        case .agentQuota: CoreL10n.featureAgentQuota
+        case .bluetoothMicRouting: CoreL10n.featureBluetoothMicRouting
+        case .usbCDiagnostics: CoreL10n.featureUsbCDiagnostics
+        case .processDrilldown: CoreL10n.featureProcessDrilldown
+        case .ddcHardwareBrightness: CoreL10n.featureDDCHardwareBrightness
+        case .clamshellKeepAwake: CoreL10n.featureClamshellKeepAwake
+        case .smoothMouseScroll: CoreL10n.featureSmoothMouseScroll
+        case .clipboardProFeatures: CoreL10n.featureClipboardProFeatures
         }
     }
 }

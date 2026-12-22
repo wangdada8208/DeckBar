@@ -29,8 +29,9 @@ public enum BluetoothBatteryParser {
         for dict in dictionaries {
             let transport = UsbCValueExtractor.string(dict, keys: ["Transport", "transport"])
             let address = UsbCValueExtractor.string(dict, keys: ["DeviceAddress", "BD_ADDR", "SerialNumber", "Address"])
+            let defaultName = CoreL10n.bluetoothDefaultName
             let name = UsbCValueExtractor.string(dict, keys: ["Product", "DeviceName", "IORegistryEntryName", "Name"])
-                ?? "蓝牙外设"
+                ?? defaultName
             let usagePage = UsbCValueExtractor.int(dict, keys: ["PrimaryUsagePage", "DeviceUsagePage"])
             let usage = UsbCValueExtractor.int(dict, keys: ["PrimaryUsage", "DeviceUsage"])
             let category = BluetoothPeripheralClassifier.classify(
@@ -56,7 +57,7 @@ public enum BluetoothBatteryParser {
             // B-03: reject sentinel percents instead of clamping them
             // into a fake 0% / 100% reading.
             if let batteryPercent, validPercent(batteryPercent) == nil { continue }
-            guard batteryPercent != nil || (explicitBluetooth && name != "蓝牙外设") else { continue }
+            guard batteryPercent != nil || (explicitBluetooth && name != defaultName) else { continue }
 
             let addressKey = normalizeAddress(address)
             let nameKey = normalizeName(name)
@@ -172,9 +173,9 @@ public enum BluetoothBatteryParser {
         let casePercent = parsePercent(UsbCValueExtractor.value(attributes, keys: ["device_batteryLevelCase"]))
 
         var subBatteries: [BluetoothSubBattery] = []
-        if let leftPercent { subBatteries.append(BluetoothSubBattery(label: "左耳", percent: leftPercent)) }
-        if let rightPercent { subBatteries.append(BluetoothSubBattery(label: "右耳", percent: rightPercent)) }
-        if let casePercent { subBatteries.append(BluetoothSubBattery(label: "充电盒", percent: casePercent)) }
+        if let leftPercent { subBatteries.append(BluetoothSubBattery(label: CoreL10n.bluetoothSubBatteryLeft, percent: leftPercent)) }
+        if let rightPercent { subBatteries.append(BluetoothSubBattery(label: CoreL10n.bluetoothSubBatteryRight, percent: rightPercent)) }
+        if let casePercent { subBatteries.append(BluetoothSubBattery(label: CoreL10n.bluetoothSubBatteryCase, percent: casePercent)) }
 
         let effectivePercent = mainPercent ?? [leftPercent, rightPercent].compactMap { $0 }.min()
         let chargingText = UsbCValueExtractor.string(attributes, keys: ["device_charging", "charging"])?.lowercased()

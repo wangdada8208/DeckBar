@@ -57,18 +57,18 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
             }
             if parsed.hasUsableData {
                 let observedAt = fileSystem.modificationDate(atPath: path) ?? now()
-                return snapshot(for: parsed, prefix: "本地缓存", updatedAt: observedAt)
+                return snapshot(for: parsed, prefix: CoreL10n.quotaLocalCache, updatedAt: observedAt)
             }
             sawUnreadableCache = true
         }
         // A corrupt cache must not brick the online query; note it only as diagnostics.
-        let cacheDiagnostic = sawUnreadableCache ? "，且本地额度缓存损坏" : ""
+        let cacheDiagnostic = sawUnreadableCache ? CoreL10n.quotaLocalCacheCorruptedSuffix : ""
 
         let loaded = loadCredentials()
         if let blocked = QuotaProviderSupport.guardSnapshot(for: self, credentials: loaded, now: currentTime) { return blocked }
         let credentials = loaded!
         guard let usageEndpoint, let httpClient else {
-            return snapshot(status: .unavailable, summary: "未配置 Devin 额度查询接口，且本地没有可用额度缓存" + cacheDiagnostic, updatedAt: currentTime)
+            return snapshot(status: .unavailable, summary: CoreL10n.quotaDevinNoEndpointNoCache(cacheDiagnostic), updatedAt: currentTime)
         }
 
         let usesCodeiumServiceKey = usageEndpoint.absoluteString.contains("server.codeium.com/api/v1/")
@@ -117,7 +117,7 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
         var unlimited = false
         if QuotaJSON.bool(root["unlimited"] ?? root["isUnlimited"] ?? root["quota_unlimited"]) == true {
             unlimited = true
-            notes.append("当前套餐不限量")
+            notes.append(CoreL10n.quotaDevinUnlimitedPlan)
         }
         if let freeModelNote = detectFreeModelNote(in: root, now: now) { notes.append(freeModelNote) }
         return DevinParsedUsage(
@@ -131,8 +131,8 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
     private static func appendNamedPercentageWindows(from root: [String: Any], into windows: inout [AgentQuotaWindow]) {
         let containers = [root] + ["quota", "quotas", "usage", "account"].compactMap { QuotaJSON.dictionary(root[$0]) }
         let names: [(key: String, label: String)] = [
-            ("daily", "每日额度"), ("daily_quota", "每日额度"), ("dailyQuota", "每日额度"),
-            ("weekly", "每周额度"), ("weekly_quota", "每周额度"), ("weeklyQuota", "每周额度")
+            ("daily", CoreL10n.quotaWindowDaily), ("daily_quota", CoreL10n.quotaWindowDaily), ("dailyQuota", CoreL10n.quotaWindowDaily),
+            ("weekly", CoreL10n.quotaWindowWeeklyQuota), ("weekly_quota", CoreL10n.quotaWindowWeeklyQuota), ("weeklyQuota", CoreL10n.quotaWindowWeeklyQuota)
         ]
         windows.append(contentsOf: containers.flatMap { container in
             names.compactMap { name in
@@ -150,13 +150,13 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
         ].compactMap { QuotaJSON.dictionary($0) }
         for object in candidates {
             guard QuotaJSON.bool(object["unlimited"] ?? object["isUnlimited"]) != true else { continue }
-            if let direct = QuotaProviderSupport.percentageWindow(from: object, fallbackLabel: "ACU 余额") { windows.append(direct); continue }
+            if let direct = QuotaProviderSupport.percentageWindow(from: object, fallbackLabel: CoreL10n.quotaWindowACUBalance) { windows.append(direct); continue }
             let used = QuotaJSON.firstNumber(in: object, keys: ["used_acus", "usedAcus", "acuUsed", "billed_acus", "used", "consumed"])
             let remaining = QuotaJSON.firstNumber(in: object, keys: ["remaining_acus", "remainingAcus", "acuRemaining", "remaining"])
             let limit = QuotaJSON.firstNumber(in: object, keys: ["acu_limit", "acuLimit", "quota_acus", "quotaAcus", "allowance", "limit"])
             guard let percent = QuotaProviderSupport.remainingPercent(used: used, remaining: remaining, limit: limit) else { continue }
             let resetsAt = QuotaDateParser.parse(object["resets_at"] ?? object["reset_at"] ?? object["resetsAt"] ?? object["resetAt"])
-            windows.append(AgentQuotaWindow(label: "ACU 余额", remainingPercent: percent, resetsAt: resetsAt))
+            windows.append(AgentQuotaWindow(label: CoreL10n.quotaWindowACUBalance, remainingPercent: percent, resetsAt: resetsAt))
         }
     }
 
@@ -166,7 +166,7 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
               available + used > 0 else { return }
         let resetsAt = QuotaDateParser.parse(root["billingCycleEnd"] ?? root["billing_cycle_end"] ?? root["resetAt"])
         windows.append(AgentQuotaWindow(
-            label: "附加额度余额",
+            label: CoreL10n.quotaWindowExtraBalance,
             remainingPercent: clampPercent(available / (available + used) * 100),
             resetsAt: resetsAt
         ))
@@ -175,13 +175,13 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
     private static func collectGenericWindows(from root: [String: Any], into windows: inout [AgentQuotaWindow]) {
         let namedWindowKeys: Set<String> = ["acu", "acu_usage", "acuUsage", "daily", "daily_quota", "dailyQuota", "weekly", "weekly_quota", "weeklyQuota"]
         QuotaProviderSupport.forEachObject(in: root, maximumDepth: 6, skippedKeys: namedWindowKeys) { object in
-            if let window = QuotaProviderSupport.percentageWindow(from: object, fallbackLabel: "账号额度") { windows.append(window) }
+            if let window = QuotaProviderSupport.percentageWindow(from: object, fallbackLabel: CoreL10n.quotaWindowAccount) { windows.append(window) }
         }
     }
 
     private static func detectFreeModelNote(in root: [String: Any], now: Date) -> String? {
         if let explicit = explicitFreeModel(in: root) {
-            return "\(explicit) 当前为免费模型，不计入套餐额度"
+            return CoreL10n.quotaDevinFreeModelNote(explicit)
         }
         guard let model = QuotaProviderSupport.findFirstString(
             in: root,
@@ -191,7 +191,7 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
         if let freeUntilText = QuotaProviderSupport.findFirstString(in: root, keys: ["free_until", "freeUntil", "freeThrough"]),
            let freeUntil = QuotaDateParser.parse(freeUntilText),
            freeUntil > now {
-            return "SWE-2.1 促销期内不计入套餐额度"
+            return CoreL10n.quotaDevinSWEPromoNote
         }
 
         return nil
@@ -214,7 +214,7 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
     ) -> AgentQuotaSnapshot {
         var notes = parsed.notes
         if let planName = parsed.planName {
-            notes.insert("套餐：\(planName)", at: 0)
+            notes.insert(CoreL10n.quotaDevinPlanPrefix(planName), at: 0)
         }
         let note = notes.isEmpty ? nil : notes.joined(separator: " · ")
         if let result = QuotaProviderSupport.snapshot(
@@ -229,7 +229,7 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
             return result
         }
 
-        let parts = [prefix].compactMap { $0 } + (notes.isEmpty ? ["Devin 暂未返回可用额度百分比"] : notes)
+        let parts = [prefix].compactMap { $0 } + (notes.isEmpty ? [CoreL10n.quotaDevinNoPercentage] : notes)
         let summary = QuotaSecretRedactor.redact(parts.joined(separator: " · "), secrets: secrets)
         return snapshot(status: .ok, remainingPercent: nil, summary: summary, updatedAt: updatedAt)
     }

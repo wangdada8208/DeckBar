@@ -10,18 +10,18 @@ struct ProtectionIndicatorCard: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text("隐藏“系统与App保护覆盖”图标")
+                        Text(L10n.protectionCardTitle)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
-                        DeckBarPill(text: "macOS 27.3+ · 免费", color: DeckBarTheme.cyan)
+                        DeckBarPill(text: L10n.protectionCardBadge, color: DeckBarTheme.cyan)
                     }
-                    Text("原生隐藏 AXVisualSupportAgent 实时活动药丸与常驻图标，无需关 SIP 或完全磁盘访问权限。")
+                    Text(L10n.protectionCardDetail)
                         .deckBarSecondaryCaption()
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
                 Toggle(
-                    "隐藏“系统与App保护覆盖”图标",
+                    L10n.protectionCardToggle,
                     isOn: Binding(
                         get: { controller.isEnabled },
                         set: { controller.setEnabled($0) }
@@ -45,14 +45,14 @@ struct ProtectionIndicatorCard: View {
                     ProgressView()
                         .controlSize(.small)
                 } else if controller.isSupported && !controller.status.isAuthorized {
-                    Button("授权偏好文件…") {
+                    Button(L10n.protectionCardAuthorize) {
                         controller.requestAuthorization()
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.mini)
                     .tint(DeckBarTheme.accent)
                 } else if case .error = controller.status, controller.isEnabled {
-                    Button("重试") {
+                    Button(L10n.commonRetry) {
                         controller.reapplyNow()
                     }
                     .buttonStyle(.bordered)

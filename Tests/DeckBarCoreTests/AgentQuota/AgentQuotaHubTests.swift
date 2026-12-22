@@ -227,7 +227,7 @@ final class AgentQuotaHubTests: XCTestCase {
         XCTAssertLessThan(elapsed, 0.3)
         let slow = snapshots.first { $0.id == "slow" }
         XCTAssertEqual(slow?.status, .unavailable)
-        XCTAssertEqual(slow?.usageSummary, "查询超时，暂未获取到额度")
+        XCTAssertEqual(slow?.usageSummary, "Request timed out; quota unavailable")
         XCTAssertEqual(snapshots.first { $0.id == "fast" }?.status, .ok)
     }
 

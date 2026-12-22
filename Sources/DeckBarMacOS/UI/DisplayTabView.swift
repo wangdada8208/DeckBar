@@ -16,10 +16,10 @@ struct DisplayTabView: View {
 
                 if model.displays.cards.isEmpty {
                     EmptyStateCard(
-                        title: "未找到显示器",
-                        message: "点右上角“重新识别”，DeckBar 会重新检查内置屏和外接屏。",
+                        title: L10n.displayEmptyTitle,
+                        message: L10n.displayEmptyMessage,
                         systemImage: DeckBarSymbols.displayWarning,
-                        buttonTitle: "重新识别"
+                        buttonTitle: L10n.displayEmptyButton
                     ) {
                         model.refreshDisplays()
                     }
@@ -39,11 +39,11 @@ struct DisplayTabView: View {
 
     private var toolbar: some View {
         HStack(spacing: 7) {
-            DeckBarSmallActionButton(title: "同步全部亮度", systemImage: DeckBarSymbols.update) {
+            DeckBarSmallActionButton(title: L10n.displayActionSyncBrightness, systemImage: DeckBarSymbols.update) {
                 model.synchronizeBrightness()
             }
             Spacer()
-            DeckBarSmallActionButton(title: "重新识别", systemImage: DeckBarSymbols.display) {
+            DeckBarSmallActionButton(title: L10n.displayActionRescan, systemImage: DeckBarSymbols.display) {
                 model.refreshDisplays()
             }
         }
@@ -77,7 +77,7 @@ private struct DisplayControlCard: View {
                         Text(display.name)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
-                        Text(display.isOnline ? "已连接" : "已离线")
+                        Text(display.isOnline ? L10n.displayStatusOnline : L10n.displayStatusOffline)
                             .font(.caption2)
                             .foregroundStyle(display.isOnline ? .secondary : DeckBarTheme.amber)
                     }
@@ -90,7 +90,7 @@ private struct DisplayControlCard: View {
                     systemImage: DeckBarSymbols.brightness,
                     level: display.brightness.value,
                     tint: Color(red: 1.0, green: 0.79, blue: 0.35),
-                    minimumLabel: "黑屏",
+                    minimumLabel: L10n.displaySliderBlackout,
                     onLiveChange: { value in
                         guard !builtInPanelSuppressed else { return }
                         model.setBrightness(displayID: display.id, value: value)
@@ -127,7 +127,7 @@ private struct DisplayControlCard: View {
                                 .deckBarGlass(in: Circle(), interactive: true)
                         }
                         .buttonStyle(DeckBarPressButtonStyle())
-                        .help(display.isMuted ? "取消静音" : "静音")
+                        .help(display.isMuted ? L10n.displayAudioUnmute : L10n.displayAudioMute)
                     }
                 }
             }
@@ -138,11 +138,11 @@ private struct DisplayControlCard: View {
     private var controlModeLabel: String {
         switch display.controlMode {
         case .appleNative:
-            return "原生"
+            return L10n.displayModeNative
         case .ddcHardware:
-            return "硬件 DDC"
+            return L10n.displayModeDDC
         case .softwareDimming:
-            return "软件调光"
+            return L10n.displayModeSoftware
         }
     }
 
@@ -172,12 +172,12 @@ private struct ExternalOnlyCard: View {
 
                 VStack(alignment: .leading, spacing: 5) {
                     HStack {
-                        Text("内置屏一键黑屏")
+                        Text(L10n.displayBlackoutTitle)
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         DeckBarSwitch(isOn: Binding(get: { model.externalOnlyModeRequested }, set: { model.setExternalOnlyMode(enabled: $0) }))
                     }
-                    Text("关闭内置屏背光，只使用外接屏。拔掉外接屏或退出 DeckBar 时会自动恢复。")
+                    Text(L10n.displayBlackoutDetail)
                         .deckBarSecondaryCaption()
                         .fixedSize(horizontal: false, vertical: true)
                 }

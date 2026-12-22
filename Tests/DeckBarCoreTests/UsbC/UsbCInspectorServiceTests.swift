@@ -38,7 +38,7 @@ final class UsbCInspectorServiceTests: XCTestCase {
         XCTAssertEqual(status.pdVoltageVolts, 20)
         XCTAssertEqual(status.pdCurrentAmps, 5)
         XCTAssertEqual(status.pdPowerWatts, 100)
-        XCTAssertTrue(status.bottleneckWarning?.contains("疑似充电线或 USB 2.0 低速线") == true)
+        XCTAssertTrue(status.bottleneckWarning?.contains("suspected charging or USB 2.0 cable") == true)
     }
 
     func testEmptyThunderboltPortIsShownWithoutInventedSpecifications() {
@@ -56,7 +56,7 @@ final class UsbCInspectorServiceTests: XCTestCase {
         let status = UsbCInspectorService.makePortStatuses(from: input)[0]
         XCTAssertEqual(status.id, "port-1")
         XCTAssertNil(status.connectedDeviceName)
-        XCTAssertEqual(status.linkProtocol, "未连接")
+        XCTAssertEqual(status.linkProtocol, "Not Connected")
         XCTAssertNil(status.negotiatedSpeedMbps)
         XCTAssertNil(status.pdPowerWatts)
         XCTAssertNil(status.bottleneckWarning)

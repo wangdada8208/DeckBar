@@ -78,16 +78,16 @@ public struct ExternalVolumeInfo: Identifiable, Equatable, Sendable, Codable {
 
     public var subtitle: String {
         if kind == .diskImage {
-            return isReadOnly ? "安装包镜像 · 只读" : "安装包镜像"
+            return isReadOnly ? CoreL10n.volumeDiskImageReadOnly : CoreL10n.volumeDiskImage
         }
-        guard let linkProtocol else { return "外接存储 · 速率未知" }
+        guard let linkProtocol else { return CoreL10n.volumeExternalUnknownSpeed }
         guard let speed = UsbCSpeedParser.displaySpeed(usbSpeedMbps) else { return linkProtocol }
         return "\(linkProtocol) · \(speed)"
     }
 
     public var readOnlyImageCapacity: String? {
         guard kind == .diskImage, isReadOnly else { return nil }
-        return "镜像大小 \(ExternalVolumePolicy.formatCapacity(totalBytes)) · 只读"
+        return CoreL10n.volumeReadOnlyImageCapacity(ExternalVolumePolicy.formatCapacity(totalBytes))
     }
 
     public var usedBytes: UInt64 {
@@ -114,15 +114,15 @@ public struct ExternalVolumeSummary: Sendable {
     }
 
     public var subtitle: String {
-        let drives = "\(externalDriveCount) 个外接存储"
+        let drives = CoreL10n.volumeCountDrives(externalDriveCount)
         guard diskImageCount > 0 else { return drives }
-        let images = "\(diskImageCount) 个安装包镜像"
+        let images = CoreL10n.volumeCountImages(diskImageCount)
         return externalDriveCount == 0 ? images : "\(drives) · \(images)"
     }
 
     public var sectionTitle: String {
-        guard diskImageCount > 0 else { return "外接存储" }
-        return externalDriveCount == 0 ? "安装包镜像" : "外接存储与镜像"
+        guard diskImageCount > 0 else { return CoreL10n.volumeSectionExternalDrives }
+        return externalDriveCount == 0 ? CoreL10n.volumeSectionDiskImages : CoreL10n.volumeSectionDrivesAndImages
     }
 }
 
@@ -221,7 +221,7 @@ public enum ExternalVolumePolicy {
         return listedBSDName == nil && listedVolumeUUID == nil
     }
 
-    public static let ejectIdentityChangedMessage = "卷已变更，已取消推出：该挂载点已对应另一块卷，请刷新列表后重试"
+    public static var ejectIdentityChangedMessage: String { CoreL10n.volumeEjectIdentityChanged }
 
     public static func isDiskImage(deviceProtocol: String?, deviceModel: String?, mediaName: String?) -> Bool {
         if deviceProtocol?.caseInsensitiveCompare("Disk Image") == .orderedSame { return true }
@@ -255,11 +255,11 @@ public enum ExternalVolumePolicy {
             if speedMbps < 40_000 { return "USB 3.2" }
             return "USB4"
         case .thunderbolt:
-            if let speedMbps, speedMbps >= 80_000 { return "雷雳 5" }
-            if let speedMbps, speedMbps >= 40_000 { return "雷雳 / USB4" }
-            return "雷雳"
+            if let speedMbps, speedMbps >= 80_000 { return CoreL10n.volumeProtocolThunderbolt5 }
+            if let speedMbps, speedMbps >= 40_000 { return CoreL10n.volumeProtocolThunderboltUSB4 }
+            return CoreL10n.volumeProtocolThunderbolt
         case .sdCard:
-            return "SD 读卡器"
+            return CoreL10n.volumeProtocolSDCard
         case .unknown:
             return nil
         }
@@ -411,19 +411,19 @@ public enum ExternalVolumePolicy {
             || lowered.contains("resource busy")
             || lowered.contains("occupied")
             || lowered.contains("占用") {
-            return "无法推出「\(volumeName)」：有应用正在占用其中的文件，请关闭后重试"
+            return CoreL10n.volumeEjectBusy(volumeName)
         }
         if posixCode == 1 || posixCode == 13
             || lowered.contains("permission")
             || lowered.contains("not permitted")
             || lowered.contains("unauthorized")
             || lowered.contains("权限") {
-            return "无法推出「\(volumeName)」：系统权限不足"
+            return CoreL10n.volumeEjectPermission(volumeName)
         }
         if let detail = errorDescription?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {
-            return "无法推出「\(volumeName)」：\(detail)"
+            return CoreL10n.volumeEjectDetail(volumeName, detail)
         }
-        return "无法推出「\(volumeName)」：请确认没有文件正在使用后重试"
+        return CoreL10n.volumeEjectGeneric(volumeName)
     }
 }
 

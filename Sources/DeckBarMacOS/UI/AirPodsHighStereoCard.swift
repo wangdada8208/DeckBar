@@ -17,29 +17,30 @@ struct AirPodsHighStereoCard: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(DeckBarTheme.cyan)
                         .accessibilityHidden(true)
-                    Text("耳机高音质与麦克风")
+                    Text(L10n.airpodsCardTitle)
                         .font(.caption.weight(.bold))
-                        .fixedSize()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                     Spacer(minLength: 2)
                     DeckBarPill(text: snapshot.state.badge, color: badgeColor(snapshot.state))
-                    Toggle("高清开麦", isOn: binding(\.isEnabled))
+                    Toggle(L10n.airpodsCardToggle, isOn: binding(\.isEnabled))
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .disabled(!controller.isSupported || !isProUnlocked)
-                        .help("在支持的耳机上启用高清开麦，输入调度独立生效。")
+                        .help(L10n.airpodsCardToggleHelp)
                 }
 
-                Picker("麦克风输入", selection: Binding(get: { controller.routingMode }, set: { mode in
+                Picker(L10n.airpodsCardMicInput, selection: Binding(get: { controller.routingMode }, set: { mode in
                     if isProUnlocked {
                         controller.setRoutingMode(mode)
                     } else {
                         onUnlockPro?()
                     }
                 })) {
-                    Text("跟随系统").tag(MicrophoneInputRoutingMode.followSystem)
-                    Text("始终电脑麦").tag(MicrophoneInputRoutingMode.preferBuiltIn)
-                    Text("始终耳机麦").tag(MicrophoneInputRoutingMode.preferHeadset)
+                    Text(L10n.airpodsCardRoutingFollowSystem).tag(MicrophoneInputRoutingMode.followSystem)
+                    Text(L10n.airpodsCardRoutingBuiltIn).tag(MicrophoneInputRoutingMode.preferBuiltIn)
+                    Text(L10n.airpodsCardRoutingHeadset).tag(MicrophoneInputRoutingMode.preferHeadset)
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
@@ -49,10 +50,10 @@ struct AirPodsHighStereoCard: View {
                 if !isProUnlocked {
                     HStack(spacing: 6) {
                         DeckBarPill(text: "Pro", color: DeckBarTheme.amber)
-                        Text("升级 Pro 解锁高音质保护与三档麦克风调度")
+                        Text(L10n.airpodsCardProPrompt)
                             .deckBarSecondaryCaption2()
                         Spacer()
-                        Button("激活") {
+                        Button(L10n.airpodsCardActivate) {
                             onUnlockPro?()
                         }
                         .buttonStyle(.bordered)
@@ -61,9 +62,9 @@ struct AirPodsHighStereoCard: View {
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("当前输入：\(controller.inputName ?? "暂无可用麦克风")")
+                    Text(L10n.airpodsCardCurrentInput(controller.inputName ?? L10n.airpodsCardNoMic))
                         .lineLimit(1)
-                    Text(controller.routeFailed ? "切换失败，请检查系统声音设置。" : routingHint)
+                    Text(controller.routeFailed ? L10n.airpodsCardRouteFailed : routingHint)
                         .foregroundStyle(controller.routeFailed ? DeckBarTheme.amber : Color.secondary)
                 }
                 .font(.caption2)
@@ -71,7 +72,7 @@ struct AirPodsHighStereoCard: View {
                 if let selected = snapshot.devices.first(where: { $0.id == snapshot.selectedUID }) {
                     HStack(spacing: 8) {
                         if snapshot.devices.count > 1 {
-                            Picker("耳机", selection: Binding(
+                            Picker(L10n.airpodsCardHeadsetPicker, selection: Binding(
                                 get: { snapshot.selectedUID },
                                 set: { controller.set(\.selectedHeadsetUID, to: $0) }
                             )) {
@@ -85,7 +86,7 @@ struct AirPodsHighStereoCard: View {
                             Text(selected.name).lineLimit(1)
                         }
                         Spacer(minLength: 4)
-                        Text(selected.sampleRate ?? "采样率未知").monospacedDigit()
+                        Text(selected.sampleRate ?? L10n.airpodsCardSampleRateUnknown).monospacedDigit()
                     }
                     .deckBarSecondaryCaption2()
                 } else if let name = controller.headsetName {
@@ -98,32 +99,32 @@ struct AirPodsHighStereoCard: View {
 
                 if controller.microphonePermission == .needsPermission {
                     VStack(alignment: .leading, spacing: 5) {
-                        message("允许 DeckBar 使用麦克风后，即可预热耳机的麦克风链路。", amber: true)
-                        Button("打开系统设置 · 麦克风", action: controller.openMicrophoneSettings)
+                        message(L10n.airpodsCardMicPermissionNeeded, amber: true)
+                        Button(L10n.airpodsCardOpenMicSettings, action: controller.openMicrophoneSettings)
                             .buttonStyle(.bordered)
                             .controlSize(.mini)
                     }
                 } else if controller.microphonePermission == .requesting {
-                    message("请在 macOS 弹窗中选择是否允许访问麦克风。", amber: false)
+                    message(L10n.airpodsCardMicPermissionPrompt, amber: false)
                 } else if snapshot.micWarmupFailed {
-                    message("麦克风预热暂未就绪。请重新连接耳机后再试。", amber: true)
+                    message(L10n.airpodsCardMicNotReady, amber: true)
                 }
 
-                DisclosureGroup("更多选项", isExpanded: $showsOptions) {
+                DisclosureGroup(L10n.airpodsCardMoreOptions, isExpanded: $showsOptions) {
                     VStack(alignment: .leading, spacing: 7) {
-                        option("极速开麦", \.instantMicEnabled)
+                        option(L10n.airpodsCardInstantMic, \.instantMicEnabled)
                             .disabled(controller.routingMode == .preferBuiltIn)
-                        Picker("空闲自动暂停", selection: binding(\.idlePauseMinutes)) {
+                        Picker(L10n.airpodsCardIdlePause, selection: binding(\.idlePauseMinutes)) {
                             ForEach(AirPodsHighStereoPreferences.idleOptions, id: \.self) { minutes in
-                                Text(minutes == 0 ? "关闭" : "\(minutes) 分钟").tag(minutes)
+                                Text(minutes == 0 ? L10n.commonOff : L10n.commonMinutes(minutes)).tag(minutes)
                             }
                         }
                         .controlSize(.small)
-                        option("播放音频时保持开启", \.keepActiveWhilePlaying)
-                        option("连接耳机自动开启", \.autoEnableOnConnect)
-                        option("休眠时暂停", \.pauseOnSleep)
-                        option("锁屏时暂停", \.pauseOnScreenLock)
-                        Text("输入调度适用于各类蓝牙耳机。高清开麦需苹果芯片、macOS 26 及支持该格式的耳机。")
+                        option(L10n.airpodsCardKeepActivePlaying, \.keepActiveWhilePlaying)
+                        option(L10n.airpodsCardAutoEnableConnect, \.autoEnableOnConnect)
+                        option(L10n.airpodsCardPauseOnSleep, \.pauseOnSleep)
+                        option(L10n.airpodsCardPauseOnLock, \.pauseOnScreenLock)
+                        Text(L10n.airpodsCardFooterNote)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -137,9 +138,9 @@ struct AirPodsHighStereoCard: View {
 
     private var routingHint: String {
         switch controller.routingMode {
-        case .followSystem: "系统选择输入。使用电脑麦可避免通话时耳机降质。"
-        case .preferBuiltIn: "优先内置麦克风，保持耳机播放音质。"
-        case .preferHeadset: "耳机麦优先于音质，断开后尝试使用电脑麦。"
+        case .followSystem: L10n.airpodsCardHintFollowSystem
+        case .preferBuiltIn: L10n.airpodsCardHintBuiltIn
+        case .preferHeadset: L10n.airpodsCardHintHeadset
         }
     }
 

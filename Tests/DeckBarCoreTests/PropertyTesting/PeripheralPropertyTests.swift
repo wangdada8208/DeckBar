@@ -52,8 +52,8 @@ final class PeripheralPropertyTests: XCTestCase {
             guard let image = ExternalVolumePolicy.normalizeAndSort([raw]).first else { return false }
             let roundTrip = try JSONDecoder().decode(ExternalVolumeInfo.self, from: JSONEncoder().encode(image))
             return classified && image.kind == .diskImage && image == roundTrip && !image.isSlowUSB2
-                && image.subtitle == (readOnly ? "安装包镜像 · 只读" : "安装包镜像")
-                && image.readOnlyImageCapacity == (readOnly ? "镜像大小 \(ExternalVolumePolicy.formatCapacity(total)) · 只读" : nil)
+                && image.subtitle == (readOnly ? "Disk Image · Read-Only" : "Disk Image")
+                && image.readOnlyImageCapacity == (readOnly ? "Image Size \(ExternalVolumePolicy.formatCapacity(total)) · Read-Only" : nil)
         }
     }
 
@@ -69,10 +69,12 @@ final class PeripheralPropertyTests: XCTestCase {
             let summary = ExternalVolumeSummary(volumes: volumes)
             let subtitle: String
             let title: String
+            let drivesLabel = drives == 1 ? "1 External Drive" : "\(drives) External Drives"
+            let imagesLabel = images == 1 ? "1 Disk Image" : "\(images) Disk Images"
             switch (drives, images) {
-            case (_, 0): (subtitle, title) = ("\(drives) 个外接存储", "外接存储")
-            case (0, _): (subtitle, title) = ("\(images) 个安装包镜像", "安装包镜像")
-            default: (subtitle, title) = ("\(drives) 个外接存储 · \(images) 个安装包镜像", "外接存储与镜像")
+            case (_, 0): (subtitle, title) = (drivesLabel, "External Drives")
+            case (0, _): (subtitle, title) = (imagesLabel, "Disk Images")
+            default: (subtitle, title) = ("\(drivesLabel) · \(imagesLabel)", "External Drives & Images")
             }
             return summary.diskImageCount == images && summary.externalDriveCount == drives
                 && summary.subtitle == subtitle && summary.sectionTitle == title

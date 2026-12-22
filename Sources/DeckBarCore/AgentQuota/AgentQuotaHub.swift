@@ -147,7 +147,7 @@ public actor AgentQuotaHub {
     ) async -> AgentQuotaSnapshot {
         let timeoutSnapshot = AgentQuotaSnapshot(
             id: provider.providerID, displayName: provider.displayName, status: .unavailable,
-            remainingPercent: nil, usageSummary: "查询超时，暂未获取到额度", resetsAt: nil, updatedAt: now()
+            remainingPercent: nil, usageSummary: CoreL10n.quotaQueryTimeout, resetsAt: nil, updatedAt: now()
         )
         return await raceWithTimeout(timeout: timeout, operation: { await provider.fetchQuota() }, timeoutValue: { timeoutSnapshot })
     }

@@ -223,8 +223,8 @@ final class UsbCRealHardwareTests: XCTestCase {
 
         let port1 = statuses[0]
         XCTAssertEqual(port1.portKind, .usbC)
-        XCTAssertEqual(port1.connectedDeviceName, "USB-C 电源适配器")
-        XCTAssertEqual(port1.linkProtocol, "USB PD 充电")
+        XCTAssertEqual(port1.connectedDeviceName, "USB-C Power Adapter")
+        XCTAssertEqual(port1.linkProtocol, "USB PD Charging")
         XCTAssertTrue(port1.isPowerDeliveryActive)
         XCTAssertEqual(port1.pdPowerWatts, 30)
         XCTAssertEqual(port1.pdVoltageVolts, 12)
@@ -236,7 +236,7 @@ final class UsbCRealHardwareTests: XCTestCase {
         let port2 = statuses[1]
         XCTAssertEqual(port2.portKind, .usbC)
         XCTAssertNil(port2.connectedDeviceName)
-        XCTAssertEqual(port2.linkProtocol, "未连接")
+        XCTAssertEqual(port2.linkProtocol, "Not Connected")
         XCTAssertFalse(port2.isPowerDeliveryActive)
         XCTAssertNil(port2.pdPowerWatts)
         XCTAssertNil(port2.realTimePowerWatts)
@@ -295,11 +295,11 @@ final class UsbCRealHardwareTests: XCTestCase {
         let statuses = UsbCInspectorService.makePortStatuses(from: input)
 
         XCTAssertEqual(statuses.map(\.id), ["port-1", "port-2", "magsafe-1"])
-        XCTAssertEqual(statuses[0].linkProtocol, "未连接")
-        XCTAssertEqual(statuses[1].linkProtocol, "未连接")
+        XCTAssertEqual(statuses[0].linkProtocol, "Not Connected")
+        XCTAssertEqual(statuses[1].linkProtocol, "Not Connected")
         XCTAssertEqual(statuses[2].portKind, .magSafe)
-        XCTAssertEqual(statuses[2].linkProtocol, "MagSafe 充电")
-        XCTAssertEqual(statuses[2].connectedDeviceName, "MagSafe 3 电源适配器")
+        XCTAssertEqual(statuses[2].linkProtocol, "MagSafe Charging")
+        XCTAssertEqual(statuses[2].connectedDeviceName, "MagSafe 3 Power Adapter")
         XCTAssertEqual(statuses[2].pdPowerWatts, 67)
         XCTAssertEqual(statuses[2].pdVoltageVolts, 20)
         XCTAssertEqual(statuses[2].pdCurrentAmps, 3.35)
@@ -353,7 +353,7 @@ final class UsbCRealHardwareTests: XCTestCase {
         XCTAssertEqual(battery.adapterCurrentAmps, 2.5)
         XCTAssertEqual(battery.timeToFullMinutes, 185)
         XCTAssertNil(battery.timeToEmptyMinutes)
-        XCTAssertEqual(BatteryFormatting.timeEstimateSummary(for: battery), "约 3 小时 5 分钟充满")
+        XCTAssertEqual(BatteryFormatting.timeEstimateSummary(for: battery), "3h 5m until full")
         XCTAssertEqual(BatteryFormatting.adapterSpecSummary(for: battery), "30 W · 12V 2.5A")
     }
 
@@ -371,7 +371,7 @@ final class UsbCRealHardwareTests: XCTestCase {
         )
         XCTAssertNil(calculating.timeToFullMinutes)
         XCTAssertEqual(calculating.systemLoadWatts ?? .nan, 6.42, accuracy: 0.001)
-        XCTAssertEqual(BatteryFormatting.timeEstimateSummary(for: calculating), "正在计算充满时间")
+        XCTAssertEqual(BatteryFormatting.timeEstimateSummary(for: calculating), "Calculating time to full")
 
         let discharging = SmartBatteryTelemetryParser.parse(
             smartBattery: [
@@ -386,7 +386,7 @@ final class UsbCRealHardwareTests: XCTestCase {
         )
         XCTAssertEqual(discharging.timeToEmptyMinutes, 320)
         XCTAssertNil(discharging.timeToFullMinutes)
-        XCTAssertEqual(BatteryFormatting.timeEstimateSummary(for: discharging), "预计可用 5 小时 20 分钟")
+        XCTAssertEqual(BatteryFormatting.timeEstimateSummary(for: discharging), "5h 20m remaining")
 
         let full = SmartBatteryTelemetryParser.parse(
             smartBattery: ["FullyCharged": true],
@@ -395,7 +395,7 @@ final class UsbCRealHardwareTests: XCTestCase {
             isCharging: false
         )
         XCTAssertTrue(full.isFullyCharged)
-        XCTAssertEqual(BatteryFormatting.timeEstimateSummary(for: full), "已充满")
+        XCTAssertEqual(BatteryFormatting.timeEstimateSummary(for: full), "Fully Charged")
     }
 
     func testBatteryDurationChineseFormatting() {

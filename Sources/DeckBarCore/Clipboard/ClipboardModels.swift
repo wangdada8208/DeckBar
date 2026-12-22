@@ -68,9 +68,9 @@ public struct ClipboardEntry: Identifiable, Equatable, Sendable, Codable {
         case .image(_, let width, let height, let byteSize):
             let sizeText = ExternalVolumePolicy.formatCapacity(UInt64(max(0, byteSize)))
             if width > 0, height > 0 {
-                return "图片 \(width)×\(height)（\(sizeText)）"
+                return CoreL10n.clipboardImageDimensionsSize(width, height, sizeText)
             }
-            return "图片（\(sizeText)）"
+            return CoreL10n.clipboardImageSize(sizeText)
         }
     }
 }

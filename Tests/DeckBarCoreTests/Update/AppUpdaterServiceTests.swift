@@ -141,7 +141,7 @@ final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
             XCTFail("Expected failed state")
             return
         }
-        XCTAssertTrue(message.contains("完整性校验文件"))
+        XCTAssertTrue(message.contains("Checksum file"))
     }
 
     func testSchedulingFailureDoesNotFinishInstallation() async {

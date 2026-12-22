@@ -176,12 +176,12 @@ final class MenuBarStatusView: NSView {
         var parts = ["DeckBar"]
         if snapshot.metrics.contains(.cpu) { parts.append("CPU \(percentText(snapshot.cpu))") }
         if snapshot.metrics.contains(.network) {
-            parts.append("上传 \(snapshot.upload?.description ?? "—")，下载 \(snapshot.download?.description ?? "—")")
+            parts.append(L10n.menubarAccessibilityNetwork(snapshot.upload?.description ?? "—", snapshot.download?.description ?? "—"))
         }
-        if snapshot.metrics.contains(.memory) { parts.append("内存 \(percentText(snapshot.memory))") }
-        if snapshot.metrics.contains(.temperature) { parts.append("温度 \(snapshot.temperature.map { "\($0)°" } ?? "—")") }
-        if snapshot.metrics.contains(.quota) { parts.append("AI 额度 \(percentText(snapshot.quota))") }
-        return parts.joined(separator: "，")
+        if snapshot.metrics.contains(.memory) { parts.append(L10n.menubarAccessibilityMemory(percentText(snapshot.memory))) }
+        if snapshot.metrics.contains(.temperature) { parts.append(L10n.menubarAccessibilityTemperature(snapshot.temperature.map { "\($0)°" } ?? "—")) }
+        if snapshot.metrics.contains(.quota) { parts.append(L10n.menubarAccessibilityQuota(percentText(snapshot.quota))) }
+        return parts.joined(separator: CoreL10n.airpodsListSeparator)
     }
 }
 #endif

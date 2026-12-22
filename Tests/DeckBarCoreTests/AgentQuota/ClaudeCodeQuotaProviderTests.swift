@@ -28,9 +28,9 @@ final class ClaudeCodeQuotaProviderTests: XCTestCase, @unchecked Sendable {
 
         XCTAssertEqual(snapshot.status, .ok)
         XCTAssertEqual(snapshot.remainingPercent ?? -1, 26, accuracy: 0.001)
-        XCTAssertTrue(snapshot.usageSummary.contains("周额度"))
+        XCTAssertTrue(snapshot.usageSummary.contains("Weekly Quota"))
         XCTAssertEqual(snapshot.resetsAt, TestClock.date(secondsFromNow: 24 * 3600))
-        XCTAssertEqual(snapshot.windows.map(\.label), ["5 小时额度", "周额度", "Sonnet 周额度"])
+        XCTAssertEqual(snapshot.windows.map(\.label), ["5h Quota", "Weekly Quota", "Sonnet Weekly Quota"])
         XCTAssertEqual(snapshot.windows.map(\.remainingPercent), [75, 26, 70])
         XCTAssertEqual(snapshot.windows.map(\.resetsAt), [
             TestClock.date(secondsFromNow: 2 * 3600),
@@ -101,7 +101,7 @@ final class ClaudeCodeQuotaProviderTests: XCTestCase, @unchecked Sendable {
         let http = MockQuotaHTTPClient(result: .success(QuotaHTTPResponse(statusCode: 403, data: Data("{}".utf8))))
         let snapshot = await makeProvider(http: http).fetchQuota()
         XCTAssertEqual(snapshot.status, .unavailable)
-        XCTAssertTrue(snapshot.usageSummary.contains("无权访问"))
+        XCTAssertTrue(snapshot.usageSummary.contains("cannot access"))
     }
 
     func testBadJSONReturnsUnavailable() async {
@@ -115,7 +115,7 @@ final class ClaudeCodeQuotaProviderTests: XCTestCase, @unchecked Sendable {
         let http = MockQuotaHTTPClient(result: .failure(.timeout))
         let snapshot = await makeProvider(http: http).fetchQuota()
         XCTAssertEqual(snapshot.status, .unavailable)
-        XCTAssertTrue(snapshot.usageSummary.contains("超时"))
+        XCTAssertTrue(snapshot.usageSummary.contains("timed out"))
     }
 
     func testUsageSummaryNeverContainsAccessToken() async {
@@ -146,7 +146,7 @@ final class ClaudeCodeQuotaProviderTests: XCTestCase, @unchecked Sendable {
             let provider = makeProvider(http: MockQuotaHTTPClient(result: .success(response)))
             let snapshot = await provider.fetchQuota()
             let remaining = [primary, secondary].map { Double(min(100, max(0, 100 - $0))) }
-            return snapshot.windows.map(\.label) == ["5 小时额度", "周额度"]
+            return snapshot.windows.map(\.label) == ["5h Quota", "Weekly Quota"]
                 && snapshot.windows.map(\.remainingPercent) == remaining
                 && snapshot.windows.map(\.resetsAt) == [TestClock.date(secondsFromNow: 3600),
                                                        TestClock.date(secondsFromNow: 86400)]

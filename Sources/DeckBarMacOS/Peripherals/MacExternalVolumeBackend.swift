@@ -84,7 +84,7 @@ public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked S
                     volumeID: volumeID,
                     volumeName: volumeName,
                     succeeded: true,
-                    message: "已安全推出「\(volumeName)」"
+                    message: L10n.peripheralsVolumeEjectedOne(volumeName)
                 )
             } catch let error as NSError {
                 let posixCode: Int32?

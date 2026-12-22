@@ -29,8 +29,8 @@ struct PeripheralsTabView: View {
     private func header(volumeSummary: String) -> some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("外设与接口").font(.subheadline.weight(.bold))
-                Text("\(volumeSummary) · \(model.bluetoothPeripherals.count) 个蓝牙外设 · \(model.usbCPorts.count) 个接口")
+                Text(L10n.peripheralsTitle).font(.subheadline.weight(.bold))
+                Text(L10n.peripheralsSummary(volumeSummary, model.bluetoothPeripherals.count, model.usbCPorts.count))
                     .deckBarSecondaryDigitCaption2()
                     .lineLimit(2)
             }
@@ -49,7 +49,7 @@ struct PeripheralsTabView: View {
             }
             .buttonStyle(DeckBarPressButtonStyle())
             .disabled(isAnyRefreshing)
-            .help("刷新外接存储、安装包镜像、蓝牙外设与 USB-C 接口")
+            .help(L10n.peripheralsRefreshHelp)
         }
     }
 
@@ -71,10 +71,10 @@ struct PeripheralsTabView: View {
                 Spacer()
                 if model.externalVolumes.count > 1 {
                     DeckBarGlassTextButton(
-                        title: "全部推出",
+                        title: L10n.peripheralsEjectAll,
                         systemImage: DeckBarSymbols.eject,
                         disabled: model.externalVolumes.allSatisfy(\.isEjecting),
-                        helpText: "安全推出所有已列出的存储和镜像",
+                        helpText: L10n.peripheralsEjectAllHelp,
                         action: model.ejectAllExternalVolumes
                     )
                 }
@@ -105,8 +105,8 @@ struct PeripheralsTabView: View {
             if model.externalVolumes.isEmpty {
                 DeckBarCompactEmptyRow(
                     systemImage: DeckBarSymbols.externalDrive,
-                    title: "暂无外接存储设备",
-                    detail: "接入 U 盘、移动硬盘或读卡器后会自动显示。"
+                    title: L10n.peripheralsVolumesEmptyTitle,
+                    detail: L10n.peripheralsVolumesEmptyDetail
                 )
             } else {
                 ForEach(model.externalVolumes) { volume in
@@ -122,15 +122,15 @@ struct PeripheralsTabView: View {
         let lowCount = model.bluetoothPeripherals.filter(\.isLowBattery).count
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
-                DeckBarSectionTitle(title: "蓝牙外设", systemImage: DeckBarSymbols.bluetoothDevice, tint: DeckBarTheme.accent)
+                DeckBarSectionTitle(title: L10n.peripheralsBluetoothTitle, systemImage: DeckBarSymbols.bluetoothDevice, tint: DeckBarTheme.accent)
                 if lowCount > 0 {
-                    DeckBarPill(text: "\(lowCount) 台低电", systemImage: DeckBarSymbols.warningFill, color: DeckBarTheme.amber)
+                    DeckBarPill(text: L10n.peripheralsBluetoothLowBatteryPill(lowCount), systemImage: DeckBarSymbols.warningFill, color: DeckBarTheme.amber)
                 }
                 Spacer()
                 if model.isRefreshingBluetooth {
-                    Text("刷新中…").deckBarSecondaryCaption2()
+                    Text(L10n.peripheralsBluetoothRefreshing).deckBarSecondaryCaption2()
                 } else if let date = model.bluetoothLastUpdatedAt {
-                    Text("已刷新 \(date.formatted(date: .omitted, time: .standard))")
+                    Text(L10n.peripheralsBluetoothRefreshedAt(date.formatted(date: .omitted, time: .standard)))
                         .deckBarSecondaryDigitCaption2()
                 }
             }
@@ -138,8 +138,8 @@ struct PeripheralsTabView: View {
             if model.bluetoothPeripherals.isEmpty {
                 DeckBarCompactEmptyRow(
                     systemImage: DeckBarSymbols.bluetoothDevice,
-                    title: model.isRefreshingBluetooth ? "正在查找蓝牙外设…" : "暂无已连接的蓝牙外设",
-                    detail: "支持蓝牙鼠标、键盘、触控板、耳机与手柄。"
+                    title: model.isRefreshingBluetooth ? L10n.peripheralsBluetoothEmptyRefreshing : L10n.peripheralsBluetoothEmptyTitle,
+                    detail: L10n.peripheralsBluetoothEmptyDetail
                 )
             } else {
                 DeckBarCard(padding: 10) {
@@ -157,16 +157,16 @@ struct PeripheralsTabView: View {
     private var mouseScrollSection: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
-                DeckBarSectionTitle(title: "鼠标滚轮", systemImage: DeckBarSymbols.mouse, tint: DeckBarTheme.violet)
+                DeckBarSectionTitle(title: L10n.peripheralsMouseTitle, systemImage: DeckBarSymbols.mouse, tint: DeckBarTheme.violet)
                 Spacer()
-                DeckBarPill(text: "不干涉触控板", color: DeckBarTheme.green)
+                DeckBarPill(text: L10n.peripheralsMouseTrackpadSafePill, color: DeckBarTheme.green)
             }
 
             DeckBarCard(padding: 11) {
                 VStack(alignment: .leading, spacing: 9) {
                     DeckBarSettingToggle(
-                        title: "外接鼠标反向滚动",
-                        detail: "仅反转外接鼠标滚轮，保留触控板自然方向",
+                        title: L10n.peripheralsMouseReverseTitle,
+                        detail: L10n.peripheralsMouseReverseDetail,
                         isOn: Binding(
                             get: { model.mouseScrollSettings.reverseExternalMouseScroll },
                             set: { model.setReverseExternalMouseScroll($0) }
@@ -175,8 +175,8 @@ struct PeripheralsTabView: View {
                     )
                     Divider().opacity(0.32)
                     DeckBarSettingToggle(
-                        title: "鼠标平滑滚动",
-                        detail: "将离散滚轮刻度转为流畅的逐帧滚动",
+                        title: L10n.peripheralsMouseSmoothTitle,
+                        detail: L10n.peripheralsMouseSmoothDetail,
                         isOn: Binding(
                             get: { model.mouseScrollSettings.smoothMouseScrollEnabled },
                             set: { model.setSmoothMouseScrollEnabled($0) }
@@ -187,7 +187,7 @@ struct PeripheralsTabView: View {
                     if model.mouseScrollSettings.smoothMouseScrollEnabled {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text("顺滑度").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                                Text(L10n.peripheralsMouseSmoothness).font(.caption2.weight(.medium)).foregroundStyle(.secondary)
                                 Spacer()
                                 Text(smoothnessLabel)
                                     .font(.caption2.weight(.semibold).monospacedDigit())
@@ -216,9 +216,10 @@ struct PeripheralsTabView: View {
 
     private var smoothnessLabel: String {
         let strength = model.mouseScrollSettings.smoothScrollStrength
-        if strength < 0.85 { return "轻快 \(String(format: "%.1f×", strength))" }
-        if strength > 1.25 { return "柔滑 \(String(format: "%.1f×", strength))" }
-        return "标准 \(String(format: "%.1f×", strength))"
+        let formatted = String(format: "%.1f", strength)
+        if strength < 0.85 { return L10n.peripheralsMouseStrengthLight(formatted) }
+        if strength > 1.25 { return L10n.peripheralsMouseStrengthSoft(formatted) }
+        return L10n.peripheralsMouseStrengthStandard(formatted)
     }
 
     private var accessibilityPermissionGuide: some View {
@@ -227,17 +228,17 @@ struct PeripheralsTabView: View {
                 Image(systemName: DeckBarSymbols.accessibility)
                     .font(.caption.weight(.bold))
                     .foregroundStyle(DeckBarTheme.amber)
-                Text("需要系统「辅助功能」权限，DeckBar 才能接管外接鼠标滚轮事件。")
+                Text(L10n.peripheralsMouseAccessibilityNotice)
                     .font(.caption2)
                     .foregroundStyle(.primary.opacity(0.86))
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 7) {
-                Button("前往系统设置授权", action: model.openAccessibilitySettings)
+                Button(L10n.peripheralsMouseOpenAccessibility, action: model.openAccessibilitySettings)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.mini)
                     .tint(DeckBarTheme.amber)
-                Button("重新检测权限", action: model.refreshAccessibilityStatus)
+                Button(L10n.peripheralsMouseRecheckAccessibility, action: model.refreshAccessibilityStatus)
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
             }
@@ -253,7 +254,7 @@ struct PeripheralsTabView: View {
 
     private var usbcSection: some View {
         VStack(alignment: .leading, spacing: 7) {
-            DeckBarSectionTitle(title: "USB-C / 雷雳接口", systemImage: DeckBarSymbols.ports, tint: DeckBarTheme.green)
+            DeckBarSectionTitle(title: L10n.peripheralsUsbCTitle, systemImage: DeckBarSymbols.ports, tint: DeckBarTheme.green)
             UsbCPortsSectionView(model: model)
         }
     }
@@ -276,7 +277,7 @@ private struct ExternalVolumeCardView: View {
                         HStack(spacing: 5) {
                             Text(volume.name).font(.caption.weight(.bold)).lineLimit(1)
                             if volume.isSlowUSB2 {
-                                DeckBarPill(text: "USB 2.0 降速", color: DeckBarTheme.amber)
+                                DeckBarPill(text: L10n.peripheralsVolumeUsb2Pill, color: DeckBarTheme.amber)
                             }
                         }
                         Text(volume.subtitle)
@@ -285,11 +286,11 @@ private struct ExternalVolumeCardView: View {
                     }
                     Spacer(minLength: 4)
                     DeckBarGlassTextButton(
-                        title: volume.isEjecting ? "推出中" : "推出",
+                        title: volume.isEjecting ? L10n.peripheralsVolumeEjecting : L10n.peripheralsVolumeEject,
                         systemImage: volume.isEjecting ? nil : DeckBarSymbols.eject,
                         busy: volume.isEjecting,
                         disabled: volume.isEjecting,
-                        helpText: "安全推出「\(volume.name)」",
+                        helpText: L10n.peripheralsVolumeEjectHelp(volume.name),
                         action: onEject
                     )
                 }
@@ -301,10 +302,10 @@ private struct ExternalVolumeCardView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         DeckBarProgressBar(value: volume.usedFraction, color: volume.isSlowUSB2 ? DeckBarTheme.amber : DeckBarTheme.cyan, height: 5)
                         HStack {
-                            Text("可用 \(ExternalVolumePolicy.formatCapacity(volume.availableBytes)) / 共 \(ExternalVolumePolicy.formatCapacity(volume.totalBytes))")
+                            Text(L10n.peripheralsVolumeCapacity(ExternalVolumePolicy.formatCapacity(volume.availableBytes), ExternalVolumePolicy.formatCapacity(volume.totalBytes)))
                                 .deckBarSecondaryDigitCaption2()
                             Spacer()
-                            Text("空闲 \(Int((volume.availableFraction * 100).rounded()))%")
+                            Text(L10n.peripheralsVolumeFreePercent(Int((volume.availableFraction * 100).rounded())))
                                 .font(.caption2.weight(.medium).monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
@@ -314,7 +315,7 @@ private struct ExternalVolumeCardView: View {
                 if volume.isSlowUSB2 {
                     HStack(alignment: .top, spacing: 6) {
                         Image(systemName: DeckBarSymbols.warningFill).font(.caption2).foregroundStyle(DeckBarTheme.amber)
-                        Text("当前仅协商到 USB 2.0（480 Mb/s），建议检查数据线或改插高速雷雳接口。")
+                        Text(L10n.peripheralsVolumeUsb2Warning)
                             .font(.caption2)
                             .foregroundStyle(DeckBarTheme.amber)
                             .fixedSize(horizontal: false, vertical: true)
@@ -342,9 +343,9 @@ private struct BluetoothBatteryRowView: View {
                 )
                 Text(device.name).font(.caption.weight(.semibold)).lineLimit(1)
                 if device.isLowBattery {
-                    DeckBarPill(text: "建议充电", color: DeckBarTheme.amber)
+                    DeckBarPill(text: L10n.peripheralsBluetoothLowBattery, color: DeckBarTheme.amber)
                 } else if device.isCharging {
-                    DeckBarPill(text: "充电中", color: DeckBarTheme.green)
+                    DeckBarPill(text: L10n.peripheralsBluetoothCharging, color: DeckBarTheme.green)
                 }
                 Spacer(minLength: 4)
                 HStack(spacing: 4) {
@@ -379,7 +380,7 @@ private struct BluetoothBatteryRowView: View {
     }
 
     private var percentText: String {
-        device.batteryPercent.map { "\($0)%" } ?? "已连接"
+        device.batteryPercent.map { "\($0)%" } ?? L10n.peripheralsBluetoothConnected
     }
 
     private var accentColor: Color {

@@ -1,0 +1,298 @@
+/* Language */
+"language.system" = "跟随系统";
+
+/* Features */
+"feature.basic_telemetry" = "菜单栏基础监控";
+"feature.software_dimming" = "软件亮度调节";
+"feature.clipboard_history" = "剪贴板历史（20 条）";
+"feature.bluetooth_peripheral_list" = "蓝牙外设查看";
+"feature.external_volume_eject" = "外接硬盘安全推出";
+"feature.keep_awake_display" = "亮屏防休眠";
+"feature.auto_update" = "应用内一键自动更新";
+"feature.agent_quota" = "AI 编程额度聚合与提醒";
+"feature.bluetooth_mic_routing" = "耳机高音质保护与麦克风调度";
+"feature.usbc_diagnostics" = "USB-C 线缆与端口瓶颈诊断";
+"feature.process_drilldown" = "系统进程占用下钻与管理";
+"feature.ddc_hardware_brightness" = "外接屏 DDC 硬件亮度同步";
+"feature.clamshell_keep_awake" = "合盖防休眠";
+"feature.smooth_mouse_scroll" = "鼠标平滑滚动";
+"feature.clipboard_pro_features" = "剪贴板置顶 / 大图 / 自动粘贴";
+
+/* License Errors */
+"license.error.invalid_format" = "密钥格式不正确，应为 DECKBAR-PRO-<载荷>.<签名>。";
+"license.error.invalid_prefix" = "密钥前缀不正确，请确认粘贴的是完整的 DeckBar Pro 密钥。";
+"license.error.invalid_encoding" = "密钥编码损坏，请重新复制完整密钥。";
+"license.error.invalid_payload" = "密钥载荷无法解析，请确认没有多余字符或截断。";
+"license.error.unsupported_version" = "不支持的密钥版本（v%lld），请更新 DeckBar 后重试。";
+"license.error.unsupported_tier" = "不支持的授权等级（%@）。";
+"license.error.missing_field" = "密钥缺少必要字段（%@）。";
+"license.error.invalid_signature" = "密钥签名校验失败，请确认密钥未被篡改。";
+"license.error.invalid_public_key" = "内置公钥无效，无法校验授权。";
+
+/* Process Activity */
+"process.category.cpu.short" = "CPU";
+"process.category.cpu.detail" = "CPU 占用";
+"process.category.cpu.sampling" = "正在采样 CPU 占用…";
+"process.category.cpu.empty_title" = "暂无明显 CPU 占用";
+"process.category.cpu.empty_message" = "目前各可读取进程的 CPU 占用率均接近 0%。";
+
+"process.category.network.short" = "网速";
+"process.category.network.detail" = "实时网速";
+"process.category.network.sampling" = "正在采样实时网速…";
+"process.category.network.empty_title" = "当前暂无网络流量";
+"process.category.network.empty_message" = "目前未检测到活跃的进程上传或下载流量。";
+
+"process.category.memory.short" = "内存";
+"process.category.memory.detail" = "内存占用";
+"process.category.memory.sampling" = "正在读取进程内存…";
+"process.category.memory.empty_title" = "暂无可读取的进程内存";
+"process.category.memory.empty_message" = "当前没有可读取到物理内存占用的进程。";
+
+"process.category.disk.short" = "磁盘";
+"process.category.disk.detail" = "磁盘读写";
+"process.category.disk.sampling" = "正在采样磁盘读写…";
+"process.category.disk.empty_title" = "当前暂无磁盘读写";
+"process.category.disk.empty_message" = "目前未检测到活跃的进程磁盘读写。";
+
+"process.disk.read_write" = "读 %@ · 写 %@";
+"process.disk.read" = "读 %@";
+"process.disk.write" = "写 %@";
+
+/* Agent Quota */
+"quota.query_timeout" = "查询超时，暂未获取到额度";
+"quota.alert.critical_title" = "%@ 额度即将耗尽";
+"quota.alert.low_title" = "%@ 额度偏低";
+"quota.alert.remaining_body" = "剩余 %@";
+
+"quota.reset.soon" = "即将重置";
+"quota.reset.days_hours" = "%lld 天 %lld 小时后重置";
+"quota.reset.days" = "%lld 天后重置";
+"quota.reset.hours_minutes" = "%lld 小时 %lld 分钟后重置";
+"quota.reset.hours" = "%lld 小时后重置";
+"quota.reset.minutes" = "%lld 分钟后重置";
+"quota.summary.tightest" = "最紧张：%@";
+"quota.summary.used" = "已用 %@";
+
+"quota.provider.credentials_not_found" = "未找到 %@ 登录凭证，请先登录";
+"quota.provider.credentials_expired" = "%@ 登录凭证已过期，请重新登录";
+"quota.provider.not_installed" = "未检测到 %@ 本地安装";
+"quota.provider.session_expired" = "%@ 登录状态已过期，请重新登录";
+"quota.provider.access_denied" = "当前 %@ 账号无权访问用量接口";
+"quota.provider.http_status" = "%@ 用量接口暂时不可用（HTTP %lld）";
+"quota.provider.response_unrecognized" = "%@ 用量接口返回格式无法识别";
+"quota.provider.rate_limited" = "%@ 用量接口暂时限流";
+"quota.provider.timeout_suffix_default" = "，请稍后刷新";
+"quota.provider.timeout_with_suffix" = "%@ 用量查询超时%@";
+"quota.provider.network_unreachable" = "网络不可达，暂时无法查询 %@ 额度";
+"quota.provider.query_cancelled" = "%@ 用量查询已取消";
+"quota.provider.endpoint_unavailable" = "%@ 用量接口暂时不可用";
+
+"quota.local_cache" = "本地缓存";
+"quota.local_cache_corrupted_suffix" = "，且本地额度缓存损坏";
+"quota.antigravity.token_expired" = "Antigravity / Gemini 访问令牌已过期，等待客户端自行刷新";
+"quota.antigravity.no_network_no_cache" = "当前未配置只读网络查询，且本地没有可用额度缓存%@";
+"quota.window.five_hour_window" = "5 小时窗口";
+"quota.window.weekly_window" = "周窗口";
+"quota.window.model_group" = "模型组窗口";
+
+"quota.claude.no_network" = "当前未配置只读网络查询，无法获取 Claude Code 额度";
+"quota.claude.rate_limited" = "Claude Code 用量接口暂时限流，请稍后刷新";
+"quota.window.five_hour" = "5 小时额度";
+"quota.window.weekly" = "周额度";
+"quota.window.opus_weekly" = "Opus 周额度";
+"quota.window.sonnet_weekly" = "Sonnet 周额度";
+
+"quota.no_readonly_network" = "当前未配置只读网络查询";
+"quota.codex.local_session_snapshot" = "本地最近会话快照";
+"quota.codex.unavailable_fallback" = "Codex 暂时无法查询额度";
+"quota.no_local_snapshot" = "%@，且本地没有可用额度快照";
+"quota.window.current" = "当前窗口";
+"quota.additional_model" = "附加模型";
+
+"quota.cursor.credentials_expired_short" = "Cursor 登录凭证已过期";
+"quota.cursor.unavailable_fallback" = "Cursor 暂时无法查询额度";
+"quota.window.account" = "账号额度";
+"quota.window.plan" = "套餐额度";
+"quota.window.gpt4" = "GPT-4 请求";
+"quota.window.gpt4o" = "GPT-4o 请求";
+"quota.window.named" = "%@ 额度";
+
+"quota.devin.no_endpoint_no_cache" = "未配置 Devin 额度查询接口，且本地没有可用额度缓存%@";
+"quota.devin.unlimited_plan" = "当前套餐不限量";
+"quota.window.daily" = "每日额度";
+"quota.window.weekly_quota" = "每周额度";
+"quota.window.acu_balance" = "ACU 余额";
+"quota.window.extra_balance" = "附加额度余额";
+"quota.devin.free_model_note" = "%@ 当前为免费模型，不计入套餐额度";
+"quota.devin.swe_promo_note" = "SWE-2.1 促销期内不计入套餐额度";
+"quota.devin.plan_prefix" = "套餐：%@";
+"quota.devin.no_percentage" = "Devin 暂未返回可用额度百分比";
+
+/* Clamshell */
+"clamshell.helper_install_unsupported" = "当前后端不支持安装特权助手。";
+"clamshell.app_terminating_disarm" = "应用正在退出，自动恢复盒盖休眠。";
+"clamshell.app_terminating_block" = "应用正在退出，不允许启用盒盖不休眠。";
+"clamshell.lease_expired_disarm" = "主应用心跳租约已过期，自动恢复盒盖休眠。";
+"clamshell.lease_expired_block" = "主应用心跳租约已过期，不允许启用。";
+"clamshell.temperature_disarm" = "温度达到 %@°C，无论是否接电源都必须恢复盒盖休眠。";
+"clamshell.temperature_block" = "温度达到阈值，禁止启用盒盖不休眠。";
+"clamshell.battery_disarm" = "未接电源且电量为 %lld%%，自动恢复盒盖休眠。";
+"clamshell.battery_block" = "未接电源且电量低于阈值，禁止启用盒盖不休眠。";
+"clamshell.user_disabled" = "用户已关闭盒盖不休眠。";
+"clamshell.currently_off" = "盒盖不休眠当前关闭。";
+"clamshell.armed_normal" = "盒盖不休眠已启用，且安全条件正常。";
+"clamshell.ready_to_arm" = "安全条件满足，可以启用盒盖不休眠。";
+
+/* Clipboard */
+"clipboard.image_dimensions_size" = "图片 %lld×%lld（%@）";
+"clipboard.image_size" = "图片（%@）";
+
+/* AirPods High Stereo */
+"airpods.badge.off" = "已关闭";
+"airpods.badge.unavailable" = "仅输入调度";
+"airpods.badge.standard_audio" = "标准蓝牙音频";
+"airpods.badge.no_headset" = "未连接支持的耳机";
+"airpods.badge.awaiting_reconnect" = "等待手动开启";
+"airpods.badge.waiting_for_playback" = "等待播放停顿";
+"airpods.badge.waiting_for_mic" = "等待麦克风空闲";
+"airpods.badge.preparing" = "正在切换音质";
+"airpods.badge.mic_ready" = "麦克风就绪";
+"airpods.badge.high_stereo" = "48 kHz 高清立体声";
+"airpods.badge.low_stereo" = "24 kHz 低采样率立体声";
+"airpods.badge.mono" = "16 kHz 或更低 · 单声道";
+"airpods.badge.transition_failed" = "暂未切换成功";
+"airpods.badge.blocked_by_hid" = "受蓝牙键鼠限制";
+"airpods.badge.paused_for_idle" = "空闲已暂停";
+"airpods.badge.paused_for_sleep" = "休眠已暂停";
+"airpods.badge.paused_for_lock" = "锁屏已暂停";
+
+"airpods.detail.waiting_for_playback" = "暂停播放片刻，耳机就能切换到 48 kHz。";
+"airpods.detail.waiting_for_mic" = "结束当前通话或关闭正在使用耳机麦克风的应用后，将自动重试。";
+"airpods.detail.blocked_by_hid_generic" = "系统暂时限制高清开麦。断开蓝牙键盘、鼠标、触控板或手柄后会自动重试。";
+"airpods.detail.list_separator" = "、";
+"airpods.detail.blocked_by_hid_named" = "系统暂时限制高清开麦。断开以下蓝牙设备后会自动重试：%@。";
+"airpods.detail.degraded" = "耳机已降低音质。暂停播放并结束当前麦克风使用后会尝试恢复。";
+"airpods.detail.transition_failed" = "可以重新连接耳机，或重新开启高清开麦后再试。";
+"airpods.detail.awaiting_reconnect" = "已关闭连接时自动开启。重新打开总开关即可使用。";
+
+/* Bluetooth Peripherals */
+"bluetooth.default_name" = "蓝牙外设";
+"bluetooth.sub_battery.left" = "左耳";
+"bluetooth.sub_battery.right" = "右耳";
+"bluetooth.sub_battery.case" = "充电盒";
+
+/* External Volumes */
+"volume.disk_image_readonly" = "安装包镜像 · 只读";
+"volume.disk_image" = "安装包镜像";
+"volume.external_unknown_speed" = "外接存储 · 速率未知";
+"volume.readonly_image_capacity" = "镜像大小 %@ · 只读";
+"volume.count.drive_singular" = "%lld 个外接存储";
+"volume.count.drives" = "%lld 个外接存储";
+"volume.count.image_singular" = "%lld 个安装包镜像";
+"volume.count.images" = "%lld 个安装包镜像";
+"volume.section.external_drives" = "外接存储";
+"volume.section.disk_images" = "安装包镜像";
+"volume.section.drives_and_images" = "外接存储与镜像";
+"volume.eject.identity_changed" = "卷已变更，已取消推出：该挂载点已对应另一块卷，请刷新列表后重试";
+"volume.protocol.thunderbolt5" = "雷雳 5";
+"volume.protocol.thunderbolt_usb4" = "雷雳 / USB4";
+"volume.protocol.thunderbolt" = "雷雳";
+"volume.protocol.sd_card" = "SD 读卡器";
+"volume.eject.busy" = "无法推出「%@」：有应用正在占用其中的文件，请关闭后重试";
+"volume.eject.permission" = "无法推出「%@」：系统权限不足";
+"volume.eject.detail" = "无法推出「%@」：%@";
+"volume.eject.generic" = "无法推出「%@」：请确认没有文件正在使用后重试";
+
+/* Battery */
+"battery.almost_full" = "即将充满";
+"battery.duration.hours_minutes" = "%lld 小时 %lld 分钟";
+"battery.duration.hours" = "%lld 小时";
+"battery.duration.minutes" = "%lld 分钟";
+"battery.fully_charged" = "已充满";
+"battery.time_to_full" = "约 %@充满";
+"battery.calculating_time_to_full" = "正在计算充满时间";
+"battery.time_remaining" = "预计可用 %@";
+
+/* Protection Indicator */
+"protection.badge.unsupported" = "仅 macOS 27.3+";
+"protection.badge.needs_auth" = "需授权";
+"protection.badge.ready" = "已就绪";
+"protection.badge.active" = "已隐藏";
+"protection.badge.restored" = "已恢复";
+"protection.badge.error" = "需关注";
+
+"protection.error.unrecognized_allowlist" = "无法识别控制中心的菜单栏列表格式，已停止修改以避免影响其他图标。";
+"protection.error.duplicate_ax_entry" = "检测到重复的 AXVisualSupportAgent 条目，已跳过修改。";
+"protection.error.invalid_snapshot" = "已保存的原始菜单栏快照无效，无法自动还原。";
+"protection.error.unrecognized_live_activity" = "无法识别系统的实时活动偏好格式，已跳过修改。";
+"protection.error.missing_control_center_auth" = "尚未获得控制中心偏好目录访问权限，请先完成授权。";
+"protection.error.control_center_plist_missing" = "未找到控制中心偏好文件，请先在系统设置中打开“菜单栏”后重试。";
+"protection.error.control_center_read_failed" = "无法读取控制中心菜单栏设置。";
+"protection.error.control_center_write_failed" = "无法写入控制中心菜单栏设置，请确认已授权 Preferences 目录。";
+"protection.error.missing_universal_access_auth" = "尚未获得 com.apple.universalaccess.plist 写入权限，请先完成授权。";
+"protection.error.live_activity_read_failed" = "无法读取系统实时活动设置。";
+"protection.error.live_activity_verify_failed" = "写入实时活动设置后未能验证生效。";
+"protection.error.live_activity_unsupported" = "当前 macOS 版本不包含实时活动控制接口，已自动跳过。";
+"protection.error.unknown_visibility_format" = "检测到未知的菜单栏可见性键值格式，已停止修改。";
+"protection.error.control_center_verify_failed" = "修改控制中心菜单栏设置后未能验证生效。";
+
+/* Updates */
+"update.error.invalid_release_payload" = "发布信息格式不正确。请稍后重试，或到项目发布页手动下载。";
+"update.error.unsupported_tag" = "发布版本号 %@ 无法识别。请到项目发布页手动下载。";
+"update.error.missing_asset" = "新版本没有适配当前 %@ 芯片的安装包。请到项目发布页手动下载。";
+"update.error.missing_checksum_asset" = "新版本缺少完整性校验文件。为保护您的 Mac，已停止更新。";
+"update.error.missing_checksum_entry" = "完整性校验文件中没有 %@ 的指纹。为保护您的 Mac，已停止更新。";
+"update.error.malformed_checksum_file" = "完整性校验文件已损坏。为保护您的 Mac，已停止更新。";
+"update.error.checksum_mismatch" = "下载文件没有通过完整性校验。为保护您的 Mac，已删除下载文件并停止更新。";
+"update.error.unauthorized" = "无权访问私有仓库的更新。请先运行 gh auth login，或在设置中保存个人访问令牌。";
+"update.error.release_not_found" = "没有找到可用的发布信息。若仓库是私有的，请先运行 gh auth login，或在设置中保存个人访问令牌。";
+"update.error.rate_limited" = "GitHub 暂时限制了检查次数。请稍后再试。";
+"update.error.unexpected_http_status" = "GitHub 返回了异常状态（%lld）。请稍后再试。";
+"update.error.network_failure" = "当前无法连接 GitHub。请检查网络后重试。";
+"update.error.download_failed" = "更新包下载失败。请检查网络后重试。";
+"update.error.invalid_token" = "个人访问令牌为空或格式无效。请重新输入。";
+"update.error.keychain_save_failed" = "无法把令牌保存到钥匙串。请稍后再试。";
+"update.error.keychain_delete_failed" = "无法从钥匙串清除令牌。请稍后再试。";
+"update.error.local_file_save_failed" = "无法把令牌保存到本地文件。请稍后再试。";
+"update.error.read_only_volume" = "DeckBar 正在只读安装映像中运行，不能原地替换。请先将 DeckBar.app 拖入“应用程序”文件夹，再使用一键更新。";
+"update.error.unsafe_install_location" = "当前安装位置不安全，不能执行一键更新。";
+"update.error.unknown_bundle_id" = "未知";
+"update.error.bundle_id_mismatch" = "更新包身份不正确。期望为 %@，实际为 %@。为保护您的 Mac，已停止更新。";
+"update.error.missing_executable" = "更新包缺少主程序。为保护您的 Mac，已停止更新。";
+"update.error.invalid_code_signature" = "更新包的代码签名无效。为保护您的 Mac，已停止更新。";
+"update.error.extraction_failed" = "更新包解压失败。请重新下载后再试。";
+"update.error.install_failed_generic" = "更新失败。请稍后重试。";
+"update.error.install_failed_detail" = "更新失败。%@";
+
+/* USB-C */
+"usbc.honesty_note" = "仅显示已连接设备的当前协商规格，不推断未触发线材档位的标称上限。";
+"usbc.not_connected" = "未连接";
+"usbc.magsafe_charging" = "MagSafe 充电";
+"usbc.pd_charging" = "USB PD 充电";
+"usbc.unknown_speed" = "未知速率";
+"usbc.thunderbolt_usb4_speed" = "Thunderbolt / USB4（%@）";
+"usbc.speed_not_reported" = "USB-C（速率未报告）";
+"usbc.abnormal_speed" = "速率异常";
+"usbc.warning.limited_high_speed" = "高速接口当前仅协商 %@。这可能是设备本身上限，也可能是线材、硬盘盒或扩展坞链路限制；仅表示当前协商规格。";
+"usbc.warning.no_capability_evidence" = "（未取得端口能力证据）";
+"usbc.warning.usb2_suspected" = "高速接口当前仅协商 480 Mbps（USB 2.0）。外接%@通常需要更高带宽，疑似充电线或 USB 2.0 低速线%@；这是当前协商规格，不代表线材标称上限。";
+"usbc.voltage_not_reported" = "电压未报告";
+"usbc.current_not_reported" = "电流未报告";
+"usbc.power_not_reported" = "功率未报告";
+"usbc.pd.emarker_5a" = "已协商 5A E-Marker 线材";
+"usbc.pd.low_power" = "当前协商功率较低";
+"usbc.pd.annotation_separator" = "，";
+"usbc.pd.summary_annotated" = "%@（%@）";
+
+"usbc.device.external_storage" = "硬盘";
+"usbc.device.display" = "显示器";
+"usbc.device.dock" = "扩展坞";
+"usbc.device.network_adapter" = "网卡";
+"usbc.device.hub" = "集线器";
+"usbc.device.charger" = "充电器";
+"usbc.device.hid" = "键鼠设备";
+"usbc.device.audio" = "音频设备";
+"usbc.device.other" = "设备";
+
+"usbc.default_magsafe_charger" = "MagSafe 3 电源适配器";
+"usbc.default_usbc_charger" = "USB-C 电源适配器";

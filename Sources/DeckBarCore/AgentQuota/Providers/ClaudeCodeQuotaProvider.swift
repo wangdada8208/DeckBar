@@ -37,7 +37,7 @@ public struct ClaudeCodeQuotaProvider: AgentQuotaProvider {
         if let blocked = QuotaProviderSupport.guardSnapshot(for: self, credentials: loaded, now: currentTime) { return blocked }
         let credentials = loaded!
         guard let httpClient else {
-            return snapshot(status: .unavailable, summary: "当前未配置只读网络查询，无法获取 Claude Code 额度", updatedAt: currentTime)
+            return snapshot(status: .unavailable, summary: CoreL10n.quotaClaudeNoNetwork, updatedAt: currentTime)
         }
 
         let request = QuotaHTTPRequest(
@@ -55,7 +55,7 @@ public struct ClaudeCodeQuotaProvider: AgentQuotaProvider {
             result: await httpClient.send(request),
             now: now(),
             secrets: credentials.secrets,
-            rateLimitedSummary: "Claude Code 用量接口暂时限流，请稍后刷新",
+            rateLimitedSummary: CoreL10n.quotaClaudeRateLimited,
             parseWindows: Self.parseUsageWindows
         )
     }
@@ -63,12 +63,12 @@ public struct ClaudeCodeQuotaProvider: AgentQuotaProvider {
     static func parseUsageWindows(from data: Data) -> [AgentQuotaWindow] {
         guard let root = QuotaJSON.object(from: data) else { return [] }
         let bucketSpecs: [(key: String, label: String)] = [
-            ("five_hour", "5 小时额度"),
-            ("fiveHour", "5 小时额度"),
-            ("seven_day", "周额度"),
-            ("sevenDay", "周额度"),
-            ("seven_day_opus", "Opus 周额度"),
-            ("seven_day_sonnet", "Sonnet 周额度")
+            ("five_hour", CoreL10n.quotaWindowFiveHour),
+            ("fiveHour", CoreL10n.quotaWindowFiveHour),
+            ("seven_day", CoreL10n.quotaWindowWeekly),
+            ("sevenDay", CoreL10n.quotaWindowWeekly),
+            ("seven_day_opus", CoreL10n.quotaWindowOpusWeekly),
+            ("seven_day_sonnet", CoreL10n.quotaWindowSonnetWeekly)
         ]
         return QuotaProviderSupport.deduplicated(bucketSpecs.compactMap { spec in
             guard let bucket = QuotaJSON.dictionary(root[spec.key]) else { return nil }

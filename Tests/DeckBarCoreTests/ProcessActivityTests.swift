@@ -363,10 +363,10 @@ final class ProcessActivityTests: XCTestCase {
 
         XCTAssertEqual(
             ProcessMetricFormatter.diskRates(readBytesPerSec: 24_100_000, writeBytesPerSec: 3_200_000),
-            "读 24.1 MB/s · 写 3.2 MB/s"
+            "R 24.1 MB/s · W 3.2 MB/s"
         )
-        XCTAssertEqual(ProcessMetricFormatter.diskRates(readBytesPerSec: 5_000_000, writeBytesPerSec: 0), "读 5.0 MB/s")
-        XCTAssertEqual(ProcessMetricFormatter.diskRates(readBytesPerSec: 0, writeBytesPerSec: 3_200_000), "写 3.2 MB/s")
+        XCTAssertEqual(ProcessMetricFormatter.diskRates(readBytesPerSec: 5_000_000, writeBytesPerSec: 0), "R 5.0 MB/s")
+        XCTAssertEqual(ProcessMetricFormatter.diskRates(readBytesPerSec: 0, writeBytesPerSec: 3_200_000), "W 3.2 MB/s")
         XCTAssertEqual(ProcessMetricFormatter.diskRates(readBytesPerSec: 0, writeBytesPerSec: 0), "0 B/s")
 
         XCTAssertEqual(

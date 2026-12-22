@@ -22,15 +22,15 @@ enum ProcessTerminationResult: Equatable, Sendable {
     var message: String {
         switch self {
         case .terminated(let name):
-            "已向「\(name)」发送退出请求"
+            L10n.processFeedbackRequested(name)
         case .protected(let name):
-            "「\(name)」受系统保护，无法在这里结束"
+            L10n.processFeedbackProtected(name)
         case .permissionDenied(let name):
-            "权限不足，无法结束「\(name)」"
+            L10n.processFeedbackPermissionDenied(name)
         case .notFound(let name):
-            "「\(name)」已退出"
+            L10n.processFeedbackAlreadyExited(name)
         case .failed(let name, let message):
-            "结束「\(name)」失败：\(message)"
+            L10n.processFeedbackFailed(name, message)
         }
     }
 }
@@ -156,7 +156,7 @@ actor MacProcessInspector: ProcessInspecting {
         case .notFound:
             return .notFound(processName: name)
         case .identityChanged:
-            return .failed(processName: name, message: "进程身份已变化，已取消结束")
+            return .failed(processName: name, message: L10n.processFeedbackIdentityChanged)
         case .permissionDenied:
             return .permissionDenied(processName: name)
         case .verified(let executablePath, let verifiedName):
@@ -311,7 +311,7 @@ actor MacProcessInspector: ProcessInspecting {
             // frozen snapshot forever under a `.ready` badge.
             consecutiveNetworkFailures += 1
             if previousNetworkSnapshot == nil || consecutiveNetworkFailures >= 2 {
-                lastNetworkStatus = .unavailable("无法读取实时进程网速，请稍后重试")
+                lastNetworkStatus = .unavailable(L10n.processNetworkUnavailableDetail)
                 latestNetworkRates = [:]
                 latestNetworkNames = [:]
             }

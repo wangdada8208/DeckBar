@@ -58,7 +58,7 @@ struct ClipboardTabView: View {
                 Image(systemName: DeckBarSymbols.search)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
-                TextField("搜索剪贴板或来源应用…", text: $searchText)
+                TextField(L10n.clipboardSearchPlaceholder, text: $searchText)
                     .textFieldStyle(.plain)
                     .font(.caption)
                     .focused($isSearchFocused)
@@ -73,7 +73,7 @@ struct ClipboardTabView: View {
                             .background(Color.primary.opacity(0.08), in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .help("清空搜索")
+                    .help(L10n.clipboardClearSearch)
                 }
             }
             .padding(.horizontal, 10)
@@ -92,7 +92,7 @@ struct ClipboardTabView: View {
                     .deckBarGlass(in: Circle(), interactive: true)
             }
             .buttonStyle(DeckBarPressButtonStyle())
-            .help(model.clipboardSettings.isRecordingEnabled ? "暂停记录剪贴板" : "恢复记录剪贴板")
+            .help(model.clipboardSettings.isRecordingEnabled ? L10n.clipboardPauseRecording : L10n.clipboardResumeRecording)
 
             Button {
                 model.clearUnpinnedClipboardEntries()
@@ -106,7 +106,7 @@ struct ClipboardTabView: View {
             }
             .buttonStyle(DeckBarPressButtonStyle())
             .disabled(!hasUnpinnedEntries)
-            .help("清空未置顶条目")
+            .help(L10n.clipboardClearUnpinned)
         }
     }
 
@@ -116,18 +116,18 @@ struct ClipboardTabView: View {
                 HStack(spacing: 4) {
                     Image(systemName: DeckBarSymbols.pauseCircle)
                         .font(.system(size: 10, weight: .bold))
-                    Text("已暂停记录")
+                    Text(L10n.clipboardPausedBanner)
                         .font(.caption2.weight(.semibold))
                 }
                 .foregroundStyle(DeckBarTheme.amber)
-                Button("恢复") {
+                Button(L10n.clipboardResumeButton) {
                     model.setClipboardRecordingEnabled(true)
                 }
                 .font(.caption2.weight(.semibold))
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
             } else {
-                Text(model.clipboardSettings.hotKeyEnabled ? "⌘⇧V 快捷呼出 · 自动跳过密码应用" : "已自动跳过密码管理应用")
+                Text(model.clipboardSettings.hotKeyEnabled ? L10n.clipboardFooterHotkeyEnabled : L10n.clipboardFooterHotkeyDisabled)
                     .deckBarSecondaryCaption2()
                     .lineLimit(1)
             }
@@ -138,7 +138,7 @@ struct ClipboardTabView: View {
                 DeckBarPill(text: feedback, systemImage: DeckBarSymbols.checkmark, color: DeckBarTheme.green)
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
             } else {
-                Text("\(model.clipboardEntries.count) 条")
+                Text(L10n.clipboardCount(model.clipboardEntries.count))
                     .deckBarSecondaryDigitCaption2()
             }
         }
@@ -148,12 +148,12 @@ struct ClipboardTabView: View {
 
     private var emptyState: some View {
         EmptyStateCard(
-            title: searchText.isEmpty ? "剪贴板历史为空" : "没有找到匹配项",
+            title: searchText.isEmpty ? L10n.clipboardEmptyTitle : L10n.clipboardEmptyNoMatchTitle,
             message: searchText.isEmpty
-                ? "复制文字或图片后会自动记录在这里，密码类应用的敏感内容会自动跳过。"
-                : "换个关键词试试，或清空搜索查看全部历史。",
+                ? L10n.clipboardEmptyMessage
+                : L10n.clipboardEmptyNoMatchMessage,
             systemImage: searchText.isEmpty ? DeckBarSymbols.clipboard : DeckBarSymbols.search,
-            buttonTitle: searchText.isEmpty ? nil : "清空搜索"
+            buttonTitle: searchText.isEmpty ? nil : L10n.clipboardClearSearch
         ) {
             searchText = ""
         }
@@ -178,7 +178,7 @@ private struct ClipboardEntryCardView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("点按复制到剪贴板")
+                .help(L10n.clipboardItemCopyHelp)
 
                 HStack(spacing: 4) {
                     Button(action: onTogglePin) {
@@ -192,7 +192,7 @@ private struct ClipboardEntryCardView: View {
                             )
                     }
                     .buttonStyle(DeckBarPressButtonStyle())
-                    .help(entry.isPinned ? "取消置顶" : "置顶")
+                    .help(entry.isPinned ? L10n.clipboardItemUnpin : L10n.clipboardItemPin)
 
                     Button(action: onDelete) {
                         Image(systemName: DeckBarSymbols.trash)
@@ -202,7 +202,7 @@ private struct ClipboardEntryCardView: View {
                             .background(Color.primary.opacity(0.06), in: Circle())
                     }
                     .buttonStyle(DeckBarPressButtonStyle())
-                    .help("删除")
+                    .help(L10n.clipboardItemDelete)
                 }
             }
         }
@@ -227,7 +227,7 @@ private struct ClipboardEntryCardView: View {
             HStack(alignment: .center, spacing: 9) {
                 ClipboardThumbnailView(path: thumbnailPath)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("图片 \(width)×\(height)（\(ExternalVolumePolicy.formatCapacity(UInt64(max(0, byteSize))))）")
+                    Text(L10n.clipboardItemImageLabel(width, height, ExternalVolumePolicy.formatCapacity(UInt64(max(0, byteSize)))))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -240,7 +240,7 @@ private struct ClipboardEntryCardView: View {
     private var metadataRow: some View {
         HStack(spacing: 5) {
             if entry.isPinned {
-                Text("置顶")
+                Text(L10n.clipboardItemPinnedBadge)
                     .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(DeckBarTheme.accent)
                     .padding(.horizontal, 5)

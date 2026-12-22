@@ -19,6 +19,7 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
                     proLicenseSection
+                    languageSection
                     startupSection
                     menuBarSection
                     protectionIndicatorSection
@@ -43,7 +44,7 @@ struct SettingsView: View {
                 HStack(spacing: 4) {
                     Image(systemName: DeckBarSymbols.back)
                         .font(.system(size: 10, weight: .bold))
-                    Text("返回")
+                    Text(L10n.commonBack)
                         .font(.caption.weight(.semibold))
                 }
                 .padding(.horizontal, 9)
@@ -54,7 +55,7 @@ struct SettingsView: View {
             .buttonStyle(DeckBarPressButtonStyle())
 
             Spacer()
-            Text("设置")
+            Text(L10n.commonSettings)
                 .font(.headline)
             Spacer()
             Color.clear
@@ -68,7 +69,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 8) {
                     DeckBarTextPair(
-                        title: model.isProUnlocked ? "已激活 DeckBar Pro" : "当前为免费版",
+                        title: model.isProUnlocked ? L10n.settingsProUnlocked : L10n.settingsProFree,
                         detail: proStatusDetail,
                         prominent: true
                     )
@@ -82,7 +83,7 @@ struct SettingsView: View {
                 if model.isProUnlocked {
                     if model.licenseController.currentLicense != nil {
                         HStack(spacing: 8) {
-                            Button("注销本机密钥") {
+                            Button(L10n.settingsProDeactivate) {
                                 model.deactivateProLicense()
                                 licenseKeyInput = ""
                             }
@@ -92,7 +93,7 @@ struct SettingsView: View {
                         }
                     }
                 } else {
-                    TextField("粘贴 DECKBAR-PRO- 密钥", text: $licenseKeyInput)
+                    TextField(L10n.settingsProKeyPlaceholder, text: $licenseKeyInput)
                         .textFieldStyle(.roundedBorder)
                         .font(.caption.monospaced())
                         .onSubmit(activateLicense)
@@ -105,13 +106,13 @@ struct SettingsView: View {
                     }
 
                     HStack(spacing: 8) {
-                        Button("激活", action: activateLicense)
+                        Button(L10n.settingsProActivate, action: activateLicense)
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)
                             .tint(DeckBarTheme.accent)
                             .disabled(licenseKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                        Button("前往官网 ¥30 买断") {
+                        Button(L10n.settingsProBuyButton) {
                             model.openProPurchasePage()
                         }
                         .buttonStyle(.bordered)
@@ -125,12 +126,12 @@ struct SettingsView: View {
 
     private var proStatusDetail: String {
         if let license = model.licenseController.currentLicense {
-            return "授权邮箱：\(license.maskedEmail) · 永久解锁全部功能"
+            return L10n.settingsProDetailLicensed(license.maskedEmail)
         }
         if !model.licenseController.isGateEnforced {
-            return "源码自编译模式，已启用全部功能。"
+            return L10n.settingsProDetailSourceBuild
         }
-        return "免费版包含基础监控、软件调光、20 条剪贴板与一键更新。"
+        return L10n.settingsProDetailFree
     }
 
     private func activateLicense() {
@@ -141,29 +142,51 @@ struct SettingsView: View {
         }
     }
 
+    private var languageSection: some View {
+        SettingsSection(title: L10n.settingsSectionLanguage, systemImage: "globe", color: DeckBarTheme.accent) {
+            VStack(alignment: .leading, spacing: 8) {
+                DeckBarTextPair(
+                    title: L10n.settingsLanguageTitle,
+                    detail: L10n.settingsLanguageDetail,
+                    prominent: true
+                )
+                Picker(L10n.settingsLanguageTitle, selection: Binding(
+                    get: { model.appLanguage },
+                    set: { model.setAppLanguage($0) }
+                )) {
+                    ForEach(DeckBarLanguage.allCases, id: \.self) { language in
+                        Text(L10n.settingsLanguageName(language)).tag(language)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+        }
+    }
+
     private var startupSection: some View {
-        SettingsSection(title: "启动", systemImage: DeckBarSymbols.power, color: DeckBarTheme.green) {
+        SettingsSection(title: L10n.settingsSectionStartup, systemImage: DeckBarSymbols.power, color: DeckBarTheme.green) {
             DeckBarSettingToggle(
-                title: "开机自动启动",
-                detail: "登录这台 Mac 后自动打开 DeckBar。",
+                title: L10n.settingsStartupLaunchTitle,
+                detail: L10n.settingsStartupLaunchDetail,
                 isOn: Binding(get: { model.launchAtLogin }, set: { model.toggleLaunchAtLogin($0) })
             )
         }
     }
 
     private var menuBarSection: some View {
-        SettingsSection(title: "菜单栏信息", systemImage: DeckBarSymbols.appMenuBar, color: DeckBarTheme.accent) {
+        SettingsSection(title: L10n.settingsSectionMenuBar, systemImage: DeckBarSymbols.appMenuBar, color: DeckBarTheme.accent) {
             VStack(alignment: .leading, spacing: 9) {
                 DeckBarSettingToggle(
-                    title: "显示实时摘要",
-                    detail: "关闭后只保留 DeckBar 图标。",
+                    title: L10n.settingsMenuBarSummaryTitle,
+                    detail: L10n.settingsMenuBarSummaryDetail,
                     isOn: Binding(get: { model.showsMenuBarSummary }, set: { model.setShowsMenuBarSummary($0) })
                 )
 
                 Divider()
                     .opacity(0.35)
 
-                Toggle("显示 DeckBar 图标", isOn: Binding(
+                Toggle(L10n.settingsMenuBarShowIcon, isOn: Binding(
                     get: { model.menuBarShowsIcon },
                     set: { model.setMenuBarShowsIcon($0) }
                 ))
@@ -178,25 +201,25 @@ struct SettingsView: View {
     }
 
     private var protectionIndicatorSection: some View {
-        SettingsSection(title: "系统保护覆盖图标", systemImage: DeckBarSymbols.eyeSlash, color: DeckBarTheme.cyan) {
+        SettingsSection(title: L10n.settingsSectionProtection, systemImage: DeckBarSymbols.eyeSlash, color: DeckBarTheme.cyan) {
             ProtectionIndicatorCard(controller: model.protectionIndicator)
         }
     }
 
     private var clipboardSection: some View {
-        SettingsSection(title: "剪贴板与快捷键", systemImage: DeckBarSymbols.clipboard, color: DeckBarTheme.cyan) {
+        SettingsSection(title: L10n.settingsSectionClipboard, systemImage: DeckBarSymbols.clipboard, color: DeckBarTheme.cyan) {
             VStack(alignment: .leading, spacing: 9) {
                 DeckBarSettingToggle(
-                    title: "启用剪贴板历史记录",
-                    detail: "自动跳过密码应用与隐私标记内容。",
+                    title: L10n.settingsClipboardEnableTitle,
+                    detail: L10n.settingsClipboardEnableDetail,
                     isOn: Binding(get: { model.clipboardSettings.isRecordingEnabled }, set: { model.setClipboardRecordingEnabled($0) })
                 )
 
                 Divider().opacity(0.35)
 
                 DeckBarSettingToggle(
-                    title: "全局快捷键呼出剪贴板（⌘⇧V）",
-                    detail: "无需辅助功能权限即可打开剪贴板页。",
+                    title: L10n.settingsClipboardHotkeyTitle,
+                    detail: L10n.settingsClipboardHotkeyDetail,
                     isOn: Binding(get: { model.clipboardSettings.hotKeyEnabled }, set: { model.setClipboardHotKeyEnabled($0) })
                 )
 
@@ -204,18 +227,18 @@ struct SettingsView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     DeckBarSettingToggle(
-                        title: "点击条目后直接粘贴",
-                        detail: "已授权辅助功能时自动粘贴；未授权则仅复制。",
+                        title: L10n.settingsClipboardPasteTitle,
+                        detail: L10n.settingsClipboardPasteDetail,
                         isOn: Binding(get: { model.clipboardSettings.pasteOnSelectEnabled }, set: { model.setClipboardPasteOnSelectEnabled($0) })
                     )
 
                     if model.clipboardSettings.pasteOnSelectEnabled && !model.isAccessibilityTrusted {
                         HStack(spacing: 8) {
-                            Text("尚未获得辅助功能权限，当前仅复制到剪贴板")
+                            Text(L10n.settingsClipboardNoAccessibility)
                                 .font(.caption2)
                                 .foregroundStyle(DeckBarTheme.amber)
                             Spacer()
-                            Button("前往授权") {
+                            Button(L10n.settingsClipboardGrantButton) {
                                 model.openAccessibilitySettings()
                             }
                             .buttonStyle(.bordered)
@@ -228,10 +251,10 @@ struct SettingsView: View {
     }
 
     private var updateSection: some View {
-        SettingsSection(title: "应用更新", systemImage: DeckBarSymbols.update, color: DeckBarTheme.green) {
+        SettingsSection(title: L10n.settingsSectionUpdates, systemImage: DeckBarSymbols.update, color: DeckBarTheme.green) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 9) {
-                    DeckBarTextPair(title: "当前版本", detail: model.currentVersionDisplay, prominent: true, monospacedDetail: true)
+                    DeckBarTextPair(title: L10n.settingsUpdatesCurrentVersion, detail: model.currentVersionDisplay, prominent: true, monospacedDetail: true)
                     Spacer()
                     Button {
                         model.checkForUpdates(manual: true)
@@ -244,7 +267,7 @@ struct SettingsView: View {
                                 Image(systemName: DeckBarSymbols.refresh)
                                     .font(.system(size: 10, weight: .semibold))
                             }
-                            Text("检查更新")
+                            Text(L10n.settingsUpdatesCheckButton)
                         }
                     }
                     .buttonStyle(.bordered)
@@ -268,17 +291,17 @@ struct SettingsView: View {
                         Divider()
                             .opacity(0.35)
                         HStack {
-                            Text("新版本 v\(update.version)")
+                            Text(L10n.settingsUpdatesNewVersion(update.version))
                                 .font(.subheadline.weight(.bold))
                             Spacer()
-                            Button("一键更新") {
+                            Button(L10n.popoverUpdateButton) {
                                 model.installAvailableUpdate()
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)
                             .tint(DeckBarTheme.accent)
                         }
-                        Text(update.releaseNotes.isEmpty ? "暂无更新说明。" : update.releaseNotes)
+                        Text(update.releaseNotes.isEmpty ? L10n.settingsUpdatesNoNotes : update.releaseNotes)
                             .deckBarSecondaryCaption()
                             .lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)
@@ -287,24 +310,24 @@ struct SettingsView: View {
 
                 if case .downloading(_, let progress) = model.updateState {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("正在下载 \(Int((progress * 100).rounded()))%")
+                        Text(L10n.popoverUpdateDownloading(Int((progress * 100).rounded())))
                             .font(.caption.weight(.semibold))
                         ProgressView(value: min(1, max(0, progress)))
                             .progressViewStyle(.linear)
                             .tint(DeckBarTheme.accent)
                     }
                 } else if case .verifying = model.updateState {
-                    inProgressRow(text: "正在校验文件完整性…")
+                    inProgressRow(text: L10n.popoverUpdateVerifying)
                 } else if case .installing = model.updateState {
-                    inProgressRow(text: "正在安装并重启…")
+                    inProgressRow(text: L10n.popoverUpdateInstalling)
                 }
 
                 Divider()
                     .opacity(0.35)
 
                 DeckBarSettingToggle(
-                    title: "启动时自动检查更新",
-                    detail: "每 6 小时安静检查一次。",
+                    title: L10n.settingsUpdatesAutoCheckTitle,
+                    detail: L10n.settingsUpdatesAutoCheckDetail,
                     isOn: Binding(get: { model.autoCheckUpdates }, set: { model.setAutoCheckUpdates($0) })
                 )
 
@@ -314,24 +337,24 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
                         DeckBarIconBadge(systemImage: DeckBarSymbols.key, color: DeckBarTheme.violet, size: 20, iconSize: 10)
-                        DeckBarTextPair(title: "私有仓库凭据", detail: "只用于访问 GitHub 更新，不会写入日志。", prominent: true)
+                        DeckBarTextPair(title: L10n.settingsUpdatesPrivateRepoTitle, detail: L10n.settingsUpdatesPrivateRepoDetail, prominent: true)
                         Spacer()
                         DeckBarPill(text: updateAuthBadgeText, color: updateAuthBadgeColor)
                     }
 
                     DisclosureGroup(isExpanded: $showsTokenEditor) {
                         VStack(alignment: .leading, spacing: 7) {
-                            SecureField("粘贴个人访问令牌", text: $gitHubTokenInput)
+                            SecureField(L10n.settingsUpdatesTokenPlaceholder, text: $gitHubTokenInput)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.caption)
                                 .onSubmit(saveGitHubToken)
                             HStack(spacing: 8) {
-                                Button("保存到钥匙串", action: saveGitHubToken)
+                                Button(L10n.settingsUpdatesSaveKeychain, action: saveGitHubToken)
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
                                 .disabled(gitHubTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                                Button("清除已存令牌") {
+                                Button(L10n.settingsUpdatesClearToken) {
                                     model.clearGitHubToken()
                                     gitHubTokenInput = ""
                                 }
@@ -342,7 +365,7 @@ struct SettingsView: View {
                         }
                         .padding(.top, 5)
                     } label: {
-                        Text("个人访问令牌（可选）")
+                        Text(L10n.settingsUpdatesTokenOptional)
                             .font(.caption.weight(.medium))
                     }
                     .tint(.secondary)
@@ -399,19 +422,19 @@ struct SettingsView: View {
     private var updateStatusText: String {
         switch model.updateState {
         case .idle:
-            return "尚未检查更新。"
+            return L10n.settingsUpdatesStatusIdle
         case .checking:
-            return "正在检查更新…"
+            return L10n.settingsUpdatesStatusChecking
         case .upToDate(let checkedAt):
-            return "已是最新版本。上次检查 \(checkedAt.formatted(date: .omitted, time: .shortened))。"
+            return L10n.settingsUpdatesStatusUpToDate(checkedAt.formatted(date: .omitted, time: .shortened))
         case .available(let update):
-            return "发现新版本 v\(update.version)。"
+            return L10n.settingsUpdatesStatusAvailable(update.version)
         case .downloading(_, let progress):
-            return "正在下载更新，已完成 \(Int((progress * 100).rounded()))%。"
+            return L10n.settingsUpdatesStatusDownloading(Int((progress * 100).rounded()))
         case .verifying:
-            return "正在校验文件完整性。"
+            return L10n.settingsUpdatesStatusVerifying
         case .installing:
-            return "正在安装并准备重启。"
+            return L10n.settingsUpdatesStatusInstalling
         case .failed(let message):
             return message
         }
@@ -420,15 +443,15 @@ struct SettingsView: View {
     private var updateAuthBadgeText: String {
         switch model.updateAuthSource {
         case .ghCLI:
-            return "已自动检测到本机 gh 登录"
+            return L10n.settingsUpdatesSourceGhCli
         case .keychainToken:
-            return "已使用钥匙串令牌"
+            return L10n.settingsUpdatesSourceKeychain
         case .fileToken:
-            return "已使用本地文件令牌"
+            return L10n.settingsUpdatesSourceFile
         case .environmentToken:
-            return "已使用环境令牌"
+            return L10n.settingsUpdatesSourceEnv
         case .none:
-            return "公开仓库模式"
+            return L10n.settingsUpdatesSourcePublic
         }
     }
 
@@ -442,11 +465,11 @@ struct SettingsView: View {
     }
 
     private var helpSection: some View {
-        SettingsSection(title: "帮助", systemImage: DeckBarSymbols.help, color: DeckBarTheme.violet) {
+        SettingsSection(title: L10n.settingsSectionHelp, systemImage: DeckBarSymbols.help, color: DeckBarTheme.violet) {
             HStack(spacing: 10) {
-                DeckBarTextPair(title: "重新查看使用引导", detail: "重新介绍菜单栏入口、常用设置和权限说明。", prominent: true)
+                DeckBarTextPair(title: L10n.settingsHelpOnboardingTitle, detail: L10n.settingsHelpOnboardingDetail, prominent: true)
                 Spacer()
-                Button("打开") {
+                Button(L10n.commonOpen) {
                     model.resetOnboarding()
                     onShowOnboarding()
                 }
@@ -457,7 +480,7 @@ struct SettingsView: View {
     }
 
     private var aboutSection: some View {
-        SettingsSection(title: "关于", systemImage: DeckBarSymbols.info, color: DeckBarTheme.amber) {
+        SettingsSection(title: L10n.settingsSectionAbout, systemImage: DeckBarSymbols.info, color: DeckBarTheme.amber) {
             VStack(spacing: 9) {
                 HStack {
                     DeckBarMiniBadge(size: 30)
@@ -469,10 +492,10 @@ struct SettingsView: View {
                     .opacity(0.35)
 
                 HStack {
-                    Text("不再使用 DeckBar 时，可以在这里退出。")
+                    Text(L10n.settingsAboutQuitDetail)
                         .deckBarSecondaryCaption()
                     Spacer()
-                    Button("退出 DeckBar") {
+                    Button(L10n.settingsAboutQuitButton) {
                         NSApp.terminate(nil)
                     }
                     .buttonStyle(.bordered)

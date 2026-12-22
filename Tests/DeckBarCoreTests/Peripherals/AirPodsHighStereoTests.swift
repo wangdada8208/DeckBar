@@ -89,7 +89,7 @@ final class AirPodsHighStereoTests: XCTestCase {
                                                        bluetoothHIDNames: names, requestedHighStereo: true)
         XCTAssertEqual(blocked.state, .blockedByBluetoothHID(names))
         XCTAssertEqual(blocked.action, .release)
-        XCTAssertTrue(try XCTUnwrap(blocked.state.detail).contains("妙控键盘、妙控板、手柄"))
+        XCTAssertTrue(try XCTUnwrap(blocked.state.detail).contains("妙控键盘, 妙控板, 手柄"))
 
         let unblocked = AirPodsHighStereoPolicy.evaluate(preferences: enabled(), headset: headset(),
                                                          bluetoothHIDNames: names)
@@ -185,10 +185,10 @@ final class AirPodsHighStereoTests: XCTestCase {
     }
 
     func testLocalizedBadgesAndSampleRates() {
-        XCTAssertEqual(AirPodsHighStereoState.off.badge, "已关闭")
-        XCTAssertEqual(AirPodsHighStereoState.highStereo(micReady: false).badge, "48 kHz 高清立体声")
-        XCTAssertEqual(AirPodsHighStereoState.highStereo(micReady: true).badge, "麦克风就绪")
-        XCTAssertEqual(AirPodsHighStereoState.blockedByBluetoothHID([]).badge, "受蓝牙键鼠限制")
+        XCTAssertEqual(AirPodsHighStereoState.off.badge, "Off")
+        XCTAssertEqual(AirPodsHighStereoState.highStereo(micReady: false).badge, "48 kHz Hi-Fi Stereo")
+        XCTAssertEqual(AirPodsHighStereoState.highStereo(micReady: true).badge, "Mic Ready")
+        XCTAssertEqual(AirPodsHighStereoState.blockedByBluetoothHID([]).badge, "Blocked by BT HID")
         XCTAssertEqual(AirPodsHighStereoState.sampleRateLabel(48_000), "48 kHz")
         XCTAssertEqual(AirPodsHighStereoState.sampleRateLabel(44_100), "44.1 kHz")
         XCTAssertNil(AirPodsHighStereoState.sampleRateLabel(0))

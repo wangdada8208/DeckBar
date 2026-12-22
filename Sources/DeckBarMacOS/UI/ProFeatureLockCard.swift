@@ -19,7 +19,7 @@ struct ProFeatureLockCard: View {
                                 .lineLimit(1)
                             DeckBarPill(text: "Pro", color: DeckBarTheme.amber)
                         }
-                        Text("一次买断 ¥30，永久解锁全部 Pro 能力。")
+                        Text(L10n.proLockPricing)
                             .deckBarSecondaryCaption2()
                     }
                     Spacer(minLength: 4)
@@ -30,7 +30,7 @@ struct ProFeatureLockCard: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 HStack {
-                    Button("前往设置激活 Pro", action: onUnlock)
+                    Button(L10n.proLockCTA, action: onUnlock)
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                         .tint(DeckBarTheme.accent)

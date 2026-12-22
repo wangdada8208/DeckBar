@@ -215,51 +215,51 @@ public enum UpdateFailure: Error, Equatable, Sendable, CustomStringConvertible {
     public var description: String {
         switch self {
         case .invalidReleasePayload:
-            "发布信息格式不正确。请稍后重试，或到项目发布页手动下载。"
+            CoreL10n.updateErrorInvalidReleasePayload
         case .invalidReleaseVersion(let tagName):
-            "发布版本号 \(tagName) 无法识别。请到项目发布页手动下载。"
+            CoreL10n.updateErrorUnsupportedTag(tagName)
         case .noCompatibleAsset(let architecture):
-            "新版本没有适配当前 \(architecture) 芯片的安装包。请到项目发布页手动下载。"
+            CoreL10n.updateErrorMissingAsset(architecture)
         case .checksumManifestMissing:
-            "新版本缺少完整性校验文件。为保护您的 Mac，已停止更新。"
+            CoreL10n.updateErrorMissingChecksumAsset
         case .checksumMissing(let fileName):
-            "完整性校验文件中没有 \(fileName) 的指纹。为保护您的 Mac，已停止更新。"
+            CoreL10n.updateErrorMissingChecksumEntry(fileName)
         case .invalidChecksumManifest:
-            "完整性校验文件已损坏。为保护您的 Mac，已停止更新。"
+            CoreL10n.updateErrorMalformedChecksumFile
         case .checksumMismatch:
-            "下载文件没有通过完整性校验。为保护您的 Mac，已删除下载文件并停止更新。"
+            CoreL10n.updateErrorChecksumMismatch
         case .unauthorizedPrivateRepository:
-            "无权访问私有仓库的更新。请先运行 gh auth login，或在设置中保存个人访问令牌。"
+            CoreL10n.updateErrorUnauthorized
         case .releaseNotFound:
-            "没有找到可用的发布信息。若仓库是私有的，请先运行 gh auth login，或在设置中保存个人访问令牌。"
+            CoreL10n.updateErrorReleaseNotFound
         case .apiRateLimited:
-            "GitHub 暂时限制了检查次数。请稍后再试。"
+            CoreL10n.updateErrorRateLimited
         case .unexpectedHTTPStatus(let statusCode):
-            "GitHub 返回了异常状态（\(statusCode)）。请稍后再试。"
+            CoreL10n.updateErrorUnexpectedHTTPStatus(statusCode)
         case .networkUnavailable:
-            "当前无法连接 GitHub。请检查网络后重试。"
+            CoreL10n.updateErrorNetworkFailure
         case .downloadFailed:
-            "更新包下载失败。请检查网络后重试。"
+            CoreL10n.updateErrorDownloadFailed
         case .invalidToken:
-            "个人访问令牌为空或格式无效。请重新输入。"
+            CoreL10n.updateErrorInvalidToken
         case .keychainSaveFailed:
-            "无法把令牌保存到钥匙串。请稍后再试。"
+            CoreL10n.updateErrorKeychainSaveFailed
         case .keychainClearFailed:
-            "无法从钥匙串清除令牌。请稍后再试。"
+            CoreL10n.updateErrorKeychainDeleteFailed
         case .tokenFileSaveFailed:
-            "无法把令牌保存到本地文件。请稍后再试。"
+            CoreL10n.updateErrorLocalFileSaveFailed
         case .runningFromReadOnlyVolume:
-            "DeckBar 正在只读安装映像中运行，不能原地替换。请先将 DeckBar.app 拖入“应用程序”文件夹，再使用一键更新。"
+            CoreL10n.updateErrorReadOnlyVolume
         case .invalidInstallPath:
-            "当前安装位置不安全，不能执行一键更新。"
+            CoreL10n.updateErrorUnsafeInstallLocation
         case .invalidBundleIdentifier(let expected, let actual):
-            "更新包身份不正确。期望为 \(expected)，实际为 \(actual ?? "未知")。为保护您的 Mac，已停止更新。"
+            CoreL10n.updateErrorBundleIDMismatch(expected, actual ?? CoreL10n.updateErrorUnknownBundleID)
         case .missingMainExecutable:
-            "更新包缺少主程序。为保护您的 Mac，已停止更新。"
+            CoreL10n.updateErrorMissingExecutable
         case .codeSignatureInvalid:
-            "更新包的代码签名无效。为保护您的 Mac，已停止更新。"
+            CoreL10n.updateErrorInvalidCodeSignature
         case .extractionFailed:
-            "更新包解压失败。请重新下载后再试。"
+            CoreL10n.updateErrorExtractionFailed
         case .installFailed(let message):
             message
         }
@@ -273,7 +273,7 @@ public enum UpdateUserMessage {
             base = failure.description
         } else {
             let raw = String(describing: error)
-            base = raw.isEmpty ? "更新失败。请稍后重试。" : "更新失败。\(raw)"
+            base = raw.isEmpty ? CoreL10n.updateErrorInstallFailedGeneric : CoreL10n.updateErrorInstallFailedDetail(raw)
         }
         return QuotaSecretRedactor.redact(base, secrets: secrets)
     }

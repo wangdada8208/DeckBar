@@ -15,13 +15,13 @@ public enum SystemMetricCategory: String, CaseIterable, Equatable, Hashable, Sen
     private var text: (shortTitle: String, detailTitle: String, symbolName: String, samplingMessage: String, emptyStateTitle: String, emptyStateMessage: String) {
         switch self {
         case .cpu:
-            ("CPU", "CPU 占用", "cpu", "正在采样 CPU 占用…", "暂无明显 CPU 占用", "目前各可读取进程的 CPU 占用率均接近 0%。")
+            (CoreL10n.processCategoryCPUShort, CoreL10n.processCategoryCPUDetail, "cpu", CoreL10n.processCategoryCPUSampling, CoreL10n.processCategoryCPUEmptyTitle, CoreL10n.processCategoryCPUEmptyMessage)
         case .network:
-            ("网速", "实时网速", "network", "正在采样实时网速…", "当前暂无网络流量", "目前未检测到活跃的进程上传或下载流量。")
+            (CoreL10n.processCategoryNetworkShort, CoreL10n.processCategoryNetworkDetail, "network", CoreL10n.processCategoryNetworkSampling, CoreL10n.processCategoryNetworkEmptyTitle, CoreL10n.processCategoryNetworkEmptyMessage)
         case .memory:
-            ("内存", "内存占用", "memorychip", "正在读取进程内存…", "暂无可读取的进程内存", "当前没有可读取到物理内存占用的进程。")
+            (CoreL10n.processCategoryMemoryShort, CoreL10n.processCategoryMemoryDetail, "memorychip", CoreL10n.processCategoryMemorySampling, CoreL10n.processCategoryMemoryEmptyTitle, CoreL10n.processCategoryMemoryEmptyMessage)
         case .disk:
-            ("磁盘", "磁盘读写", "internaldrive", "正在采样磁盘读写…", "当前暂无磁盘读写", "目前未检测到活跃的进程磁盘读写。")
+            (CoreL10n.processCategoryDiskShort, CoreL10n.processCategoryDiskDetail, "internaldrive", CoreL10n.processCategoryDiskSampling, CoreL10n.processCategoryDiskEmptyTitle, CoreL10n.processCategoryDiskEmptyMessage)
         }
     }
 
@@ -662,11 +662,11 @@ public enum ProcessMetricFormatter {
         let hasWrite = writeBytesPerSec.isFinite && writeBytesPerSec > 0
         switch (hasRead, hasWrite) {
         case (true, true):
-            return "读 \(rate(readBytesPerSec)) · 写 \(rate(writeBytesPerSec))"
+            return CoreL10n.processDiskReadWrite(rate(readBytesPerSec), rate(writeBytesPerSec))
         case (true, false):
-            return "读 \(rate(readBytesPerSec))"
+            return CoreL10n.processDiskRead(rate(readBytesPerSec))
         case (false, true):
-            return "写 \(rate(writeBytesPerSec))"
+            return CoreL10n.processDiskWrite(rate(writeBytesPerSec))
         case (false, false):
             return "0 B/s"
         }

@@ -55,36 +55,36 @@ public enum AirPodsHighStereoState: Equatable, Sendable {
 
     public var badge: String {
         switch self {
-        case .off: "已关闭"
-        case .unavailable: "仅输入调度"
-        case .standardAudio: "标准蓝牙音频"
-        case .noHeadset: "未连接支持的耳机"
-        case .awaitingReconnect: "等待手动开启"
-        case .waitingForPlayback: "等待播放停顿"
-        case .waitingForMic: "等待麦克风空闲"
-        case .preparing: "正在切换音质"
-        case .highStereo(let micReady): micReady ? "麦克风就绪" : "48 kHz 高清立体声"
-        case .lowStereo: "24 kHz 低采样率立体声"
-        case .mono: "16 kHz 或更低 · 单声道"
-        case .transitionFailed: "暂未切换成功"
-        case .blockedByBluetoothHID: "受蓝牙键鼠限制"
-        case .pausedForIdle: "空闲已暂停"
-        case .pausedForSleep: "休眠已暂停"
-        case .pausedForLock: "锁屏已暂停"
+        case .off: CoreL10n.airpodsBadgeOff
+        case .unavailable: CoreL10n.airpodsBadgeUnavailable
+        case .standardAudio: CoreL10n.airpodsBadgeStandardAudio
+        case .noHeadset: CoreL10n.airpodsBadgeNoHeadset
+        case .awaitingReconnect: CoreL10n.airpodsBadgeAwaitingReconnect
+        case .waitingForPlayback: CoreL10n.airpodsBadgeWaitingForPlayback
+        case .waitingForMic: CoreL10n.airpodsBadgeWaitingForMic
+        case .preparing: CoreL10n.airpodsBadgePreparing
+        case .highStereo(let micReady): micReady ? CoreL10n.airpodsBadgeMicReady : CoreL10n.airpodsBadgeHighStereo
+        case .lowStereo: CoreL10n.airpodsBadgeLowStereo
+        case .mono: CoreL10n.airpodsBadgeMono
+        case .transitionFailed: CoreL10n.airpodsBadgeTransitionFailed
+        case .blockedByBluetoothHID: CoreL10n.airpodsBadgeBlockedByHID
+        case .pausedForIdle: CoreL10n.airpodsBadgePausedForIdle
+        case .pausedForSleep: CoreL10n.airpodsBadgePausedForSleep
+        case .pausedForLock: CoreL10n.airpodsBadgePausedForLock
         }
     }
 
     public var detail: String? {
         switch self {
-        case .waitingForPlayback: "暂停播放片刻，耳机就能切换到 48 kHz。"
-        case .waitingForMic: "结束当前通话或关闭正在使用耳机麦克风的应用后，将自动重试。"
+        case .waitingForPlayback: CoreL10n.airpodsDetailWaitingForPlayback
+        case .waitingForMic: CoreL10n.airpodsDetailWaitingForMic
         case .blockedByBluetoothHID(let names):
             names.isEmpty
-                ? "系统暂时限制高清开麦。断开蓝牙键盘、鼠标、触控板或手柄后会自动重试。"
-                : "系统暂时限制高清开麦。断开以下蓝牙设备后会自动重试：\(names.joined(separator: "、"))。"
-        case .lowStereo, .mono: "耳机已降低音质。暂停播放并结束当前麦克风使用后会尝试恢复。"
-        case .transitionFailed: "可以重新连接耳机，或重新开启高清开麦后再试。"
-        case .awaitingReconnect: "已关闭连接时自动开启。重新打开总开关即可使用。"
+                ? CoreL10n.airpodsDetailBlockedByHIDGeneric
+                : CoreL10n.airpodsDetailBlockedByHIDNamed(names.joined(separator: CoreL10n.airpodsListSeparator))
+        case .lowStereo, .mono: CoreL10n.airpodsDetailDegraded
+        case .transitionFailed: CoreL10n.airpodsDetailTransitionFailed
+        case .awaitingReconnect: CoreL10n.airpodsDetailAwaitingReconnect
         default: nil
         }
     }

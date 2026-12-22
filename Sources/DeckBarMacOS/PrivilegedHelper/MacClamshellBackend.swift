@@ -46,9 +46,9 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
         case .enabled:
             return .ready
         case .notFound:
-            return .unavailable("特权助手描述文件未打包进应用。")
+            return .unavailable(L10n.helperErrorPlistMissing)
         @unknown default:
-            return .unavailable("未知的特权助手状态。")
+            return .unavailable(L10n.helperErrorUnknownStatus)
         }
     }
 
@@ -69,7 +69,7 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
             }
         } makeFallback: { timedOut, error in
             if timedOut {
-                return (false, "特权助手无响应（\(Int(Self.xpcTimeoutSeconds)) 秒超时）。")
+                return (false, L10n.helperErrorTimeout(Int(Self.xpcTimeoutSeconds)))
             }
             return (false, error?.localizedDescription)
         }

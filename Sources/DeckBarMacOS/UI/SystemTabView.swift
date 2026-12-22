@@ -26,8 +26,8 @@ struct SystemTabView: View {
                     }
                 } else {
                     EmptyStateCard(
-                        title: "正在采样",
-                        message: "第一份系统快照还没有准备好，通常只需要几秒钟。",
+                        title: L10n.systemSamplingTitle,
+                        message: L10n.systemSamplingMessage,
                         systemImage: DeckBarSymbols.waveform
                     )
                 }
@@ -55,8 +55,8 @@ struct SystemTabView: View {
                     .monospacedDigit()
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text("P 核 \(optionalPercent(telemetry.cpuPerformanceCores))")
-                    Text("E 核 \(optionalPercent(telemetry.cpuEfficiencyCores))")
+                    Text(L10n.systemCpuPCores(optionalPercent(telemetry.cpuPerformanceCores)))
+                    Text(L10n.systemCpuECores(optionalPercent(telemetry.cpuEfficiencyCores)))
                 }
                 .deckBarSecondaryDigitCaption2()
             }
@@ -66,7 +66,7 @@ struct SystemTabView: View {
 
     private func networkCard(_ telemetry: SystemSnapshot) -> some View {
         BentoMetricCard(
-            title: "实时网速",
+            title: L10n.systemNetworkTitle,
             systemImage: DeckBarSymbols.network,
             tint: DeckBarTheme.green,
             action: categoryAction(.network)
@@ -89,7 +89,7 @@ struct SystemTabView: View {
     private func memoryCard(_ telemetry: SystemSnapshot) -> some View {
         let ratio = memoryRatio(telemetry)
         return BentoMetricCard(
-            title: "内存",
+            title: L10n.systemMemoryTitle,
             systemImage: DeckBarSymbols.memory,
             tint: DeckBarTheme.violet,
             action: categoryAction(.memory)
@@ -111,7 +111,7 @@ struct SystemTabView: View {
 
     private func diskCard(_ telemetry: SystemSnapshot) -> some View {
         BentoMetricCard(
-            title: "磁盘",
+            title: L10n.systemDiskTitle,
             systemImage: DeckBarSymbols.disk,
             tint: DeckBarTheme.amber,
             action: categoryAction(.disk)
@@ -120,15 +120,15 @@ struct SystemTabView: View {
                 Text(TelemetryFormatting.byteCount(telemetry.diskFreeBytes))
                     .font(.system(size: 22, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                Text("剩余可用")
+                Text(L10n.systemDiskAvailable)
                     .deckBarSecondaryCaption2()
                     .help(diskDetails(telemetry))
             }
             Spacer(minLength: 0)
             HStack {
-                Label("读 \(TelemetryFormatting.bytesPerSecond(telemetry.diskReadBytesPerSec))", systemImage: DeckBarSymbols.diskRead)
+                Label(L10n.systemDiskRead(TelemetryFormatting.bytesPerSecond(telemetry.diskReadBytesPerSec)), systemImage: DeckBarSymbols.diskRead)
                 Spacer()
-                Label("写 \(TelemetryFormatting.bytesPerSecond(telemetry.diskWriteBytesPerSec))", systemImage: DeckBarSymbols.diskWrite)
+                Label(L10n.systemDiskWrite(TelemetryFormatting.bytesPerSecond(telemetry.diskWriteBytesPerSec)), systemImage: DeckBarSymbols.diskWrite)
             }
             .deckBarSecondaryDigitCaption2()
             .lineLimit(1)
@@ -153,13 +153,21 @@ struct SystemTabView: View {
     private func memoryDetails(_ details: MemoryBreakdown?) -> String {
         guard let details else { return "" }
         let bytes = TelemetryFormatting.byteCount
-        return "应用 \(bytes(details.appBytes)) · 固定 \(bytes(details.wiredBytes)) · 压缩 \(bytes(details.compressedBytes)) · 缓存 \(bytes(details.cachedFileBytes))"
+        return L10n.systemMemoryBreakdown(
+            bytes(details.appBytes),
+            bytes(details.wiredBytes),
+            bytes(details.compressedBytes),
+            bytes(details.cachedFileBytes)
+        )
     }
 
     private func diskDetails(_ telemetry: SystemSnapshot) -> String {
-        guard let immediate = telemetry.diskImmediatelyAvailableBytes else { return "系统估计可供重要用途使用的空间" }
+        guard let immediate = telemetry.diskImmediatelyAvailableBytes else { return L10n.systemDiskFallbackDetail }
         let difference = telemetry.diskFreeBytes > immediate ? telemetry.diskFreeBytes - immediate : 0
-        return "立即可用 \(TelemetryFormatting.byteCount(immediate)) · 预计额外可用 \(TelemetryFormatting.byteCount(difference))"
+        return L10n.systemDiskPurgeableDetail(
+            TelemetryFormatting.byteCount(immediate),
+            TelemetryFormatting.byteCount(difference)
+        )
     }
 
     private func memoryRatio(_ telemetry: SystemSnapshot) -> Double {
@@ -174,10 +182,10 @@ struct SystemTabView: View {
 
     private func memoryPressureLabel(_ pressure: MemoryPressureLevel) -> String {
         switch pressure {
-        case .normal: "正常"
-        case .warning: "偏高"
-        case .critical: "紧张"
-        case .unknown: "未知"
+        case .normal: L10n.systemPressureNormal
+        case .warning: L10n.systemPressureWarning
+        case .critical: L10n.systemPressureCritical
+        case .unknown: L10n.systemPressureUnknown
         }
     }
 
@@ -205,7 +213,7 @@ private struct BentoMetricCard<Content: View>: View {
                 cardBody
             }
             .buttonStyle(DeckBarPressButtonStyle())
-            .help("点击查看 \(title) 占用进程")
+            .help(L10n.systemDrilldownHelp(title))
         } else {
             cardBody
         }
@@ -258,19 +266,19 @@ private struct SensorStrip: View {
     var body: some View {
         HStack(spacing: 7) {
             SensorCapsule(
-                title: "温度",
+                title: L10n.systemMetricTemperature,
                 value: TelemetryFormatting.temperature(telemetry.cpuTempCelsius),
                 systemImage: DeckBarSymbols.temperature,
                 color: temperatureColor
             )
             SensorCapsule(
-                title: "风扇",
+                title: L10n.systemMetricFan,
                 value: fanText,
                 systemImage: DeckBarSymbols.fan,
                 color: telemetry.fanRpm.isEmpty ? .gray : DeckBarTheme.cyan
             )
             SensorCapsule(
-                title: "功耗",
+                title: L10n.systemMetricPower,
                 value: TelemetryFormatting.power(telemetry.systemPowerWatts),
                 systemImage: DeckBarSymbols.bolt,
                 color: telemetry.systemPowerWatts == nil ? .gray : DeckBarTheme.amber
@@ -286,7 +294,7 @@ private struct SensorStrip: View {
     }
 
     private var fanText: String {
-        guard !telemetry.fanRpm.isEmpty else { return "未提供" }
+        guard !telemetry.fanRpm.isEmpty else { return L10n.systemFanUnavailable }
         if telemetry.fanRpm.count == 1, let first = telemetry.fanRpm.first {
             return "\(first) rpm"
         }
@@ -347,20 +355,20 @@ private struct PowerSummaryCard: View {
 
             HStack(spacing: 10) {
                 if let adapterSpec = BatteryFormatting.adapterSpecSummary(for: battery) {
-                    metricItem(title: "适配器", value: adapterSpec)
+                    metricItem(title: L10n.systemPowerAdapter, value: adapterSpec)
                 }
                 if let inputWatts = battery.inputPowerWatts {
-                    metricItem(title: "实时输入", value: TelemetryFormatting.power(inputWatts))
+                    metricItem(title: L10n.systemPowerLiveInput, value: TelemetryFormatting.power(inputWatts))
                 }
                 if let batteryWatts = battery.powerWatts, abs(batteryWatts) >= 0.1 {
                     let isChargeFlow = battery.isCharging || batteryWatts > 0
                     metricItem(
-                        title: isChargeFlow ? "充入电池" : "电池放电",
+                        title: isChargeFlow ? L10n.systemPowerBatteryCharging : L10n.systemPowerBatteryDischarging,
                         value: TelemetryFormatting.power(abs(batteryWatts))
                     )
                 }
                 if let loadWatts = battery.systemLoadWatts {
-                    metricItem(title: "整机负载", value: TelemetryFormatting.power(loadWatts))
+                    metricItem(title: L10n.systemPowerSystemLoad, value: TelemetryFormatting.power(loadWatts))
                 }
                 Spacer(minLength: 0)
             }
@@ -384,10 +392,10 @@ private struct PowerSummaryCard: View {
     }
 
     private var stateTitle: String {
-        if battery.isCharging { return "正在充电" }
-        if battery.isFullyCharged && battery.isOnACPower { return "电源供电 · 已充满" }
-        if battery.isOnACPower { return "电源供电" }
-        return "使用电池"
+        if battery.isCharging { return L10n.systemBatteryCharging }
+        if battery.isFullyCharged && battery.isOnACPower { return L10n.systemBatteryACFull }
+        if battery.isOnACPower { return L10n.systemBatteryACPower }
+        return L10n.systemBatteryOnBattery
     }
 
     private var stateSymbol: String {
