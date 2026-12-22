@@ -673,23 +673,63 @@ struct InfoBanner: View {
     let text: String
     var systemImage: String = DeckBarSymbols.info
     var color: Color = DeckBarTheme.accent
+    var retryTitle: String = "重试"
+    var onRetry: (() -> Void)? = nil
+    var onDismiss: (() -> Void)? = nil
 
     var body: some View {
-        HStack(alignment: .top, spacing: 7) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(color)
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(.primary.opacity(0.78))
-                .fixedSize(horizontal: false, vertical: true)
+        HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: systemImage)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(color)
+                    .padding(.top, 1)
+                Text(text)
+                    .font(.caption)
+                    .foregroundStyle(.primary.opacity(0.84))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if onRetry != nil || onDismiss != nil {
+                HStack(spacing: 5) {
+                    if let onRetry {
+                        Button(action: onRetry) {
+                            Text(retryTitle)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(color)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(color.opacity(0.20), in: Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(color.opacity(0.32), lineWidth: 0.8)
+                                )
+                        }
+                        .buttonStyle(DeckBarPressButtonStyle())
+                    }
+
+                    if let onDismiss {
+                        Button(action: onDismiss) {
+                            Image(systemName: DeckBarSymbols.close)
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 20, height: 20)
+                                .background(Color.primary.opacity(0.08), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("关闭提示")
+                    }
+                }
+            }
         }
-        .padding(9)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(color.opacity(0.18), lineWidth: 0.8)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(color.opacity(0.22), lineWidth: 0.8)
         )
     }
 }
