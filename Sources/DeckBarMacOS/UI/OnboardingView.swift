@@ -4,29 +4,71 @@ import DeckBarCore
 import SwiftUI
 
 struct OnboardingView: View {
+    enum StepDirection: Equatable {
+        case forward
+        case backward
+
+        static func between(from current: Int, to next: Int) -> StepDirection {
+            next >= current ? .forward : .backward
+        }
+
+        var edges: (insertion: Edge, removal: Edge) {
+            switch self {
+            case .forward:
+                return (.trailing, .leading)
+            case .backward:
+                return (.leading, .trailing)
+            }
+        }
+    }
+
     let model: DeckBarAppModel
     let onFinished: () -> Void
 
     @State private var step = 0
+    @State private var navigationDirection: StepDirection = .forward
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
                 .padding(.bottom, 8)
 
-            Group {
+            ZStack {
                 if step == 0 {
                     welcomeStep
+                        .transition(stepTransition)
                 } else if step == 1 {
                     customizationStep
+                        .transition(stepTransition)
                 } else {
                     permissionStep
+                        .transition(stepTransition)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
 
             bottomBar
                 .padding(.top, 10)
+        }
+    }
+
+    private var stepTransition: AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        let edges = navigationDirection.edges
+        return .asymmetric(
+            insertion: .move(edge: edges.insertion).combined(with: .opacity),
+            removal: .move(edge: edges.removal).combined(with: .opacity)
+        )
+    }
+
+    private func navigate(to nextStep: Int) {
+        let clamped = min(2, max(0, nextStep))
+        guard clamped != step else { return }
+        navigationDirection = StepDirection.between(from: step, to: clamped)
+        withAnimation(DeckBarTheme.enterAnimation(reduceMotion: reduceMotion, spring: DeckBarTheme.spring)) {
+            step = clamped
         }
     }
 
@@ -39,7 +81,7 @@ struct OnboardingView: View {
                         .frame(width: index == step ? 20 : 7, height: 7)
                 }
             }
-            .animation(.easeInOut(duration: 0.18), value: step)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: step)
 
             Spacer()
 
@@ -155,9 +197,7 @@ struct OnboardingView: View {
         HStack(spacing: 9) {
             if step > 0 {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        step -= 1
-                    }
+                    navigate(to: step - 1)
                 } label: {
                     Text("上一步")
                         .font(.subheadline.weight(.semibold))
@@ -166,13 +206,12 @@ struct OnboardingView: View {
                         .background(Color.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .transition(.opacity)
             }
 
             Button {
                 if step < 2 {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        step += 1
-                    }
+                    navigate(to: step + 1)
                 } else {
                     finish()
                 }

@@ -384,4 +384,78 @@ final class PopoverFittingSizeTests: XCTestCase {
         }
     }
 }
+
+final class PopoverMotionValidationTests: XCTestCase {
+    func testReducedMotionDisablesEnterExitAndPresenceAnimations() {
+        XCTAssertNil(DeckBarTheme.enterAnimation(reduceMotion: true))
+        XCTAssertNil(DeckBarTheme.enterAnimation(reduceMotion: true, spring: DeckBarTheme.spring))
+        XCTAssertNil(DeckBarTheme.exitAnimation(reduceMotion: true))
+        XCTAssertNil(DeckBarTheme.presenceAnimation(isVisible: true, reduceMotion: true))
+        XCTAssertNil(DeckBarTheme.presenceAnimation(isVisible: false, reduceMotion: true))
+
+        XCTAssertEqual(DeckBarTheme.enterAnimation(reduceMotion: false), DeckBarTheme.quickSpring)
+        XCTAssertEqual(
+            DeckBarTheme.enterAnimation(reduceMotion: false, spring: DeckBarTheme.spring),
+            DeckBarTheme.spring
+        )
+        XCTAssertEqual(DeckBarTheme.exitAnimation(reduceMotion: false), DeckBarTheme.exitEase)
+        XCTAssertEqual(
+            DeckBarTheme.presenceAnimation(isVisible: true, reduceMotion: false),
+            DeckBarTheme.quickSpring
+        )
+        XCTAssertEqual(
+            DeckBarTheme.presenceAnimation(isVisible: false, reduceMotion: false),
+            DeckBarTheme.exitEase
+        )
+    }
+
+    func testOnboardingStepDirectionUsesSymmetricHorizontalEdges() {
+        XCTAssertEqual(OnboardingView.StepDirection.between(from: 0, to: 1), .forward)
+        XCTAssertEqual(OnboardingView.StepDirection.between(from: 1, to: 2), .forward)
+        XCTAssertEqual(OnboardingView.StepDirection.between(from: 2, to: 1), .backward)
+        XCTAssertEqual(OnboardingView.StepDirection.between(from: 1, to: 0), .backward)
+
+        let forwardEdges = OnboardingView.StepDirection.forward.edges
+        XCTAssertEqual(forwardEdges.insertion, .trailing)
+        XCTAssertEqual(forwardEdges.removal, .leading)
+
+        let backwardEdges = OnboardingView.StepDirection.backward.edges
+        XCTAssertEqual(backwardEdges.insertion, .leading)
+        XCTAssertEqual(backwardEdges.removal, .trailing)
+    }
+
+    @MainActor
+    func testClipboardCopiedFeedbackAndPeripheralsSmoothScrollRenderWithinPopoverWidth() {
+        _ = NSApplication.shared
+        let model = makeUIModel()
+        let entry = ClipboardEntry(content: .text("DeckBar motion test"), copiedAt: Date())
+        model.selectClipboardEntry(entry)
+        XCTAssertNotNil(model.clipboardCopiedFeedback)
+
+        let clipboardHosting = NSHostingView(
+            rootView: ClipboardTabView(model: model)
+                .frame(width: DeckBarTheme.windowWidth - DeckBarTheme.outerPadding * 2, height: 320)
+        )
+        clipboardHosting.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(clipboardHosting.fittingSize.width, DeckBarTheme.windowWidth)
+
+        model.setSmoothMouseScrollEnabled(true)
+        XCTAssertTrue(model.mouseScrollSettings.smoothMouseScrollEnabled)
+        let peripheralsEnabled = NSHostingView(
+            rootView: PeripheralsTabView(model: model)
+                .frame(width: DeckBarTheme.windowWidth - DeckBarTheme.outerPadding * 2, height: 320)
+        )
+        peripheralsEnabled.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(peripheralsEnabled.fittingSize.width, DeckBarTheme.windowWidth)
+
+        model.setSmoothMouseScrollEnabled(false)
+        XCTAssertFalse(model.mouseScrollSettings.smoothMouseScrollEnabled)
+        let peripheralsDisabled = NSHostingView(
+            rootView: PeripheralsTabView(model: model)
+                .frame(width: DeckBarTheme.windowWidth - DeckBarTheme.outerPadding * 2, height: 320)
+        )
+        peripheralsDisabled.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(peripheralsDisabled.fittingSize.width, DeckBarTheme.windowWidth)
+    }
+}
 #endif

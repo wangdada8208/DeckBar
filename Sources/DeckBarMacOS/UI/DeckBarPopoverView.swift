@@ -223,7 +223,7 @@ struct DeckBarPopoverView: View {
                 // clamped by the 520pt ceiling over the tab area.
                 if model.shouldShowUpdateBanner, activeQuickPanel == .none {
                     UpdateBannerView(model: model)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                 }
 
                 QuickActionsRow(model: model, activePanel: $activeQuickPanel)
@@ -231,6 +231,14 @@ struct DeckBarPopoverView: View {
                 SegmentedTabBar(selection: $selectedTab, namespaceID: tabSelectionAnimation)
             }
             .fixedSize(horizontal: false, vertical: true)
+            .animation(
+                DeckBarTheme.presenceAnimation(
+                    isVisible: model.shouldShowUpdateBanner,
+                    reduceMotion: reduceMotion,
+                    enter: DeckBarTheme.spring
+                ),
+                value: model.shouldShowUpdateBanner
+            )
 
             ZStack {
                 ForEach(DeckBarPopoverTabKind.allCases, id: \.self) { tab in
@@ -483,12 +491,12 @@ private struct QuickActionsRow: View {
                 .padding(.vertical, 2)
                 .padding(.top, DeckBarTheme.cardSpacing)
                 .reportPopoverHeight(.quickPanel)
-                .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
+                .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
             } else if activePanel == .clamshell {
                 ClamshellHelpPanel(model: model)
                     .padding(.top, DeckBarTheme.cardSpacing)
                     .reportPopoverHeight(.quickPanel)
-                    .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
             }
         }
     }

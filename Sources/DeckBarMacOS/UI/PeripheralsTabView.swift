@@ -5,6 +5,8 @@ import SwiftUI
 struct PeripheralsTabView: View {
     let model: DeckBarAppModel
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         let volumes = ExternalVolumeSummary(volumes: model.externalVolumes)
         ScrollView {
@@ -100,6 +102,7 @@ struct PeripheralsTabView: View {
                 .padding(9)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
 
             if model.externalVolumes.isEmpty {
@@ -116,6 +119,13 @@ struct PeripheralsTabView: View {
                 }
             }
         }
+        .animation(
+            DeckBarTheme.presenceAnimation(
+                isVisible: model.volumeFeedback != nil,
+                reduceMotion: reduceMotion
+            ),
+            value: model.volumeFeedback
+        )
     }
 
     private var bluetoothBatterySection: some View {
@@ -204,6 +214,7 @@ struct PeripheralsTabView: View {
                             .controlSize(.small)
                             .tint(DeckBarTheme.violet)
                         }
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                     }
 
                     if model.mouseScrollTapStatus == .needsAccessibilityPermission {
@@ -211,6 +222,14 @@ struct PeripheralsTabView: View {
                     }
                 }
             }
+            .clipShape(RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous))
+            .animation(
+                DeckBarTheme.presenceAnimation(
+                    isVisible: model.mouseScrollSettings.smoothMouseScrollEnabled,
+                    reduceMotion: reduceMotion
+                ),
+                value: model.mouseScrollSettings.smoothMouseScrollEnabled
+            )
         }
     }
 

@@ -23,6 +23,26 @@ enum DeckBarTheme {
 
     static let spring = Animation.spring(response: 0.34, dampingFraction: 0.72)
     static let quickSpring = Animation.spring(response: 0.28, dampingFraction: 0.76)
+    static let exitEase = Animation.easeOut(duration: 0.18)
+
+    static func enterAnimation(
+        reduceMotion: Bool,
+        spring: Animation = DeckBarTheme.quickSpring
+    ) -> Animation? {
+        reduceMotion ? nil : spring
+    }
+
+    static func exitAnimation(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : exitEase
+    }
+
+    static func presenceAnimation(
+        isVisible: Bool,
+        reduceMotion: Bool,
+        enter: Animation = DeckBarTheme.quickSpring
+    ) -> Animation? {
+        reduceMotion ? nil : (isVisible ? enter : exitEase)
+    }
 }
 
 struct VisualEffectBackground: NSViewRepresentable {

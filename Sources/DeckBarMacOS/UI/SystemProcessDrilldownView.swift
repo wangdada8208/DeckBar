@@ -47,7 +47,7 @@ struct SystemProcessDrilldownView: View {
                     controller.clearFeedback()
                 }
                 .fixedSize(horizontal: false, vertical: true)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
 
             contentArea
@@ -61,14 +61,20 @@ struct SystemProcessDrilldownView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: controller.feedbackBanner)
+        .animation(
+            DeckBarTheme.presenceAnimation(
+                isVisible: controller.feedbackBanner != nil,
+                reduceMotion: reduceMotion
+            ),
+            value: controller.feedbackBanner
+        )
         .task(id: armedTerminationIdentity?.pid) {
             guard let armed = armedTerminationIdentity else { return }
             try? await Task.sleep(for: .seconds(3.5))
             guard !Task.isCancelled else { return }
             if armedTerminationIdentity?.pid == armed.pid,
                armedTerminationIdentity?.startAbsTime == armed.startAbsTime {
-                armedTerminationIdentity = nil
+                disarmTermination()
             }
         }
         // A re-sampled row with the same PID but a new startAbsTime is a
@@ -236,11 +242,16 @@ struct SystemProcessDrilldownView: View {
     }
 
     private func armTermination(for entry: ProcessUsageEntry) {
-        armedTerminationIdentity = (pid: entry.pid, startAbsTime: entry.startAbsTime)
+        withAnimation(DeckBarTheme.enterAnimation(reduceMotion: reduceMotion)) {
+            armedTerminationIdentity = (pid: entry.pid, startAbsTime: entry.startAbsTime)
+        }
     }
 
     private func disarmTermination() {
-        armedTerminationIdentity = nil
+        guard armedTerminationIdentity != nil else { return }
+        withAnimation(DeckBarTheme.exitAnimation(reduceMotion: reduceMotion)) {
+            armedTerminationIdentity = nil
+        }
     }
 }
 
@@ -323,6 +334,7 @@ private struct ProcessUsageRow: View {
     let onConfirmTerminate: () -> Void
 
     @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 8) {
@@ -355,7 +367,7 @@ private struct ProcessUsageRow: View {
                             isArmed ? DeckBarTheme.red : Color.primary.opacity(0.10),
                             in: Capsule()
                         )
-                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
                     }
 
                     Text(ProcessMetricFormatter.metricValue(for: entry, category: category))
@@ -392,7 +404,7 @@ private struct ProcessUsageRow: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.14)) {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
                 isHovered = hovering
             }
         }

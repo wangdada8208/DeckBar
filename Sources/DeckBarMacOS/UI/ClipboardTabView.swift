@@ -7,7 +7,9 @@ struct ClipboardTabView: View {
     let model: DeckBarAppModel
 
     @State private var searchText = ""
+    @State private var lastCopiedEntryID: UUID?
     @FocusState private var isSearchFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var filteredEntries: [ClipboardEntry] {
         ClipboardHistoryStore(entries: model.visibleClipboardEntries).filtered(query: searchText)
@@ -34,9 +36,20 @@ struct ClipboardTabView: View {
                             ForEach(filteredEntries) { entry in
                                 ClipboardEntryCardView(
                                     entry: entry,
-                                    onCopy: { model.selectClipboardEntry(entry) },
+                                    isCopied: lastCopiedEntryID == entry.id,
+                                    onCopy: {
+                                        withAnimation(DeckBarTheme.enterAnimation(reduceMotion: reduceMotion)) {
+                                            lastCopiedEntryID = entry.id
+                                        }
+                                        model.selectClipboardEntry(entry)
+                                    },
                                     onTogglePin: { model.toggleClipboardPin(id: entry.id) },
-                                    onDelete: { model.deleteClipboardEntry(id: entry.id) }
+                                    onDelete: {
+                                        if lastCopiedEntryID == entry.id {
+                                            lastCopiedEntryID = nil
+                                        }
+                                        model.deleteClipboardEntry(id: entry.id)
+                                    }
                                 )
                             }
                         }
@@ -49,6 +62,18 @@ struct ClipboardTabView: View {
         }
         .onChange(of: model.clipboardSearchFocusRequestID) { _, _ in
             isSearchFocused = true
+        }
+        .onChange(of: model.clipboardCopiedFeedback) { _, newValue in
+            if newValue == nil, lastCopiedEntryID != nil {
+                withAnimation(DeckBarTheme.exitAnimation(reduceMotion: reduceMotion)) {
+                    lastCopiedEntryID = nil
+                }
+            }
+        }
+        .onAppear {
+            if model.clipboardCopiedFeedback == nil {
+                lastCopiedEntryID = nil
+            }
         }
     }
 
@@ -136,14 +161,22 @@ struct ClipboardTabView: View {
 
             if let feedback = model.clipboardCopiedFeedback {
                 DeckBarPill(text: feedback, systemImage: DeckBarSymbols.checkmark, color: DeckBarTheme.green)
-                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92)))
             } else {
                 Text("\(model.clipboardEntries.count) 条")
                     .deckBarSecondaryDigitCaption2()
+                    .transition(.opacity)
             }
         }
         .frame(height: 18)
         .padding(.horizontal, 2)
+        .animation(
+            DeckBarTheme.presenceAnimation(
+                isVisible: model.clipboardCopiedFeedback != nil,
+                reduceMotion: reduceMotion
+            ),
+            value: model.clipboardCopiedFeedback
+        )
     }
 
     private var emptyState: some View {
@@ -162,9 +195,12 @@ struct ClipboardTabView: View {
 
 private struct ClipboardEntryCardView: View {
     let entry: ClipboardEntry
+    let isCopied: Bool
     let onCopy: () -> Void
     let onTogglePin: () -> Void
     let onDelete: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         DeckBarCard(padding: 10) {
@@ -206,6 +242,18 @@ private struct ClipboardEntryCardView: View {
                 }
             }
         }
+        .background(
+            RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous)
+                .fill(DeckBarTheme.green.opacity(isCopied ? 0.08 : 0))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous)
+                .strokeBorder(DeckBarTheme.green.opacity(isCopied ? 0.55 : 0), lineWidth: 1)
+        )
+        .animation(
+            DeckBarTheme.presenceAnimation(isVisible: isCopied, reduceMotion: reduceMotion),
+            value: isCopied
+        )
     }
 
     @ViewBuilder
@@ -239,6 +287,19 @@ private struct ClipboardEntryCardView: View {
 
     private var metadataRow: some View {
         HStack(spacing: 5) {
+            if isCopied {
+                HStack(spacing: 3) {
+                    Image(systemName: DeckBarSymbols.checkmark)
+                        .font(.system(size: 8.5, weight: .bold))
+                    Text("已复制")
+                        .font(.system(size: 9.5, weight: .bold))
+                }
+                .foregroundStyle(DeckBarTheme.green)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1.5)
+                .background(DeckBarTheme.green.opacity(0.16), in: Capsule())
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9)))
+            }
             if entry.isPinned {
                 Text("置顶")
                     .font(.system(size: 9.5, weight: .bold))
