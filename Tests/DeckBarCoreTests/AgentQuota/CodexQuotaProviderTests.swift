@@ -160,6 +160,45 @@ final class CodexQuotaProviderTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(requests.first?.headers["ChatGPT-Account-Id"], "account-123")
     }
 
+    func testFetchQuotaReadsAuthFileOnlyOnce() async {
+        final class CountingFileSystem: QuotaFileSystem, @unchecked Sendable {
+            private let base: FakeQuotaFileSystem
+            private let lock = NSLock()
+            private var reads: [String: Int] = [:]
+
+            init(base: FakeQuotaFileSystem) { self.base = base }
+
+            var homeDirectoryPath: String { base.homeDirectoryPath }
+            func fileExists(atPath path: String) -> Bool { base.fileExists(atPath: path) }
+            func directoryExists(atPath path: String) -> Bool { base.directoryExists(atPath: path) }
+            func readFile(atPath path: String, maxBytes: Int) -> Data? {
+                lock.lock()
+                reads[path, default: 0] += 1
+                lock.unlock()
+                return base.readFile(atPath: path, maxBytes: maxBytes)
+            }
+            func readTail(atPath path: String, maxBytes: Int) -> Data? { base.readTail(atPath: path, maxBytes: maxBytes) }
+            func modificationDate(atPath path: String) -> Date? { base.modificationDate(atPath: path) }
+            func filesRecursively(inDirectoryAtPath path: String, withExtension pathExtension: String?) -> [String] {
+                base.filesRecursively(inDirectoryAtPath: path, withExtension: pathExtension)
+            }
+            func readCount(for path: String) -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                return reads[path, default: 0]
+            }
+        }
+
+        let countingFS = CountingFileSystem(base: authFileSystem())
+        let http = MockQuotaHTTPClient(result: .success(quotaResponse()))
+        let snapshot = await CodexQuotaProvider(fileSystem: countingFS, httpClient: http, now: { TestClock.now }).fetchQuota()
+        let requests = await http.requests()
+
+        XCTAssertEqual(snapshot.status, .ok)
+        XCTAssertEqual(requests.first?.headers["ChatGPT-Account-Id"], "account-123")
+        XCTAssertEqual(countingFS.readCount(for: authPath), 1)
+    }
+
     // v0.6.0 cefb0e1: a provider must preserve both usage windows and their separate reset times.
     @MainActor
     func testIndependentQuotaWindowsThroughProviderProperty() async {
