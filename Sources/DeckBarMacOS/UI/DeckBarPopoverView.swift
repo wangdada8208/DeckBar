@@ -41,6 +41,10 @@ enum DeckBarPopoverTabKind: CaseIterable {
         case .quota: DeckBarSymbols.quota
         }
     }
+
+    static func visibleTabs(isAgentQuotaUnlocked: Bool) -> [DeckBarPopoverTabKind] {
+        allCases.filter { $0 != .quota || isAgentQuotaUnlocked }
+    }
 }
 
 enum PopoverHeightRegion: Hashable {
@@ -86,8 +90,19 @@ struct DeckBarPopoverView: View {
         self.model = model
         self.onPreferredHeightChange = onPreferredHeightChange
         _surface = State(initialValue: initialSurface ?? (model.hasCompletedOnboarding ? .main : .onboarding))
-        _selectedTab = State(initialValue: initialTab)
+        let resolvedInitialTab: DeckBarPopoverTabKind = (initialTab == .quota && !model.isFeatureUnlocked(.agentQuota))
+            ? .display
+            : initialTab
+        _selectedTab = State(initialValue: resolvedInitialTab)
         _activeQuickPanel = State(initialValue: initialQuickPanel)
+    }
+
+    private var isAgentQuotaUnlocked: Bool {
+        model.isFeatureUnlocked(.agentQuota)
+    }
+
+    private var visibleTabs: [DeckBarPopoverTabKind] {
+        DeckBarPopoverTabKind.visibleTabs(isAgentQuotaUnlocked: isAgentQuotaUnlocked)
     }
 
     var body: some View {
@@ -164,8 +179,16 @@ struct DeckBarPopoverView: View {
             }
         }
         .onAppear {
+            if !isAgentQuotaUnlocked, selectedTab == .quota {
+                selectedTab = .display
+            }
             syncModelTabState()
             onPreferredHeightChange?(preferredHeight)
+        }
+        .onChange(of: isAgentQuotaUnlocked) { _, unlocked in
+            if !unlocked, selectedTab == .quota {
+                selectedTab = .display
+            }
         }
         .onChange(of: selectedTab) { _, tab in
             let showsSystemTab = surface == .main || surface.drilldownCategory != nil
@@ -178,9 +201,11 @@ struct DeckBarPopoverView: View {
             onPreferredHeightChange?(newHeight)
         }
         .onChange(of: model.navigationRequestID) { _, _ in
+            let targetTab = model.requestedTab
+            guard targetTab != .quota || isAgentQuotaUnlocked else { return }
             animate {
                 surface = .main
-                selectedTab = model.requestedTab
+                selectedTab = targetTab
             }
         }
         .onChange(of: model.openSettingsRequestID) { _, _ in
@@ -228,15 +253,16 @@ struct DeckBarPopoverView: View {
 
                 QuickActionsRow(model: model, activePanel: $activeQuickPanel)
 
-                SegmentedTabBar(selection: $selectedTab, namespaceID: tabSelectionAnimation)
+                SegmentedTabBar(tabs: visibleTabs, selection: $selectedTab, namespaceID: tabSelectionAnimation)
             }
             .fixedSize(horizontal: false, vertical: true)
 
             ZStack {
-                ForEach(DeckBarPopoverTabKind.allCases, id: \.self) { tab in
-                    let index = DeckBarPopoverTabKind.allCases.firstIndex(of: tab) ?? 0
+                let tabs = visibleTabs
+                ForEach(tabs, id: \.self) { tab in
+                    let index = tabs.firstIndex(of: tab) ?? 0
                     let selected = selectedTab == tab
-                    let selectedIndex = DeckBarPopoverTabKind.allCases.firstIndex(of: selectedTab) ?? 0
+                    let selectedIndex = tabs.firstIndex(of: selectedTab) ?? 0
                     tabContent(tab)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .offset(x: reduceMotion || selected ? 0 : (index < selectedIndex ? -18 : 18))
@@ -755,13 +781,14 @@ private struct ClamshellHelpPanel: View {
 }
 
 private struct SegmentedTabBar: View {
+    let tabs: [DeckBarPopoverTabKind]
     @Binding var selection: DeckBarPopoverTabKind
     let namespaceID: Namespace.ID
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(DeckBarPopoverTabKind.allCases, id: \.self) { tab in
+            ForEach(tabs, id: \.self) { tab in
                 Button {
                     withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.88)) {
                         selection = tab

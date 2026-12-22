@@ -170,7 +170,7 @@ struct SettingsView: View {
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .font(.subheadline)
-                .disabled(!model.showsMenuBarSummary || model.enabledMenuBarMetrics.isEmpty)
+                .disabled(!model.showsMenuBarSummary || model.effectiveEnabledMenuBarMetrics.isEmpty)
 
                 MenuBarMetricToggles(model: model)
             }

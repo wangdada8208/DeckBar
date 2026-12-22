@@ -16,10 +16,6 @@ struct AgentQuotaTabView: View {
             VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
                 header
 
-                if let error = model.agentQuotaError {
-                    InfoBanner(text: error, systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
-                }
-
                 if !model.isFeatureUnlocked(.agentQuota) {
                     ProFeatureLockCard(
                         feature: .agentQuota,
@@ -27,18 +23,24 @@ struct AgentQuotaTabView: View {
                     ) {
                         model.requestOpenSettings()
                     }
-                } else if snapshots.isEmpty {
-                    EmptyStateCard(
-                        title: "未检测到本地 Agent",
-                        message: "安装并登录 Claude Code、Codex、Gemini、Devin 或 Cursor 后，这里会自动显示额度。打开“显示未安装”也能查看未安装项。",
-                        systemImage: DeckBarSymbols.quota,
-                        buttonTitle: "立即刷新"
-                    ) {
-                        refreshNow()
-                    }
                 } else {
-                    ForEach(snapshots) { snapshot in
-                        AgentQuotaCardView(snapshot: snapshot)
+                    if let error = model.agentQuotaError {
+                        InfoBanner(text: error, systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
+                    }
+
+                    if snapshots.isEmpty {
+                        EmptyStateCard(
+                            title: "未检测到本地 Agent",
+                            message: "安装并登录 Claude Code、Codex、Gemini、Devin 或 Cursor 后，这里会自动显示额度。打开“显示未安装”也能查看未安装项。",
+                            systemImage: DeckBarSymbols.quota,
+                            buttonTitle: "立即刷新"
+                        ) {
+                            refreshNow()
+                        }
+                    } else {
+                        ForEach(snapshots) { snapshot in
+                            AgentQuotaCardView(snapshot: snapshot)
+                        }
                     }
                 }
             }
@@ -46,7 +48,8 @@ struct AgentQuotaTabView: View {
             .padding(.vertical, 2)
         }
         .scrollIndicators(.hidden)
-        .task {
+        .task(id: model.isFeatureUnlocked(.agentQuota)) {
+            guard model.isFeatureUnlocked(.agentQuota) else { return }
             let initialValue = await model.agentQuotaHub.isShowingUninstalled()
             await MainActor.run {
                 showUninstalled = initialValue
@@ -62,14 +65,18 @@ struct AgentQuotaTabView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("额度中心")
                     .font(.subheadline.weight(.bold))
-                Text("已检测 \(snapshots.count) 个")
-                    .deckBarSecondaryDigitCaption2()
+                if model.isFeatureUnlocked(.agentQuota) {
+                    Text("已检测 \(snapshots.count) 个")
+                        .deckBarSecondaryDigitCaption2()
+                }
             }
             Spacer()
-            CompactCapsuleToggle(isOn: showUninstalled) {
-                updateShowUninstalled(!showUninstalled)
+            if model.isFeatureUnlocked(.agentQuota) {
+                CompactCapsuleToggle(isOn: showUninstalled) {
+                    updateShowUninstalled(!showUninstalled)
+                }
+                refreshButton
             }
-            refreshButton
         }
     }
 
@@ -97,7 +104,7 @@ struct AgentQuotaTabView: View {
     }
 
     private func refreshNow() {
-        guard !isRefreshing else { return }
+        guard model.isFeatureUnlocked(.agentQuota), !isRefreshing else { return }
         isRefreshing = true
         model.refreshAgentQuota()
         Task { @MainActor in
@@ -107,6 +114,7 @@ struct AgentQuotaTabView: View {
     }
 
     private func updateShowUninstalled(_ newValue: Bool) {
+        guard model.isFeatureUnlocked(.agentQuota) else { return }
         showUninstalled = newValue
         Task { @MainActor in
             await model.agentQuotaHub.setShowUninstalled(newValue)

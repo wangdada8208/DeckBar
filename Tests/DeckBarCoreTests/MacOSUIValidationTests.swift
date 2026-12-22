@@ -384,4 +384,177 @@ final class PopoverFittingSizeTests: XCTestCase {
         }
     }
 }
+
+private actor QuotaFetchProbe {
+    private var count = 0
+
+    func record() {
+        count += 1
+    }
+
+    func fetchCount() -> Int {
+        count
+    }
+}
+
+private struct CountingQuotaProvider: AgentQuotaProvider {
+    let providerID = "counting-test"
+    let displayName = "Counting Test"
+    let probe: QuotaFetchProbe
+
+    func isInstalledLocally() -> Bool { true }
+
+    func fetchQuota() async -> AgentQuotaSnapshot {
+        await probe.record()
+        return AgentQuotaSnapshot(
+            id: providerID,
+            displayName: displayName,
+            status: .warning,
+            remainingPercent: 10,
+            usageSummary: "低额测试",
+            resetsAt: nil,
+            updatedAt: Date(),
+            windows: []
+        )
+    }
+}
+
+private actor RecordingQuotaNotifier: QuotaAlertSending {
+    private var sentCount = 0
+
+    func send(_ alert: QuotaAlert) async -> Bool {
+        sentCount += 1
+        return true
+    }
+
+    func count() -> Int {
+        sentCount
+    }
+}
+
+final class FreeTierQuotaGatingTests: XCTestCase {
+    private let officialVectorKey =
+        "DECKBAR-PRO-eyJlbWFpbCI6InZlY3RvckBkZWNrYmFyLnRlc3QiLCJpZCI6InRlc3QtdmVjdG9yLTAwMSIsImlzc3VlZEF0IjoxNzY2MTMxMjAwLCJ0aWVyIjoicHJvIiwidiI6MX0.8TQVzL9ARZgYiJ6cEDrlNtLlel1fvEHzBgI-AspTe3Bqp4LjN9j_iAuFVVFP-qk-wMkW0bLFpselj8DalIFADg"
+
+    func testVisibleTabsExcludeQuotaWhenLockedAndIncludeQuotaWhenUnlocked() {
+        XCTAssertEqual(
+            DeckBarPopoverTabKind.visibleTabs(isAgentQuotaUnlocked: false),
+            [.display, .peripherals, .clipboard, .system]
+        )
+        XCTAssertEqual(
+            DeckBarPopoverTabKind.visibleTabs(isAgentQuotaUnlocked: true),
+            [.display, .peripherals, .clipboard, .system, .quota]
+        )
+    }
+
+    @MainActor
+    func testFreeTierDefaultMetricsExcludeQuotaAndDropMenuBarWidthBy49pt() {
+        let defaults = UserDefaults.standard
+        let savedValues = Dictionary(uniqueKeysWithValues: MenuBarMetric.allCases.map {
+            ($0.defaultsKey, defaults.object(forKey: $0.defaultsKey))
+        })
+        defer {
+            for (key, value) in savedValues {
+                if let value {
+                    defaults.set(value, forKey: key)
+                } else {
+                    defaults.removeObject(forKey: key)
+                }
+            }
+        }
+        for metric in MenuBarMetric.allCases {
+            defaults.removeObject(forKey: metric.defaultsKey)
+        }
+
+        let freeModel = makeUIModel(isGateEnforced: true)
+        XCTAssertEqual(freeModel.enabledMenuBarMetrics, [.cpu, .network])
+        XCTAssertEqual(freeModel.effectiveEnabledMenuBarMetrics, [.cpu, .network])
+
+        let proModel = makeUIModel(isGateEnforced: false)
+        XCTAssertEqual(proModel.enabledMenuBarMetrics, [.cpu, .network, .quota])
+
+        let freeView = MenuBarStatusView(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        _ = freeView.apply(freeModel.menuBarVisualSnapshot(for: [.cpu, .network, .quota], showsIcon: false))
+
+        let proView = MenuBarStatusView(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        _ = proView.apply(proModel.menuBarVisualSnapshot(for: [.cpu, .network, .quota], showsIcon: false))
+
+        XCTAssertEqual(freeView.moduleFrames.map(\.metric), [.cpu, .network])
+        XCTAssertEqual(proView.moduleFrames.map(\.metric), [.cpu, .network, .quota])
+        XCTAssertEqual(proView.preferredWidth - freeView.preferredWidth, 49, accuracy: 0.5)
+    }
+
+    @MainActor
+    func testFreeTierBlocksQuotaRefreshAlertsAndSyncsOnLicenseToggle() async throws {
+        let probe = QuotaFetchProbe()
+        let notifier = RecordingQuotaNotifier()
+        let quotaHub = AgentQuotaHub(providers: [CountingQuotaProvider(probe: probe)])
+        let tempStore = LicenseKeyFileStore(
+            fileURL: FileManager.default.temporaryDirectory
+                .appendingPathComponent("DeckBarQuotaGateTest-\(UUID().uuidString)/license.key")
+        )
+        let licenseController = MacLicenseController(store: tempStore, isGateEnforced: true)
+        let model = DeckBarAppModel(
+            coordinator: DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                agentQuotaHub: quotaHub
+            ),
+            agentQuotaHub: quotaHub,
+            quotaNotifier: notifier,
+            licenseController: licenseController
+        )
+
+        var menuBarChangeCount = 0
+        model.onMenuBarChange = { menuBarChangeCount += 1 }
+        model.showsMenuBarSummary = true
+        model.enabledMenuBarMetrics = [.cpu, .network, .quota]
+
+        // Locked: effective metrics exclude .quota, enabling .quota is ignored, and zero refreshes/alerts run.
+        XCTAssertEqual(model.effectiveEnabledMenuBarMetrics, [.cpu, .network])
+        XCTAssertFalse(model.menuBarVisualSnapshot(for: model.enabledMenuBarMetrics, showsIcon: false).metrics.contains(.quota))
+
+        model.enabledMenuBarMetrics = [.cpu, .network]
+        model.setMenuBarItem(.quota, enabled: true)
+        XCTAssertFalse(model.enabledMenuBarMetrics.contains(.quota))
+
+        // Restore persisted .quota preference and verify zero polling/alerts while Free.
+        model.enabledMenuBarMetrics = [.cpu, .network, .quota]
+        model.start()
+        defer { model.stop() }
+        model.setPopoverVisible(true)
+        model.setDisplayedTab(.quota)
+        model.refreshAgentQuota()
+        try await Task.sleep(for: .milliseconds(100))
+
+        let lockedFetches = await probe.fetchCount()
+        let lockedAlerts = await notifier.count()
+        XCTAssertEqual(lockedFetches, 0)
+        XCTAssertEqual(lockedAlerts, 0)
+
+        // Activate Pro: triggers onMenuBarChange, restores .quota effective metric, and permits refresh.
+        let beforeActivateChanges = menuBarChangeCount
+        XCTAssertTrue(model.activateProLicense(officialVectorKey))
+        XCTAssertGreaterThan(menuBarChangeCount, beforeActivateChanges)
+        XCTAssertTrue(model.effectiveEnabledMenuBarMetrics.contains(.quota))
+        XCTAssertTrue(model.menuBarVisualSnapshot(for: model.enabledMenuBarMetrics, showsIcon: false).metrics.contains(.quota))
+
+        model.refreshAgentQuota()
+        for _ in 0..<20 {
+            if await probe.fetchCount() > 0 { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let unlockedFetches = await probe.fetchCount()
+        XCTAssertGreaterThan(unlockedFetches, 0)
+
+        // Deactivate Pro: triggers onMenuBarChange, hides .quota again while preserving enabledMenuBarMetrics.
+        let beforeDeactivateChanges = menuBarChangeCount
+        model.deactivateProLicense()
+        XCTAssertGreaterThan(menuBarChangeCount, beforeDeactivateChanges)
+        XCTAssertTrue(model.enabledMenuBarMetrics.contains(.quota))
+        XCTAssertFalse(model.effectiveEnabledMenuBarMetrics.contains(.quota))
+        XCTAssertFalse(model.menuBarVisualSnapshot(for: model.enabledMenuBarMetrics, showsIcon: false).metrics.contains(.quota))
+    }
+}
 #endif
