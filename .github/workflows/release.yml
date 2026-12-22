@@ -69,10 +69,15 @@ jobs:
         run: bash scripts/check-source-hygiene.sh
 
       - name: Build release executables
-        run: swift build -c release
+        env:
+          DECKBAR_OFFICIAL_DISTRIBUTION: "1"
+        run: swift build -c release -Xswiftc -DDECKBAR_OFFICIAL_DISTRIBUTION
 
       - name: Run all tests
         run: swift test
+
+      - name: Verify official distribution build disables source-build bypass
+        run: swift test -Xswiftc -DDECKBAR_OFFICIAL_DISTRIBUTION --filter testSourceBuildBypassEnvironmentPrecedence
 
       - name: Configure signing identity (Developer ID when secrets exist)
         shell: bash
@@ -115,7 +120,7 @@ jobs:
           fi
 
       - name: Assemble and sign DeckBar.app
-        run: DECKBAR_VERSION="${VERSION#v}" DECKBAR_BUILD="${EXPECTED_BUILD}" bash scripts/build-app.sh dist/DeckBar.app
+        run: DECKBAR_OFFICIAL_DISTRIBUTION=1 DECKBAR_VERSION="${VERSION#v}" DECKBAR_BUILD="${EXPECTED_BUILD}" bash scripts/build-app.sh dist/DeckBar.app
 
       - name: Notarize and staple DeckBar.app
         if: ${{ env.SIGNED_WITH_DEVELOPER_ID == 'true' }}
