@@ -673,16 +673,73 @@ struct InfoBanner: View {
     let text: String
     var systemImage: String = DeckBarSymbols.info
     var color: Color = DeckBarTheme.accent
+    var retryTitle: String? = nil
+    var retryAction: (() -> Void)? = nil
+    var copyText: String? = nil
+
+    @State private var didCopy = false
+
+    init(
+        text: String,
+        systemImage: String = DeckBarSymbols.info,
+        color: Color = DeckBarTheme.accent,
+        retryTitle: String? = nil,
+        retryAction: (() -> Void)? = nil,
+        copyText: String? = nil
+    ) {
+        self.text = text
+        self.systemImage = systemImage
+        self.color = color
+        self.retryTitle = retryTitle
+        self.retryAction = retryAction
+        self.copyText = copyText
+    }
+
+    private var hasActions: Bool {
+        retryAction != nil || (copyText?.isEmpty == false)
+    }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 7) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(color)
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(.primary.opacity(0.78))
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: systemImage)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(color)
+                Text(text)
+                    .font(.caption)
+                    .foregroundStyle(.primary.opacity(0.78))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if hasActions {
+                HStack(spacing: 6) {
+                    if let retryAction {
+                        Button(action: retryAction) {
+                            Label(retryTitle ?? "重试", systemImage: DeckBarSymbols.refresh)
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+
+                    if let copyText, !copyText.isEmpty {
+                        Button {
+                            copyErrorText(copyText)
+                        } label: {
+                            Label(
+                                didCopy ? "已复制" : "复制错误",
+                                systemImage: didCopy ? DeckBarSymbols.checkmark : DeckBarSymbols.copy
+                            )
+                            .font(.caption2.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, 20)
+            }
         }
         .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -691,6 +748,17 @@ struct InfoBanner: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(color.opacity(0.18), lineWidth: 0.8)
         )
+    }
+
+    private func copyErrorText(_ value: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(value, forType: .string)
+        didCopy = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            didCopy = false
+        }
     }
 }
 

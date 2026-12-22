@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var gitHubTokenInput = ""
     @State private var showsTokenEditor = false
     @State private var licenseKeyInput = ""
+    @State private var diagnosticsCopied = false
 
     var body: some View {
         VStack(spacing: DeckBarTheme.cardSpacing) {
@@ -308,44 +309,46 @@ struct SettingsView: View {
                     isOn: Binding(get: { model.autoCheckUpdates }, set: { model.setAutoCheckUpdates($0) })
                 )
 
-                Divider()
-                    .opacity(0.35)
+                if model.shouldShowLegacyGitHubTokenUI {
+                    Divider()
+                        .opacity(0.35)
 
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        DeckBarIconBadge(systemImage: DeckBarSymbols.key, color: DeckBarTheme.violet, size: 20, iconSize: 10)
-                        DeckBarTextPair(title: "私有仓库凭据", detail: "只用于访问 GitHub 更新，不会写入日志。", prominent: true)
-                        Spacer()
-                        DeckBarPill(text: updateAuthBadgeText, color: updateAuthBadgeColor)
-                    }
-
-                    DisclosureGroup(isExpanded: $showsTokenEditor) {
-                        VStack(alignment: .leading, spacing: 7) {
-                            SecureField("粘贴个人访问令牌", text: $gitHubTokenInput)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.caption)
-                                .onSubmit(saveGitHubToken)
-                            HStack(spacing: 8) {
-                                Button("保存到钥匙串", action: saveGitHubToken)
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .disabled(gitHubTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                                Button("清除已存令牌") {
-                                    model.clearGitHubToken()
-                                    gitHubTokenInput = ""
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                Spacer()
-                            }
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            DeckBarIconBadge(systemImage: DeckBarSymbols.key, color: DeckBarTheme.violet, size: 20, iconSize: 10)
+                            DeckBarTextPair(title: "私有仓库凭据", detail: "只用于访问 GitHub 更新，不会写入日志。", prominent: true)
+                            Spacer()
+                            DeckBarPill(text: updateAuthBadgeText, color: updateAuthBadgeColor)
                         }
-                        .padding(.top, 5)
-                    } label: {
-                        Text("个人访问令牌（可选）")
-                            .font(.caption.weight(.medium))
+
+                        DisclosureGroup(isExpanded: $showsTokenEditor) {
+                            VStack(alignment: .leading, spacing: 7) {
+                                SecureField("粘贴个人访问令牌", text: $gitHubTokenInput)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.caption)
+                                    .onSubmit(saveGitHubToken)
+                                HStack(spacing: 8) {
+                                    Button("保存到钥匙串", action: saveGitHubToken)
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .disabled(gitHubTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                                    Button("清除已存令牌") {
+                                        model.clearGitHubToken()
+                                        gitHubTokenInput = ""
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    Spacer()
+                                }
+                            }
+                            .padding(.top, 5)
+                        } label: {
+                            Text("个人访问令牌（可选）")
+                                .font(.caption.weight(.medium))
+                        }
+                        .tint(.secondary)
                     }
-                    .tint(.secondary)
                 }
             }
         }
@@ -443,15 +446,85 @@ struct SettingsView: View {
 
     private var helpSection: some View {
         SettingsSection(title: "帮助", systemImage: DeckBarSymbols.help, color: DeckBarTheme.violet) {
-            HStack(spacing: 10) {
-                DeckBarTextPair(title: "重新查看使用引导", detail: "重新介绍菜单栏入口、常用设置和权限说明。", prominent: true)
-                Spacer()
-                Button("打开") {
-                    model.resetOnboarding()
-                    onShowOnboarding()
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 10) {
+                    DeckBarTextPair(title: "重新查看使用引导", detail: "重新介绍菜单栏入口、常用设置和权限说明。", prominent: true)
+                    Spacer()
+                    Button("打开") {
+                        model.resetOnboarding()
+                        onShowOnboarding()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+
+                Divider()
+                    .opacity(0.35)
+
+                VStack(alignment: .leading, spacing: 7) {
+                    DeckBarTextPair(title: "文档与反馈", detail: "查看使用说明、常见问题、版本更新日志或提交问题。", prominent: true)
+                    HStack(spacing: 6) {
+                        Button {
+                            model.openDocsPage()
+                        } label: {
+                            Label("文档 / FAQ", systemImage: DeckBarSymbols.docs)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button {
+                            model.openGitHubIssuesPage()
+                        } label: {
+                            Label("反馈问题", systemImage: DeckBarSymbols.issue)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button {
+                            model.openChangelogPage()
+                        } label: {
+                            Label("更新日志", systemImage: DeckBarSymbols.changelog)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Spacer(minLength: 0)
+                    }
+                }
+
+                Divider()
+                    .opacity(0.35)
+
+                VStack(alignment: .leading, spacing: 7) {
+                    DeckBarTextPair(title: "诊断信息", detail: "导出或复制版本、显示器模式与错误摘要，不含密钥或剪贴板内容。", prominent: true)
+                    HStack(spacing: 8) {
+                        Button {
+                            model.exportDiagnosticReport()
+                        } label: {
+                            Label("导出诊断", systemImage: DeckBarSymbols.exportDiagnostics)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button {
+                            model.copyDiagnosticReport()
+                            diagnosticsCopied = true
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .seconds(1.5))
+                                diagnosticsCopied = false
+                            }
+                        } label: {
+                            Label(
+                                diagnosticsCopied ? "已复制" : "复制诊断",
+                                systemImage: diagnosticsCopied ? DeckBarSymbols.checkmark : DeckBarSymbols.copy
+                            )
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Spacer(minLength: 0)
+                    }
+                }
             }
         }
     }

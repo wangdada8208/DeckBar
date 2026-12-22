@@ -5,6 +5,7 @@ import DeckBarCore
 import Foundation
 import Network
 import ServiceManagement
+import UniformTypeIdentifiers
 
 @MainActor @Observable
 final class DeckBarAppModel {
@@ -60,10 +61,12 @@ final class DeckBarAppModel {
     private(set) var menuBarShowsIcon: Bool
     var enabledMenuBarMetrics: Set<MenuBarMetric>
     var errorMessage: String?
+    var errorRetryAction: (() -> Void)?
     private(set) var isRefreshingUsbC = false
     private(set) var usbCError: String?
     private(set) var updateState: UpdateState = .idle
     private(set) var updateAuthSource: UpdateAuthSource = .none
+    private(set) var updateConfig: AppUpdateConfig = .default
     private(set) var autoCheckUpdates: Bool
     private(set) var dismissedUpdateTagName: String?
     var hasCompletedOnboarding: Bool {
@@ -156,6 +159,93 @@ final class DeckBarAppModel {
     func openProPurchasePage() {
         guard let url = URL(string: DeckBarLicenseConstants.purchaseURLString) else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    func openDocsPage() {
+        guard let url = URL(string: DeckBarSupportLinks.docsURLString) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    func openGitHubIssuesPage() {
+        guard let url = URL(string: DeckBarSupportLinks.issuesURLString) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    func openChangelogPage() {
+        guard let url = URL(string: DeckBarSupportLinks.changelogURLString) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    func buildDiagnosticReport(generatedAt: Date = Date()) -> String {
+        let displaySummaries = displays.cards.map { DiagnosticDisplaySummary(display: $0.item) }
+        var activeErrors: [DiagnosticErrorEntry] = []
+        if let errorMessage, !errorMessage.isEmpty {
+            activeErrors.append(DiagnosticErrorEntry(source: "general", message: errorMessage))
+        }
+        if let displayError, !displayError.isEmpty {
+            activeErrors.append(DiagnosticErrorEntry(source: "display", message: displayError))
+        }
+        if let telemetryError = telemetry.error, !telemetryError.isEmpty {
+            activeErrors.append(DiagnosticErrorEntry(source: "telemetry", message: telemetryError))
+        }
+        if let agentQuotaError, !agentQuotaError.isEmpty {
+            activeErrors.append(DiagnosticErrorEntry(source: "quota", message: agentQuotaError))
+        }
+        if let usbCError, !usbCError.isEmpty {
+            activeErrors.append(DiagnosticErrorEntry(source: "usbc", message: usbCError))
+        }
+        if let clamshellError, !clamshellError.isEmpty {
+            activeErrors.append(DiagnosticErrorEntry(source: "clamshell", message: clamshellError))
+        }
+        if let powerError, !powerError.isEmpty {
+            activeErrors.append(DiagnosticErrorEntry(source: "power", message: powerError))
+        }
+
+        let input = DiagnosticReportInput(
+            generatedAt: generatedAt,
+            appVersion: currentVersionDisplay,
+            macOSVersion: ProcessInfo.processInfo.operatingSystemVersionString,
+            architecture: GitHubReleaseParser.currentArchitecture,
+            displays: displaySummaries,
+            isAccessibilityTrusted: isAccessibilityTrusted,
+            launchAtLogin: launchAtLogin,
+            isProUnlocked: isProUnlocked,
+            updateState: updateState,
+            updateAuthSource: updateAuthSource,
+            activeErrors: activeErrors
+        )
+        return DiagnosticReportBuilder.build(input)
+    }
+
+    func copyTextToPasteboard(_ text: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    func copyDiagnosticReport() {
+        copyTextToPasteboard(buildDiagnosticReport())
+    }
+
+    @discardableResult
+    func exportDiagnosticReport() -> Bool {
+        let report = buildDiagnosticReport()
+        let panel = NSSavePanel()
+        panel.title = "导出诊断报告"
+        panel.nameFieldStringValue = DiagnosticReportBuilder.suggestedFileName()
+        panel.allowedContentTypes = [.plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let destinationURL = panel.url else {
+            return false
+        }
+        do {
+            try report.write(to: destinationURL, atomically: true, encoding: .utf8)
+            return true
+        } catch {
+            errorMessage = "无法保存诊断报告：\(error.localizedDescription)"
+            errorRetryAction = nil
+            return false
+        }
     }
 
     func requestOpenSettings() {
@@ -729,6 +819,7 @@ final class DeckBarAppModel {
 
     func clearError() {
         errorMessage = nil
+        errorRetryAction = nil
     }
 
     func checkForUpdates(manual: Bool) {
@@ -742,8 +833,13 @@ final class DeckBarAppModel {
         }
     }
 
+    var shouldShowLegacyGitHubTokenUI: Bool {
+        updateConfig.shouldShowLegacyGitHubTokenUI(authSource: updateAuthSource)
+    }
+
     func refreshUpdateAuthenticationStatus() {
         spawn {
+            updateConfig = await updateService.currentConfig()
             let authentication = await updateService.refreshAuthentication()
             updateAuthSource = authentication.source
         }

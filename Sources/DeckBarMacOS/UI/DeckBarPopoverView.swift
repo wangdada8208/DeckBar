@@ -145,9 +145,21 @@ struct DeckBarPopoverView: View {
             if let errorMessage = model.errorMessage {
                 VStack {
                     Spacer()
-                    ErrorToast(message: errorMessage) {
-                        model.clearError()
-                    }
+                    ErrorToast(
+                        message: errorMessage,
+                        retryAction: model.errorRetryAction.map { action in
+                            {
+                                model.clearError()
+                                action()
+                            }
+                        },
+                        copyAction: {
+                            model.copyTextToPasteboard(errorMessage)
+                        },
+                        dismiss: {
+                            model.clearError()
+                        }
+                    )
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 16)
@@ -809,34 +821,96 @@ private struct SegmentedTabBar: View {
     }
 }
 
-private struct ErrorToast: View {
+struct ErrorToast: View {
     let message: String
+    var retryTitle: String = "重试"
+    var retryAction: (() -> Void)? = nil
+    var copyAction: (() -> Void)? = nil
     let dismiss: () -> Void
 
+    @State private var didCopy = false
+
+    init(
+        message: String,
+        retryTitle: String = "重试",
+        retryAction: (() -> Void)? = nil,
+        copyAction: (() -> Void)? = nil,
+        dismiss: @escaping () -> Void
+    ) {
+        self.message = message
+        self.retryTitle = retryTitle
+        self.retryAction = retryAction
+        self.copyAction = copyAction
+        self.dismiss = dismiss
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: DeckBarSymbols.warningFill)
-                .font(.caption)
-                .foregroundStyle(DeckBarTheme.amber)
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(.primary)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .help(message)
-            Spacer(minLength: 4)
-            Button(action: dismiss) {
-                Image(systemName: DeckBarSymbols.close)
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20)
-                    .background(Color.primary.opacity(0.09), in: Circle())
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: DeckBarSymbols.warningFill)
+                    .font(.caption)
+                    .foregroundStyle(DeckBarTheme.amber)
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(message)
+                Spacer(minLength: 4)
+                Button(action: dismiss) {
+                    Image(systemName: DeckBarSymbols.close)
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 20)
+                        .background(Color.primary.opacity(0.09), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("关闭提示")
             }
-            .buttonStyle(.plain)
-            .help("关闭提示")
+
+            HStack(spacing: 6) {
+                if let retryAction {
+                    Button(action: retryAction) {
+                        Label(retryTitle, systemImage: DeckBarSymbols.refresh)
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+
+                Button {
+                    copyErrorMessage()
+                } label: {
+                    Label(
+                        didCopy ? "已复制" : "复制错误",
+                        systemImage: didCopy ? DeckBarSymbols.checkmark : DeckBarSymbols.copy
+                    )
+                    .font(.caption2.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 20)
         }
         .padding(10)
         .deckBarGlass(in: RoundedRectangle(cornerRadius: 13, style: .continuous), tint: DeckBarTheme.amber)
+    }
+
+    private func copyErrorMessage() {
+        if let copyAction {
+            copyAction()
+        } else {
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(message, forType: .string)
+        }
+        didCopy = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            didCopy = false
+        }
     }
 }
 #endif

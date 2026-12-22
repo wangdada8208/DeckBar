@@ -4,6 +4,11 @@ import Foundation
 enum DeckBarSymbols {
     static let appMenuBar = "menubar.rectangle"
     static let help = "questionmark.circle"
+    static let docs = "book.closed"
+    static let issue = "exclamationmark.bubble"
+    static let changelog = "doc.text"
+    static let exportDiagnostics = "square.and.arrow.up"
+    static let copy = "doc.on.doc"
     static let settings = "gearshape"
     static let power = "power"
     static let back = "chevron.left"
@@ -81,6 +86,11 @@ enum DeckBarSymbols {
     static let all: [String] = [
         appMenuBar,
         help,
+        docs,
+        issue,
+        changelog,
+        exportDiagnostics,
+        copy,
         settings,
         power,
         back,

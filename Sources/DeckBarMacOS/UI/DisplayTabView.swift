@@ -11,7 +11,14 @@ struct DisplayTabView: View {
                 toolbar
 
                 if let error = model.displayError {
-                    InfoBanner(text: error, systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
+                    InfoBanner(
+                        text: error,
+                        systemImage: DeckBarSymbols.warning,
+                        color: DeckBarTheme.amber,
+                        retryTitle: "重试",
+                        retryAction: { model.refreshDisplays() },
+                        copyText: error
+                    )
                 }
 
                 if model.displays.cards.isEmpty {

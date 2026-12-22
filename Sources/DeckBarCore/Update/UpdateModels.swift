@@ -23,6 +23,21 @@ public struct AppUpdateConfig: Equatable, Sendable, Codable {
         }
         return configured
     }
+
+    /// Returns whether the legacy GitHub Personal Access Token UI should be shown in Settings.
+    /// Hidden when using the default token-free website feed and no saved/active token exists.
+    public func shouldShowLegacyGitHubTokenUI(
+        authSource: UpdateAuthSource,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        if authSource != .none {
+            return true
+        }
+        guard let resolved = resolvedManifestURL(environment: environment) else {
+            return true
+        }
+        return resolved != Self.defaultWebsiteManifestURL
+    }
 }
 
 public struct WebsiteUpdateAsset: Equatable, Sendable, Codable {

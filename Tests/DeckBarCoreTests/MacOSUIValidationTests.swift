@@ -53,6 +53,20 @@ final class SFSymbolValidationTests: XCTestCase {
         XCTAssertTrue(DeckBarSymbols.all.contains(DeckBarSymbols.airpodsPro))
     }
 
+    func testSupportAndDiagnosticsSymbolsAreIncludedInValidation() {
+        let requiredSymbols = [
+            DeckBarSymbols.docs,
+            DeckBarSymbols.issue,
+            DeckBarSymbols.changelog,
+            DeckBarSymbols.exportDiagnostics,
+            DeckBarSymbols.copy
+        ]
+        for symbol in requiredSymbols {
+            XCTAssertTrue(DeckBarSymbols.all.contains(symbol), "Missing symbol in DeckBarSymbols.all: \(symbol)")
+            XCTAssertNotNil(NSImage(systemSymbolName: symbol, accessibilityDescription: nil), "SF Symbol unavailable: \(symbol)")
+        }
+    }
+
     func testEveryDeckBarSymbolExistsOnMacOS() {
         XCTAssertFalse(DeckBarSymbols.all.isEmpty)
         for symbol in DeckBarSymbols.all {
@@ -288,6 +302,48 @@ final class PopoverFittingSizeTests: XCTestCase {
                 XCTAssertEqual(size.height, baseline ?? size.height, accuracy: 0.5)
                 baseline = size.height
             }
+        }
+    }
+
+    @MainActor
+    func testActionableErrorBannerToastAndSettingsFitWithinWindowWidth() {
+        _ = NSApplication.shared
+        let model = makeUIModel()
+        let maxContentWidth = DeckBarTheme.windowWidth - DeckBarTheme.outerPadding * 2
+
+        for scheme in [ColorScheme.light, .dark] {
+            let banner = InfoBanner(
+                text: "无法读取显示器亮度或外部接口状态，请检查连接后重试。",
+                systemImage: DeckBarSymbols.warning,
+                color: DeckBarTheme.amber,
+                retryTitle: "重试",
+                retryAction: {},
+                copyText: "无法读取显示器亮度或外部接口状态，请检查连接后重试。"
+            )
+            .frame(width: maxContentWidth)
+            .environment(\.colorScheme, scheme)
+            let bannerSize = NSHostingView(rootView: banner).fittingSize
+            XCTAssertLessThanOrEqual(bannerSize.width, DeckBarTheme.windowWidth)
+            XCTAssertGreaterThan(bannerSize.height, 0)
+
+            let toast = ErrorToast(
+                message: "操作执行失败：无法连接系统服务，请稍后重试或复制错误信息。",
+                retryAction: {},
+                copyAction: {},
+                dismiss: {}
+            )
+            .frame(width: DeckBarTheme.windowWidth - 40)
+            .environment(\.colorScheme, scheme)
+            let toastSize = NSHostingView(rootView: toast).fittingSize
+            XCTAssertLessThanOrEqual(toastSize.width, DeckBarTheme.windowWidth)
+            XCTAssertGreaterThan(toastSize.height, 0)
+
+            let settings = SettingsView(model: model, onBack: {}, onShowOnboarding: {})
+                .frame(width: maxContentWidth, height: DeckBarTheme.maximumWindowHeight - DeckBarTheme.outerPadding * 2)
+                .environment(\.colorScheme, scheme)
+            let settingsSize = NSHostingView(rootView: settings).fittingSize
+            XCTAssertLessThanOrEqual(settingsSize.width, DeckBarTheme.windowWidth)
+            XCTAssertGreaterThan(settingsSize.height, 0)
         }
     }
 

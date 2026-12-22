@@ -72,6 +72,10 @@ public actor AppUpdaterService {
         config.autoCheckEnabled = enabled
     }
 
+    public func currentConfig() -> AppUpdateConfig {
+        config
+    }
+
     @discardableResult
     public func refreshAuthentication() async -> UpdateAuthentication {
         let authentication = await authProvider.authentication()

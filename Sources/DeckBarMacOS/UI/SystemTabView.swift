@@ -33,7 +33,12 @@ struct SystemTabView: View {
                 }
 
                 if let error = model.telemetry.error {
-                    InfoBanner(text: error, systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
+                    InfoBanner(
+                        text: error,
+                        systemImage: DeckBarSymbols.warning,
+                        color: DeckBarTheme.amber,
+                        copyText: error
+                    )
                 }
             }
             .padding(.horizontal, 1)
