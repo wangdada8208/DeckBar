@@ -125,6 +125,7 @@ final class DeckBarAppModel {
     private let displayWriter = LatestValueWriter<LiveControl, NormalizedLevel>()
 
     let airPodsHighStereo: MacAirPodsHighStereoController
+    let protectionIndicator: MacProtectionIndicatorController
     let processDrilldown: SystemProcessDrilldownController
     let licenseController: MacLicenseController
     private(set) var openSettingsRequestID = 0
@@ -221,6 +222,10 @@ final class DeckBarAppModel {
         self.enablesLiveHardwareMonitors = enablesLiveHardwareMonitors
         self.licenseController = licenseController ?? MacLicenseController()
         airPodsHighStereo = MacAirPodsHighStereoController(defaults: enablesLiveHardwareMonitors ? .standard : nil)
+        protectionIndicator = MacProtectionIndicatorController(
+            defaults: enablesLiveHardwareMonitors ? .standard : nil,
+            enablesLiveMonitoring: enablesLiveHardwareMonitors
+        )
         let resolvedInspector = processInspector ?? (enablesLiveHardwareMonitors ? MacProcessInspector() : NoopProcessInspector())
         processDrilldown = SystemProcessDrilldownController(inspector: resolvedInspector)
         let defaults = UserDefaults.standard
@@ -260,6 +265,7 @@ final class DeckBarAppModel {
         if enablesLiveHardwareMonitors {
             startLiveMonitors()
             airPodsHighStereo.start()
+            protectionIndicator.start()
         }
         // Update wiring is deferred off the cold-start path: configuring the
         // service must not synchronously resolve keychain/gh authentication.
@@ -315,6 +321,7 @@ final class DeckBarAppModel {
         screenSleeping = false
         sessionInactive = false
         airPodsHighStereo.stop()
+        protectionIndicator.stop()
         processDrilldown.stop()
         updateConfigurationTask?.cancel()
         updateConfigurationTask = nil

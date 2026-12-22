@@ -25,3 +25,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## macOS 27.3+ Protection Override Indicator References
+
+DeckBar's native hiding mechanism for the macOS 27.3+ `AXVisualSupportAgent` menu bar icon and Live Activity indicator (`group.com.apple.controlcenter` `trackedApplications`, `NSStatusItem VisibleCC Item-0`, `DisplayInUseState`, `APIUsageLiveActivityHiddenClients`, `_AXAPIUsageSetLiveActivityHiddenForClient`, and security-scoped `NSOpenPanel` grants) follows the documented rootless user-preference techniques pioneered by:
+
+- [Disbar](https://github.com/stuible/disbar) (MIT License) — per-file `NSOpenPanel` security-scoped bookmark flow and snapshot-based restoration design.
+- [QuietAX](https://github.com/maxchang3/QuietAX) — `trackedApplications` `true → false` allowlist transition timing, `AnyHost` recreation signal handling, and Darwin/FSEvents/workspace wake triggers.
+- [NoLive](https://github.com/syscl/NoLive) — documenting the `cfprefsd` cache pitfall when verifying `com.apple.universalaccess` writes via a separate `defaults export` process and per-file access grants without Full Disk Access. (No source code from NoLive is included in DeckBar.)
