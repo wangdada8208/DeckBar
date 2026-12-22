@@ -70,6 +70,7 @@ enum DeckBarSymbols {
     static let photo = "photo"
 
     static let quota = "brain.head.profile"
+    static let bell = "bell.fill"
     static let menuBarHintArrow = "arrowtriangle.up.fill"
     static let eyeSlash = "eye.slash"
 
@@ -142,6 +143,7 @@ enum DeckBarSymbols {
         playCircle,
         photo,
         quota,
+        bell,
         menuBarHintArrow,
         eyeSlash,
         battery100,

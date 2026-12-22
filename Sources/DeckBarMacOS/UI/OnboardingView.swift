@@ -7,7 +7,13 @@ struct OnboardingView: View {
     let model: DeckBarAppModel
     let onFinished: () -> Void
 
-    @State private var step = 0
+    @State private var step: Int
+
+    init(model: DeckBarAppModel, initialStep: Int = 0, onFinished: @escaping () -> Void) {
+        self.model = model
+        self.onFinished = onFinished
+        _step = State(initialValue: initialStep)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -126,29 +132,255 @@ struct OnboardingView: View {
 
     private var permissionStep: some View {
         ScrollView {
-            VStack(spacing: 13) {
-                Spacer(minLength: 5)
-                VStack(spacing: 6) {
+            VStack(spacing: 11) {
+                VStack(spacing: 5) {
                     Image(systemName: DeckBarSymbols.verified)
-                        .font(.system(size: 34, weight: .semibold))
+                        .font(.system(size: 30, weight: .semibold))
                         .foregroundStyle(DeckBarTheme.green)
                     Text("权限与小贴士")
-                        .font(.system(size: 22, weight: .bold, design: .rounded))
-                    Text("DeckBar 默认只做必要的事，并把敏感操作说清楚。")
+                        .font(.system(size: 21, weight: .bold, design: .rounded))
+                    Text("核心显示控制开箱即用，以下增强权限均为可选，随时可跳过或稍后开启。")
                         .deckBarSecondaryCaption()
                         .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 VStack(spacing: 8) {
-                    ForEach(PermissionRow.defaults, id: \.title) { row in
-                        row
-                    }
+                    displayControlPermissionRow
+                    accessibilityPermissionRow
+                    clamshellHelperPermissionRow
+                    notificationPermissionRow
                 }
-                Spacer(minLength: 5)
             }
+            .padding(.vertical, 2)
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
+        .onAppear {
+            model.setOnboardingPermissionsActive(true)
+        }
+        .onDisappear {
+            model.setOnboardingPermissionsActive(false)
+        }
+    }
+
+    private var displayControlPermissionRow: some View {
+        OnboardingPermissionRow(
+            title: "亮度、音量和息屏",
+            detail: "开箱即用，无需额外权限。外接屏优先走硬件控制，不支持时自动软件调光。",
+            systemImage: DeckBarSymbols.brightness,
+            color: DeckBarTheme.amber,
+            badgeText: "已就绪",
+            badgeSystemImage: DeckBarSymbols.checkmarkCircle,
+            badgeColor: DeckBarTheme.green,
+            isOptional: false
+        ) {
+            EmptyView()
+        }
+    }
+
+    private var accessibilityPermissionRow: some View {
+        let trusted = model.isAccessibilityTrusted
+        return OnboardingPermissionRow(
+            title: "辅助功能",
+            detail: "用于剪贴板点选自动粘贴和外接鼠标丝滑滚轮。",
+            systemImage: DeckBarSymbols.accessibility,
+            color: trusted ? DeckBarTheme.green : DeckBarTheme.accent,
+            badgeText: trusted ? "已授权" : "未授权",
+            badgeSystemImage: trusted ? DeckBarSymbols.checkmarkCircle : nil,
+            badgeColor: trusted ? DeckBarTheme.green : DeckBarTheme.amber,
+            isOptional: true
+        ) {
+            if !trusted {
+                HStack(spacing: 6) {
+                    Button("请求授权") {
+                        _ = model.requestAccessibilityPermission()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                    .tint(DeckBarTheme.accent)
+
+                    Button("系统设置") {
+                        model.openAccessibilitySettings()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
+        }
+    }
+
+    private var clamshellHelperPermissionRow: some View {
+        let status = model.clamshellHelperStatus
+        let isReady = status == .ready
+        return OnboardingPermissionRow(
+            title: "合盖运行助手",
+            detail: clamshellHelperDetail(for: status),
+            systemImage: DeckBarSymbols.laptop,
+            color: isReady ? DeckBarTheme.green : DeckBarTheme.violet,
+            badgeText: clamshellHelperBadgeText(for: status),
+            badgeSystemImage: isReady ? DeckBarSymbols.checkmarkCircle : nil,
+            badgeColor: clamshellHelperBadgeColor(for: status),
+            isOptional: true
+        ) {
+            switch status {
+            case .ready:
+                EmptyView()
+            case .needsApproval:
+                HStack(spacing: 6) {
+                    Button("登录项设置") {
+                        model.openLoginItemsSettings()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                    .tint(DeckBarTheme.violet)
+
+                    Button("重新检测") {
+                        model.retryClamshellHelperDetection()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            case .unavailable:
+                HStack(spacing: 6) {
+                    Button("重试检测") {
+                        model.retryClamshellHelperDetection()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                    .tint(DeckBarTheme.violet)
+
+                    Button("登录项") {
+                        model.openLoginItemsSettings()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            case .notInstalled, .none:
+                HStack(spacing: 6) {
+                    Button("安装助手") {
+                        model.installClamshellHelper()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                    .tint(DeckBarTheme.violet)
+
+                    Button("登录项") {
+                        model.openLoginItemsSettings()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+
+                    Button("重新检测") {
+                        model.retryClamshellHelperDetection()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
+        }
+    }
+
+    private var notificationPermissionRow: some View {
+        let status = model.notificationAuthorizationStatus
+        let isAuthorized = status == .authorized
+        return OnboardingPermissionRow(
+            title: "额度通知",
+            detail: notificationDetail(for: status),
+            systemImage: DeckBarSymbols.bell,
+            color: isAuthorized ? DeckBarTheme.green : DeckBarTheme.cyan,
+            badgeText: notificationBadgeText(for: status),
+            badgeSystemImage: isAuthorized ? DeckBarSymbols.checkmarkCircle : nil,
+            badgeColor: notificationBadgeColor(for: status),
+            isOptional: true
+        ) {
+            switch status {
+            case .authorized:
+                EmptyView()
+            case .notDetermined:
+                HStack(spacing: 6) {
+                    Button("开启通知") {
+                        model.requestNotificationAuthorization()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                    .tint(DeckBarTheme.cyan)
+                }
+            case .denied:
+                HStack(spacing: 6) {
+                    Button("通知设置") {
+                        model.openNotificationSettings()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                    .tint(DeckBarTheme.amber)
+
+                    Button("重新检测") {
+                        model.refreshNotificationAuthorizationStatus()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
+        }
+    }
+
+    private func clamshellHelperBadgeText(for status: ClamshellHelperStatus?) -> String {
+        switch status {
+        case .ready: "已就绪"
+        case .needsApproval: "待批准"
+        case .unavailable: "不可用"
+        case .notInstalled, .none: "未安装"
+        }
+    }
+
+    private func clamshellHelperBadgeColor(for status: ClamshellHelperStatus?) -> Color {
+        switch status {
+        case .ready: DeckBarTheme.green
+        case .needsApproval: DeckBarTheme.amber
+        case .unavailable: DeckBarTheme.red
+        case .notInstalled, .none: DeckBarTheme.violet
+        }
+    }
+
+    private func clamshellHelperDetail(for status: ClamshellHelperStatus?) -> String {
+        switch status {
+        case .ready:
+            "系统助手已就绪，不插电合盖也能安全保持运行。"
+        case .needsApproval:
+            "助手已安装，请在「登录项」中批准 DeckBar 助手后重新检测。"
+        case .unavailable(let message):
+            "暂不可用：\(message)"
+        case .notInstalled, .none:
+            "不插电合盖运行需安装并批准系统助手。低电量或过热时自动解除保护。"
+        }
+    }
+
+    private func notificationBadgeText(for status: NotificationAuthorizationState) -> String {
+        switch status {
+        case .authorized: "已开启"
+        case .denied: "已关闭"
+        case .notDetermined: "未开启"
+        }
+    }
+
+    private func notificationBadgeColor(for status: NotificationAuthorizationState) -> Color {
+        switch status {
+        case .authorized: DeckBarTheme.green
+        case .denied: DeckBarTheme.amber
+        case .notDetermined: DeckBarTheme.cyan
+        }
+    }
+
+    private func notificationDetail(for status: NotificationAuthorizationState) -> String {
+        switch status {
+        case .authorized:
+            "Agent 额度低余量或耗尽时，会及时通过系统通知提醒你。"
+        case .denied:
+            "系统通知权限已关闭。如需接收 Agent 额度告警，请在系统设置中开启。"
+        case .notDetermined:
+            "用于 Agent 额度低余量告警。仅读取本地公开额度，不上传任何密钥。"
+        }
     }
 
     private var bottomBar: some View {
@@ -233,6 +465,7 @@ struct OnboardingView: View {
 
 
     private func finish() {
+        model.setOnboardingPermissionsActive(false)
         model.completeOnboarding()
         onFinished()
     }
@@ -296,29 +529,40 @@ private struct CapabilityTile: View {
     }
 }
 
-private struct PermissionRow: View {
+private struct OnboardingPermissionRow<Actions: View>: View {
     let title: String
     let detail: String
     let systemImage: String
     let color: Color
-
-    static let defaults = [
-        PermissionRow(title: "亮度、音量和息屏", detail: "开箱即用。外接屏优先走硬件控制，不支持时才会用软件调光。", systemImage: DeckBarSymbols.brightness, color: DeckBarTheme.amber),
-        PermissionRow(title: "合盖运行", detail: "需要安装并授权系统助手。低电量或过热时会自动解除保护。", systemImage: DeckBarSymbols.laptop, color: DeckBarTheme.violet),
-        PermissionRow(title: "Agent 额度", detail: "只读取本地客户端公开显示的额度信息，不读取、不上传任何密钥。", systemImage: DeckBarSymbols.lock, color: DeckBarTheme.green)
-    ]
+    let badgeText: String
+    let badgeSystemImage: String?
+    let badgeColor: Color
+    let isOptional: Bool
+    @ViewBuilder let actions: () -> Actions
 
     var body: some View {
         HStack(alignment: .top, spacing: 9) {
-            DeckBarIconBadge(systemImage: systemImage, color: color, size: 29, iconSize: 13)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.caption.weight(.bold))
+            DeckBarIconBadge(systemImage: systemImage, color: color, size: 28, iconSize: 13)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .center, spacing: 5) {
+                    Text(title)
+                        .font(.caption.weight(.bold))
+                        .lineLimit(1)
+                    if isOptional {
+                        Text("可选")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    DeckBarPill(text: badgeText, systemImage: badgeSystemImage, color: badgeColor)
+                }
+
                 Text(detail)
                     .deckBarSecondaryCaption2()
                     .fixedSize(horizontal: false, vertical: true)
+
+                actions()
             }
-            Spacer()
         }
         .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)

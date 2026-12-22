@@ -384,4 +384,227 @@ final class PopoverFittingSizeTests: XCTestCase {
         }
     }
 }
+
+private final class OnboardingAccessibilityProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var trusted = false
+    private var promptCalls: [Bool] = []
+
+    func setTrusted(_ value: Bool) {
+        lock.lock()
+        trusted = value
+        lock.unlock()
+    }
+
+    func check(prompt: Bool) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        promptCalls.append(prompt)
+        return trusted
+    }
+
+    func recordedPrompts() -> [Bool] {
+        lock.lock()
+        defer { lock.unlock() }
+        return promptCalls
+    }
+}
+
+private actor OnboardingMockQuotaNotifier: QuotaAlertSending {
+    private var state: NotificationAuthorizationState
+    private(set) var requestCount = 0
+
+    init(state: NotificationAuthorizationState = .notDetermined) {
+        self.state = state
+    }
+
+    func send(_ alert: QuotaAlert) async -> Bool {
+        state == .authorized
+    }
+
+    func authorizationState() async -> NotificationAuthorizationState {
+        state
+    }
+
+    func requestAuthorizationIfNeeded() async -> Bool {
+        requestCount += 1
+        if state == .notDetermined {
+            state = .authorized
+            return true
+        }
+        return state == .authorized
+    }
+}
+
+private final class OnboardingMockClamshellBackend: ClamshellBackend, @unchecked Sendable {
+    private let lock = NSLock()
+    private var status: ClamshellHelperStatus
+
+    init(status: ClamshellHelperStatus = .notInstalled) {
+        self.status = status
+    }
+
+    func setStatus(_ newStatus: ClamshellHelperStatus) {
+        lock.lock()
+        status = newStatus
+        lock.unlock()
+    }
+
+    func helperStatus() -> ClamshellHelperStatus {
+        lock.lock()
+        defer { lock.unlock() }
+        return status
+    }
+
+    func installHelper() -> ClamshellHelperStatus {
+        lock.lock()
+        defer { lock.unlock() }
+        status = .needsApproval
+        return status
+    }
+
+    func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) {
+        (false, nil)
+    }
+
+    func disarmSafely() async -> Bool {
+        true
+    }
+}
+
+final class OnboardingPermissionChecklistTests: XCTestCase {
+    @MainActor
+    func testAccessibilityPromptAndDistributedObserverLifecycle() async throws {
+        let probe = OnboardingAccessibilityProbe()
+        let quotaHub = AgentQuotaHub(providers: [])
+        let model = DeckBarAppModel(
+            coordinator: DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                agentQuotaHub: quotaHub
+            ),
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier(),
+            accessibilityTrustChecker: { probe.check(prompt: $0) }
+        )
+
+        XCTAssertFalse(model.isAccessibilityTrusted)
+        XCTAssertFalse(model.requestAccessibilityPermission())
+        XCTAssertEqual(probe.recordedPrompts(), [true])
+
+        model.setOnboardingPermissionsActive(true)
+        defer { model.setOnboardingPermissionsActive(false) }
+
+        probe.setTrusted(true)
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("com.apple.accessibility.api"),
+            object: nil,
+            userInfo: nil,
+            deliverImmediately: true
+        )
+        for _ in 0..<40 where !model.isAccessibilityTrusted {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(model.isAccessibilityTrusted)
+
+        model.setOnboardingPermissionsActive(false)
+        probe.setTrusted(false)
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("com.apple.accessibility.api"),
+            object: nil,
+            userInfo: nil,
+            deliverImmediately: true
+        )
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(model.isAccessibilityTrusted)
+    }
+
+    @MainActor
+    func testNotificationPermissionRefreshAndExplicitRequest() async throws {
+        let notifier = OnboardingMockQuotaNotifier(state: .notDetermined)
+        let quotaHub = AgentQuotaHub(providers: [])
+        let model = DeckBarAppModel(
+            coordinator: DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                agentQuotaHub: quotaHub
+            ),
+            agentQuotaHub: quotaHub,
+            quotaNotifier: notifier
+        )
+
+        model.refreshNotificationAuthorizationStatus()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(model.notificationAuthorizationStatus, .notDetermined)
+        let requestsBeforePrompt = await notifier.requestCount
+        XCTAssertEqual(requestsBeforePrompt, 0)
+
+        model.requestNotificationAuthorization()
+        for _ in 0..<40 where model.notificationAuthorizationStatus != .authorized {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(model.notificationAuthorizationStatus, .authorized)
+        let requestsAfterPrompt = await notifier.requestCount
+        XCTAssertEqual(requestsAfterPrompt, 1)
+    }
+
+    @MainActor
+    func testClamshellHelperInstallAndRetryUpdateStatusLive() async throws {
+        let clamshell = OnboardingMockClamshellBackend(status: .notInstalled)
+        let quotaHub = AgentQuotaHub(providers: [])
+        let model = DeckBarAppModel(
+            coordinator: DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                clamshellBackend: clamshell,
+                agentQuotaHub: quotaHub
+            ),
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier()
+        )
+        model.start()
+        defer { model.stop() }
+
+        model.retryClamshellHelperDetection()
+        for _ in 0..<40 where model.clamshellHelperStatus != .notInstalled {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(model.clamshellHelperStatus, .notInstalled)
+
+        model.installClamshellHelper()
+        for _ in 0..<40 where model.clamshellHelperStatus != .needsApproval {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(model.clamshellHelperStatus, .needsApproval)
+
+        clamshell.setStatus(.ready)
+        model.retryClamshellHelperDetection()
+        for _ in 0..<40 where model.clamshellHelperStatus != .ready {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(model.clamshellHelperStatus, .ready)
+    }
+
+    @MainActor
+    func testOnboardingPermissionStepFitsWithinPopoverWidth() throws {
+        _ = NSApplication.shared
+        let model = makeUIModel()
+        defer { model.setOnboardingPermissionsActive(false) }
+        for (appearance, scheme) in [(NSAppearance.Name.aqua, ColorScheme.light), (.darkAqua, .dark)] {
+            let root = OnboardingView(model: model, initialStep: 2, onFinished: {})
+                .padding(DeckBarTheme.outerPadding)
+                .frame(width: DeckBarTheme.windowWidth, height: 500)
+                .environment(\.colorScheme, scheme)
+            let hosting = NSHostingView(rootView: root)
+            hosting.appearance = try XCTUnwrap(NSAppearance(named: appearance))
+            hosting.layoutSubtreeIfNeeded()
+            let size = hosting.fittingSize
+            XCTAssertEqual(size.width, DeckBarTheme.windowWidth, accuracy: 0.5)
+            XCTAssertEqual(size.height, 500, accuracy: 0.5)
+        }
+    }
+}
 #endif

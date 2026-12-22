@@ -1,8 +1,26 @@
 import Foundation
 import DeckBarCore
 
+public enum NotificationAuthorizationState: Equatable, Sendable {
+    case notDetermined
+    case authorized
+    case denied
+}
+
 public protocol QuotaAlertSending: Sendable {
     func send(_ alert: QuotaAlert) async -> Bool
+    func authorizationState() async -> NotificationAuthorizationState
+    func requestAuthorizationIfNeeded() async -> Bool
+}
+
+public extension QuotaAlertSending {
+    func authorizationState() async -> NotificationAuthorizationState {
+        .notDetermined
+    }
+
+    func requestAuthorizationIfNeeded() async -> Bool {
+        false
+    }
 }
 
 #if os(macOS)
@@ -13,6 +31,20 @@ public actor MacQuotaNotifier: QuotaAlertSending {
 
     public init(center: UNUserNotificationCenter = .current()) {
         self.center = center
+    }
+
+    public func authorizationState() async -> NotificationAuthorizationState {
+        let status = await center.notificationSettings().authorizationStatus
+        switch status {
+        case .authorized, .provisional:
+            return .authorized
+        case .denied:
+            return .denied
+        case .notDetermined:
+            return .notDetermined
+        @unknown default:
+            return .notDetermined
+        }
     }
 
     /// Explicit, user-initiated authorization only (e.g. enabling alerts in Settings).

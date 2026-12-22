@@ -44,6 +44,7 @@ final class DeckBarAppModel {
     private(set) var mouseScrollSettings: MouseScrollSettings
     private(set) var mouseScrollTapStatus: MouseScrollTapStatus = .disabled
     private(set) var isAccessibilityTrusted = false
+    private(set) var notificationAuthorizationStatus: NotificationAuthorizationState = .notDetermined
     private(set) var clipboardEntries: [ClipboardEntry] = []
     private(set) var clipboardSettings: ClipboardSettings
     private(set) var clipboardCopiedFeedback: String?
@@ -81,9 +82,14 @@ final class DeckBarAppModel {
     private let startupDisplayBackend: MacDisplayBackend?
     private let updateService: AppUpdaterService
     private let enablesLiveHardwareMonitors: Bool
+    private let accessibilityTrustChecker: @Sendable (Bool) -> Bool
+    private let hasCustomAccessibilityTrustChecker: Bool
     private let polling = MacPollingScheduler()
     private var powerSourceMonitor: MacPowerSourceMonitor?
     private var lifecycleObservers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var onboardingPermissionObservers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var isOnboardingPermissionsActive = false
+    private var accessibilityRefreshTask: Task<Void, Never>?
     private var isRunning = false
     private var systemSleeping = false
     private var screenSleeping = false
@@ -212,7 +218,8 @@ final class DeckBarAppModel {
         startupDisplayBackend: MacDisplayBackend? = nil,
         enablesLiveHardwareMonitors: Bool = false,
         processInspector: (any ProcessInspecting)? = nil,
-        licenseController: MacLicenseController? = nil
+        licenseController: MacLicenseController? = nil,
+        accessibilityTrustChecker: (@Sendable (Bool) -> Bool)? = nil
     ) {
         self.coordinator = coordinator
         self.startupDisplayBackend = startupDisplayBackend
@@ -220,6 +227,8 @@ final class DeckBarAppModel {
         self.quotaNotifier = quotaNotifier
         self.updateService = updateService ?? Self.makeDefaultUpdateService()
         self.enablesLiveHardwareMonitors = enablesLiveHardwareMonitors
+        self.hasCustomAccessibilityTrustChecker = accessibilityTrustChecker != nil
+        self.accessibilityTrustChecker = accessibilityTrustChecker ?? { MacAccessibilityPermission.isTrusted(prompt: $0) }
         self.licenseController = licenseController ?? MacLicenseController()
         airPodsHighStereo = MacAirPodsHighStereoController(defaults: enablesLiveHardwareMonitors ? .standard : nil)
         protectionIndicator = MacProtectionIndicatorController(
@@ -312,6 +321,8 @@ final class DeckBarAppModel {
         isRunning = false
         lifecycleObservers.forEach { $0.0.removeObserver($0.1) }
         lifecycleObservers.removeAll()
+        isOnboardingPermissionsActive = false
+        removeOnboardingPermissionObservers()
         powerSourceMonitor?.stop()
         powerSourceMonitor = nil
         polling.stop()
@@ -360,6 +371,9 @@ final class DeckBarAppModel {
         processDrilldown.setPopoverVisible(visible && !samplingSuspended)
         refreshSchedules()
         refreshVisibleTab()
+        if visible, isOnboardingPermissionsActive {
+            refreshOnboardingPermissions()
+        }
     }
 
     func setProcessCategory(_ category: SystemMetricCategory?) {
@@ -592,16 +606,79 @@ final class DeckBarAppModel {
     }
 
     func refreshAccessibilityStatus() {
-        guard enablesLiveHardwareMonitors else { return }
-        let trusted = MacAccessibilityPermission.isTrusted()
+        guard enablesLiveHardwareMonitors || hasCustomAccessibilityTrustChecker else { return }
+        let trusted = accessibilityTrustChecker(false)
         if isAccessibilityTrusted != trusted {
             isAccessibilityTrusted = trusted
         }
         applyMouseScrollConfiguration()
     }
 
+    @discardableResult
+    func requestAccessibilityPermission() -> Bool {
+        guard enablesLiveHardwareMonitors || hasCustomAccessibilityTrustChecker else {
+            return isAccessibilityTrusted
+        }
+        let trusted = accessibilityTrustChecker(true)
+        if isAccessibilityTrusted != trusted {
+            isAccessibilityTrusted = trusted
+        }
+        applyMouseScrollConfiguration()
+        return trusted
+    }
+
     func openAccessibilitySettings() {
         MacAccessibilityPermission.openSystemSettings()
+    }
+
+    func refreshNotificationAuthorizationStatus() {
+        spawn {
+            let status = await quotaNotifier.authorizationState()
+            if notificationAuthorizationStatus != status {
+                notificationAuthorizationStatus = status
+            }
+        }
+    }
+
+    func requestNotificationAuthorization() {
+        spawn {
+            let current = await quotaNotifier.authorizationState()
+            if current == .denied {
+                if notificationAuthorizationStatus != .denied {
+                    notificationAuthorizationStatus = .denied
+                }
+                openNotificationSettings()
+                return
+            }
+            _ = await quotaNotifier.requestAuthorizationIfNeeded()
+            let updated = await quotaNotifier.authorizationState()
+            if notificationAuthorizationStatus != updated {
+                notificationAuthorizationStatus = updated
+            }
+        }
+    }
+
+    func openNotificationSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func setOnboardingPermissionsActive(_ active: Bool) {
+        guard isOnboardingPermissionsActive != active else { return }
+        isOnboardingPermissionsActive = active
+        if active {
+            installOnboardingPermissionObservers()
+            refreshOnboardingPermissions()
+        } else {
+            removeOnboardingPermissionObservers()
+        }
+    }
+
+    func refreshOnboardingPermissions() {
+        refreshAccessibilityStatus()
+        retryClamshellHelperDetection()
+        refreshNotificationAuthorizationStatus()
     }
 
     func setClipboardRecordingEnabled(_ enabled: Bool) {
@@ -1275,6 +1352,53 @@ final class DeckBarAppModel {
             }
         }
         lifecycleObservers.append((center, token))
+    }
+
+    private func installOnboardingPermissionObservers() {
+        removeOnboardingPermissionObservers()
+        observeOnboardingPermission(
+            DistributedNotificationCenter.default(),
+            Notification.Name("com.apple.accessibility.api")
+        ) { model in
+            model.scheduleAccessibilityRefresh()
+        }
+        observeOnboardingPermission(
+            NotificationCenter.default,
+            NSApplication.didBecomeActiveNotification
+        ) { model in
+            model.refreshOnboardingPermissions()
+        }
+    }
+
+    private func removeOnboardingPermissionObservers() {
+        onboardingPermissionObservers.forEach { $0.0.removeObserver($0.1) }
+        onboardingPermissionObservers.removeAll()
+        accessibilityRefreshTask?.cancel()
+        accessibilityRefreshTask = nil
+    }
+
+    private func observeOnboardingPermission(
+        _ center: NotificationCenter,
+        _ name: Notification.Name,
+        action: @escaping @MainActor @Sendable (DeckBarAppModel) -> Void
+    ) {
+        let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isOnboardingPermissionsActive else { return }
+                action(self)
+            }
+        }
+        onboardingPermissionObservers.append((center, token))
+    }
+
+    private func scheduleAccessibilityRefresh() {
+        refreshAccessibilityStatus()
+        accessibilityRefreshTask?.cancel()
+        accessibilityRefreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard let self, !Task.isCancelled, self.isOnboardingPermissionsActive else { return }
+            self.refreshAccessibilityStatus()
+        }
     }
 
     private func updateSampling() {

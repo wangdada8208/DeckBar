@@ -1,13 +1,18 @@
 #if os(macOS)
 import AppKit
-import ApplicationServices
+@preconcurrency import ApplicationServices
 import CoreGraphics
 import DeckBarCore
 import Foundation
 
 enum MacAccessibilityPermission {
-    static func isTrusted() -> Bool {
-        AXIsProcessTrusted()
+    @discardableResult
+    static func isTrusted(prompt: Bool = false) -> Bool {
+        guard prompt else {
+            return AXIsProcessTrusted()
+        }
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        return AXIsProcessTrustedWithOptions(options)
     }
 
     static func openSystemSettings() {
