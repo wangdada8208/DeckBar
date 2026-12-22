@@ -185,19 +185,18 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
     }
 
     private func loadLatestLocalRateSnapshot() -> CodexLocalRateSnapshot? {
-        let files = fileSystem.filesRecursively(inDirectoryAtPath: codexSessionDirectoryPath, withExtension: "jsonl")
-            .sorted { lhs, rhs in
-                let leftDate = fileSystem.modificationDate(atPath: lhs) ?? .distantPast
-                let rightDate = fileSystem.modificationDate(atPath: rhs) ?? .distantPast
-                return leftDate != rightDate ? leftDate > rightDate : lhs > rhs
-            }
+        let entries = fileSystem.recentFilesRecursively(
+            inDirectoryAtPath: codexSessionDirectoryPath,
+            withExtension: "jsonl",
+            limit: 6
+        )
 
-        for path in files.prefix(6) {
-            guard let data = fileSystem.readTail(atPath: path, maxBytes: 256 * 1024),
+        for entry in entries {
+            guard let data = fileSystem.readTail(atPath: entry.path, maxBytes: 256 * 1024),
                   let text = String(data: data, encoding: .utf8) else { continue }
             for line in text.split(whereSeparator: \.isNewline).map(String.init).reversed() {
                 if let parsed = Self.parseSessionEvent(line, now: now()) {
-                    let observedAt = parsed.observedAt ?? fileSystem.modificationDate(atPath: path) ?? now()
+                    let observedAt = parsed.observedAt ?? entry.modificationDate ?? now()
                     return CodexLocalRateSnapshot(windows: parsed.windows, observedAt: observedAt)
                 }
             }
