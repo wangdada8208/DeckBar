@@ -70,11 +70,22 @@ public enum UsbCBottleneckAnalyzer {
             return "Thunderbolt / USB4"
         }
 
+        if input.dpAltModeActive {
+            if let speed = input.negotiatedSpeedMbps, speed >= 5_000 {
+                let base = usbSpeedProtocolLabel(speed: speed, hasUSB4Capability: input.hasUSB4Capability)
+                return "\(base) · DP"
+            }
+            return "DP Alt Mode"
+        }
+
         guard let speed = input.negotiatedSpeedMbps else {
-            if input.dpAltModeActive { return "USB-C DisplayPort Alt Mode" }
             return "USB-C（速率未报告）"
         }
 
+        return usbSpeedProtocolLabel(speed: speed, hasUSB4Capability: input.hasUSB4Capability)
+    }
+
+    private static func usbSpeedProtocolLabel(speed: Int, hasUSB4Capability: Bool) -> String {
         switch speed {
         case ..<0:
             return "速率异常"
@@ -89,14 +100,14 @@ public enum UsbCBottleneckAnalyzer {
         case 10_000..<20_000:
             return "USB 3.2 Gen 2（10 Gb/s）"
         case 20_000..<40_000:
-            if input.hasUSB4Capability {
+            if hasUSB4Capability {
                 return "USB4（20 Gb/s）"
             }
             return "USB 3.2 Gen 2×2（20 Gb/s）"
         case 40_000..<80_000:
-            return input.hasUSB4Capability ? "USB4（40 Gb/s）" : "USB4 / Thunderbolt（40 Gb/s）"
+            return hasUSB4Capability ? "USB4（40 Gb/s）" : "USB4 / Thunderbolt（40 Gb/s）"
         case 80_000..<120_001:
-            return input.hasUSB4Capability ? "USB4 v2（80 Gb/s）" : "Thunderbolt（80 Gb/s）"
+            return hasUSB4Capability ? "USB4 v2（80 Gb/s）" : "Thunderbolt（80 Gb/s）"
         default:
             return "速率异常"
         }
@@ -110,6 +121,11 @@ public enum UsbCBottleneckAnalyzer {
         guard let negotiatedSpeed = input.negotiatedSpeedMbps, negotiatedSpeed > 0 else { return nil }
         let effectiveKind = effectiveDeviceKind(primary: input.deviceKind, downstreamDeviceNames: input.downstreamDeviceNames)
         guard isBandwidthSensitive(effectiveKind) else { return nil }
+        // DisplayPort Alt Mode video runs over dedicated high-speed DP lanes, not the monitor's
+        // built-in USB 2.0 Hub. Never raise a false USB 2.0 cable bottleneck warning for it.
+        if input.dpAltModeActive && effectiveKind == .display {
+            return nil
+        }
 
         let capability = input.physicalCapabilityMbps ?? inferredMinimumCapability(input: input)
         let hasCapabilityEvidence = capability != nil && capability! >= 10_000

@@ -1,20 +1,53 @@
 import Foundation
 
-public enum DeckBarError: Error, Equatable, Sendable, CustomStringConvertible {
+public enum DeckBarError: Error, LocalizedError, Equatable, Sendable, CustomStringConvertible {
     case backendUnavailable(String)
     case operationFailed(String)
     case unsupported(String)
     case displayNotFound(DisplayID)
     case invalidPowerMode
 
-    public var description: String {
+    public var errorDescription: String? {
         switch self {
-        case .backendUnavailable(let message): "Backend unavailable: \(message)"
-        case .operationFailed(let message): "Operation failed: \(message)"
-        case .unsupported(let message): "Unsupported: \(message)"
-        case .displayNotFound(let id): "Display not found: \(id.rawValue)"
-        case .invalidPowerMode: "The requested power mode is not active"
+        case .backendUnavailable(let message):
+            let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            return detail.isEmpty
+                ? "相关系统服务暂不可用，请稍后重试。"
+                : "相关系统服务暂不可用（\(detail)），请稍后重试。"
+        case .operationFailed(let message):
+            let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            return detail.isEmpty
+                ? "操作执行失败，请稍后重试。"
+                : "操作执行失败（\(detail)），请稍后重试。"
+        case .unsupported(let message):
+            let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            return detail.isEmpty
+                ? "当前设备暂不支持此功能。"
+                : "当前设备暂不支持此功能（\(detail)）。"
+        case .displayNotFound(let id):
+            return "未找到目标显示器（ID \(id.rawValue)），可能已断开连接。"
+        case .invalidPowerMode:
+            return "当前防休眠模式已失效，请重新选择定时或电源策略。"
         }
+    }
+
+    public var recoverySuggestion: String? {
+        switch self {
+        case .backendUnavailable:
+            return "请检查相关系统权限或重新连接设备后重试。"
+        case .operationFailed:
+            return "请稍后重试，或重新识别设备后再次操作。"
+        case .unsupported:
+            return "请确认外接设备支持 DDC/CI 或在系统设置中检查兼容项。"
+        case .displayNotFound:
+            return "请点击“重新识别”刷新显示器列表。"
+        case .invalidPowerMode:
+            return "请重新选择有效的防休眠时长或关闭防休眠。"
+        }
+    }
+
+    public var description: String {
+        errorDescription ?? "操作未能完成，请稍后重试。"
     }
 }
 

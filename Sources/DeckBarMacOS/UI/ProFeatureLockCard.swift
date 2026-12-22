@@ -5,6 +5,7 @@ import SwiftUI
 struct ProFeatureLockCard: View {
     let feature: DeckBarFeature
     let detail: String
+    var onBuyPro: (() -> Void)? = nil
     let onUnlock: () -> Void
 
     var body: some View {
@@ -29,11 +30,21 @@ struct ProFeatureLockCard: View {
                     .deckBarSecondaryCaption()
                     .fixedSize(horizontal: false, vertical: true)
 
-                HStack {
-                    Button("前往设置激活 Pro", action: onUnlock)
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .tint(DeckBarTheme.accent)
+                HStack(spacing: 8) {
+                    if let onBuyPro {
+                        Button("前往官网 ¥30 买断", action: onBuyPro)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .tint(DeckBarTheme.accent)
+                        Button("输入密钥激活", action: onUnlock)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    } else {
+                        Button("输入密钥激活", action: onUnlock)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .tint(DeckBarTheme.accent)
+                    }
                     Spacer()
                 }
             }

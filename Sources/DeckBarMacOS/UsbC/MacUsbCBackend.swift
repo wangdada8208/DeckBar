@@ -99,7 +99,7 @@ public final class MacUsbCBackend: UsbCBackend, BackendHotplugObserving, @unchec
     private func collectSystemProfilerInputOrNil() async -> UsbCInspectionInput? {
         guard let result = try? await MacCommandRunner.run(
             executablePath: "/usr/sbin/system_profiler",
-            arguments: ["-json", "SPUSBDataType", "SPThunderboltDataType", "SPPowerDataType"],
+            arguments: ["-json", "SPDisplaysDataType", "SPUSBDataType", "SPThunderboltDataType", "SPPowerDataType"],
             timeout: .seconds(4),
             captureStandardError: false
         ), result.terminationStatus == 0 else { return nil }
@@ -125,23 +125,40 @@ public final class MacUsbCBackend: UsbCBackend, BackendHotplugObserving, @unchec
         while case let service = IOIteratorNext(iterator), service != 0 {
             defer { IOObjectRelease(service) }
             guard var properties = registryDictionary(for: service, serviceClass: "IOPort") else { continue }
-            var childIterator = io_iterator_t()
-            if IORegistryEntryGetChildIterator(service, kIOServicePlane, &childIterator) == KERN_SUCCESS {
-                defer { IOObjectRelease(childIterator) }
-                var children: [[String: Any]] = []
-                while case let child = IOIteratorNext(childIterator), child != 0 {
-                    defer { IOObjectRelease(child) }
-                    if let childDict = registryDictionary(for: child, serviceClass: nil) {
-                        children.append(childDict)
-                    }
-                }
-                if !children.isEmpty {
-                    properties["IORegistryEntryChildren"] = children
-                }
+            let children = childDictionaries(of: service, maxDepth: 2)
+            if !children.isEmpty {
+                properties["IORegistryEntryChildren"] = children
             }
             result.append(properties)
         }
         return result
+    }
+
+    private func childDictionaries(of service: io_registry_entry_t, maxDepth: Int) -> [[String: Any]] {
+        guard maxDepth > 0 else { return [] }
+        var childIterator = io_iterator_t()
+        guard IORegistryEntryGetChildIterator(service, kIOServicePlane, &childIterator) == KERN_SUCCESS else {
+            return []
+        }
+        defer { IOObjectRelease(childIterator) }
+
+        var children: [[String: Any]] = []
+        while case let child = IOIteratorNext(childIterator), child != 0 {
+            defer { IOObjectRelease(child) }
+            guard var childDict = registryDictionary(for: child, serviceClass: nil) else { continue }
+            if maxDepth > 1 {
+                let className = (childDict["IOObjectClass"] as? String)?.lowercased() ?? ""
+                let featureType = (childDict["FeatureTypeDescription"] as? String)?.lowercased() ?? ""
+                if className.contains("featurepowerin") || featureType == "power in" {
+                    let grandchildren = childDictionaries(of: child, maxDepth: maxDepth - 1)
+                    if !grandchildren.isEmpty {
+                        childDict["IORegistryEntryChildren"] = grandchildren
+                    }
+                }
+            }
+            children.append(childDict)
+        }
+        return children
     }
 
     private func registryDictionary(for service: io_registry_entry_t, serviceClass: String?) -> [String: Any]? {
@@ -259,6 +276,7 @@ private final class IOHotplugObserver: @unchecked Sendable {
         let registrations: [(String, UsbCHardwareEvent)] = [
             ("IOUSBHostDevice", .usbDeviceArrived),
             ("IOThunderboltPort", .thunderboltPortChanged),
+            ("IOPortTransportStateDisplayPort", .thunderboltPortChanged),
             ("AppleARMPMUCharger", .powerSourceChanged)
         ]
 

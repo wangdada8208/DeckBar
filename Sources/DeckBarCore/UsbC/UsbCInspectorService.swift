@@ -114,18 +114,46 @@ public struct UsbCInspectorService: Sendable {
             keys.insert(key)
         }
 
-        return keys.sorted(by: comparePortKeys).map { key in
+        let sortedKeys = keys.sorted(by: comparePortKeys)
+        let activeDPKeys = sortedKeys.filter { key in
+            typeCPhyByPort[key]?.dpAltModeActive == true
+                || usbByPort[key]?.dpAltModeActive == true
+                || thunderboltByPort[key]?.dpAltModeActive == true
+        }
+        let onlineExternalDisplays = input.displayPorts.filter { $0.isOnline && !$0.isInternal }
+
+        return sortedKeys.map { key in
             let thunderbolt = thunderboltByPort[key]
             let phy = typeCPhyByPort[key]
             let usbDevice = usbByPort[key] ?? unassignedUSBDevices[key]
             let powerAdapter = powerByPort[key]
             let portKind = phy?.portKind ?? (key.hasPrefix("magsafe-") ? .magSafe : .usbC)
             let isChargingVerified = phy?.isChargingVerified == true || verifiedChargingPorts.contains(key)
+            let dpAltModeActive = phy?.dpAltModeActive == true
+                || usbDevice?.dpAltModeActive == true
+                || thunderbolt?.dpAltModeActive == true
+            let matchedDisplay = dpAltModeActive ? matchExternalDisplay(
+                phy: phy,
+                onlineDisplays: onlineExternalDisplays,
+                totalActiveDPPorts: activeDPKeys.count
+            ) : nil
+            let dpDisplayName = dpAltModeActive ? (phy?.dpDisplayName ?? matchedDisplay?.name) : nil
+            let dpLinkRateText = dpAltModeActive ? phy?.dpLinkRateText : nil
+            let dpLaneCount = dpAltModeActive ? phy?.dpLaneCount : nil
+            let dpResolutionText = dpAltModeActive ? matchedDisplay?.resolutionText : nil
 
-            let deviceName = thunderbolt?.deviceName?.isEmpty == false ? thunderbolt?.deviceName : usbDevice?.name
+            let deviceName: String?
+            if let tbName = thunderbolt?.deviceName, !tbName.isEmpty {
+                deviceName = tbName
+            } else if let dpDisplayName, !dpDisplayName.isEmpty, (usbDevice == nil || usbDevice?.deviceKind == .hub) {
+                deviceName = dpDisplayName
+            } else {
+                deviceName = usbDevice?.name
+            }
+
             let hasDataConnection = usbDevice != nil || thunderbolt?.isConnected == true
             let isConnected: Bool
-            if hasDataConnection || isChargingVerified {
+            if hasDataConnection || dpAltModeActive || isChargingVerified {
                 isConnected = true
             } else if thunderbolt != nil {
                 // 雷电记录已明确给出状态（未连接）时，孤立电源记录不单独证明本口已连接。
@@ -134,10 +162,17 @@ public struct UsbCInspectorService: Sendable {
                 isConnected = powerAdapter != nil
             }
             let effectivePowerAdapter = powerAdapter
-            let isChargingOnly = isConnected && !hasDataConnection && (effectivePowerAdapter != nil || isChargingVerified)
+            let isChargingOnly = isConnected && !hasDataConnection && !dpAltModeActive && (effectivePowerAdapter != nil || isChargingVerified)
             let defaultChargerName = portKind == .magSafe ? "MagSafe 3 电源适配器" : "USB-C 电源适配器"
             let downstreamNames = usbDevice?.childDeviceNames ?? []
-            let primaryKind = isChargingOnly ? .charger : (usbDevice?.deviceKind ?? UsbCDeviceKind.infer(fromDeviceName: deviceName))
+            let primaryKind: UsbCDeviceKind
+            if isChargingOnly {
+                primaryKind = .charger
+            } else if dpAltModeActive && (usbDevice == nil || usbDevice?.deviceKind == .hub) {
+                primaryKind = .display
+            } else {
+                primaryKind = usbDevice?.deviceKind ?? UsbCDeviceKind.infer(fromDeviceName: deviceName)
+            }
             let capability = inferredPhysicalCapability(thunderbolt: thunderbolt, phy: phy)
             let hasUSB4Evidence = hasExplicitUSB4Evidence(thunderbolt: thunderbolt, phy: phy)
             let usesThunderboltLink = thunderbolt?.isConnected == true && thunderbolt?.deviceName != nil
@@ -166,7 +201,7 @@ public struct UsbCInspectorService: Sendable {
                 pdVoltageVolts: isConnected ? effectivePowerAdapter?.voltageVolts : nil,
                 pdCurrentAmps: isConnected ? effectivePowerAdapter?.currentAmps : nil,
                 pdPowerWatts: isConnected ? effectivePowerAdapter?.watts : nil,
-                dpAltModeActive: usbDevice?.dpAltModeActive == true || thunderbolt?.dpAltModeActive == true,
+                dpAltModeActive: dpAltModeActive,
                 isChargingOnly: isChargingOnly,
                 isMagSafe: portKind == .magSafe
             )
@@ -185,9 +220,33 @@ public struct UsbCInspectorService: Sendable {
                 bottleneckSeverity: analysis.bottleneckSeverity,
                 portKind: portKind,
                 isPowerDeliveryActive: isConnected && (effectivePowerAdapter != nil || isChargingVerified),
-                realTimePowerWatts: isConnected ? effectivePowerAdapter?.inputWatts : nil
+                realTimePowerWatts: isConnected ? effectivePowerAdapter?.inputWatts : nil,
+                dpDisplayName: dpDisplayName,
+                dpLinkRateText: dpLinkRateText,
+                dpLaneCount: dpLaneCount,
+                dpResolutionText: dpResolutionText
             )
         }
+    }
+
+    private static func matchExternalDisplay(
+        phy: UsbCTypeCPhyRecord?,
+        onlineDisplays: [UsbCExternalDisplayRecord],
+        totalActiveDPPorts: Int
+    ) -> UsbCExternalDisplayRecord? {
+        guard !onlineDisplays.isEmpty else { return nil }
+        if let productID = phy?.dpDisplayProductID {
+            let matches = onlineDisplays.filter { $0.productID == productID }
+            if matches.count == 1 { return matches[0] }
+        }
+        if let name = phy?.dpDisplayName?.lowercased(), !name.isEmpty {
+            let matches = onlineDisplays.filter { $0.name.lowercased() == name }
+            if matches.count == 1 { return matches[0] }
+        }
+        if totalActiveDPPorts == 1 && onlineDisplays.count == 1 {
+            return onlineDisplays[0]
+        }
+        return nil
     }
 
     static func comparePortKeys(_ lhs: String, _ rhs: String) -> Bool {
@@ -256,6 +315,11 @@ public struct UsbCInspectorService: Sendable {
                 if merged.isConnectionActive == nil { merged.isConnectionActive = record.isConnectionActive }
                 merged.hasPowerInFeature = merged.hasPowerInFeature || record.hasPowerInFeature
                 if merged.pdVendorID == nil { merged.pdVendorID = record.pdVendorID }
+                merged.dpAltModeActive = merged.dpAltModeActive || record.dpAltModeActive
+                if merged.dpDisplayName?.isEmpty != false { merged.dpDisplayName = record.dpDisplayName }
+                if merged.dpDisplayProductID == nil { merged.dpDisplayProductID = record.dpDisplayProductID }
+                if merged.dpLinkRateText?.isEmpty != false { merged.dpLinkRateText = record.dpLinkRateText }
+                if merged.dpLaneCount == nil { merged.dpLaneCount = record.dpLaneCount }
                 result[record.physicalPortKey] = merged
             } else {
                 result[record.physicalPortKey] = record
@@ -301,7 +365,7 @@ public struct UsbCInspectorService: Sendable {
                 } else {
                     result[key] = adapter
                 }
-                if adapter.source == "ioreg-smartbattery" {
+                if adapter.source == "ioreg-smartbattery" || adapter.source == "ioreg-ioport-pd" {
                     verifiedChargingPorts.insert(key)
                 }
             } else {

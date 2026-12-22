@@ -10,15 +10,22 @@ struct UsbCPortsSectionView: View {
             if !model.isFeatureUnlocked(.usbCDiagnostics) {
                 ProFeatureLockCard(
                     feature: .usbCDiagnostics,
-                    detail: "查看 USB-C / 雷雳端口当前协商速率、PD 供电功率与 DP 视频通道瓶颈诊断。"
+                    detail: "查看 USB-C / 雷雳端口当前协商速率、PD 供电功率与 DP 视频通道瓶颈诊断。",
+                    onBuyPro: { model.openProPurchasePage() }
                 ) {
-                    model.requestOpenSettings()
+                    model.presentProPrompt(for: .usbCDiagnostics)
                 }
             } else {
                 InfoBanner(text: "这里只展示设备当前已经协商成功的真实规格，不推测线材或接口没有启用时的理论上限。")
 
                 if let error = model.usbCError {
-                    InfoBanner(text: "接口信息暂时不可用：\(error)", systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
+                    InfoBanner(
+                        text: error,
+                        systemImage: DeckBarSymbols.warningFill,
+                        color: DeckBarTheme.amber,
+                        onRetry: { model.refreshUsbCPorts() },
+                        onDismiss: { model.clearUsbCError() }
+                    )
                 }
 
                 if model.isRefreshingUsbC && model.usbCPorts.isEmpty {
@@ -92,22 +99,7 @@ struct UsbCPortCardView: View {
                 VStack(spacing: 7) {
                     metricRow(title: "协商速率", value: speedText, systemImage: DeckBarSymbols.speed)
                     metricRow(title: "PD 供电", value: powerText, systemImage: DeckBarSymbols.bolt)
-                    if isChargingOnlyPort {
-                        HStack(spacing: 7) {
-                            Image(systemName: DeckBarSymbols.bolt)
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 18)
-                            Text("供电状态")
-                                .deckBarSecondaryCaption()
-                            Spacer()
-                            DeckBarPill(
-                                text: "供电中",
-                                systemImage: DeckBarSymbols.checkmark,
-                                color: DeckBarTheme.green
-                            )
-                        }
-                    } else {
+                    if port.dpAltModeActive || !isChargingOnlyPort {
                         HStack(spacing: 7) {
                             Image(systemName: DeckBarSymbols.video)
                                 .font(.system(size: 10, weight: .semibold))
@@ -120,6 +112,28 @@ struct UsbCPortCardView: View {
                                 text: port.dpAltModeActive ? "DP 已启用" : (port.connectedDeviceName == nil ? "未连接" : "未启用"),
                                 systemImage: port.dpAltModeActive ? DeckBarSymbols.checkmark : nil,
                                 color: port.dpAltModeActive ? DeckBarTheme.green : .gray
+                            )
+                        }
+                    }
+                    if let displayDetailText {
+                        metricRow(title: "显示输出", value: displayDetailText, systemImage: DeckBarSymbols.display)
+                    }
+                    if let dpLinkDetailText {
+                        metricRow(title: "DP 链路", value: dpLinkDetailText, systemImage: DeckBarSymbols.waveform)
+                    }
+                    if port.isPowerDeliveryActive {
+                        HStack(spacing: 7) {
+                            Image(systemName: DeckBarSymbols.bolt)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 18)
+                            Text("供电状态")
+                                .deckBarSecondaryCaption()
+                            Spacer()
+                            DeckBarPill(
+                                text: "供电中",
+                                systemImage: DeckBarSymbols.checkmark,
+                                color: DeckBarTheme.green
                             )
                         }
                     }
@@ -138,9 +152,32 @@ struct UsbCPortCardView: View {
         port.isPowerDeliveryActive && port.negotiatedSpeedMbps == nil && !port.dpAltModeActive
     }
 
+    private var displayDetailText: String? {
+        guard port.dpAltModeActive else { return nil }
+        return port.dpResolutionText ?? port.dpDisplayName
+    }
+
+    private var dpLinkDetailText: String? {
+        guard port.dpAltModeActive else { return nil }
+        var parts: [String] = []
+        if let rate = port.dpLinkRateText, !rate.isEmpty {
+            parts.append(rate)
+        }
+        if let lanes = port.dpLaneCount, lanes > 0 {
+            parts.append("\(lanes) 通道")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private var speedText: String {
         if let speed = UsbCSpeedParser.displaySpeed(port.negotiatedSpeedMbps) {
             return speed
+        }
+        if port.dpAltModeActive && port.isPowerDeliveryActive {
+            return "仅视频与供电"
+        }
+        if port.dpAltModeActive {
+            return "仅视频输出"
         }
         return isChargingOnlyPort ? "仅供电" : "未报告"
     }
@@ -158,6 +195,9 @@ struct UsbCPortCardView: View {
     private var deviceIcon: String {
         if port.portKind == .magSafe || isChargingOnlyPort {
             return DeckBarSymbols.bolt
+        }
+        if port.dpAltModeActive {
+            return DeckBarSymbols.display
         }
         guard let deviceName = port.connectedDeviceName?.lowercased() else {
             return DeckBarSymbols.ports
@@ -182,11 +222,14 @@ struct UsbCPortCardView: View {
 
     private var protocolColor: Color {
         let value = port.linkProtocol.lowercased()
-        if value.contains("充电") || port.isPowerDeliveryActive && port.negotiatedSpeedMbps == nil {
+        if value.contains("充电") || port.isPowerDeliveryActive && port.negotiatedSpeedMbps == nil && !port.dpAltModeActive {
             return DeckBarTheme.green
         }
         if value.contains("thunderbolt") || value.contains("雷雳") || value.contains("usb4") {
             return DeckBarTheme.violet
+        }
+        if port.dpAltModeActive {
+            return DeckBarTheme.accent
         }
         if value.contains("usb 3") || value.contains("usb3") || value.contains("superspeed") {
             return DeckBarTheme.cyan

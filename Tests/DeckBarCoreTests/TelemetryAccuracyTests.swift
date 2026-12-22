@@ -46,7 +46,7 @@ final class TelemetryAccuracyTests: XCTestCase {
     }
 
     func testBatteryDischargeRetainsTheCurrentSignAndPrecision() {
-        XCTAssertEqual(BatteryTelemetry.watts(signedMilliamps: -1_249, millivolts: 12_113), -15.129137, accuracy: 1e-12)
+        XCTAssertEqual(BatteryTelemetry.watts(signedMilliamps: -1_249, millivoltsSigned: 12_113) ?? .nan, -15.129137, accuracy: 1e-12)
         XCTAssertEqual(BatteryTelemetry.healthFraction(maximum: 4_407, design: 5_000), 0.8814)
         XCTAssertNil(BatteryTelemetry.healthFraction(maximum: 4_407, design: 0))
     }
