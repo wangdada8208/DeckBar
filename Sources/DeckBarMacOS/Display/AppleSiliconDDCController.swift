@@ -17,21 +17,33 @@ struct DDCDisplayIdentity: Equatable, Sendable {
     let serial: UInt32
 }
 
-final class AppleSiliconDDCController: @unchecked Sendable {
+protocol DDCControlling: Sendable {
+    func hasService(for displayID: CGDirectDisplayID) async -> Bool
+    func invalidate() async
+    func writeVCP(displayID: CGDirectDisplayID, code: UInt8, value: UInt16) async throws
+    func readVCP(displayID: CGDirectDisplayID, code: UInt8) async throws -> DDCVCPFeatureReply
+}
+
+final class AppleSiliconDDCController: @unchecked Sendable, DDCControlling {
     private let ioQueue = DispatchQueue(label: "DeckBar.display.ddc", qos: .userInitiated)
     private let ioQueueSpecificKey = DispatchSpecificKey<Void>()
-    private var cachedServices: [CGDirectDisplayID: IOAVServiceRef] = [:]
-    private var didEnumerateServices = false
+    private var serviceCache = DDCServiceCache<IOAVServiceRef>()
 
     private let createService: IOAVServiceCreateWithServiceFn?
     private let writeI2C: IOAVServiceWriteI2CFn?
     private let readI2C: IOAVServiceReadI2CFn?
+    private let enumerateServicesHandler: (@Sendable () -> [CGDirectDisplayID: IOAVServiceRef])?
+    private let writePayloadHandler: (@Sendable (IOAVServiceRef, [UInt8]) throws -> Void)?
+    private let readReplyHandler: (@Sendable (IOAVServiceRef) throws -> [UInt8])?
+    private let releaseServiceHandler: @Sendable (IOAVServiceRef) -> Void
+    private let retryWaitsMicroseconds: [useconds_t]
 
     // I2C slave address 0x37 is the DDC display write address (0x6E) >> 1;
     // data address 0x51 is the host source address.
     private static let i2cSlaveAddress: UInt32 = UInt32(DDCCICodec.displayWriteAddress >> 1)
     private static let i2cDataAddress: UInt32 = UInt32(DDCCICodec.hostSourceAddress)
     private static let i2cAlternateDataAddress: UInt32 = 0
+    private static let defaultRetryWaitsMicroseconds: [useconds_t] = [45_000, 80_000, 120_000]
 
     init() {
         ioQueue.setSpecific(key: ioQueueSpecificKey, value: ())
@@ -41,6 +53,29 @@ final class AppleSiliconDDCController: @unchecked Sendable {
         createService = PrivateFramework.symbol("IOAVServiceCreateWithService", from: ioKitHandle)
         writeI2C = PrivateFramework.symbol("IOAVServiceWriteI2C", from: ioKitHandle)
         readI2C = PrivateFramework.symbol("IOAVServiceReadI2C", from: ioKitHandle)
+        enumerateServicesHandler = nil
+        writePayloadHandler = nil
+        readReplyHandler = nil
+        releaseServiceHandler = Self.release
+        retryWaitsMicroseconds = Self.defaultRetryWaitsMicroseconds
+    }
+
+    init(
+        enumerateServices: @escaping @Sendable () -> [CGDirectDisplayID: IOAVServiceRef],
+        writePayload: @escaping @Sendable (IOAVServiceRef, [UInt8]) throws -> Void,
+        readReply: @escaping @Sendable (IOAVServiceRef) throws -> [UInt8],
+        releaseService: @escaping @Sendable (IOAVServiceRef) -> Void = { _ in },
+        retryWaitsMicroseconds: [useconds_t] = [0, 0, 0]
+    ) {
+        ioQueue.setSpecific(key: ioQueueSpecificKey, value: ())
+        createService = nil
+        writeI2C = nil
+        readI2C = nil
+        enumerateServicesHandler = enumerateServices
+        writePayloadHandler = writePayload
+        readReplyHandler = readReply
+        releaseServiceHandler = releaseService
+        self.retryWaitsMicroseconds = retryWaitsMicroseconds
     }
 
     func hasService(for displayID: CGDirectDisplayID) async -> Bool {
@@ -50,25 +85,29 @@ final class AppleSiliconDDCController: @unchecked Sendable {
     }
 
     private func service(for displayID: CGDirectDisplayID) -> IOAVServiceRef? {
-        if !didEnumerateServices {
-            cachedServices = enumerateServicesByDisplay()
-            didEnumerateServices = true
-        }
-        return cachedServices[displayID]
+        serviceCache.service(
+            for: displayID,
+            enumerate: {
+                if let enumerateServicesHandler {
+                    return enumerateServicesHandler()
+                }
+                return self.enumerateServicesByDisplay()
+            },
+            release: releaseServiceHandler
+        )
     }
 
     func invalidate() async {
         await withCheckedContinuation { continuation in
             ioQueue.async {
-                self.didEnumerateServices = false
-                self.releaseCachedServicesOnQueue()
+                self.serviceCache.invalidate(release: self.releaseServiceHandler)
                 continuation.resume()
             }
         }
     }
 
     deinit {
-        // W4: `cachedServices` is ioQueue-owned; releasing from an
+        // W4: `serviceCache` is ioQueue-owned; releasing from an
         // arbitrary deinit thread races `invalidate()` and can double-
         // release. Hop onto ioQueue (or run inline if deinit already
         // happens on it) so release+clear are atomic vs queue work.
@@ -80,8 +119,7 @@ final class AppleSiliconDDCController: @unchecked Sendable {
     }
 
     private func releaseCachedServicesOnQueue() {
-        for service in cachedServices.values { Self.release(service) }
-        cachedServices.removeAll()
+        serviceCache.releaseAll(release: releaseServiceHandler)
     }
 
     private static func release(_ service: IOAVServiceRef) {
@@ -103,8 +141,10 @@ final class AppleSiliconDDCController: @unchecked Sendable {
     }
 
     private func writeVCPOnQueue(displayID: CGDirectDisplayID, code: UInt8, value: UInt16) throws {
-        guard createService != nil, writeI2C != nil else {
-            throw DeckBarError.unsupported("IOAVService is not available on this Mac")
+        if writePayloadHandler == nil {
+            guard createService != nil, writeI2C != nil else {
+                throw DeckBarError.unsupported("IOAVService is not available on this Mac")
+            }
         }
         guard let service = service(for: displayID) else {
             throw DeckBarError.unsupported("No working DDC channel for display \(displayID)")
@@ -112,7 +152,11 @@ final class AppleSiliconDDCController: @unchecked Sendable {
         let packet = DDCCICodec.encodeSetVCP(code: code, value: value)
         let payload = try DDCCICodec.ioavPayload(fromPacket: packet)
         do {
-            try writePayload(payload, service: service)
+            if let writePayloadHandler {
+                try writePayloadHandler(service, payload)
+            } else {
+                try writePayload(payload, service: service)
+            }
         } catch {
             dropCachedService(for: displayID)
             throw error
@@ -120,8 +164,10 @@ final class AppleSiliconDDCController: @unchecked Sendable {
     }
 
     private func readVCPOnQueue(displayID: CGDirectDisplayID, code: UInt8) throws -> DDCVCPFeatureReply {
-        guard createService != nil, writeI2C != nil, readI2C != nil else {
-            throw DeckBarError.unsupported("IOAVService is not available on this Mac")
+        if writePayloadHandler == nil || readReplyHandler == nil {
+            guard createService != nil, writeI2C != nil, readI2C != nil else {
+                throw DeckBarError.unsupported("IOAVService is not available on this Mac")
+            }
         }
         guard let service = service(for: displayID) else {
             throw DeckBarError.unsupported("No working DDC channel for display \(displayID)")
@@ -130,18 +176,30 @@ final class AppleSiliconDDCController: @unchecked Sendable {
         let payload = try DDCCICodec.ioavPayload(fromPacket: packet)
         // Slow displays may need longer than a single 45ms wait; retry the
         // whole Get with increasing waits, then drop the cached channel.
-        let waits: [useconds_t] = [45_000, 80_000, 120_000]
         var lastError: Error = DeckBarError.operationFailed("DDC read failed")
-        for wait in waits {
+        for wait in retryWaitsMicroseconds {
             do {
-                try writePayload(payload, service: service)
+                if let writePayloadHandler {
+                    try writePayloadHandler(service, payload)
+                } else {
+                    try writePayload(payload, service: service)
+                }
             } catch {
                 dropCachedService(for: displayID)
                 throw error
             }
-            usleep(wait)
+            if wait > 0 {
+                usleep(wait)
+            }
             do {
-                let replyBytes = try readReply(service: service)
+                let replyBytes: [UInt8]
+                if let readReplyHandler {
+                    replyBytes = try readReplyHandler(service)
+                } else {
+                    replyBytes = try readReply(service: service)
+                }
+                // A valid decoded reply — including `.unsupportedVCPCode` —
+                // proves the I2C channel is healthy, so keep the cached handle.
                 return try DDCCICodec.decodeGetVCPReply(replyBytes)
             } catch {
                 lastError = error
@@ -151,13 +209,11 @@ final class AppleSiliconDDCController: @unchecked Sendable {
         throw lastError
     }
 
-    /// Must be called on ioQueue. Forces re-enumeration on next use so a
-    /// dead channel (e.g. after deep sleep) can heal without a replug.
+    /// Must be called on ioQueue. Drops only the failed display's handle and
+    /// marks it for scoped recovery on its next access, keeping other healthy
+    /// cached display handles intact.
     private func dropCachedService(for displayID: CGDirectDisplayID) {
-        if let service = cachedServices.removeValue(forKey: displayID) {
-            Self.release(service)
-        }
-        didEnumerateServices = false
+        serviceCache.dropService(for: displayID, release: releaseServiceHandler)
     }
 
     private func writePayload(_ payload: [UInt8], service: IOAVServiceRef) throws {

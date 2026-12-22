@@ -39,20 +39,3 @@ public final class DisplayPresentationList {
         if updated.map(\.id) != cards.map(\.id) { cards = updated }
     }
 }
-
-@MainActor
-#if os(macOS)
-@Observable
-#endif
-public final class MenuBarTitle {
-    public private(set) var text = ""
-
-    public init() {}
-
-    @discardableResult
-    public func apply(_ text: String) -> Bool {
-        guard self.text != text else { return false }
-        self.text = text
-        return true
-    }
-}

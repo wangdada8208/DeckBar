@@ -204,7 +204,7 @@ final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
         await fixture.network.setFetchDelay(nanoseconds: 300_000_000)
         async let checkResult = fixture.service.checkForUpdates(manual: true)
         // Give the check a chance to enter its await window, then try install.
-        try? await Task.sleep(nanoseconds: 80_000_000)
+        try? await Task.sleep(for: .milliseconds(80))
         let installedDuringCheck = await fixture.service.installAvailableUpdate()
         let checked = await checkResult
 
@@ -223,7 +223,7 @@ final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
         async let installResult = fixture.service.installAvailableUpdate()
         // Give install a chance to enter its await window, then try a manual
         // check: it must be refused and must not clobber install progress.
-        try? await Task.sleep(nanoseconds: 80_000_000)
+        try? await Task.sleep(for: .milliseconds(80))
         let secondCheck = await fixture.service.checkForUpdates(manual: true)
         let installed = await installResult
 
@@ -246,6 +246,54 @@ final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
         try await fixture.service.clearToken()
         let clearCallCount = await fixture.auth.clearCallCount
         XCTAssertEqual(clearCallCount, 1)
+    }
+
+    func testPublicWebsiteManifestCheckSkipsAuthentication() async {
+        let fixture = makeFixture(config: AppUpdateConfig.default)
+        let found = await fixture.service.checkForUpdates(manual: true)
+
+        XCTAssertTrue(found)
+        let authCalls = await fixture.auth.authenticationCallCount
+        let lastFetchAuth = await fixture.network.lastFetchAuthentication
+        XCTAssertEqual(authCalls, 0)
+        XCTAssertEqual(lastFetchAuth, UpdateAuthentication.none)
+    }
+
+    func testNilManifestURLCheckFetchesAuthentication() async {
+        let fixture = makeFixture(config: AppUpdateConfig(manifestURL: nil))
+        let found = await fixture.service.checkForUpdates(manual: true)
+
+        XCTAssertTrue(found)
+        let authCalls = await fixture.auth.authenticationCallCount
+        let lastFetchAuth = await fixture.network.lastFetchAuthentication
+        XCTAssertEqual(authCalls, 1)
+        XCTAssertEqual(lastFetchAuth?.token, testToken)
+    }
+
+    func testGitHubManifestURLCheckFetchesAuthentication() async {
+        let fixture = makeFixture(
+            config: AppUpdateConfig(manifestURL: "https://api.github.com/repos/wangdada8208/DeckBar/releases/latest")
+        )
+        let found = await fixture.service.checkForUpdates(manual: true)
+
+        XCTAssertTrue(found)
+        let authCalls = await fixture.auth.authenticationCallCount
+        let lastFetchAuth = await fixture.network.lastFetchAuthentication
+        XCTAssertEqual(authCalls, 1)
+        XCTAssertEqual(lastFetchAuth?.token, testToken)
+    }
+
+    func testGitHubAssetInstallFetchesAuthenticationAfterWebsiteManifestCheck() async {
+        let fixture = makeFixture(config: AppUpdateConfig.default)
+        let found = await fixture.service.checkForUpdates(manual: true)
+        XCTAssertTrue(found)
+        let authCallsAfterCheck = await fixture.auth.authenticationCallCount
+        XCTAssertEqual(authCallsAfterCheck, 0)
+
+        let installed = await fixture.service.installAvailableUpdate()
+        XCTAssertTrue(installed)
+        let authCallsAfterInstall = await fixture.auth.authenticationCallCount
+        XCTAssertEqual(authCallsAfterInstall, 1)
     }
 
     // v0.3.0 6b7d3d6: checksum, verification, or scheduling failure must stop subsequent install effects.
@@ -501,6 +549,7 @@ private actor FakeUpdateNetworkBackend: UpdateNetworkBackend {
     private var fetchFailure: UpdateFailure?
     private var fetchDelayNanoseconds: UInt64 = 0
     private(set) var fetchCount = 0
+    private(set) var lastFetchAuthentication: UpdateAuthentication?
     private(set) var checksumDownloadCount = 0
     private(set) var zipDownloadCount = 0
     private(set) var progressValues: [Double] = []
@@ -521,8 +570,9 @@ private actor FakeUpdateNetworkBackend: UpdateNetworkBackend {
 
     func fetchLatestRelease(config: AppUpdateConfig, authentication: UpdateAuthentication) async throws -> UpdateHTTPResponse {
         fetchCount += 1
+        lastFetchAuthentication = authentication
         if fetchDelayNanoseconds > 0 {
-            try? await Task.sleep(nanoseconds: fetchDelayNanoseconds)
+            try? await Task.sleep(for: .nanoseconds(fetchDelayNanoseconds))
         }
         if let fetchFailure { throw fetchFailure }
         return releaseResponse
@@ -582,7 +632,7 @@ private actor FakeUpdateInstallerBackend: UpdateInstallerBackend {
     func scheduleInstallation(of stagedInstallation: UpdateStagedInstallation) async throws {
         scheduleCallCount += 1
         if scheduleDelayNanoseconds > 0 {
-            try? await Task.sleep(nanoseconds: scheduleDelayNanoseconds)
+            try? await Task.sleep(for: .nanoseconds(scheduleDelayNanoseconds))
         }
         if let scheduleFailure { throw scheduleFailure }
     }
@@ -590,6 +640,7 @@ private actor FakeUpdateInstallerBackend: UpdateInstallerBackend {
 
 private actor FakeUpdateAuthProvider: UpdateAuthProvider {
     private var authenticationValue: UpdateAuthentication
+    private(set) var authenticationCallCount = 0
     private(set) var savedTokens: [String] = []
     private(set) var clearCallCount = 0
 
@@ -598,7 +649,8 @@ private actor FakeUpdateAuthProvider: UpdateAuthProvider {
     }
 
     func authentication() async -> UpdateAuthentication {
-        authenticationValue
+        authenticationCallCount += 1
+        return authenticationValue
     }
 
     func saveToken(_ token: String) async throws {

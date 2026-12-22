@@ -49,7 +49,10 @@ By default, official distribution builds enforce Pro feature gating until a vali
 
 `DeckBarCore` has zero AppKit or IOKit dependencies and includes a pure Swift RFC 8032 Ed25519 verifier for cross-platform testing.
 
+Run `scripts/install-hooks.sh` once after cloning to enable the tracked `.githooks/pre-commit` hygiene hook automatically on every commit:
+
 ```sh
+scripts/install-hooks.sh
 bash scripts/check-source-hygiene.sh
 swift test -c release
 ```
