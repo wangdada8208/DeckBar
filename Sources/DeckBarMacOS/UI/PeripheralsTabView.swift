@@ -47,7 +47,7 @@ struct PeripheralsTabView: View {
                 .contentShape(Circle())
                 .deckBarGlass(in: Circle(), interactive: true)
             }
-            .buttonStyle(DeckBarPressButtonStyle())
+            .buttonStyle(DeckBarPressButtonStyle(focusShape: .circle))
             .disabled(isAnyRefreshing)
             .help("刷新外接存储、安装包镜像、蓝牙外设与 USB-C 接口")
         }
@@ -94,8 +94,11 @@ struct PeripheralsTabView: View {
                         Image(systemName: DeckBarSymbols.close)
                             .font(.system(size: 8, weight: .bold))
                             .foregroundStyle(.secondary)
+                            .frame(width: 18, height: 18)
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(DeckBarPressButtonStyle(focusShape: .circle))
+                    .accessibilityLabel("关闭提示")
                 }
                 .padding(9)
                 .frame(maxWidth: .infinity, alignment: .leading)

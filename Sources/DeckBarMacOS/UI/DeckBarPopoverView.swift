@@ -73,6 +73,7 @@ struct DeckBarPopoverView: View {
     @State private var surface: DeckBarPopoverSurfaceKind
     @State private var measuredHeights: [PopoverHeightRegion: CGFloat] = [:]
     @State private var activeQuickPanel: DeckBarQuickPanelKind = .none
+    @State private var handledOpenSettingsRequestID: Int
     @Namespace private var tabSelectionAnimation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -88,6 +89,7 @@ struct DeckBarPopoverView: View {
         _surface = State(initialValue: initialSurface ?? (model.hasCompletedOnboarding ? .main : .onboarding))
         _selectedTab = State(initialValue: initialTab)
         _activeQuickPanel = State(initialValue: initialQuickPanel)
+        _handledOpenSettingsRequestID = State(initialValue: model.openSettingsRequestID)
     }
 
     var body: some View {
@@ -164,6 +166,7 @@ struct DeckBarPopoverView: View {
             }
         }
         .onAppear {
+            handlePendingOpenSettingsIfNeeded()
             syncModelTabState()
             onPreferredHeightChange?(preferredHeight)
         }
@@ -184,9 +187,15 @@ struct DeckBarPopoverView: View {
             }
         }
         .onChange(of: model.openSettingsRequestID) { _, _ in
-            animate {
-                surface = .settings
-            }
+            handlePendingOpenSettingsIfNeeded()
+        }
+    }
+
+    private func handlePendingOpenSettingsIfNeeded() {
+        guard handledOpenSettingsRequestID != model.openSettingsRequestID else { return }
+        handledOpenSettingsRequestID = model.openSettingsRequestID
+        animate {
+            surface = .settings
         }
     }
 
@@ -425,8 +434,10 @@ private struct UpdateBannerView: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 19, height: 19)
                     .background(Color.primary.opacity(0.08), in: Circle())
+                    .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DeckBarPressButtonStyle(focusShape: .circle))
+            .accessibilityLabel("暂时隐藏此版本提示")
             .help("暂时隐藏此版本提示")
         }
     }
@@ -538,7 +549,7 @@ private struct QuickActionsRow: View {
                 isActive: isActive
             )
         }
-        .buttonStyle(DeckBarPressButtonStyle())
+        .buttonStyle(DeckBarPressButtonStyle(focusShape: .roundedRectangle(cornerRadius: DeckBarTheme.tileCornerRadius)))
         .frame(maxWidth: .infinity)
         .help(help)
     }
@@ -679,7 +690,7 @@ private struct KeepAwakePresetBar: View {
                         .contentShape(Capsule())
                         .deckBarGlass(in: Capsule(), interactive: true)
                 }
-                .buttonStyle(DeckBarPressButtonStyle())
+                .buttonStyle(DeckBarPressButtonStyle(focusShape: .capsule))
             }
         }
         .padding(.horizontal, 4)
@@ -750,7 +761,7 @@ private struct ClamshellHelpPanel: View {
             .contentShape(Capsule())
             .deckBarGlass(in: Capsule(), interactive: true)
         }
-        .buttonStyle(DeckBarPressButtonStyle())
+        .buttonStyle(DeckBarPressButtonStyle(focusShape: .capsule))
     }
 }
 
@@ -800,7 +811,7 @@ private struct SegmentedTabBar: View {
                     .frame(maxWidth: .infinity)
                     .contentShape(Capsule())
                 }
-                .buttonStyle(DeckBarPressButtonStyle())
+                .buttonStyle(DeckBarPressButtonStyle(focusShape: .capsule))
             }
         }
         .padding(3)
@@ -813,30 +824,90 @@ private struct ErrorToast: View {
     let message: String
     let dismiss: () -> Void
 
+    @State private var isExpanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var showsExpandToggle: Bool {
+        message.count > 55 || message.contains("\n")
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: DeckBarSymbols.warningFill)
                 .font(.caption)
                 .foregroundStyle(DeckBarTheme.amber)
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(.primary)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .help(message)
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 6) {
+                if isExpanded {
+                    ViewThatFits(in: .vertical) {
+                        Text(message)
+                            .font(.caption)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                            .help(message)
+
+                        ScrollView {
+                            Text(message)
+                                .font(.caption)
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                                .help(message)
+                        }
+                        .frame(height: 160)
+                    }
+                    .frame(maxHeight: 160)
+                } else {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(message)
+                }
+
+                if showsExpandToggle {
+                    Button {
+                        withAnimation(reduceMotion ? nil : DeckBarTheme.quickSpring) {
+                            isExpanded.toggle()
+                        }
+                    } label: {
+                        Text(isExpanded ? "收起" : "展开全文")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(DeckBarTheme.amber)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(DeckBarTheme.amber.opacity(0.14), in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(DeckBarPressButtonStyle(focusShape: .capsule))
+                    .accessibilityLabel(isExpanded ? "收起错误详情" : "展开完整错误信息")
+                }
+            }
+
             Spacer(minLength: 4)
+
             Button(action: dismiss) {
                 Image(systemName: DeckBarSymbols.close)
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.secondary)
                     .frame(width: 20, height: 20)
                     .background(Color.primary.opacity(0.09), in: Circle())
+                    .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DeckBarPressButtonStyle(focusShape: .circle))
+            .accessibilityLabel("关闭提示")
             .help("关闭提示")
         }
         .padding(10)
         .deckBarGlass(in: RoundedRectangle(cornerRadius: 13, style: .continuous), tint: DeckBarTheme.amber)
+        .onChange(of: message) { _, _ in
+            isExpanded = false
+        }
     }
 }
 #endif

@@ -91,7 +91,7 @@ struct AgentQuotaTabView: View {
             .contentShape(Circle())
             .deckBarGlass(in: Circle(), interactive: true)
         }
-        .buttonStyle(DeckBarPressButtonStyle())
+        .buttonStyle(DeckBarPressButtonStyle(focusShape: .circle))
         .disabled(isRefreshing)
         .help("刷新全部额度")
     }
@@ -141,7 +141,7 @@ private struct CompactCapsuleToggle: View {
             .contentShape(Capsule())
             .deckBarGlass(in: Capsule(), interactive: true)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DeckBarPressButtonStyle(focusShape: .capsule))
         .animation(.easeInOut(duration: 0.16), value: isOn)
     }
 }

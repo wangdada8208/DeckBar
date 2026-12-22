@@ -162,6 +162,11 @@ final class DeckBarAppModel {
         openSettingsRequestID &+= 1
     }
 
+    func openSettingsInPopover() {
+        requestOpenSettings()
+        onRequestOpenPopover?()
+    }
+
     var visibleClipboardEntries: [ClipboardEntry] {
         let maxCount = featureGate.maxClipboardEntries
         if clipboardEntries.count <= maxCount {

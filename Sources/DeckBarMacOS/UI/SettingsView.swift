@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var gitHubTokenInput = ""
     @State private var showsTokenEditor = false
     @State private var licenseKeyInput = ""
+    @FocusState private var isBackButtonFocused: Bool
 
     var body: some View {
         VStack(spacing: DeckBarTheme.cardSpacing) {
@@ -34,6 +35,16 @@ struct SettingsView: View {
         }
         .onAppear {
             model.refreshUpdateAuthenticationStatus()
+            focusBackButton()
+        }
+        .onChange(of: model.openSettingsRequestID) { _, _ in
+            focusBackButton()
+        }
+    }
+
+    private func focusBackButton() {
+        Task { @MainActor in
+            isBackButtonFocused = true
         }
     }
 
@@ -51,7 +62,8 @@ struct SettingsView: View {
                 .contentShape(Capsule())
                 .deckBarGlass(in: Capsule(), interactive: true)
             }
-            .buttonStyle(DeckBarPressButtonStyle())
+            .buttonStyle(DeckBarPressButtonStyle(focusShape: .capsule))
+            .focused($isBackButtonFocused)
 
             Spacer()
             Text("设置")

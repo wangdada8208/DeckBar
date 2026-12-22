@@ -71,8 +71,10 @@ struct ClipboardTabView: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 16, height: 16)
                             .background(Color.primary.opacity(0.08), in: Circle())
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(DeckBarPressButtonStyle(focusShape: .circle))
+                    .accessibilityLabel("清空搜索")
                     .help("清空搜索")
                 }
             }
@@ -91,7 +93,7 @@ struct ClipboardTabView: View {
                     .contentShape(Circle())
                     .deckBarGlass(in: Circle(), interactive: true)
             }
-            .buttonStyle(DeckBarPressButtonStyle())
+            .buttonStyle(DeckBarPressButtonStyle(focusShape: .circle))
             .help(model.clipboardSettings.isRecordingEnabled ? "暂停记录剪贴板" : "恢复记录剪贴板")
 
             Button {
@@ -104,7 +106,7 @@ struct ClipboardTabView: View {
                     .contentShape(Circle())
                     .deckBarGlass(in: Circle(), interactive: true)
             }
-            .buttonStyle(DeckBarPressButtonStyle())
+            .buttonStyle(DeckBarPressButtonStyle(focusShape: .circle))
             .disabled(!hasUnpinnedEntries)
             .help("清空未置顶条目")
         }
@@ -175,9 +177,9 @@ private struct ClipboardEntryCardView: View {
                         Spacer(minLength: 0)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(DeckBarPressButtonStyle(focusShape: .roundedRectangle(cornerRadius: 8)))
                 .help("点按复制到剪贴板")
 
                 HStack(spacing: 4) {
@@ -190,8 +192,9 @@ private struct ClipboardEntryCardView: View {
                                 (entry.isPinned ? DeckBarTheme.accent.opacity(0.14) : Color.primary.opacity(0.06)),
                                 in: Circle()
                             )
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(DeckBarPressButtonStyle())
+                    .buttonStyle(DeckBarPressButtonStyle(focusShape: .circle))
                     .help(entry.isPinned ? "取消置顶" : "置顶")
 
                     Button(action: onDelete) {
@@ -200,8 +203,9 @@ private struct ClipboardEntryCardView: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 24, height: 24)
                             .background(Color.primary.opacity(0.06), in: Circle())
+                            .contentShape(Circle())
                     }
-                    .buttonStyle(DeckBarPressButtonStyle())
+                    .buttonStyle(DeckBarPressButtonStyle(focusShape: .circle))
                     .help("删除")
                 }
             }

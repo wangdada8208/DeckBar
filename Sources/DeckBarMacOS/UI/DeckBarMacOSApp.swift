@@ -11,6 +11,14 @@ public struct DeckBarMacOSApp: App {
         Settings {
             EmptyView()
         }
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("设置…") {
+                    appDelegate.openSettingsInPopover()
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+        }
     }
 }
 
@@ -18,6 +26,10 @@ public struct DeckBarMacOSApp: App {
 final class DeckBarAppDelegate: NSObject, NSApplicationDelegate {
     private let model = DeckBarAppModel()
     private var menuBarController: MenuBarController?
+
+    func openSettingsInPopover() {
+        model.openSettingsInPopover()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)

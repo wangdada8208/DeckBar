@@ -149,6 +149,21 @@ final class AppModelLifecycleTests: XCTestCase {
         await model.publishState()
         XCTAssertEqual(model.lastAppliedRevision, applied)
     }
+
+    @MainActor
+    func testOpenSettingsInPopoverRequestsSettingsAndOpensPopover() {
+        let model = makeUIModel()
+        let initialRequestID = model.openSettingsRequestID
+        var didRequestOpenPopover = false
+        model.onRequestOpenPopover = {
+            didRequestOpenPopover = true
+        }
+
+        model.openSettingsInPopover()
+
+        XCTAssertEqual(model.openSettingsRequestID, initialRequestID &+ 1)
+        XCTAssertTrue(didRequestOpenPopover)
+    }
 }
 
 final class MacAppVersionInfoTests: XCTestCase {
@@ -382,6 +397,22 @@ final class PopoverFittingSizeTests: XCTestCase {
             XCTAssertTrue(heightRange.contains(size.height), "\(page) height \(size.height) outside \(heightRange)")
             XCTAssertEqual(size.height, preferredHeight, accuracy: 0.5, page)
         }
+    }
+
+    @MainActor
+    func testPopoverWithLongErrorToastFitsWithinWindowBounds() throws {
+        _ = NSApplication.shared
+        let model = makeUIModel()
+        model.errorMessage = Array(repeating: "发生了一个较长的错误详情，用于验证键盘用户无需指针悬停即可展开并完整阅读错误内容。", count: 5).joined(separator: "\n")
+
+        let root = DeckBarPopoverView(model: model, initialSurface: .main, initialTab: .system)
+            .environment(\.colorScheme, .dark)
+        let hosting = NSHostingView(rootView: root)
+        hosting.layoutSubtreeIfNeeded()
+        let size = hosting.fittingSize
+
+        XCTAssertEqual(size.width, DeckBarTheme.windowWidth, accuracy: 0.5)
+        XCTAssertLessThanOrEqual(size.height, DeckBarTheme.maximumWindowHeight + 0.5)
     }
 }
 #endif

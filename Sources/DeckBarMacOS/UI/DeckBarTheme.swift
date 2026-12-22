@@ -137,11 +137,72 @@ struct DeckBarGlassEffectContainer<Content: View>: View {
     }
 }
 
+enum DeckBarFocusShape: Equatable, Sendable {
+    case capsule
+    case circle
+    case roundedRectangle(cornerRadius: CGFloat)
+}
+
+struct DeckBarFocusRingModifier: ViewModifier {
+    let shape: DeckBarFocusShape
+    @Environment(\.isFocused) private var isFocused
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var ringColor: Color {
+        colorScheme == .dark
+            ? Color(red: 0.45, green: 0.73, blue: 1.0)
+            : Color(red: 0.0, green: 0.36, blue: 0.85)
+    }
+
+    private var innerContrastColor: Color {
+        colorScheme == .dark
+            ? Color.black.opacity(0.65)
+            : Color.white.opacity(0.9)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .focusEffectDisabled(true)
+            .overlay {
+                if isFocused {
+                    ringOverlay
+                        .allowsHitTesting(false)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isFocused)
+    }
+
+    @ViewBuilder
+    private var ringOverlay: some View {
+        switch shape {
+        case .capsule:
+            ZStack {
+                Capsule().strokeBorder(innerContrastColor, lineWidth: 3)
+                Capsule().strokeBorder(ringColor, lineWidth: 2)
+            }
+        case .circle:
+            ZStack {
+                Circle().strokeBorder(innerContrastColor, lineWidth: 3)
+                Circle().strokeBorder(ringColor, lineWidth: 2)
+            }
+        case .roundedRectangle(let cornerRadius):
+            let rect = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            ZStack {
+                rect.strokeBorder(innerContrastColor, lineWidth: 3)
+                rect.strokeBorder(ringColor, lineWidth: 2)
+            }
+        }
+    }
+}
+
 struct DeckBarPressButtonStyle: ButtonStyle {
+    var focusShape: DeckBarFocusShape = .capsule
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .modifier(DeckBarFocusRingModifier(shape: focusShape))
             .scaleEffect(configuration.isPressed ? 0.965 : 1)
             .opacity(configuration.isPressed ? 0.86 : 1)
             .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: configuration.isPressed)
@@ -302,7 +363,7 @@ struct DeckBarGlassTextButton: View {
             .contentShape(Capsule())
             .deckBarGlass(in: Capsule(), interactive: true)
         }
-        .buttonStyle(DeckBarPressButtonStyle())
+        .buttonStyle(DeckBarPressButtonStyle(focusShape: .capsule))
         .disabled(disabled)
         .help(helpText ?? "")
     }
@@ -454,7 +515,8 @@ struct DeckBarIconButton: View {
                 icon.deckBarGlass(in: Circle(), interactive: true)
             }
         }
-        .buttonStyle(DeckBarPressButtonStyle())
+        .buttonStyle(DeckBarPressButtonStyle(focusShape: .circle))
+        .accessibilityLabel(helpText)
         .help(helpText)
     }
 }
@@ -477,7 +539,7 @@ struct DeckBarSmallActionButton: View {
             .contentShape(Capsule())
             .deckBarGlass(in: Capsule(), interactive: true)
         }
-        .buttonStyle(DeckBarPressButtonStyle())
+        .buttonStyle(DeckBarPressButtonStyle(focusShape: .capsule))
     }
 }
 

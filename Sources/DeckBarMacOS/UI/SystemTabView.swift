@@ -47,6 +47,8 @@ struct SystemTabView: View {
             title: "CPU",
             systemImage: DeckBarSymbols.cpu,
             tint: DeckBarTheme.accent,
+            accessibilityValue: "\(TelemetryFormatting.percent(telemetry.cpuTotal))，P 核 \(optionalPercent(telemetry.cpuPerformanceCores))，E 核 \(optionalPercent(telemetry.cpuEfficiencyCores))",
+            accessibilityHint: "点击查看 CPU 占用进程",
             action: categoryAction(.cpu)
         ) {
             HStack(alignment: .firstTextBaseline) {
@@ -69,6 +71,8 @@ struct SystemTabView: View {
             title: "实时网速",
             systemImage: DeckBarSymbols.network,
             tint: DeckBarTheme.green,
+            accessibilityValue: "下载 \(TelemetryFormatting.bytesPerSecond(telemetry.netDownBytesPerSec))，上传 \(TelemetryFormatting.bytesPerSecond(telemetry.netUpBytesPerSec))",
+            accessibilityHint: "点击查看实时网速占用进程",
             action: categoryAction(.network)
         ) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -88,10 +92,15 @@ struct SystemTabView: View {
 
     private func memoryCard(_ telemetry: SystemSnapshot) -> some View {
         let ratio = memoryRatio(telemetry)
+        let summary = "\(TelemetryFormatting.byteCount(telemetry.memoryUsedBytes)) / \(TelemetryFormatting.byteCount(telemetry.memoryTotalBytes))"
+        let details = memoryDetails(telemetry.memoryBreakdown)
+        let accessibilitySummary = "\(TelemetryFormatting.percent(ratio))，压力\(memoryPressureLabel(telemetry.memoryPressure))，已用 \(summary)" + (details.isEmpty ? "" : "，\(details)")
         return BentoMetricCard(
             title: "内存",
             systemImage: DeckBarSymbols.memory,
             tint: DeckBarTheme.violet,
+            accessibilityValue: accessibilitySummary,
+            accessibilityHint: "点击查看内存占用进程",
             action: categoryAction(.memory)
         ) {
             HStack(alignment: .firstTextBaseline) {
@@ -102,33 +111,47 @@ struct SystemTabView: View {
                 DeckBarPill(text: memoryPressureLabel(telemetry.memoryPressure), color: memoryPressureColor(telemetry.memoryPressure))
             }
             DeckBarProgressBar(value: ratio, color: memoryPressureColor(telemetry.memoryPressure), height: 7)
-            Text("\(TelemetryFormatting.byteCount(telemetry.memoryUsedBytes)) / \(TelemetryFormatting.byteCount(telemetry.memoryTotalBytes))")
-                .help(memoryDetails(telemetry.memoryBreakdown))
+            Text(summary)
                 .deckBarSecondaryDigitCaption2()
                 .lineLimit(1)
+            if !details.isEmpty {
+                Text(details)
+                    .font(.system(size: 9.5).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
     private func diskCard(_ telemetry: SystemSnapshot) -> some View {
-        BentoMetricCard(
+        let details = diskDetails(telemetry)
+        let readRate = TelemetryFormatting.bytesPerSecond(telemetry.diskReadBytesPerSec)
+        let writeRate = TelemetryFormatting.bytesPerSecond(telemetry.diskWriteBytesPerSec)
+        let accessibilitySummary = "剩余可用 \(TelemetryFormatting.byteCount(telemetry.diskFreeBytes))，\(details)，读 \(readRate)，写 \(writeRate)"
+        return BentoMetricCard(
             title: "磁盘",
             systemImage: DeckBarSymbols.disk,
             tint: DeckBarTheme.amber,
+            accessibilityValue: accessibilitySummary,
+            accessibilityHint: "点击查看磁盘占用进程",
             action: categoryAction(.disk)
         ) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(TelemetryFormatting.byteCount(telemetry.diskFreeBytes))
                     .font(.system(size: 22, weight: .bold, design: .rounded))
                     .monospacedDigit()
                 Text("剩余可用")
                     .deckBarSecondaryCaption2()
-                    .help(diskDetails(telemetry))
+                Text(details)
+                    .font(.system(size: 9.5).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
             HStack {
-                Label("读 \(TelemetryFormatting.bytesPerSecond(telemetry.diskReadBytesPerSec))", systemImage: DeckBarSymbols.diskRead)
+                Label("读 \(readRate)", systemImage: DeckBarSymbols.diskRead)
                 Spacer()
-                Label("写 \(TelemetryFormatting.bytesPerSecond(telemetry.diskWriteBytesPerSec))", systemImage: DeckBarSymbols.diskWrite)
+                Label("写 \(writeRate)", systemImage: DeckBarSymbols.diskWrite)
             }
             .deckBarSecondaryDigitCaption2()
             .lineLimit(1)
@@ -195,6 +218,8 @@ private struct BentoMetricCard<Content: View>: View {
     let title: String
     let systemImage: String
     let tint: Color
+    var accessibilityValue: String? = nil
+    var accessibilityHint: String? = nil
     var action: (() -> Void)? = nil
     @ViewBuilder let content: Content
     @State private var isHovered = false
@@ -204,10 +229,16 @@ private struct BentoMetricCard<Content: View>: View {
             Button(action: action) {
                 cardBody
             }
-            .buttonStyle(DeckBarPressButtonStyle())
+            .buttonStyle(DeckBarPressButtonStyle(focusShape: .roundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius)))
+            .accessibilityLabel(title)
+            .accessibilityValue(accessibilityValue ?? "")
+            .accessibilityHint(accessibilityHint ?? "点击查看 \(title) 占用进程")
             .help("点击查看 \(title) 占用进程")
         } else {
             cardBody
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(title)
+                .accessibilityValue(accessibilityValue ?? "")
         }
     }
 

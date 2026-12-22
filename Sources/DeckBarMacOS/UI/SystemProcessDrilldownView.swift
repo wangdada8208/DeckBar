@@ -105,7 +105,7 @@ struct SystemProcessDrilldownView: View {
                 .contentShape(Capsule())
                 .deckBarGlass(in: Capsule(), interactive: true)
             }
-            .buttonStyle(DeckBarPressButtonStyle())
+            .buttonStyle(DeckBarPressButtonStyle(focusShape: .capsule))
 
             HStack(spacing: 6) {
                 Text(category.detailTitle)
@@ -293,7 +293,7 @@ private struct CategorySwitcherBar: View {
                     .frame(maxWidth: .infinity)
                     .contentShape(Capsule())
                 }
-                .buttonStyle(DeckBarPressButtonStyle())
+                .buttonStyle(DeckBarPressButtonStyle(focusShape: .capsule))
             }
         }
         .padding(3)
@@ -339,22 +339,25 @@ private struct ProcessUsageRow: View {
                     Spacer(minLength: 4)
 
                     if canTerminate && (isHovered || isArmed) {
-                        Button(isArmed ? "确认结束" : "结束") {
+                        Button {
                             if isArmed {
                                 onConfirmTerminate()
                             } else {
                                 onArmTerminate()
                             }
+                        } label: {
+                            Text(isArmed ? "确认结束" : "结束")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(isArmed ? .white : .secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    isArmed ? DeckBarTheme.red : Color.primary.opacity(0.10),
+                                    in: Capsule()
+                                )
+                                .contentShape(Capsule())
                         }
-                        .buttonStyle(DeckBarPressButtonStyle())
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(isArmed ? .white : .secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            isArmed ? DeckBarTheme.red : Color.primary.opacity(0.10),
-                            in: Capsule()
-                        )
+                        .buttonStyle(DeckBarPressButtonStyle(focusShape: .capsule))
                         .transition(.opacity.combined(with: .scale(scale: 0.94)))
                     }
 
@@ -458,8 +461,10 @@ private struct ProcessFeedbackPill: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 16, height: 16)
                     .background(Color.primary.opacity(0.08), in: Circle())
+                    .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DeckBarPressButtonStyle(focusShape: .circle))
+            .accessibilityLabel("关闭提示")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)

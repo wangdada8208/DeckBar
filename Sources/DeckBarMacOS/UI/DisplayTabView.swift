@@ -126,7 +126,7 @@ private struct DisplayControlCard: View {
                                 .contentShape(Circle())
                                 .deckBarGlass(in: Circle(), interactive: true)
                         }
-                        .buttonStyle(DeckBarPressButtonStyle())
+                        .buttonStyle(DeckBarPressButtonStyle(focusShape: .circle))
                         .help(display.isMuted ? "取消静音" : "静音")
                     }
                 }
