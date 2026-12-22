@@ -110,8 +110,7 @@ public final class MacUpdateNetworkBackend: UpdateNetworkBackend, @unchecked Sen
     }
 
     private static func isGitHubAPIHost(_ host: String?) -> Bool {
-        guard let lower = host?.lowercased() else { return false }
-        return lower == "api.github.com" || lower == "github.com"
+        AppUpdateConfig.isGitHubHost(host)
     }
 
     private func dataForRequest(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
