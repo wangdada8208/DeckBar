@@ -97,7 +97,7 @@ final class MenuBarController: NSObject {
     }
 
     private var configuredMetrics: Set<MenuBarMetric> {
-        model.showsMenuBarSummary ? model.enabledMenuBarMetrics : []
+        model.showsMenuBarSummary ? model.effectiveEnabledMenuBarMetrics : []
     }
 
     private func updatePopoverHeight(_ preferredHeight: CGFloat) {

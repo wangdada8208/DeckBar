@@ -145,6 +145,7 @@ final class DeckBarAppModel {
         let ok = licenseController.activate(key: key)
         if ok {
             applyMouseScrollConfiguration()
+            onMenuBarChange?()
             refreshSchedules()
         }
         return ok
@@ -152,7 +153,11 @@ final class DeckBarAppModel {
 
     func deactivateProLicense() {
         licenseController.deactivate()
+        if !isFeatureUnlocked(.agentQuota), displayedTab == .quota {
+            displayedTab = .display
+        }
         applyMouseScrollConfiguration()
+        onMenuBarChange?()
         refreshSchedules()
     }
 
@@ -223,7 +228,8 @@ final class DeckBarAppModel {
         self.quotaNotifier = quotaNotifier
         self.updateService = updateService ?? Self.makeDefaultUpdateService()
         self.enablesLiveHardwareMonitors = enablesLiveHardwareMonitors
-        self.licenseController = licenseController ?? MacLicenseController()
+        let resolvedLicenseController = licenseController ?? MacLicenseController()
+        self.licenseController = resolvedLicenseController
         airPodsHighStereo = MacAirPodsHighStereoController(defaults: enablesLiveHardwareMonitors ? .standard : nil)
         protectionIndicator = MacProtectionIndicatorController(
             defaults: enablesLiveHardwareMonitors ? .standard : nil,
@@ -235,7 +241,9 @@ final class DeckBarAppModel {
         launchAtLogin = SMAppService.mainApp.status == .enabled
         showsMenuBarSummary = defaults.object(forKey: "menuBar.showsSummary") as? Bool ?? true
         menuBarShowsIcon = defaults.bool(forKey: "menuBar.showsIcon")
-        let defaultMetrics: Set<MenuBarMetric> = [.cpu, .network, .quota]
+        let defaultMetrics: Set<MenuBarMetric> = resolvedLicenseController.isUnlocked(.agentQuota)
+            ? [.cpu, .network, .quota]
+            : [.cpu, .network]
         enabledMenuBarMetrics = Set(MenuBarMetric.allCases.filter { metric in
             defaults.object(forKey: metric.defaultsKey) as? Bool ?? defaultMetrics.contains(metric)
         })
@@ -399,7 +407,7 @@ final class DeckBarAppModel {
             if clipboardSettings.pasteOnSelectEnabled {
                 refreshAccessibilityStatus()
             }
-        case .quota where isQuotaStale:
+        case .quota where isFeatureUnlocked(.agentQuota) && isQuotaStale:
             spawn { await performQuotaRefresh(force: false) }
         default:
             break
@@ -678,6 +686,7 @@ final class DeckBarAppModel {
     }
 
     func refreshAgentQuota() {
+        guard isFeatureUnlocked(.agentQuota) else { return }
         spawn { await performQuotaRefresh(force: true) }
     }
 
@@ -687,6 +696,7 @@ final class DeckBarAppModel {
     }
 
     private func performQuotaRefresh(force: Bool) async {
+        guard isFeatureUnlocked(.agentQuota) else { return }
         guard !quotaRefreshInProgress else {
             if force { needsForcedQuotaRefresh = true }
             return
@@ -695,12 +705,18 @@ final class DeckBarAppModel {
         defer { quotaRefreshInProgress = false }
         var force = force
         repeat {
+            guard isFeatureUnlocked(.agentQuota) else {
+                needsForcedQuotaRefresh = false
+                return
+            }
             needsForcedQuotaRefresh = false
             let beforeCount = latestState.quotaAlerts.count
             _ = await coordinator.refreshAgentQuota(force: force)
+            guard isFeatureUnlocked(.agentQuota) else { return }
             quotaLastUpdatedAt = Date()
             await publishState()
             for alert in latestState.quotaAlerts.dropFirst(beforeCount) {
+                guard isFeatureUnlocked(.agentQuota) else { return }
                 _ = await quotaNotifier.send(alert)
             }
             force = needsForcedQuotaRefresh
@@ -732,6 +748,9 @@ final class DeckBarAppModel {
     }
 
     func setMenuBarItem(_ item: MenuBarMetric, enabled: Bool) {
+        if item == .quota && enabled && !isFeatureUnlocked(.agentQuota) {
+            return
+        }
         guard enabledMenuBarMetrics.contains(item) != enabled else { return }
         if enabled {
             enabledMenuBarMetrics.insert(item)
@@ -890,18 +909,28 @@ final class DeckBarAppModel {
         }
     }
 
+    var effectiveEnabledMenuBarMetrics: Set<MenuBarMetric> {
+        effectiveMenuBarMetrics(from: enabledMenuBarMetrics)
+    }
+
+    func effectiveMenuBarMetrics(from metrics: Set<MenuBarMetric>) -> Set<MenuBarMetric> {
+        isFeatureUnlocked(.agentQuota) ? metrics : metrics.subtracting([.quota])
+    }
+
     func menuBarVisualSnapshot(for metrics: Set<MenuBarMetric>, showsIcon: Bool) -> MenuBarVisualSnapshot {
-        MenuBarVisualSnapshot(
-            metrics: metrics,
+        let effectiveMetrics = effectiveMenuBarMetrics(from: metrics)
+        return MenuBarVisualSnapshot(
+            metrics: effectiveMetrics,
             telemetry: latestState.telemetry,
-            quotaRemaining: latestState.agentQuotaMenuSummary?.lowestRemainingPercent,
+            quotaRemaining: effectiveMetrics.contains(.quota) ? latestState.agentQuotaMenuSummary?.lowestRemainingPercent : nil,
             showsIcon: showsIcon
         )
     }
 
     func menuBarSummaryText(for metrics: Set<MenuBarMetric>, tracksTelemetry: Bool = false) -> String {
+        let effectiveMetrics = effectiveMenuBarMetrics(from: metrics)
         let snapshot = tracksTelemetry ? telemetry.snapshot : latestState.telemetry
-        guard !metrics.isEmpty, let telemetry = snapshot else { return "" }
+        guard !effectiveMetrics.isEmpty, let telemetry = snapshot else { return "" }
         let memoryFraction: Double? = telemetry.memoryTotalBytes > 0
             ? Double(telemetry.memoryUsedBytes) / Double(telemetry.memoryTotalBytes)
             : nil
@@ -911,9 +940,9 @@ final class DeckBarAppModel {
                 networkDownBytesPerSecond: telemetry.netDownBytesPerSec,
                 memoryFraction: memoryFraction,
                 temperatureCelsius: telemetry.cpuTempCelsius,
-                quotaRemainingPercent: latestState.agentQuotaMenuSummary?.lowestRemainingPercent
+                quotaRemainingPercent: effectiveMetrics.contains(.quota) ? latestState.agentQuotaMenuSummary?.lowestRemainingPercent : nil
             ),
-            enabledMetrics: metrics
+            enabledMetrics: effectiveMetrics
         )
     }
 
@@ -1252,6 +1281,10 @@ final class DeckBarAppModel {
     }
 
     private func updateQuotaSchedule() {
+        guard isFeatureUnlocked(.agentQuota) else {
+            polling.cancel(.quota)
+            return
+        }
         let visible = isPopoverOpen && displayedTab == .quota
         let menu = showsMenuBarSummary && enabledMenuBarMetrics.contains(.quota)
         guard isRunning, !samplingSuspended, visible || menu else {
@@ -1416,12 +1449,12 @@ final class DeckBarAppModel {
                 telemetry = updated
             }
             if showsMenuBarSummary {
-                let metrics = enabledMenuBarMetrics
+                let metrics = effectiveEnabledMenuBarMetrics
                 let oldMenu = MenuBarVisualSnapshot(metrics: metrics, telemetry: oldState.telemetry,
-                                                    quotaRemaining: oldState.agentQuotaMenuSummary?.lowestRemainingPercent,
+                                                    quotaRemaining: metrics.contains(.quota) ? oldState.agentQuotaMenuSummary?.lowestRemainingPercent : nil,
                                                     showsIcon: menuBarShowsIcon)
                 let newMenu = MenuBarVisualSnapshot(metrics: metrics, telemetry: newState.telemetry,
-                                                    quotaRemaining: newState.agentQuotaMenuSummary?.lowestRemainingPercent,
+                                                    quotaRemaining: metrics.contains(.quota) ? newState.agentQuotaMenuSummary?.lowestRemainingPercent : nil,
                                                     showsIcon: menuBarShowsIcon)
                 if oldMenu != newMenu { onMenuBarChange?() }
             }

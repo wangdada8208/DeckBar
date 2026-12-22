@@ -313,14 +313,25 @@ struct MenuBarMetricToggles: View {
 
     var body: some View {
         ForEach(MenuBarMetric.allCases, id: \.self) { metric in
-            Toggle(metric.title, isOn: Binding(
-                get: { model.enabledMenuBarMetrics.contains(metric) },
-                set: { model.setMenuBarItem(metric, enabled: $0) }
-            ))
+            let isLocked = metric == .quota && !model.isFeatureUnlocked(.agentQuota)
+            Toggle(isOn: Binding(
+                get: { !isLocked && model.enabledMenuBarMetrics.contains(metric) },
+                set: {
+                    guard !isLocked else { return }
+                    model.setMenuBarItem(metric, enabled: $0)
+                }
+            )) {
+                HStack(spacing: 6) {
+                    Text(metric.title)
+                    if isLocked {
+                        DeckBarPill(text: "Pro", color: DeckBarTheme.amber)
+                    }
+                }
+            }
             .toggleStyle(.switch)
             .controlSize(.small)
             .font(.subheadline)
-            .disabled(!model.showsMenuBarSummary)
+            .disabled(!model.showsMenuBarSummary || isLocked)
         }
     }
 }
