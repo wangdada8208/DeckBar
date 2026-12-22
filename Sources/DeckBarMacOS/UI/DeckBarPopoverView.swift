@@ -82,12 +82,12 @@ struct DeckBarPopoverView: View {
         initialSurface: DeckBarPopoverSurfaceKind? = nil,
         initialTab: DeckBarPopoverTabKind = .display,
         initialQuickPanel: DeckBarQuickPanelKind = .none,
-        tabContentBuilder: (@MainActor (DeckBarPopoverTabKind) -> AnyView)? = nil,
-        onPreferredHeightChange: ((CGFloat) -> Void)? = nil
+        onPreferredHeightChange: ((CGFloat) -> Void)? = nil,
+        tabContentBuilder: (@MainActor (DeckBarPopoverTabKind) -> AnyView)? = nil
     ) {
         self.model = model
-        self.tabContentBuilder = tabContentBuilder
         self.onPreferredHeightChange = onPreferredHeightChange
+        self.tabContentBuilder = tabContentBuilder
         _surface = State(initialValue: initialSurface ?? (model.hasCompletedOnboarding ? .main : .onboarding))
         _selectedTab = State(initialValue: initialTab)
         _activeQuickPanel = State(initialValue: initialQuickPanel)
