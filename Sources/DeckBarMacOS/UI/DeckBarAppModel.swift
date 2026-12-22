@@ -623,16 +623,21 @@ final class DeckBarAppModel {
     }
 
     func selectClipboardEntry(_ entry: ClipboardEntry) {
-        clipboardMonitor?.copyEntryToPasteboard(entry)
-        showClipboardCopiedFeedback("已复制")
-        if isFeatureUnlocked(.clipboardProFeatures),
-           clipboardSettings.pasteOnSelectEnabled,
-           enablesLiveHardwareMonitors,
-           MacAccessibilityPermission.isTrusted() {
-            onRequestClosePopover?()
-            spawn {
+        guard let clipboardMonitor else {
+            showClipboardCopiedFeedback("已复制")
+            return
+        }
+        spawn {
+            guard await clipboardMonitor.copyEntryToPasteboard(entry), !Task.isCancelled else { return }
+            showClipboardCopiedFeedback("已复制")
+            if isFeatureUnlocked(.clipboardProFeatures),
+               clipboardSettings.pasteOnSelectEnabled,
+               enablesLiveHardwareMonitors,
+               MacAccessibilityPermission.isTrusted() {
+                onRequestClosePopover?()
                 try? await Task.sleep(for: .milliseconds(100))
-                _ = clipboardMonitor?.performDirectPasteIfTrusted()
+                guard !Task.isCancelled else { return }
+                _ = clipboardMonitor.performDirectPasteIfTrusted()
             }
         }
     }

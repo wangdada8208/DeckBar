@@ -16,22 +16,43 @@ final class MacClipboardMonitor {
     private let historyQueue = DispatchQueue(label: "DeckBar.ClipboardHistory", qos: .utility)
     private var historyRevision = 0
     private var captureGeneration = 0
+    private var copyGeneration = 0
+    private var isHydrated = false
+    private var pendingPersist = false
+    private var pendingClearUnpinned = false
     private var inFlightThumbnails: Set<String> = []
     private var pendingUnlinks: Set<String> = []
+    private var loadTask: Task<Void, Never>?
+    private var reconcileTask: Task<Void, Never>?
+    private var pendingReconcile = false
+    private var pendingReconcilePruneOrphans = false
+    private var unlinkTask: Task<Void, Never>?
+    private var needsAnotherUnlinkPass = false
     private var cleanupRetry: Task<Void, Never>?
+    private var copyTasks: [Int: Task<Data?, Never>] = [:]
     private var pollTask: Task<Void, Never>?
     private var drainingPoll: Task<Void, Never>?
     private var pollingSuspended = false
     private var sessionInactive = false
     private var lastObservedChangeCount: Int
     private var ignoredSelfChangeCount: Int?
+    private let pasteboard: NSPasteboard
     private let cacheDirectory: URL
     private let historyFileURL: URL
+    private let maxThumbnailCacheBytes: Int
+    private let cleanupRetryDelay: Duration
+    private let fileRemover: @Sendable (String) throws -> Void
+    private let imageDataReader: @Sendable (URL) throws -> Data
     private let onHistoryChanged: @MainActor ([ClipboardEntry]) -> Void
 
     init(
         cacheDirectory: URL? = nil,
         historyFileURL: URL? = nil,
+        pasteboard: NSPasteboard? = nil,
+        maxThumbnailCacheBytes: Int? = nil,
+        cleanupRetryDelay: Duration = .seconds(2),
+        fileRemover: (@Sendable (String) throws -> Void)? = nil,
+        imageDataReader: (@Sendable (URL) throws -> Data)? = nil,
         onHistoryChanged: @escaping @MainActor ([ClipboardEntry]) -> Void
     ) {
         let fm = FileManager.default
@@ -39,21 +60,23 @@ final class MacClipboardMonitor {
             .appendingPathComponent("DeckBar/Clipboard", isDirectory: true)
         let resolvedSupportDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             .appendingPathComponent("DeckBar", isDirectory: true)
+        let resolvedPasteboard = pasteboard ?? .general
+        self.pasteboard = resolvedPasteboard
         self.cacheDirectory = resolvedCacheDir
         self.historyFileURL = historyFileURL ?? resolvedSupportDir.appendingPathComponent("clipboard-history.json", isDirectory: false)
+        self.maxThumbnailCacheBytes = maxThumbnailCacheBytes ?? Self.maxThumbnailCacheBytes
+        self.cleanupRetryDelay = cleanupRetryDelay
+        self.fileRemover = fileRemover ?? { try FileManager.default.removeItem(atPath: $0) }
+        self.imageDataReader = imageDataReader ?? { try Data(contentsOf: $0) }
         self.onHistoryChanged = onHistoryChanged
-        self.lastObservedChangeCount = NSPasteboard.general.changeCount
+        self.lastObservedChangeCount = resolvedPasteboard.changeCount
 
-        loadPersistedHistory()
-        let loadedCount = store.entries.count
-        reconcileCache(pruneOrphans: true)
-        if store.entries.count != loadedCount { persistHistory() }
-        onHistoryChanged(store.entries)
+        startInitialHydration()
     }
 
     func setRecordingEnabled(_ enabled: Bool) {
         if enabled && store.isRecordingPaused {
-            lastObservedChangeCount = NSPasteboard.general.changeCount
+            lastObservedChangeCount = pasteboard.changeCount
         }
         store.isRecordingPaused = !enabled
         if enabled {
@@ -65,6 +88,22 @@ final class MacClipboardMonitor {
 
     func stop() {
         stopPolling()
+        loadTask?.cancel()
+        loadTask = nil
+        reconcileTask?.cancel()
+        reconcileTask = nil
+        pendingReconcile = false
+        pendingReconcilePruneOrphans = false
+        unlinkTask?.cancel()
+        unlinkTask = nil
+        needsAnotherUnlinkPass = false
+        cleanupRetry?.cancel()
+        cleanupRetry = nil
+        copyGeneration &+= 1
+        for task in copyTasks.values {
+            task.cancel()
+        }
+        copyTasks.removeAll()
     }
 
     func setPollingState(suspended: Bool, sessionInactive: Bool) {
@@ -91,30 +130,60 @@ final class MacClipboardMonitor {
 
     func clearUnpinned() {
         captureGeneration &+= 1
+        guard isHydrated else {
+            pendingClearUnpinned = true
+            return
+        }
         let result = store.clearUnpinned()
         guard result.didMutate else { return }
         deleteFiles(result.removedThumbnailPaths)
         publishHistory()
     }
 
-    func copyEntryToPasteboard(_ entry: ClipboardEntry) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
+    @discardableResult
+    func copyEntryToPasteboard(_ entry: ClipboardEntry) async -> Bool {
+        copyGeneration &+= 1
+        let generation = copyGeneration
 
         switch entry.content {
         case .text(let text):
+            pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)
+            let currentCount = pasteboard.changeCount
+            ignoredSelfChangeCount = currentCount
+            lastObservedChangeCount = currentCount
+            return true
+
         case .image(let thumbnailPath, _, _, _):
-            if let image = NSImage(contentsOfFile: thumbnailPath) {
+            let reader = imageDataReader
+            let readTask = Task.detached(priority: .userInitiated) {
+                try? reader(URL(fileURLWithPath: thumbnailPath))
+            }
+            copyTasks[generation] = readTask
+            defer { copyTasks.removeValue(forKey: generation) }
+
+            let data = await withTaskCancellationHandler {
+                await readTask.value
+            } onCancel: {
+                readTask.cancel()
+            }
+
+            guard !Task.isCancelled, generation == copyGeneration, let data else {
+                return false
+            }
+
+            pasteboard.clearContents()
+            if let image = NSImage(data: data) {
                 pasteboard.writeObjects([image])
-            } else if let data = try? Data(contentsOf: URL(fileURLWithPath: thumbnailPath)) {
+            } else {
                 pasteboard.setData(data, forType: .png)
             }
-        }
 
-        let currentCount = pasteboard.changeCount
-        ignoredSelfChangeCount = currentCount
-        lastObservedChangeCount = currentCount
+            let currentCount = pasteboard.changeCount
+            ignoredSelfChangeCount = currentCount
+            lastObservedChangeCount = currentCount
+            return true
+        }
     }
 
     func performDirectPasteIfTrusted() -> Bool {
@@ -134,10 +203,12 @@ final class MacClipboardMonitor {
     private func startPollingIfNeeded() {
         guard pollTask == nil, !pollingSuspended, !store.isRecordingPaused else { return }
         let previous = drainingPoll
+        let pendingLoad = loadTask
         pollTask = Task { @MainActor [weak self] in
             await previous?.value
-            guard !Task.isCancelled else { return }
-            self?.drainingPoll = nil
+            await pendingLoad?.value
+            guard !Task.isCancelled, let self, !self.store.isRecordingPaused, !self.pollingSuspended else { return }
+            self.drainingPoll = nil
             var unchangedPolls = 0
             while !Task.isCancelled {
                 guard !Task.isCancelled, let self else { return }
@@ -162,7 +233,6 @@ final class MacClipboardMonitor {
 
     private func pollPasteboardOnce() async {
         guard !store.isRecordingPaused else { return }
-        let pasteboard = NSPasteboard.general
         let currentCount = pasteboard.changeCount
         guard currentCount != lastObservedChangeCount else { return }
         lastObservedChangeCount = currentCount
@@ -280,9 +350,39 @@ final class MacClipboardMonitor {
         publishHistory()
     }
 
-    private func loadPersistedHistory() {
+    private func startInitialHydration() {
         let fileURL = historyFileURL
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
+        loadTask = Task { @MainActor [weak self] in
+            let loaded = await Task.detached(priority: .utility) {
+                Self.loadPersistedEntries(from: fileURL)
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.applyHydratedHistory(loaded)
+        }
+    }
+
+    private func applyHydratedHistory(_ entries: [ClipboardEntry]) {
+        isHydrated = true
+        loadTask = nil
+        store = ClipboardHistoryStore(entries: entries, isRecordingPaused: store.isRecordingPaused)
+        if pendingClearUnpinned {
+            pendingClearUnpinned = false
+            let result = store.clearUnpinned()
+            if result.didMutate {
+                deleteFiles(result.removedThumbnailPaths)
+                pendingPersist = true
+            }
+        }
+        onHistoryChanged(store.entries)
+        if pendingPersist {
+            pendingPersist = false
+            persistHistory()
+        }
+        reconcileCache(pruneOrphans: true)
+    }
+
+    private nonisolated static func loadPersistedEntries(from fileURL: URL) -> [ClipboardEntry] {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return [] }
         // P2-4: a read failure (permissions/IO) must not silently keep an
         // empty store that the next publish then overwrites onto the
         // unreadable file. Quarantine it exactly like corrupt content.
@@ -295,12 +395,11 @@ final class MacClipboardMonitor {
             } else {
                 NSLog("DeckBar could not read clipboard history: %@", error.localizedDescription)
             }
-            store = ClipboardHistoryStore(isRecordingPaused: store.isRecordingPaused)
-            return
+            return []
         }
         do {
             let decoded = try ClipboardHistoryPersistence.decodeEntries(from: data)
-            let valid = decoded.filter { entry in
+            return decoded.filter { entry in
                 if let text = entry.content.textValue {
                     return text.utf8.count <= ClipboardHistoryStore.maxTextByteCount
                 }
@@ -309,7 +408,6 @@ final class MacClipboardMonitor {
                 }
                 return true
             }
-            store = ClipboardHistoryStore(entries: valid, isRecordingPaused: store.isRecordingPaused)
         } catch {
             // Never let the next publish silently overwrite a corrupt file:
             // quarantine it as *.corrupt.<timestamp> and start empty.
@@ -318,7 +416,7 @@ final class MacClipboardMonitor {
             } else {
                 NSLog("DeckBar could not read clipboard history: %@", error.localizedDescription)
             }
-            store = ClipboardHistoryStore(isRecordingPaused: store.isRecordingPaused)
+            return []
         }
     }
 
@@ -328,6 +426,10 @@ final class MacClipboardMonitor {
     }
 
     private func persistHistory() {
+        guard isHydrated else {
+            pendingPersist = true
+            return
+        }
         historyRevision &+= 1
         let revision = historyRevision
         let entries = store.entries
@@ -353,62 +455,202 @@ final class MacClipboardMonitor {
         flushPendingUnlinks()
     }
 
-    private func flushPendingUnlinks() {
-        let active = Set(store.entries.compactMap(\.content.thumbnailPath)).union(inFlightThumbnails)
-        for path in pendingUnlinks {
+    private struct UnlinkResult: Sendable {
+        let removed: [String]
+        let failed: [String]
+    }
+
+    private nonisolated static func removeFiles(
+        at paths: [String],
+        remover: @Sendable (String) throws -> Void
+    ) -> UnlinkResult {
+        var removed: [String] = []
+        var failed: [String] = []
+        for path in paths {
             do {
-                if !active.contains(path) { try FileManager.default.removeItem(atPath: path) }
-                pendingUnlinks.remove(path)
+                try remover(path)
+                removed.append(path)
             } catch let error as CocoaError where error.code == .fileNoSuchFile {
-                pendingUnlinks.remove(path)
+                removed.append(path)
             } catch {
                 NSLog("DeckBar could not remove a clipboard thumbnail: %@", error.localizedDescription)
+                failed.append(path)
             }
         }
-        guard !pendingUnlinks.isEmpty, cleanupRetry == nil else { return }
-        cleanupRetry = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard let self else { return }
-            self.cleanupRetry = nil
-            self.flushPendingUnlinks()
+        return UnlinkResult(removed: removed, failed: failed)
+    }
+
+    private func flushPendingUnlinks() {
+        if unlinkTask != nil {
+            needsAnotherUnlinkPass = true
+            return
+        }
+        let active = Set(store.entries.compactMap(\.content.thumbnailPath)).union(inFlightThumbnails)
+        pendingUnlinks.subtract(active)
+        let batch = Array(pendingUnlinks)
+        guard !batch.isEmpty else { return }
+
+        cleanupRetry?.cancel()
+        cleanupRetry = nil
+
+        let remover = fileRemover
+        unlinkTask = Task { @MainActor [weak self] in
+            let result = await Task.detached(priority: .utility) {
+                Self.removeFiles(at: batch, remover: remover)
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.unlinkTask = nil
+            self.pendingUnlinks.subtract(result.removed)
+
+            let failedSet = Set(result.failed)
+            if self.needsAnotherUnlinkPass {
+                self.needsAnotherUnlinkPass = false
+                if !self.pendingUnlinks.subtracting(failedSet).isEmpty {
+                    self.flushPendingUnlinks()
+                    return
+                }
+            }
+
+            guard !self.pendingUnlinks.isEmpty, self.cleanupRetry == nil else { return }
+            let retryDelay = self.cleanupRetryDelay
+            self.cleanupRetry = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: retryDelay)
+                guard !Task.isCancelled, let self else { return }
+                self.cleanupRetry = nil
+                self.flushPendingUnlinks()
+            }
+        }
+    }
+
+    private struct CacheFileMetadata: Sendable {
+        let path: String
+        let size: Int
+        let modified: Date
+    }
+
+    private nonisolated static func scanCacheDirectory(at cacheDirectory: URL) -> [CacheFileMetadata] {
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: cacheDirectory,
+            includingPropertiesForKeys: Array(keys)
+        ) else {
+            return []
+        }
+        return files.map { file in
+            let values = try? file.resourceValues(forKeys: keys)
+            return CacheFileMetadata(
+                path: file.path,
+                size: values?.fileSize ?? 0,
+                modified: values?.contentModificationDate ?? .distantPast
+            )
         }
     }
 
     private func reconcileCache(pruneOrphans: Bool = false) {
-        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
-        guard let files = try? FileManager.default.contentsOfDirectory(
-            at: cacheDirectory, includingPropertiesForKeys: Array(keys)
-        ) else { return }
+        if reconcileTask != nil {
+            pendingReconcile = true
+            pendingReconcilePruneOrphans = pendingReconcilePruneOrphans || pruneOrphans
+            return
+        }
+        let directory = cacheDirectory
+        reconcileTask = Task { @MainActor [weak self] in
+            var shouldPruneOrphans = pruneOrphans
+            while !Task.isCancelled {
+                let scannedFiles = await Task.detached(priority: .utility) {
+                    Self.scanCacheDirectory(at: directory)
+                }.value
+                guard !Task.isCancelled, let self else { return }
+                self.commitCacheReconciliation(files: scannedFiles, pruneOrphans: shouldPruneOrphans)
+                if self.pendingReconcile {
+                    shouldPruneOrphans = self.pendingReconcilePruneOrphans
+                    self.pendingReconcile = false
+                    self.pendingReconcilePruneOrphans = false
+                } else {
+                    self.reconcileTask = nil
+                    return
+                }
+            }
+            self?.reconcileTask = nil
+        }
+    }
+
+    private func commitCacheReconciliation(files: [CacheFileMetadata], pruneOrphans: Bool) {
         let references = Dictionary(grouping: store.entries.compactMap { entry in
             entry.content.thumbnailPath.map { (path: $0, entry: entry) }
         }, by: \.path)
 
         var total = 0
-        var candidates: [(path: String, size: Int, modified: Date)] = []
+        var candidates: [CacheFileMetadata] = []
         for file in files where !inFlightThumbnails.contains(file.path) {
-            let path = file.path
-            let entries = references[path] ?? []
-            let values = try? file.resourceValues(forKeys: keys)
-            let size = values?.fileSize ?? 0
-            total += size
+            let entries = references[file.path] ?? []
+            total += file.size
             if pruneOrphans, entries.isEmpty {
-                pendingUnlinks.insert(path)
+                pendingUnlinks.insert(file.path)
             } else if !entries.contains(where: { $0.entry.isPinned }) {
-                candidates.append((path, size, values?.contentModificationDate ?? .distantPast))
+                candidates.append(file)
             }
         }
 
-        if total > Self.maxThumbnailCacheBytes {
+        var didEvictEntries = false
+        if total > maxThumbnailCacheBytes {
             for candidate in candidates.sorted(by: { $0.modified < $1.modified }) {
-                guard total > Self.maxThumbnailCacheBytes else { break }
+                guard total > maxThumbnailCacheBytes else { break }
+                guard !inFlightThumbnails.contains(candidate.path) else { continue }
                 for reference in references[candidate.path] ?? [] {
-                    store.delete(id: reference.entry.id)
+                    if store.delete(id: reference.entry.id).didMutate {
+                        didEvictEntries = true
+                    }
                 }
                 pendingUnlinks.insert(candidate.path)
                 total -= candidate.size
             }
         }
+
+        if didEvictEntries {
+            publishHistory()
+        }
         flushPendingUnlinks()
+    }
+
+    // MARK: - Test Support
+
+    var currentEntries: [ClipboardEntry] { store.entries }
+    var isRecordingPaused: Bool { store.isRecordingPaused }
+    var hasPendingUnlinks: Bool { !pendingUnlinks.isEmpty }
+
+    func waitForInitialLoad() async {
+        await loadTask?.value
+    }
+
+    func waitForPendingMaintenance() async {
+        while reconcileTask != nil || unlinkTask != nil {
+            if let task = reconcileTask {
+                await task.value
+            }
+            if let task = unlinkTask {
+                await task.value
+            }
+        }
+    }
+
+    func waitForPendingPersist() async {
+        await withCheckedContinuation { continuation in
+            historyQueue.async {
+                continuation.resume()
+            }
+        }
+    }
+
+    func triggerReconcileForTesting(pruneOrphans: Bool = false) {
+        reconcileCache(pruneOrphans: pruneOrphans)
+    }
+
+    func setInFlightThumbnailForTesting(_ path: String, active: Bool) {
+        if active {
+            inFlightThumbnails.insert(path)
+        } else {
+            inFlightThumbnails.remove(path)
+        }
     }
 
     private struct GeneratedThumbnail: Sendable {
