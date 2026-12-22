@@ -107,9 +107,66 @@ public final class MacUsbCBackend: UsbCBackend, BackendHotplugObserving, @unchec
     }
 
     private func collectIORegistryInput() -> UsbCInspectionInput {
-        let serviceClasses = ["AppleARMPMUCharger", "IOUSBHostDevice"] + Self.typeCPhyServiceClasses + ["IOThunderboltPort"]
-        let properties = serviceClasses.flatMap { registryProperties(matchingServiceClass: $0) }
+        let serviceClasses = ["AppleSmartBattery", "AppleARMPMUCharger", "IOUSBHostDevice"] + Self.typeCPhyServiceClasses + ["IOThunderboltPort"]
+        var properties = ioPortDictionariesWithChildren()
+        properties.append(contentsOf: serviceClasses.flatMap { registryProperties(matchingServiceClass: $0) })
         return UsbCIORegistryParser.parseProperties(properties)
+    }
+
+    private func ioPortDictionariesWithChildren() -> [[String: Any]] {
+        var iterator = io_iterator_t()
+        guard let matching = IOServiceMatching("IOPort"),
+              IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else {
+            return []
+        }
+        defer { IOObjectRelease(iterator) }
+
+        var result: [[String: Any]] = []
+        while case let service = IOIteratorNext(iterator), service != 0 {
+            defer { IOObjectRelease(service) }
+            guard var properties = registryDictionary(for: service, serviceClass: "IOPort") else { continue }
+            var childIterator = io_iterator_t()
+            if IORegistryEntryGetChildIterator(service, kIOServicePlane, &childIterator) == KERN_SUCCESS {
+                defer { IOObjectRelease(childIterator) }
+                var children: [[String: Any]] = []
+                while case let child = IOIteratorNext(childIterator), child != 0 {
+                    defer { IOObjectRelease(child) }
+                    if let childDict = registryDictionary(for: child, serviceClass: nil) {
+                        children.append(childDict)
+                    }
+                }
+                if !children.isEmpty {
+                    properties["IORegistryEntryChildren"] = children
+                }
+            }
+            result.append(properties)
+        }
+        return result
+    }
+
+    private func registryDictionary(for service: io_registry_entry_t, serviceClass: String?) -> [String: Any]? {
+        var propertiesReference: Unmanaged<CFMutableDictionary>?
+        guard IORegistryEntryCreateCFProperties(service, &propertiesReference, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+              let propertiesObject = propertiesReference?.takeRetainedValue(),
+              var properties = propertiesObject as? [String: Any] else {
+            return nil
+        }
+        if let serviceClass {
+            properties["IOServiceClass"] = serviceClass
+        }
+        var classBuffer = [CChar](repeating: 0, count: 128)
+        if IOObjectGetClass(service, &classBuffer) == KERN_SUCCESS {
+            let className = classBuffer.withUnsafeBufferPointer { pointer in
+                pointer.baseAddress.map { String(cString: $0) }
+            }
+            if let className, !className.isEmpty {
+                properties["IOObjectClass"] = className
+            }
+        }
+        if let entryName = MacIORegistry.registryEntryName(service), !entryName.isEmpty {
+            properties["IORegistryEntryName"] = entryName
+        }
+        return properties
     }
 
     private func registryProperties(matchingServiceClass serviceClass: String) -> [[String: Any]] {

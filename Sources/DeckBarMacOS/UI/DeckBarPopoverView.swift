@@ -332,8 +332,21 @@ private struct BatteryCapsule: View {
 
     private var details: String {
         var values: [String] = []
-        if let watts = battery.powerWatts { values.append(TelemetryFormatting.power(watts)) }
-        if let health = battery.healthFraction { values.append("电池健康 \((health * 100).formatted(.number.precision(.fractionLength(1))))%") }
+        if let estimate = BatteryFormatting.timeEstimateSummary(for: battery) {
+            values.append(estimate)
+        }
+        if let adapter = BatteryFormatting.adapterSpecSummary(for: battery) {
+            values.append("适配器 \(adapter)")
+        }
+        if let input = battery.inputPowerWatts {
+            values.append("输入 \(TelemetryFormatting.power(input))")
+        }
+        if let watts = battery.powerWatts, abs(watts) >= 0.1 {
+            values.append((battery.isCharging ? "充入 " : "放电 ") + TelemetryFormatting.power(abs(watts)))
+        }
+        if let health = battery.healthFraction {
+            values.append("电池健康 \((health * 100).formatted(.number.precision(.fractionLength(1))))%")
+        }
         return values.joined(separator: " · ")
     }
 

@@ -12,6 +12,9 @@ public struct UsbCPortStatus: Identifiable, Equatable, Sendable, Codable {
     public let bottleneckWarning: String?
     /// 结构化严重度，UI 不再嗅探 bottleneckWarning 文案。旧存档缺此字段时默认 .none。
     public let bottleneckSeverity: UsbCBottleneckSeverity
+    public let portKind: UsbCPortKind
+    public let isPowerDeliveryActive: Bool
+    public let realTimePowerWatts: Double?
 
     public init(
         id: String,
@@ -23,7 +26,10 @@ public struct UsbCPortStatus: Identifiable, Equatable, Sendable, Codable {
         pdPowerWatts: Double?,
         dpAltModeActive: Bool,
         bottleneckWarning: String?,
-        bottleneckSeverity: UsbCBottleneckSeverity = .none
+        bottleneckSeverity: UsbCBottleneckSeverity = .none,
+        portKind: UsbCPortKind = .usbC,
+        isPowerDeliveryActive: Bool = false,
+        realTimePowerWatts: Double? = nil
     ) {
         self.id = id
         self.connectedDeviceName = connectedDeviceName
@@ -35,9 +41,17 @@ public struct UsbCPortStatus: Identifiable, Equatable, Sendable, Codable {
         self.dpAltModeActive = dpAltModeActive
         self.bottleneckWarning = bottleneckWarning
         self.bottleneckSeverity = bottleneckSeverity
+        self.portKind = portKind
+        self.isPowerDeliveryActive = isPowerDeliveryActive
+        self.realTimePowerWatts = realTimePowerWatts
     }
 
-    private enum CodingKeys: String, CodingKey { case id, connectedDeviceName, linkProtocol, negotiatedSpeedMbps, pdVoltageVolts, pdCurrentAmps, pdPowerWatts, dpAltModeActive, bottleneckWarning, bottleneckSeverity }
+    private enum CodingKeys: String, CodingKey {
+        case id, connectedDeviceName, linkProtocol, negotiatedSpeedMbps
+        case pdVoltageVolts, pdCurrentAmps, pdPowerWatts, dpAltModeActive
+        case bottleneckWarning, bottleneckSeverity
+        case portKind, isPowerDeliveryActive, realTimePowerWatts
+    }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -51,6 +65,9 @@ public struct UsbCPortStatus: Identifiable, Equatable, Sendable, Codable {
         self.dpAltModeActive = try container.decode(Bool.self, forKey: .dpAltModeActive)
         self.bottleneckWarning = try container.decodeIfPresent(String.self, forKey: .bottleneckWarning)
         self.bottleneckSeverity = try container.decodeIfPresent(UsbCBottleneckSeverity.self, forKey: .bottleneckSeverity) ?? .none
+        self.portKind = try container.decodeIfPresent(UsbCPortKind.self, forKey: .portKind) ?? .usbC
+        self.isPowerDeliveryActive = try container.decodeIfPresent(Bool.self, forKey: .isPowerDeliveryActive) ?? false
+        self.realTimePowerWatts = try container.decodeIfPresent(Double.self, forKey: .realTimePowerWatts)
     }
 }
 

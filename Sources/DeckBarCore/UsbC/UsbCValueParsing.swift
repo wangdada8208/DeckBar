@@ -302,6 +302,9 @@ public enum UsbCPhysicalPortKey {
         if key.hasPrefix("port-"), let number = Int(key.dropFirst(5)) {
             return (number, key)
         }
+        if key.hasPrefix("magsafe-"), let number = Int(key.dropFirst(8)) {
+            return (1_000 + number, key)
+        }
         return (10_000, key)
     }
 

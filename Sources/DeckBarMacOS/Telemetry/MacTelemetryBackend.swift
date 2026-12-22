@@ -54,7 +54,12 @@ actor MacTelemetryBackend: TelemetryBackend {
             ? hidTemperatureReader.cpuTemperatureCelsius() ?? smcReader.temperatureCelsius()
             : nil
         let fanRPMs = demand.contains(.sensors) ? smcReader.fanRPMs() : []
-        let systemPower = demand.contains(.sensors) ? smcReader.systemPowerWatts() : nil
+        let systemPower = demand.contains(.sensors)
+            ? (smcReader.systemPowerWatts()
+                ?? SmartBatteryTelemetryParser.systemLoadWatts(
+                    from: MacIORegistry.properties(matchingServiceClass: "AppleSmartBattery").first
+                ))
+            : nil
 
         if demand.contains(.disk) {
             let monotonic = ContinuousClock.now

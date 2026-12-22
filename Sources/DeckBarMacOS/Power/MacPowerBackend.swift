@@ -89,23 +89,12 @@ actor MacPowerBackend: PowerBackend {
                 percentage = nil
             }
             let smartBattery = MacIORegistry.properties(matchingServiceClass: "AppleSmartBattery").first
-            let amperage = (smartBattery?["InstantAmperage"] as? NSNumber)?.int64Value
-            // Read voltage signed: some firmware encodes negative values,
-            // and `uint64Value` would wrap them into astronomical numbers.
-            // `BatteryTelemetry` additionally drops out-of-range readings.
-            let voltage = (smartBattery?["Voltage"] as? NSNumber)?.int64Value
-            let watts = amperage.flatMap { current in
-                voltage.flatMap { BatteryTelemetry.watts(signedMilliamps: current, millivoltsSigned: $0) }
-            }
-            let rawCapacity = clampedUnsigned(smartBattery?["AppleRawMaxCapacity"])
-            let designCapacity = clampedUnsigned(smartBattery?["DesignCapacity"])
-            let health = BatteryTelemetry.healthFraction(maximum: rawCapacity, design: designCapacity)
-            return BatteryStatus(
-                percentage: percentage,
-                isCharging: description[kIOPSIsChargingKey] as? Bool ?? false,
+            let isCharging = description[kIOPSIsChargingKey] as? Bool ?? false
+            return SmartBatteryTelemetryParser.parse(
+                smartBattery: smartBattery,
                 isOnACPower: isOnAC,
-                powerWatts: watts,
-                healthFraction: health
+                percentage: percentage,
+                isCharging: isCharging
             )
         }
 
@@ -147,15 +136,6 @@ actor MacPowerBackend: PowerBackend {
         if let value = value as? Int { return value }
         if let value = value as? NSNumber { return value.intValue }
         return nil
-    }
-
-    /// Non-negative capacity values only; a negative firmware reading is
-    /// treated as "unknown" (0) instead of wrapping to a huge `UInt64`.
-    private func clampedUnsigned(_ value: Any?) -> UInt64 {
-        guard let number = value as? NSNumber else { return 0 }
-        let signed = number.int64Value
-        guard signed > 0 else { return 0 }
-        return UInt64(signed)
     }
 }
 #endif

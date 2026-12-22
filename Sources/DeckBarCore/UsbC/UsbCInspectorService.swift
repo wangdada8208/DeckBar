@@ -95,7 +95,9 @@ public struct UsbCInspectorService: Sendable {
         let typeCPhyByPort = mergedTypeCPhyRecords(input.typeCPhys)
         let usbByPort = mergedUSBDeviceRecords(input.usbDevices)
         let sensitiveSpeedByPort = sensitiveDownstreamSpeedsByPort(input.usbDevices)
-        let powerByPort = mergedPowerAdapters(input.powerAdapters, typeCPhys: input.typeCPhys)
+        let powerResult = mergedPowerAdapters(input.powerAdapters, typeCPhys: Array(typeCPhyByPort.values))
+        let powerByPort = powerResult.byPort
+        let verifiedChargingPorts = powerResult.verifiedChargingPorts
 
         var keys = Set(thunderboltByPort.keys)
         keys.formUnion(typeCPhyByPort.keys)
@@ -117,10 +119,13 @@ public struct UsbCInspectorService: Sendable {
             let phy = typeCPhyByPort[key]
             let usbDevice = usbByPort[key] ?? unassignedUSBDevices[key]
             let powerAdapter = powerByPort[key]
+            let portKind = phy?.portKind ?? (key.hasPrefix("magsafe-") ? .magSafe : .usbC)
+            let isChargingVerified = phy?.isChargingVerified == true || verifiedChargingPorts.contains(key)
 
             let deviceName = thunderbolt?.deviceName?.isEmpty == false ? thunderbolt?.deviceName : usbDevice?.name
+            let hasDataConnection = usbDevice != nil || thunderbolt?.isConnected == true
             let isConnected: Bool
-            if usbDevice != nil || thunderbolt?.isConnected == true {
+            if hasDataConnection || isChargingVerified {
                 isConnected = true
             } else if thunderbolt != nil {
                 // 雷电记录已明确给出状态（未连接）时，孤立电源记录不单独证明本口已连接。
@@ -129,13 +134,17 @@ public struct UsbCInspectorService: Sendable {
                 isConnected = powerAdapter != nil
             }
             let effectivePowerAdapter = powerAdapter
+            let isChargingOnly = isConnected && !hasDataConnection && (effectivePowerAdapter != nil || isChargingVerified)
+            let defaultChargerName = portKind == .magSafe ? "MagSafe 3 电源适配器" : "USB-C 电源适配器"
             let downstreamNames = usbDevice?.childDeviceNames ?? []
-            let primaryKind = usbDevice?.deviceKind ?? UsbCDeviceKind.infer(fromDeviceName: deviceName)
+            let primaryKind = isChargingOnly ? .charger : (usbDevice?.deviceKind ?? UsbCDeviceKind.infer(fromDeviceName: deviceName))
             let capability = inferredPhysicalCapability(thunderbolt: thunderbolt, phy: phy)
             let hasUSB4Evidence = hasExplicitUSB4Evidence(thunderbolt: thunderbolt, phy: phy)
             let usesThunderboltLink = thunderbolt?.isConnected == true && thunderbolt?.deviceName != nil
             let negotiatedSpeed: Int?
-            if usesThunderboltLink, let speed = thunderbolt?.currentSpeedMbps {
+            if isChargingOnly {
+                negotiatedSpeed = nil
+            } else if usesThunderboltLink, let speed = thunderbolt?.currentSpeedMbps {
                 negotiatedSpeed = speed
             } else if let sensitiveSpeed = sensitiveSpeedByPort[key] {
                 // Hub 本身协商 5Gbps 时，下游 480Mbps 硬盘才是瓶颈证据，不能被 Hub 速率静音。
@@ -146,7 +155,7 @@ public struct UsbCInspectorService: Sendable {
 
             let analysisInput = UsbCAnalysisInput(
                 isConnected: isConnected,
-                connectedDeviceName: isConnected ? deviceName ?? powerAdapter?.description ?? "USB-C 电源适配器" : nil,
+                connectedDeviceName: isConnected ? deviceName ?? powerAdapter?.description ?? defaultChargerName : nil,
                 deviceKind: primaryKind,
                 downstreamDeviceNames: downstreamNames,
                 physicalCapabilityMbps: capability,
@@ -154,10 +163,12 @@ public struct UsbCInspectorService: Sendable {
                 usesThunderboltLink: usesThunderboltLink,
                 thunderboltGeneration: thunderbolt?.thunderboltGeneration ?? phy?.thunderboltGeneration,
                 hasUSB4Capability: hasUSB4Evidence,
-                pdVoltageVolts: effectivePowerAdapter?.voltageVolts,
-                pdCurrentAmps: effectivePowerAdapter?.currentAmps,
-                pdPowerWatts: effectivePowerAdapter?.watts,
-                dpAltModeActive: usbDevice?.dpAltModeActive == true || thunderbolt?.dpAltModeActive == true
+                pdVoltageVolts: isConnected ? effectivePowerAdapter?.voltageVolts : nil,
+                pdCurrentAmps: isConnected ? effectivePowerAdapter?.currentAmps : nil,
+                pdPowerWatts: isConnected ? effectivePowerAdapter?.watts : nil,
+                dpAltModeActive: usbDevice?.dpAltModeActive == true || thunderbolt?.dpAltModeActive == true,
+                isChargingOnly: isChargingOnly,
+                isMagSafe: portKind == .magSafe
             )
             let analysis = UsbCBottleneckAnalyzer.analyze(analysisInput)
 
@@ -166,12 +177,15 @@ public struct UsbCInspectorService: Sendable {
                 connectedDeviceName: analysisInput.connectedDeviceName,
                 linkProtocol: analysis.linkProtocol,
                 negotiatedSpeedMbps: analysisInput.negotiatedSpeedMbps,
-                pdVoltageVolts: effectivePowerAdapter?.voltageVolts,
-                pdCurrentAmps: effectivePowerAdapter?.currentAmps,
-                pdPowerWatts: effectivePowerAdapter?.watts,
+                pdVoltageVolts: isConnected ? effectivePowerAdapter?.voltageVolts : nil,
+                pdCurrentAmps: isConnected ? effectivePowerAdapter?.currentAmps : nil,
+                pdPowerWatts: isConnected ? effectivePowerAdapter?.watts : nil,
                 dpAltModeActive: analysisInput.dpAltModeActive,
                 bottleneckWarning: analysis.bottleneckWarning,
-                bottleneckSeverity: analysis.bottleneckSeverity
+                bottleneckSeverity: analysis.bottleneckSeverity,
+                portKind: portKind,
+                isPowerDeliveryActive: isConnected && (effectivePowerAdapter != nil || isChargingVerified),
+                realTimePowerWatts: isConnected ? effectivePowerAdapter?.inputWatts : nil
             )
         }
     }
@@ -237,6 +251,11 @@ public struct UsbCInspectorService: Sendable {
                 if merged.capabilityMbps == nil { merged.capabilityMbps = record.capabilityMbps }
                 if merged.thunderboltGeneration == nil { merged.thunderboltGeneration = record.thunderboltGeneration }
                 merged.isChargingPort = merged.isChargingPort || record.isChargingPort
+                merged.isChargingVerified = merged.isChargingVerified || record.isChargingVerified
+                if record.portKind == .magSafe { merged.portKind = .magSafe }
+                if merged.isConnectionActive == nil { merged.isConnectionActive = record.isConnectionActive }
+                merged.hasPowerInFeature = merged.hasPowerInFeature || record.hasPowerInFeature
+                if merged.pdVendorID == nil { merged.pdVendorID = record.pdVendorID }
                 result[record.physicalPortKey] = merged
             } else {
                 result[record.physicalPortKey] = record
@@ -264,35 +283,90 @@ public struct UsbCInspectorService: Sendable {
         return result
     }
 
-    static func mergedPowerAdapters(_ adapters: [UsbCPowerAdapterInfo], typeCPhys: [UsbCTypeCPhyRecord]) -> [String: UsbCPowerAdapterInfo] {
+    static func mergedPowerAdapters(_ adapters: [UsbCPowerAdapterInfo], typeCPhys: [UsbCTypeCPhyRecord]) -> (byPort: [String: UsbCPowerAdapterInfo], verifiedChargingPorts: Set<String>) {
         var result: [String: UsbCPowerAdapterInfo] = [:]
+        var verifiedChargingPorts: Set<String> = []
         var unkeyed: [UsbCPowerAdapterInfo] = []
+
+        let physByKey = Dictionary(uniqueKeysWithValues: typeCPhys.map { ($0.physicalPortKey, $0) })
 
         for adapter in adapters {
             if let key = adapter.physicalPortKey {
+                // Skip PortControllerInfo fallback when IOPort explicitly reports that port inactive.
+                if physByKey[key]?.isConnectionActive == false {
+                    continue
+                }
                 if let existing = result[key] {
                     result[key] = richerPowerAdapter(existing, adapter)
                 } else {
                     result[key] = adapter
+                }
+                if adapter.source == "ioreg-smartbattery" {
+                    verifiedChargingPorts.insert(key)
                 }
             } else {
                 unkeyed.append(adapter)
             }
         }
 
+        // 1. Exact hardware match: USB-PD SOP Vendor ID from `FedDetails` ↔ `IOPortTransportStateCC`.
+        var remainingUnkeyed: [UsbCPowerAdapterInfo] = []
+        for adapter in unkeyed {
+            if let vendorID = adapter.matchedVendorID {
+                let matchingPhys = typeCPhys.filter { $0.pdVendorID == vendorID && $0.isConnectionActive != false }
+                if matchingPhys.count == 1 {
+                    let key = matchingPhys[0].physicalPortKey
+                    var assigned = adapter
+                    assigned.physicalPortKey = key
+                    result[key] = result[key].map { richerPowerAdapter($0, assigned) } ?? assigned
+                    verifiedChargingPorts.insert(key)
+                    continue
+                }
+            }
+            remainingUnkeyed.append(adapter)
+        }
+
+        guard !remainingUnkeyed.isEmpty else { return (result, verifiedChargingPorts) }
+        let combinedUnkeyed = remainingUnkeyed.reduce(remainingUnkeyed[0]) { richerPowerAdapter($0, $1) }
+
+        // 2. If exactly one evidence-backed charging PHY exists, assign to it.
         let chargingPhys = typeCPhys.filter(\.isChargingPort)
-        if chargingPhys.count == 1, !unkeyed.isEmpty {
+        if chargingPhys.count == 1 {
             let key = chargingPhys[0].physicalPortKey
-            var merged = unkeyed.reduce(unkeyed[0]) { richerPowerAdapter($0, $1) }
-            merged.physicalPortKey = key
-            if let existing = result[key] {
-                result[key] = richerPowerAdapter(existing, merged)
-            } else {
-                result[key] = merged
+            var assigned = combinedUnkeyed
+            assigned.physicalPortKey = key
+            result[key] = result[key].map { richerPowerAdapter($0, assigned) } ?? assigned
+            if chargingPhys[0].isChargingVerified {
+                verifiedChargingPorts.insert(key)
+            }
+            return (result, verifiedChargingPorts)
+        }
+
+        // 3. Hardware fallback: when `IOPort` reports exactly one active `Power In` port
+        // (and no port already received a verified assignment), assign the active adapter to it.
+        if result.isEmpty {
+            let activeMagSafe = typeCPhys.filter { $0.portKind == .magSafe && $0.isConnectionActive == true }
+            if activeMagSafe.count == 1 {
+                let key = activeMagSafe[0].physicalPortKey
+                var assigned = combinedUnkeyed
+                assigned.physicalPortKey = key
+                result[key] = assigned
+                verifiedChargingPorts.insert(key)
+                return (result, verifiedChargingPorts)
+            }
+
+            let activePowerInPorts = typeCPhys.filter { $0.isConnectionActive == true && $0.hasPowerInFeature }
+            if activePowerInPorts.count == 1 {
+                let key = activePowerInPorts[0].physicalPortKey
+                var assigned = combinedUnkeyed
+                assigned.physicalPortKey = key
+                result[key] = assigned
+                verifiedChargingPorts.insert(key)
+                return (result, verifiedChargingPorts)
             }
         }
 
-        return result
+        return (result, verifiedChargingPorts)
     }
 
     static func richerPowerAdapter(_ lhs: UsbCPowerAdapterInfo, _ rhs: UsbCPowerAdapterInfo) -> UsbCPowerAdapterInfo {
@@ -301,7 +375,7 @@ public struct UsbCInspectorService: Sendable {
             (adapter.watts != nil ? 1 : 0) + (adapter.voltageVolts != nil ? 1 : 0) + (adapter.currentAmps != nil ? 1 : 0)
         }
         func sourcePriority(_ adapter: UsbCPowerAdapterInfo) -> Int {
-            adapter.source == "ioreg" ? 2 : 1
+            adapter.source.hasPrefix("ioreg") ? 2 : 1
         }
         let winner: UsbCPowerAdapterInfo
         if completeness(lhs) != completeness(rhs) {
@@ -313,6 +387,8 @@ public struct UsbCInspectorService: Sendable {
         }
         var merged = winner
         if merged.description?.isEmpty != false { merged.description = lhs.description ?? rhs.description }
+        if merged.inputWatts == nil { merged.inputWatts = lhs.inputWatts ?? rhs.inputWatts }
+        if merged.matchedVendorID == nil { merged.matchedVendorID = lhs.matchedVendorID ?? rhs.matchedVendorID }
         merged.isWireless = lhs.isWireless || rhs.isWireless
         if merged.physicalPortKey == nil { merged.physicalPortKey = lhs.physicalPortKey ?? rhs.physicalPortKey }
         return merged

@@ -21,7 +21,8 @@ public struct UsbCAnalysisInput: Equatable, Sendable, Codable {
     public var pdCurrentAmps: Double? = nil
     public var pdPowerWatts: Double? = nil
     public var dpAltModeActive: Bool = false
-
+    public var isChargingOnly: Bool = false
+    public var isMagSafe: Bool = false
 }
 
 public struct UsbCAnalysisResult: Equatable, Sendable, Codable {
@@ -53,6 +54,10 @@ public enum UsbCBottleneckAnalyzer {
 
     public static func linkProtocol(for input: UsbCAnalysisInput) -> String {
         guard input.isConnected else { return "未连接" }
+
+        if input.isChargingOnly {
+            return input.isMagSafe ? "MagSafe 充电" : "USB PD 充电"
+        }
 
         if input.usesThunderboltLink {
             if let generation = input.thunderboltGeneration {

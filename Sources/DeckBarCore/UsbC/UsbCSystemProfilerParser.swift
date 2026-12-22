@@ -174,6 +174,9 @@ public enum UsbCSystemProfilerParser {
             let normalizedKeys = Set(dictionary.keys.map(UsbCValueExtractor.normalizedKey))
             let hasChargerContext = normalizedKeys.contains { $0.contains("charger") || $0.contains("acadapter") }
             guard hasChargerContext else { continue }
+            if let connected = UsbCValueExtractor.bool(dictionary, keys: ["sppower_battery_charger_connected", "charger_connected", "connected"]), !connected {
+                continue
+            }
 
             let watts = UsbCValueExtractor.double(dictionary, keys: ["sppower_ac_charger_watts", "charger_watts", "watts", "Watts", "wattage"])
             let rawVoltage = UsbCValueExtractor.double(dictionary, keys: ["sppower_ac_charger_voltage", "charger_voltage", "voltage", "Voltage"])
@@ -181,7 +184,7 @@ public enum UsbCSystemProfilerParser {
             let description = UsbCValueExtractor.string(dictionary, keys: ["sppower_ac_charger_description", "sppower_ac_charger_name", "description", "Description", "name", "_name"])
             let isWireless = UsbCValueExtractor.bool(dictionary, keys: ["sppower_ac_charger_iswireless", "is_wireless", "isWireless", "IsWireless"]) ?? false
 
-            guard watts != nil || rawVoltage != nil || rawCurrent != nil else { continue }
+            guard (watts ?? 0) > 0 || (rawVoltage ?? 0) > 0 || (rawCurrent ?? 0) > 0 else { continue }
             adapters.append(
                 UsbCPowerAdapterInfo(
                     watts: watts,

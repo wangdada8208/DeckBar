@@ -1179,16 +1179,21 @@ final class DeckBarAppModel {
     private func updatePowerSchedule() {
         let needsSafety = latestState.clamshellRequested || latestState.clamshellArmed
             || latestState.powerKeep.preventIdleSleep != .off
-        guard isRunning, needsSafety, !systemSleeping else {
+        let needsLiveBattery = isPopoverOpen && !samplingSuspended
+        guard isRunning, (needsSafety || needsLiveBattery), !systemSleeping else {
             polling.cancel(.power)
             return
         }
         polling.schedule(.power, every: .seconds(10), tolerance: .seconds(2)) { [weak self] in
             guard let self else { return }
-            // Renew the 30s helper lease on this cadence so an armed
-            // clamshell mode does not self-disarm between safety passes.
-            _ = await coordinator.heartbeatClamshellLease()
-            _ = await coordinator.evaluatePowerSafety()
+            if needsSafety {
+                // Renew the 30s helper lease on this cadence so an armed
+                // clamshell mode does not self-disarm between safety passes.
+                _ = await coordinator.heartbeatClamshellLease()
+                _ = await coordinator.evaluatePowerSafety()
+            } else {
+                await coordinator.refreshPowerSource()
+            }
             await publishState()
         }
     }

@@ -21,6 +21,9 @@ struct SystemTabView: View {
                         }
                     }
                     SensorStrip(telemetry: telemetry)
+                    if let battery = model.batteryStatus, shouldShowPowerCard(battery) {
+                        PowerSummaryCard(battery: battery)
+                    }
                 } else {
                     EmptyStateCard(
                         title: "正在采样",
@@ -131,6 +134,15 @@ struct SystemTabView: View {
             .lineLimit(1)
             .minimumScaleFactor(0.7)
         }
+    }
+
+    private func shouldShowPowerCard(_ battery: BatteryStatus) -> Bool {
+        battery.isOnACPower
+            || battery.isCharging
+            || battery.inputPowerWatts != nil
+            || battery.powerWatts != nil
+            || battery.timeToFullMinutes != nil
+            || battery.timeToEmptyMinutes != nil
     }
 
     private func categoryAction(_ category: SystemMetricCategory) -> (() -> Void)? {
@@ -304,6 +316,94 @@ private struct SensorCapsule: View {
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity)
         .deckBarGlass(in: Capsule())
+    }
+}
+
+private struct PowerSummaryCard: View {
+    let battery: BatteryStatus
+
+    var body: some View {
+        let tint = stateColor
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: stateSymbol)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(tint)
+                    .frame(width: 20, height: 20)
+                    .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                Text(stateTitle)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary.opacity(0.9))
+                if let percent = battery.percentage {
+                    Text("\(percent.value)%")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 6)
+                if let estimate = BatteryFormatting.timeEstimateSummary(for: battery) {
+                    DeckBarPill(text: estimate, color: tint)
+                }
+            }
+
+            HStack(spacing: 10) {
+                if let adapterSpec = BatteryFormatting.adapterSpecSummary(for: battery) {
+                    metricItem(title: "适配器", value: adapterSpec)
+                }
+                if let inputWatts = battery.inputPowerWatts {
+                    metricItem(title: "实时输入", value: TelemetryFormatting.power(inputWatts))
+                }
+                if let batteryWatts = battery.powerWatts, abs(batteryWatts) >= 0.1 {
+                    let isChargeFlow = battery.isCharging || batteryWatts > 0
+                    metricItem(
+                        title: isChargeFlow ? "充入电池" : "电池放电",
+                        value: TelemetryFormatting.power(abs(batteryWatts))
+                    )
+                }
+                if let loadWatts = battery.systemLoadWatts {
+                    metricItem(title: "整机负载", value: TelemetryFormatting.power(loadWatts))
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .deckBarGlass(
+            in: RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous),
+            tint: tint.opacity(0.32)
+        )
+    }
+
+    private func metricItem(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .deckBarSecondaryCaption2()
+            Text(value)
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .lineLimit(1)
+        }
+    }
+
+    private var stateTitle: String {
+        if battery.isCharging { return "正在充电" }
+        if battery.isFullyCharged && battery.isOnACPower { return "电源供电 · 已充满" }
+        if battery.isOnACPower { return "电源供电" }
+        return "使用电池"
+    }
+
+    private var stateSymbol: String {
+        if battery.isCharging || battery.isOnACPower { return DeckBarSymbols.bolt }
+        guard let value = battery.percentage?.value else { return DeckBarSymbols.battery50 }
+        if value >= 75 { return DeckBarSymbols.battery100 }
+        if value >= 50 { return DeckBarSymbols.battery75 }
+        if value >= 25 { return DeckBarSymbols.battery50 }
+        return DeckBarSymbols.battery25
+    }
+
+    private var stateColor: Color {
+        if battery.isCharging { return DeckBarTheme.green }
+        if battery.isOnACPower { return DeckBarTheme.cyan }
+        if let value = battery.percentage?.value, value <= 20 { return DeckBarTheme.red }
+        return DeckBarTheme.amber
     }
 }
 #endif

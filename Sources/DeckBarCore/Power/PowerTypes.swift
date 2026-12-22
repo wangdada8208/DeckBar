@@ -44,16 +44,36 @@ public struct BatteryStatus: Equatable, Sendable, Codable {
     public let isOnACPower: Bool
     public let powerWatts: Double?
     public let healthFraction: Double?
+    public let systemLoadWatts: Double?
+    public let inputPowerWatts: Double?
+    public let adapterWatts: Double?
+    public let adapterVoltageVolts: Double?
+    public let adapterCurrentAmps: Double?
+    public let timeToFullMinutes: Int?
+    public let timeToEmptyMinutes: Int?
+    public let isFullyCharged: Bool
 
     public init(
         percentage: BatteryPercentage?, isCharging: Bool, isOnACPower: Bool,
-        powerWatts: Double? = nil, healthFraction: Double? = nil
+        powerWatts: Double? = nil, healthFraction: Double? = nil,
+        systemLoadWatts: Double? = nil, inputPowerWatts: Double? = nil,
+        adapterWatts: Double? = nil, adapterVoltageVolts: Double? = nil,
+        adapterCurrentAmps: Double? = nil, timeToFullMinutes: Int? = nil,
+        timeToEmptyMinutes: Int? = nil, isFullyCharged: Bool = false
     ) {
         self.percentage = percentage
         self.isCharging = isCharging
         self.isOnACPower = isOnACPower
         self.powerWatts = powerWatts
         self.healthFraction = healthFraction
+        self.systemLoadWatts = systemLoadWatts
+        self.inputPowerWatts = inputPowerWatts
+        self.adapterWatts = adapterWatts
+        self.adapterVoltageVolts = adapterVoltageVolts
+        self.adapterCurrentAmps = adapterCurrentAmps
+        self.timeToFullMinutes = timeToFullMinutes
+        self.timeToEmptyMinutes = timeToEmptyMinutes
+        self.isFullyCharged = isFullyCharged
     }
 }
 
