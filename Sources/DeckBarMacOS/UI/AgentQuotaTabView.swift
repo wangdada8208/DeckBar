@@ -20,7 +20,14 @@ struct AgentQuotaTabView: View {
                     InfoBanner(text: error, systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
                 }
 
-                if snapshots.isEmpty {
+                if !model.isFeatureUnlocked(.agentQuota) {
+                    ProFeatureLockCard(
+                        feature: .agentQuota,
+                        detail: "聚合 Claude Code、Codex、Cursor、Devin 与 Antigravity 的实时额度与低额提醒。"
+                    ) {
+                        model.requestOpenSettings()
+                    }
+                } else if snapshots.isEmpty {
                     EmptyStateCard(
                         title: "未检测到本地 Agent",
                         message: "安装并登录 Claude Code、Codex、Gemini、Devin 或 Cursor 后，这里会自动显示额度。打开“显示未安装”也能查看未安装项。",

@@ -126,6 +126,48 @@ final class DeckBarAppModel {
 
     let airPodsHighStereo: MacAirPodsHighStereoController
     let processDrilldown: SystemProcessDrilldownController
+    let licenseController: MacLicenseController
+    private(set) var openSettingsRequestID = 0
+
+    var featureGate: DeckBarFeatureGate { licenseController.featureGate }
+    var isProUnlocked: Bool { featureGate.isProUnlocked }
+
+    func isFeatureUnlocked(_ feature: DeckBarFeature) -> Bool {
+        featureGate.isUnlocked(feature)
+    }
+
+    @discardableResult
+    func activateProLicense(_ key: String) -> Bool {
+        let ok = licenseController.activate(key: key)
+        if ok {
+            applyMouseScrollConfiguration()
+            refreshSchedules()
+        }
+        return ok
+    }
+
+    func deactivateProLicense() {
+        licenseController.deactivate()
+        applyMouseScrollConfiguration()
+        refreshSchedules()
+    }
+
+    func openProPurchasePage() {
+        guard let url = URL(string: DeckBarLicenseConstants.purchaseURLString) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    func requestOpenSettings() {
+        openSettingsRequestID &+= 1
+    }
+
+    var visibleClipboardEntries: [ClipboardEntry] {
+        let maxCount = featureGate.maxClipboardEntries
+        if clipboardEntries.count <= maxCount {
+            return clipboardEntries
+        }
+        return Array(clipboardEntries.prefix(maxCount))
+    }
 
     private enum LiveControl: Hashable, Sendable {
         case brightness(DisplayID)
@@ -168,7 +210,8 @@ final class DeckBarAppModel {
         updateService: AppUpdaterService? = nil,
         startupDisplayBackend: MacDisplayBackend? = nil,
         enablesLiveHardwareMonitors: Bool = false,
-        processInspector: (any ProcessInspecting)? = nil
+        processInspector: (any ProcessInspecting)? = nil,
+        licenseController: MacLicenseController? = nil
     ) {
         self.coordinator = coordinator
         self.startupDisplayBackend = startupDisplayBackend
@@ -176,6 +219,7 @@ final class DeckBarAppModel {
         self.quotaNotifier = quotaNotifier
         self.updateService = updateService ?? Self.makeDefaultUpdateService()
         self.enablesLiveHardwareMonitors = enablesLiveHardwareMonitors
+        self.licenseController = licenseController ?? MacLicenseController()
         airPodsHighStereo = MacAirPodsHighStereoController(defaults: enablesLiveHardwareMonitors ? .standard : nil)
         let resolvedInspector = processInspector ?? (enablesLiveHardwareMonitors ? MacProcessInspector() : NoopProcessInspector())
         processDrilldown = SystemProcessDrilldownController(inspector: resolvedInspector)
@@ -424,6 +468,10 @@ final class DeckBarAppModel {
     }
 
     func toggleClamshell(enabled: Bool) {
+        if enabled && !isFeatureUnlocked(.clamshellKeepAwake) {
+            requestOpenSettings()
+            return
+        }
         runCoordinatorAction { try await self.coordinator.setClamshellEnabled(enabled) }
     }
 
@@ -521,6 +569,10 @@ final class DeckBarAppModel {
     }
 
     func setSmoothMouseScrollEnabled(_ enabled: Bool) {
+        if enabled && !isFeatureUnlocked(.smoothMouseScroll) {
+            requestOpenSettings()
+            return
+        }
         applyBool(enabled, isEnabled: { self.mouseScrollSettings.smoothMouseScrollEnabled }, set: { self.mouseScrollSettings.smoothMouseScrollEnabled = $0 }, key: "mouseScroll.smoothEnabled") { self.applyMouseScrollConfiguration() }
     }
 
@@ -554,6 +606,10 @@ final class DeckBarAppModel {
     }
 
     func setClipboardPasteOnSelectEnabled(_ enabled: Bool) {
+        if enabled && !isFeatureUnlocked(.clipboardProFeatures) {
+            requestOpenSettings()
+            return
+        }
         applyBool(enabled, isEnabled: { self.clipboardSettings.pasteOnSelectEnabled }, set: { self.clipboardSettings.pasteOnSelectEnabled = $0 }, key: "clipboard.pasteOnSelectEnabled") {
             if enabled { self.refreshAccessibilityStatus() }
         }
@@ -562,7 +618,10 @@ final class DeckBarAppModel {
     func selectClipboardEntry(_ entry: ClipboardEntry) {
         clipboardMonitor?.copyEntryToPasteboard(entry)
         showClipboardCopiedFeedback("已复制")
-        if clipboardSettings.pasteOnSelectEnabled, enablesLiveHardwareMonitors, MacAccessibilityPermission.isTrusted() {
+        if isFeatureUnlocked(.clipboardProFeatures),
+           clipboardSettings.pasteOnSelectEnabled,
+           enablesLiveHardwareMonitors,
+           MacAccessibilityPermission.isTrusted() {
             onRequestClosePopover?()
             spawn {
                 try? await Task.sleep(for: .milliseconds(100))
@@ -572,6 +631,10 @@ final class DeckBarAppModel {
     }
 
     func toggleClipboardPin(id: UUID) {
+        guard isFeatureUnlocked(.clipboardProFeatures) else {
+            requestOpenSettings()
+            return
+        }
         clipboardMonitor?.togglePin(id: id)
     }
 

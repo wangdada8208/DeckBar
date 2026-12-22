@@ -17,6 +17,10 @@ public enum GitHubReleaseParser {
             throw UpdateFailure.invalidReleasePayload
         }
 
+        if release["version"] is String, release["tag_name"] == nil {
+            return try parseWebsiteManifest(data: data, architecture: architecture)
+        }
+
         guard let tagName = release["tag_name"] as? String,
               let releaseURL = release["html_url"] as? String,
               let assetObjects = release["assets"] as? [[String: Any]] else {
@@ -66,6 +70,63 @@ public enum GitHubReleaseParser {
             zipAsset: zipAsset,
             checksumAsset: checksumAsset,
             publishedAt: publishedAt
+        )
+    }
+
+    public static func parseWebsiteManifest(
+        data: Data,
+        architecture: String = currentArchitecture,
+        releasePageURL: String = "https://deckbar.wangdada8208.xyz/"
+    ) throws -> AvailableUpdate {
+        let manifest: WebsiteUpdateManifest
+        do {
+            manifest = try JSONDecoder().decode(WebsiteUpdateManifest.self, from: data)
+        } catch {
+            throw UpdateFailure.invalidReleasePayload
+        }
+
+        guard let version = SemanticVersion(parsing: manifest.version) else {
+            throw UpdateFailure.invalidReleaseVersion(manifest.version)
+        }
+        guard let assetInfo = manifest.asset(for: architecture) else {
+            throw UpdateFailure.noCompatibleAsset(architecture: architecture)
+        }
+        guard let zipURL = URL(string: assetInfo.zipUrl),
+              let scheme = zipURL.scheme?.lowercased(),
+              scheme == "https" || scheme == "http" else {
+            throw UpdateFailure.invalidReleasePayload
+        }
+        guard assetInfo.size > 0 else {
+            throw UpdateFailure.invalidReleasePayload
+        }
+        let normalizedHash = assetInfo.sha256.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard isValidSHA256Hex(normalizedHash) else {
+            throw UpdateFailure.invalidChecksumManifest
+        }
+
+        let tagName = "v\(version)"
+        let inferredName = zipURL.lastPathComponent.isEmpty
+            ? "DeckBar-\(tagName)-\(architecture.lowercased()).zip"
+            : zipURL.lastPathComponent
+        let zipAsset = ReleaseAsset(
+            id: manifest.build ?? 0,
+            name: inferredName,
+            apiURL: assetInfo.zipUrl,
+            browserDownloadURL: assetInfo.zipUrl,
+            sizeBytes: assetInfo.size
+        )
+        let publishedAt = manifest.publishedAt.flatMap(parseGitHubDate)
+
+        return AvailableUpdate(
+            version: version,
+            tagName: tagName,
+            releaseURL: assetInfo.dmgUrl ?? releasePageURL,
+            releaseNotes: manifest.releaseNotes ?? "",
+            zipAsset: zipAsset,
+            checksumAsset: nil,
+            publishedAt: publishedAt,
+            expectedSHA256: normalizedHash,
+            buildNumber: manifest.build
         )
     }
 

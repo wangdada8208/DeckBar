@@ -7,26 +7,35 @@ struct UsbCPortsSectionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
-            InfoBanner(text: "这里只展示设备当前已经协商成功的真实规格，不推测线材或接口没有启用时的理论上限。")
-
-            if let error = model.usbCError {
-                InfoBanner(text: "接口信息暂时不可用：\(error)", systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
-            }
-
-            if model.isRefreshingUsbC && model.usbCPorts.isEmpty {
-                scanningState
-            } else if !model.isRefreshingUsbC && model.usbCPorts.isEmpty {
-                EmptyStateCard(
-                    title: "已完成扫描",
-                    message: "当前未检测到外接 Type-C 设备。接入扩展坞、硬盘、显示器或充电器后，可重新扫描。",
-                    systemImage: DeckBarSymbols.ports,
-                    buttonTitle: "重新扫描"
+            if !model.isFeatureUnlocked(.usbCDiagnostics) {
+                ProFeatureLockCard(
+                    feature: .usbCDiagnostics,
+                    detail: "查看 USB-C / 雷雳端口当前协商速率、PD 供电功率与 DP 视频通道瓶颈诊断。"
                 ) {
-                    model.refreshUsbCPorts()
+                    model.requestOpenSettings()
                 }
             } else {
-                ForEach(model.usbCPorts) { port in
-                    UsbCPortCardView(port: port)
+                InfoBanner(text: "这里只展示设备当前已经协商成功的真实规格，不推测线材或接口没有启用时的理论上限。")
+
+                if let error = model.usbCError {
+                    InfoBanner(text: "接口信息暂时不可用：\(error)", systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
+                }
+
+                if model.isRefreshingUsbC && model.usbCPorts.isEmpty {
+                    scanningState
+                } else if !model.isRefreshingUsbC && model.usbCPorts.isEmpty {
+                    EmptyStateCard(
+                        title: "已完成扫描",
+                        message: "当前未检测到外接 Type-C 设备。接入扩展坞、硬盘、显示器或充电器后，可重新扫描。",
+                        systemImage: DeckBarSymbols.ports,
+                        buttonTitle: "重新扫描"
+                    ) {
+                        model.refreshUsbCPorts()
+                    }
+                } else {
+                    ForEach(model.usbCPorts) { port in
+                        UsbCPortCardView(port: port)
+                    }
                 }
             }
         }

@@ -28,8 +28,13 @@ private let uiTestTelemetry = SystemSnapshot(
 )
 
 @MainActor
-private func makeUIModel() -> DeckBarAppModel {
+private func makeUIModel(isGateEnforced: Bool = false) -> DeckBarAppModel {
     let quotaHub = AgentQuotaHub(providers: [])
+    let tempStore = LicenseKeyFileStore(
+        fileURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent("DeckBarUITest-\(UUID().uuidString)/license.key")
+    )
+    let licenseController = MacLicenseController(store: tempStore, isGateEnforced: isGateEnforced)
     return DeckBarAppModel(
         coordinator: DeckBarCoordinator(
             displayBackend: MockDisplayBackend(displays: []),
@@ -38,7 +43,8 @@ private func makeUIModel() -> DeckBarAppModel {
             agentQuotaHub: quotaHub
         ),
         agentQuotaHub: quotaHub,
-        quotaNotifier: UITestQuotaNotifier()
+        quotaNotifier: UITestQuotaNotifier(),
+        licenseController: licenseController
     )
 }
 
@@ -287,18 +293,28 @@ final class PopoverFittingSizeTests: XCTestCase {
 
     @MainActor
     func testDarkAquaPopoverFitsEachPage() async throws {
-        try await assertPopoverFitsEachPage(appearance: .darkAqua, colorScheme: .dark)
+        try await assertPopoverFitsEachPage(appearance: .darkAqua, colorScheme: .dark, isGateEnforced: false)
     }
 
     @MainActor
     func testAquaPopoverFitsEachPage() async throws {
-        try await assertPopoverFitsEachPage(appearance: .aqua, colorScheme: .light)
+        try await assertPopoverFitsEachPage(appearance: .aqua, colorScheme: .light, isGateEnforced: false)
     }
 
     @MainActor
-    private func assertPopoverFitsEachPage(appearance: NSAppearance.Name, colorScheme: ColorScheme) async throws {
+    func testFreeTierDarkAquaPopoverFitsEachPage() async throws {
+        try await assertPopoverFitsEachPage(appearance: .darkAqua, colorScheme: .dark, isGateEnforced: true)
+    }
+
+    @MainActor
+    func testFreeTierAquaPopoverFitsEachPage() async throws {
+        try await assertPopoverFitsEachPage(appearance: .aqua, colorScheme: .light, isGateEnforced: true)
+    }
+
+    @MainActor
+    private func assertPopoverFitsEachPage(appearance: NSAppearance.Name, colorScheme: ColorScheme, isGateEnforced: Bool) async throws {
         _ = NSApplication.shared
-        let model = makeUIModel()
+        let model = makeUIModel(isGateEnforced: isGateEnforced)
         let sampleEntries: [ProcessUsageEntry] = (1...12).map { (index: Int) -> ProcessUsageEntry in
             let descending = Double(13 - index)
             return ProcessUsageEntry(

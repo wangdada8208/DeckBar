@@ -183,6 +183,11 @@ struct DeckBarPopoverView: View {
                 selectedTab = model.requestedTab
             }
         }
+        .onChange(of: model.openSettingsRequestID) { _, _ in
+            animate {
+                surface = .settings
+            }
+        }
     }
 
     private var preferredHeight: CGFloat {
@@ -252,8 +257,14 @@ struct DeckBarPopoverView: View {
         case .clipboard: ClipboardTabView(model: model)
         case .system:
             SystemTabView(model: model) { category in
-                animate {
-                    surface = .processDrilldown(category)
+                if model.isFeatureUnlocked(.processDrilldown) {
+                    animate {
+                        surface = .processDrilldown(category)
+                    }
+                } else {
+                    animate {
+                        surface = .settings
+                    }
                 }
             }
         case .quota: AgentQuotaTabView(model: model)
