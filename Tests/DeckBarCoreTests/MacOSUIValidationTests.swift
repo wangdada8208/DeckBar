@@ -312,6 +312,63 @@ final class PopoverFittingSizeTests: XCTestCase {
     }
 
     @MainActor
+    func testFirstRunLaunchOpensMainPopoverAtDefaultHeightAndTogglesOnboardingState() async throws {
+        let key = "app.hasCompletedOnboarding"
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+        UserDefaults.standard.set(false, forKey: key)
+
+        _ = NSApplication.shared
+        let model = makeUIModel(isGateEnforced: false)
+        XCTAssertFalse(model.hasCompletedOnboarding)
+
+        var preferredHeight: CGFloat = 0
+        let root = DeckBarPopoverView(model: model) {
+            preferredHeight = $0
+        }
+        .environment(\.colorScheme, .dark)
+        let hosting = NSHostingView(rootView: root)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: DeckBarTheme.windowWidth, height: DeckBarTheme.defaultWindowHeight),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.appearance = try XCTUnwrap(NSAppearance(named: .darkAqua))
+        window.contentView = hosting
+        defer { window.close() }
+
+        for _ in 0..<50 {
+            hosting.layoutSubtreeIfNeeded()
+            let size = hosting.fittingSize
+            if abs(size.height - DeckBarTheme.defaultWindowHeight) <= 0.5,
+               abs(preferredHeight - DeckBarTheme.defaultWindowHeight) <= 0.5 {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        XCTAssertEqual(hosting.fittingSize.width, DeckBarTheme.windowWidth, accuracy: 0.5)
+        XCTAssertEqual(hosting.fittingSize.height, DeckBarTheme.defaultWindowHeight, accuracy: 0.5)
+        XCTAssertEqual(preferredHeight, DeckBarTheme.defaultWindowHeight, accuracy: 0.5)
+
+        model.completeOnboarding()
+        XCTAssertTrue(model.hasCompletedOnboarding)
+        XCTAssertEqual(UserDefaults.standard.object(forKey: key) as? Bool, true)
+
+        model.resetOnboarding()
+        XCTAssertFalse(model.hasCompletedOnboarding)
+        XCTAssertEqual(UserDefaults.standard.object(forKey: key) as? Bool, false)
+    }
+
+    @MainActor
     private func assertPopoverFitsEachPage(appearance: NSAppearance.Name, colorScheme: ColorScheme, isGateEnforced: Bool) async throws {
         _ = NSApplication.shared
         let model = makeUIModel(isGateEnforced: isGateEnforced)
@@ -346,8 +403,7 @@ final class PopoverFittingSizeTests: XCTestCase {
             + [
                 (.main, .display, .keepAwake, 453...520),
                 (.main, .quota, .clamshell, 453...520),
-                (.settings, .display, .none, 520...520),
-                (.onboarding, .display, .none, 500...500)
+                (.settings, .display, .none, 520...520)
             ]
 
         for (surface, tab, panel, heightRange) in pages {

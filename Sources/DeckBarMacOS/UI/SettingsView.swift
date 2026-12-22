@@ -6,7 +6,7 @@ import SwiftUI
 struct SettingsView: View {
     let model: DeckBarAppModel
     let onBack: () -> Void
-    let onShowOnboarding: () -> Void
+    let onShowSetupStrip: () -> Void
     @State private var gitHubTokenInput = ""
     @State private var showsTokenEditor = false
     @State private var licenseKeyInput = ""
@@ -444,11 +444,11 @@ struct SettingsView: View {
     private var helpSection: some View {
         SettingsSection(title: "帮助", systemImage: DeckBarSymbols.help, color: DeckBarTheme.violet) {
             HStack(spacing: 10) {
-                DeckBarTextPair(title: "重新查看使用引导", detail: "重新介绍菜单栏入口、常用设置和权限说明。", prominent: true)
+                DeckBarTextPair(title: "首次使用快速设置", detail: "在主界面重新显示开机自启、菜单栏与权限快捷设置。", prominent: true)
                 Spacer()
                 Button("打开") {
                     model.resetOnboarding()
-                    onShowOnboarding()
+                    onShowSetupStrip()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)

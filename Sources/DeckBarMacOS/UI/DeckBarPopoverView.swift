@@ -4,7 +4,7 @@ import DeckBarCore
 import SwiftUI
 
 enum DeckBarPopoverSurfaceKind: Equatable {
-    case main, settings, onboarding
+    case main, settings
     case processDrilldown(SystemMetricCategory)
 
     var drilldownCategory: SystemMetricCategory? {
@@ -85,7 +85,7 @@ struct DeckBarPopoverView: View {
     ) {
         self.model = model
         self.onPreferredHeightChange = onPreferredHeightChange
-        _surface = State(initialValue: initialSurface ?? (model.hasCompletedOnboarding ? .main : .onboarding))
+        _surface = State(initialValue: initialSurface ?? .main)
         _selectedTab = State(initialValue: initialTab)
         _activeQuickPanel = State(initialValue: initialQuickPanel)
     }
@@ -95,14 +95,6 @@ struct DeckBarPopoverView: View {
             VisualEffectBackground()
 
             switch surface {
-            case .onboarding:
-                OnboardingView(model: model) {
-                    animate {
-                        surface = .main
-                    }
-                }
-                .padding(DeckBarTheme.outerPadding)
-                .transition(.opacity.combined(with: .scale(scale: 0.98)))
             case .settings:
                 SettingsView(
                     model: model,
@@ -111,9 +103,10 @@ struct DeckBarPopoverView: View {
                             surface = .main
                         }
                     },
-                    onShowOnboarding: {
+                    onShowSetupStrip: {
                         animate {
-                            surface = .onboarding
+                            activeQuickPanel = .none
+                            surface = .main
                         }
                     }
                 )
@@ -156,6 +149,7 @@ struct DeckBarPopoverView: View {
         }
         .frame(width: DeckBarTheme.windowWidth, height: preferredHeight)
         .animation(reduceMotion ? nil : DeckBarTheme.spring, value: surface)
+        .animation(reduceMotion ? nil : DeckBarTheme.spring, value: shouldShowSetupStrip)
         .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: model.errorMessage)
         .onPreferenceChange(PopoverRegionHeightKey.self) { heights in
             let rounded = heights.mapValues { $0.rounded(.up) }
@@ -192,7 +186,6 @@ struct DeckBarPopoverView: View {
 
     private var preferredHeight: CGFloat {
         switch surface {
-        case .onboarding: return 500
         case .settings: return DeckBarTheme.maximumWindowHeight
         case .processDrilldown: return DeckBarTheme.defaultWindowHeight
         case .main:
@@ -201,14 +194,24 @@ struct DeckBarPopoverView: View {
         }
     }
 
+    private var shouldShowSetupStrip: Bool {
+        FirstRunSetupStrip.shouldDisplay(
+            hasCompletedOnboarding: model.hasCompletedOnboarding,
+            activeQuickPanel: activeQuickPanel,
+            shouldShowUpdateBanner: model.shouldShowUpdateBanner
+        )
+    }
+
     private var mainSurface: some View {
         VStack(spacing: DeckBarTheme.cardSpacing) {
             VStack(spacing: DeckBarTheme.cardSpacing) {
                 HeaderView(
                     model: model,
-                    onShowOnboarding: {
+                    onShowSetupStrip: {
                         animate {
-                            surface = .onboarding
+                            model.resetOnboarding()
+                            activeQuickPanel = .none
+                            surface = .main
                         }
                     },
                     onShowSettings: {
@@ -217,6 +220,23 @@ struct DeckBarPopoverView: View {
                         }
                     }
                 )
+
+                if shouldShowSetupStrip {
+                    FirstRunSetupStrip(
+                        model: model,
+                        onOpenMenuBarSettings: {
+                            animate {
+                                surface = .settings
+                            }
+                        },
+                        onDismiss: {
+                            animate {
+                                model.completeOnboarding()
+                            }
+                        }
+                    )
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
 
                 // Expanding a QuickPanel temporarily hides the update banner
                 // so the panel gets the full height budget instead of being
@@ -284,7 +304,7 @@ struct DeckBarPopoverView: View {
 
 private struct HeaderView: View {
     let model: DeckBarAppModel
-    let onShowOnboarding: () -> Void
+    let onShowSetupStrip: () -> Void
     let onShowSettings: () -> Void
 
     var body: some View {
@@ -298,7 +318,7 @@ private struct HeaderView: View {
             Spacer()
             DeckBarGlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
-                    DeckBarIconButton(systemImage: DeckBarSymbols.help, nativeGlass: true, helpText: "使用引导", action: onShowOnboarding)
+                    DeckBarIconButton(systemImage: DeckBarSymbols.help, nativeGlass: true, helpText: "首次使用快速设置", action: onShowSetupStrip)
                     DeckBarIconButton(systemImage: DeckBarSymbols.settings, nativeGlass: true, helpText: "设置", action: onShowSettings)
                     DeckBarIconButton(systemImage: DeckBarSymbols.power, nativeGlass: true, helpText: "退出 DeckBar") {
                         NSApp.terminate(nil)

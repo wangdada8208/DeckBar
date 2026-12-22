@@ -7,8 +7,53 @@ import XCTest
 
 final class MacPresentationPropertyTests: XCTestCase, @unchecked Sendable {
     @MainActor
-    func testOnboardingQuotaPlaceholderMatchesStatusFormatter() {
-        XCTAssertEqual(OnboardingView.previewPlaceholder(for: [.quota]), "AI 86%")
+    func testFirstRunSetupStripVisibilityAndPermissionPresentations() {
+        XCTAssertTrue(FirstRunSetupStrip.shouldDisplay(
+            hasCompletedOnboarding: false,
+            activeQuickPanel: .none,
+            shouldShowUpdateBanner: false
+        ))
+        XCTAssertFalse(FirstRunSetupStrip.shouldDisplay(
+            hasCompletedOnboarding: true,
+            activeQuickPanel: .none,
+            shouldShowUpdateBanner: false
+        ))
+        XCTAssertFalse(FirstRunSetupStrip.shouldDisplay(
+            hasCompletedOnboarding: false,
+            activeQuickPanel: .keepAwake,
+            shouldShowUpdateBanner: false
+        ))
+        XCTAssertFalse(FirstRunSetupStrip.shouldDisplay(
+            hasCompletedOnboarding: false,
+            activeQuickPanel: .clamshell,
+            shouldShowUpdateBanner: false
+        ))
+        XCTAssertFalse(FirstRunSetupStrip.shouldDisplay(
+            hasCompletedOnboarding: false,
+            activeQuickPanel: .none,
+            shouldShowUpdateBanner: true
+        ))
+
+        let untrusted = FirstRunSetupStrip.accessibilityPresentation(isTrusted: false)
+        XCTAssertFalse(untrusted.isSatisfied)
+        XCTAssertEqual(untrusted.title, "辅助功能 · 前往授权")
+
+        let trusted = FirstRunSetupStrip.accessibilityPresentation(isTrusted: true)
+        XCTAssertTrue(trusted.isSatisfied)
+        XCTAssertEqual(trusted.title, "辅助功能 · 已授权")
+
+        let notInstalled = FirstRunSetupStrip.clamshellPresentation(status: .notInstalled)
+        XCTAssertEqual(notInstalled.action, .installHelper)
+        XCTAssertEqual(notInstalled.presentation.title, "合盖助手 · 安装助手")
+
+        let needsApproval = FirstRunSetupStrip.clamshellPresentation(status: .needsApproval)
+        XCTAssertEqual(needsApproval.action, .openLoginItems)
+        XCTAssertEqual(needsApproval.presentation.title, "合盖助手 · 前往批准")
+
+        let ready = FirstRunSetupStrip.clamshellPresentation(status: .ready)
+        XCTAssertEqual(ready.action, .openLoginItems)
+        XCTAssertTrue(ready.presentation.isSatisfied)
+        XCTAssertEqual(ready.presentation.title, "合盖助手 · 已就绪")
     }
 
     // v0.4.0 b76ba0b and v0.8.0 e78f97e: symbols must resolve through the actual AppKit catalog.
