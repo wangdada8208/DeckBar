@@ -63,7 +63,7 @@ final class WebsiteUpdateManifestTests: XCTestCase, @unchecked Sendable {
             config.requiresAuthentication(environment: ["DECKBAR_UPDATE_MANIFEST_URL": "https://GITHUB.COM/wangdada8208/DeckBar/releases/latest"])
         )
         XCTAssertTrue(AppUpdateConfig(manifestURL: nil).requiresAuthentication(environment: [:]))
-        XCTAssertTrue(AppUpdateConfig(manifestURL: "http://[invalid").requiresAuthentication(environment: [:]))
+        XCTAssertTrue(AppUpdateConfig(manifestURL: "https://example.com:notaport/latest.json").requiresAuthentication(environment: [:]))
     }
 
     func testUpdaterInstallsFromWebsiteManifestWithoutChecksumAssetDownload() async {
@@ -92,8 +92,8 @@ final class WebsiteUpdateManifestTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(assetDataCalls, 0)
         XCTAssertEqual(lastSHA, validSHA)
         XCTAssertEqual(authCalls, 0)
-        XCTAssertEqual(lastFetchAuth, .none)
-        XCTAssertEqual(lastDownloadAuth, .none)
+        XCTAssertEqual(lastFetchAuth, UpdateAuthentication.none)
+        XCTAssertEqual(lastDownloadAuth, UpdateAuthentication.none)
     }
 
     func testUpdaterPreventsDowngradeFromWebsiteManifest() async {

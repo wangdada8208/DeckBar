@@ -254,7 +254,7 @@ final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
         let authCalls = await fixture.auth.authenticationCallCount
         let lastFetchAuth = await fixture.network.lastFetchAuthentication
         XCTAssertEqual(authCalls, 0)
-        XCTAssertEqual(lastFetchAuth, .none)
+        XCTAssertEqual(lastFetchAuth, UpdateAuthentication.none)
     }
 
     func testNilManifestURLCheckFetchesAuthentication() async {
