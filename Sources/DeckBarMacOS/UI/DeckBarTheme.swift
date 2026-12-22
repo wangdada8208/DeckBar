@@ -459,6 +459,125 @@ struct DeckBarIconButton: View {
     }
 }
 
+struct DeckBarInlineConfirmIconButton: View {
+    let systemImage: String
+    let confirmTitle: String
+    let idleHelpText: String
+    let armedHelpText: String
+    var size: CGFloat = 29
+    var iconSize: CGFloat = 12
+    var nativeGlass = false
+    var isDisabled = false
+    var disarmToken: UInt64 = 0
+    var timeout: Duration = InlineConfirmationState.defaultTimeout
+    let onConfirm: () -> Void
+
+    @State private var confirmation: InlineConfirmationState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(
+        systemImage: String,
+        confirmTitle: String,
+        idleHelpText: String,
+        armedHelpText: String,
+        size: CGFloat = 29,
+        iconSize: CGFloat = 12,
+        nativeGlass: Bool = false,
+        isDisabled: Bool = false,
+        disarmToken: UInt64 = 0,
+        timeout: Duration = InlineConfirmationState.defaultTimeout,
+        initialArmed: Bool = false,
+        onConfirm: @escaping () -> Void
+    ) {
+        self.systemImage = systemImage
+        self.confirmTitle = confirmTitle
+        self.idleHelpText = idleHelpText
+        self.armedHelpText = armedHelpText
+        self.size = size
+        self.iconSize = iconSize
+        self.nativeGlass = nativeGlass
+        self.isDisabled = isDisabled
+        self.disarmToken = disarmToken
+        self.timeout = timeout
+        self.onConfirm = onConfirm
+        _confirmation = State(initialValue: InlineConfirmationState(isArmed: initialArmed && !isDisabled))
+    }
+
+    var body: some View {
+        Button {
+            let shouldExecute = withAnimation(reduceMotion ? nil : DeckBarTheme.quickSpring) {
+                confirmation.tap(isEnabled: !isDisabled)
+            }
+            if shouldExecute {
+                onConfirm()
+            }
+        } label: {
+            if confirmation.isArmed {
+                HStack(spacing: 4) {
+                    Image(systemName: systemImage)
+                        .font(.system(size: max(10, iconSize - 1), weight: .semibold))
+                    Text(confirmTitle)
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.white)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 9)
+                .frame(height: size)
+                .background(DeckBarTheme.red, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(.white.opacity(0.24), lineWidth: 0.8)
+                )
+                .contentShape(Capsule())
+                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+            } else {
+                let icon = Image(systemName: systemImage)
+                    .font(.system(size: iconSize, weight: .semibold))
+                    .foregroundStyle(isDisabled ? Color.secondary.opacity(0.45) : Color.primary.opacity(0.86))
+                    .frame(width: size, height: size)
+                    .contentShape(Circle())
+                if nativeGlass {
+                    icon.deckBarNativeGlass(in: Circle(), interactive: true)
+                } else {
+                    icon.deckBarGlass(in: Circle(), interactive: true)
+                }
+            }
+        }
+        .buttonStyle(DeckBarPressButtonStyle())
+        .disabled(isDisabled)
+        .help(confirmation.isArmed ? armedHelpText : idleHelpText)
+        .accessibilityLabel(confirmation.isArmed ? confirmTitle : idleHelpText)
+        .task(id: confirmation.isArmed ? confirmation.armGeneration : nil) {
+            guard confirmation.isArmed else { return }
+            let generation = confirmation.armGeneration
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : DeckBarTheme.quickSpring) {
+                confirmation.disarmIfExpired(for: generation)
+            }
+        }
+        .onChange(of: disarmToken) { _, _ in
+            disarm()
+        }
+        .onChange(of: isDisabled) { _, disabled in
+            if disabled {
+                disarm()
+            }
+        }
+        .onDisappear {
+            confirmation.disarm()
+        }
+    }
+
+    private func disarm() {
+        guard confirmation.isArmed else { return }
+        withAnimation(reduceMotion ? nil : DeckBarTheme.quickSpring) {
+            confirmation.disarm()
+        }
+    }
+}
+
 struct DeckBarSmallActionButton: View {
     let title: String
     let systemImage: String

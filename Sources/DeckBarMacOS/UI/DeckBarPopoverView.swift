@@ -73,6 +73,7 @@ struct DeckBarPopoverView: View {
     @State private var surface: DeckBarPopoverSurfaceKind
     @State private var measuredHeights: [PopoverHeightRegion: CGFloat] = [:]
     @State private var activeQuickPanel: DeckBarQuickPanelKind = .none
+    @State private var confirmationDisarmToken: UInt64 = 0
     @Namespace private var tabSelectionAnimation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -168,11 +169,16 @@ struct DeckBarPopoverView: View {
             onPreferredHeightChange?(preferredHeight)
         }
         .onChange(of: selectedTab) { _, tab in
+            confirmationDisarmToken &+= 1
             let showsSystemTab = surface == .main || surface.drilldownCategory != nil
             model.setDisplayedTab(showsSystemTab ? tab : nil)
         }
-        .onChange(of: surface) { _, surface in
+        .onChange(of: surface) { _, _ in
+            confirmationDisarmToken &+= 1
             syncModelTabState()
+        }
+        .onChange(of: model.popoverCloseCount) { _, _ in
+            confirmationDisarmToken &+= 1
         }
         .onChange(of: preferredHeight) { _, newHeight in
             onPreferredHeightChange?(newHeight)
@@ -206,6 +212,7 @@ struct DeckBarPopoverView: View {
             VStack(spacing: DeckBarTheme.cardSpacing) {
                 HeaderView(
                     model: model,
+                    disarmToken: confirmationDisarmToken,
                     onShowOnboarding: {
                         animate {
                             surface = .onboarding
@@ -254,7 +261,7 @@ struct DeckBarPopoverView: View {
         switch tab {
         case .display: DisplayTabView(model: model)
         case .peripherals: PeripheralsTabView(model: model)
-        case .clipboard: ClipboardTabView(model: model)
+        case .clipboard: ClipboardTabView(model: model, disarmToken: confirmationDisarmToken)
         case .system:
             SystemTabView(model: model) { category in
                 if model.isFeatureUnlocked(.processDrilldown) {
@@ -284,6 +291,7 @@ struct DeckBarPopoverView: View {
 
 private struct HeaderView: View {
     let model: DeckBarAppModel
+    let disarmToken: UInt64
     let onShowOnboarding: () -> Void
     let onShowSettings: () -> Void
 
@@ -292,15 +300,27 @@ private struct HeaderView: View {
             DeckBarMiniBadge()
             Text("DeckBar")
                 .font(.system(size: 15, weight: .bold, design: .rounded))
+                .lineLimit(1)
+                .fixedSize()
             if let battery = model.batteryStatus {
                 BatteryCapsule(battery: battery)
+                    .fixedSize()
             }
-            Spacer()
+            Spacer(minLength: 4)
             DeckBarGlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
                     DeckBarIconButton(systemImage: DeckBarSymbols.help, nativeGlass: true, helpText: "使用引导", action: onShowOnboarding)
                     DeckBarIconButton(systemImage: DeckBarSymbols.settings, nativeGlass: true, helpText: "设置", action: onShowSettings)
-                    DeckBarIconButton(systemImage: DeckBarSymbols.power, nativeGlass: true, helpText: "退出 DeckBar") {
+                    DeckBarInlineConfirmIconButton(
+                        systemImage: DeckBarSymbols.power,
+                        confirmTitle: "确认退出",
+                        idleHelpText: "退出 DeckBar",
+                        armedHelpText: "再次点按以退出 DeckBar",
+                        size: 29,
+                        iconSize: 12,
+                        nativeGlass: true,
+                        disarmToken: disarmToken
+                    ) {
                         NSApp.terminate(nil)
                     }
                 }

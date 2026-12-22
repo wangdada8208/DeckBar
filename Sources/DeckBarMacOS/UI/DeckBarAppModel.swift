@@ -129,6 +129,7 @@ final class DeckBarAppModel {
     let processDrilldown: SystemProcessDrilldownController
     let licenseController: MacLicenseController
     private(set) var openSettingsRequestID = 0
+    private(set) var popoverCloseCount: UInt64 = 0
 
     var featureGate: DeckBarFeatureGate { licenseController.featureGate }
     var isProUnlocked: Bool { featureGate.isProUnlocked }
@@ -353,6 +354,9 @@ final class DeckBarAppModel {
 
     func setPopoverVisible(_ visible: Bool) {
         isPopoverOpen = visible
+        if !visible {
+            popoverCloseCount &+= 1
+        }
         // Opening the popover is user interaction with a running app, so the
         // system cannot still be asleep: reconcile a missed didWake instead
         // of leaving samplingSuspended stuck on.

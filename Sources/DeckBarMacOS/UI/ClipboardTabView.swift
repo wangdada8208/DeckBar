@@ -5,6 +5,7 @@ import SwiftUI
 
 struct ClipboardTabView: View {
     let model: DeckBarAppModel
+    var disarmToken: UInt64 = 0
 
     @State private var searchText = ""
     @FocusState private var isSearchFocused: Bool
@@ -94,19 +95,18 @@ struct ClipboardTabView: View {
             .buttonStyle(DeckBarPressButtonStyle())
             .help(model.clipboardSettings.isRecordingEnabled ? "暂停记录剪贴板" : "恢复记录剪贴板")
 
-            Button {
+            DeckBarInlineConfirmIconButton(
+                systemImage: DeckBarSymbols.trash,
+                confirmTitle: "确认清空",
+                idleHelpText: "清空未置顶条目",
+                armedHelpText: "再次点按以清空所有未置顶条目",
+                size: 30,
+                iconSize: 11.5,
+                isDisabled: !hasUnpinnedEntries,
+                disarmToken: disarmToken
+            ) {
                 model.clearUnpinnedClipboardEntries()
-            } label: {
-                Image(systemName: DeckBarSymbols.trash)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(hasUnpinnedEntries ? Color.primary.opacity(0.86) : Color.secondary.opacity(0.45))
-                    .frame(width: 30, height: 30)
-                    .contentShape(Circle())
-                    .deckBarGlass(in: Circle(), interactive: true)
             }
-            .buttonStyle(DeckBarPressButtonStyle())
-            .disabled(!hasUnpinnedEntries)
-            .help("清空未置顶条目")
         }
     }
 

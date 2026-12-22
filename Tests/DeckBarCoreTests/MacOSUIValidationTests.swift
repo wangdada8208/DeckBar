@@ -149,6 +149,15 @@ final class AppModelLifecycleTests: XCTestCase {
         await model.publishState()
         XCTAssertEqual(model.lastAppliedRevision, applied)
     }
+    @MainActor
+    func testPopoverCloseIncrementsCloseCounterForDisarmObservers() {
+        let model = makeUIModel()
+        let initial = model.popoverCloseCount
+        model.setPopoverVisible(true)
+        XCTAssertEqual(model.popoverCloseCount, initial)
+        model.setPopoverVisible(false)
+        XCTAssertEqual(model.popoverCloseCount, initial + 1)
+    }
 }
 
 final class MacAppVersionInfoTests: XCTestCase {
@@ -287,6 +296,52 @@ final class PopoverFittingSizeTests: XCTestCase {
                 XCTAssertGreaterThan(size.height, 0)
                 XCTAssertEqual(size.height, baseline ?? size.height, accuracy: 0.5)
                 baseline = size.height
+            }
+        }
+    }
+
+    @MainActor
+    func testInlineConfirmButtonsFitIdleAndArmedWithoutClipping() {
+        for scheme in [ColorScheme.light, .dark] {
+            let specs: [(String, String, CGFloat, CGFloat, Bool)] = [
+                (DeckBarSymbols.trash, "确认清空", 30, 11.5, false),
+                (DeckBarSymbols.power, "确认退出", 29, 12, true)
+            ]
+            for (symbol, confirmTitle, size, iconSize, nativeGlass) in specs {
+                let idleView = DeckBarInlineConfirmIconButton(
+                    systemImage: symbol,
+                    confirmTitle: confirmTitle,
+                    idleHelpText: confirmTitle,
+                    armedHelpText: confirmTitle,
+                    size: size,
+                    iconSize: iconSize,
+                    nativeGlass: nativeGlass,
+                    initialArmed: false,
+                    onConfirm: {}
+                )
+                .environment(\.colorScheme, scheme)
+                .fixedSize(horizontal: true, vertical: true)
+                let idleSize = NSHostingView(rootView: idleView).fittingSize
+                XCTAssertEqual(idleSize.width, size, accuracy: 1.0)
+                XCTAssertEqual(idleSize.height, size, accuracy: 1.0)
+
+                let armedView = DeckBarInlineConfirmIconButton(
+                    systemImage: symbol,
+                    confirmTitle: confirmTitle,
+                    idleHelpText: confirmTitle,
+                    armedHelpText: confirmTitle,
+                    size: size,
+                    iconSize: iconSize,
+                    nativeGlass: nativeGlass,
+                    initialArmed: true,
+                    onConfirm: {}
+                )
+                .environment(\.colorScheme, scheme)
+                .fixedSize(horizontal: true, vertical: true)
+                let armedSize = NSHostingView(rootView: armedView).fittingSize
+                XCTAssertGreaterThan(armedSize.width, idleSize.width)
+                XCTAssertLessThanOrEqual(armedSize.width, 110)
+                XCTAssertEqual(armedSize.height, size, accuracy: 1.0)
             }
         }
     }
