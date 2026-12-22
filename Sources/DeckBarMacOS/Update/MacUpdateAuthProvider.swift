@@ -196,7 +196,7 @@ public struct MacUpdateAuthProvider: UpdateAuthProvider {
     // MARK: - gh CLI (cached, trusted paths only)
 
     private func readGitHubCLIToken() async -> String? {
-        if let cached = ghTokenCache.cachedToken {
+        if case .hit(let cached) = ghTokenCache.lookup() {
             return cached
         }
         guard let executablePath = findGitHubCLIExecutable() else {
@@ -241,15 +241,20 @@ public struct MacUpdateAuthProvider: UpdateAuthProvider {
     }
 }
 
-private final class GhTokenCache: @unchecked Sendable {
+final class GhTokenCache: @unchecked Sendable {
+    enum Lookup: Equatable, Sendable {
+        case miss
+        case hit(String?)
+    }
+
     private let lock = NSLock()
     private var cached: String?
     private var hasCachedValue = false
 
-    var cachedToken: String? {
+    func lookup() -> Lookup {
         lock.lock()
         defer { lock.unlock() }
-        return hasCachedValue ? cached : nil
+        return hasCachedValue ? .hit(cached) : .miss
     }
 
     func store(_ token: String?) {

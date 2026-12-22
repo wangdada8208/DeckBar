@@ -47,6 +47,8 @@ actor IntegrationClamshellBackend: ClamshellBackend {
     }
 
     func expireLease() { armed = false }
+
+    func setSucceed(_ newValue: Bool) { succeed = newValue }
 }
 
 actor IntegrationVolumeBackend: ExternalVolumeBackend {
@@ -292,6 +294,23 @@ final class IntegratedCoordinatorTests: XCTestCase {
         XCTAssertEqual(inFlight.externalVolumes.first?.isEjecting, true)
         gate.continuation.finish()
         _ = await eject.value
+    }
+
+    func testFailedClamshellArmRollsBackRequestAndPopulatesLocalizedError() async {
+        let helper = IntegrationClamshellBackend()
+        await helper.setSucceed(false)
+        let (coordinator, _, _, _) = makeBase(clamshell: helper)
+
+        await coordinator.setClamshellEnabled(true)
+        let state = await coordinator.state
+
+        XCTAssertFalse(state.clamshellArmed)
+        XCTAssertFalse(state.clamshellRequested)
+        let error = try? XCTUnwrap(state.clamshellError)
+        XCTAssertNotNil(error)
+        XCTAssertFalse(error?.isEmpty ?? true)
+        XCTAssertFalse(error?.contains("helper failed") ?? true)
+        XCTAssertTrue(error?.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) } ?? false)
     }
 
     func testMarkVolumesEjectingBumpsRevision() async {

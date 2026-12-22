@@ -19,15 +19,12 @@ struct SystemProcessDrilldownView: View {
         model.processDrilldown
     }
 
-    private var rankedEntries: [ProcessUsageEntry] {
-        controller.rankedEntries(for: category)
-    }
-
     private var tint: Color {
         DeckBarTheme.categoryTint(category)
     }
 
     var body: some View {
+        let entries = controller.rankedEntries(for: category)
         VStack(spacing: DeckBarTheme.cardSpacing) {
             header
                 .fixedSize(horizontal: false, vertical: true)
@@ -61,7 +58,7 @@ struct SystemProcessDrilldownView: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
-            contentArea
+            contentArea(entries: entries)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
             if controller.snapshot.isPartialVisibility {
@@ -84,7 +81,7 @@ struct SystemProcessDrilldownView: View {
         }
         // A re-sampled row with the same PID but a new startAbsTime is a
         // different instance: drop any armed state immediately.
-        .onChange(of: rankedEntries) { _, newEntries in
+        .onChange(of: entries) { _, newEntries in
             guard let armed = armedTerminationIdentity else { return }
             let stillSameInstance = newEntries.contains {
                 $0.pid == armed.pid && $0.startAbsTime == armed.startAbsTime
@@ -142,8 +139,7 @@ struct SystemProcessDrilldownView: View {
     }
 
     @ViewBuilder
-    private var contentArea: some View {
-        let entries = rankedEntries
+    private func contentArea(entries: [ProcessUsageEntry]) -> some View {
         // Precompute the bar maximum once per render instead of every
         // row rescanning the ranking (O(n^2) -> O(n)).
         let maxValue = ProcessMetricsCalculator.maxPrimaryValue(in: entries, category: category)

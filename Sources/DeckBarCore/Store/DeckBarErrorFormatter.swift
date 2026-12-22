@@ -1,0 +1,101 @@
+import Foundation
+
+public enum DeckBarErrorFormatter {
+    public enum Domain: Sendable {
+        case display
+        case telemetry
+        case usbC
+        case clamshell
+        case power
+        case agentQuota
+        case general
+    }
+
+    public static func message(for error: Error, domain: Domain = .general) -> String {
+        if let deckBarError = error as? DeckBarError,
+           let description = deckBarError.errorDescription?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !description.isEmpty {
+            return description
+        }
+
+        if let localizedError = error as? any LocalizedError,
+           let description = localizedError.errorDescription?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !description.isEmpty,
+           !isOpaqueFoundationMessage(description) {
+            return description
+        }
+
+        let localized = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !localized.isEmpty,
+           !isOpaqueFoundationMessage(localized),
+           containsChinese(localized) {
+            return localized
+        }
+
+        return fallbackMessage(for: domain)
+    }
+
+    public static func backendNotConfiguredMessage(for domain: Domain) -> String {
+        switch domain {
+        case .display:
+            return "显示器服务尚未配置，暂时无法控制显示器。"
+        case .telemetry:
+            return "系统监测服务尚未配置，暂时无法读取状态。"
+        case .usbC:
+            return "接口检测服务尚未配置，暂时无法读取 USB-C 端口信息。"
+        case .clamshell:
+            return "合盖运行助手服务尚未配置，请检查安装状态。"
+        case .power:
+            return "电源服务尚未配置，暂时无法管理防休眠状态。"
+        case .agentQuota:
+            return "额度检测服务尚未配置，暂时无法获取 Agent 额度。"
+        case .general:
+            return "相关系统服务尚未配置，请稍后重试。"
+        }
+    }
+
+    public static func clamshellFailureMessage(_ rawMessage: String?, arming: Bool) -> String {
+        let trimmed = rawMessage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmed.isEmpty, !isOpaqueFoundationMessage(trimmed), containsChinese(trimmed) {
+            return trimmed
+        }
+        if arming {
+            return "系统助手未响应合盖休眠请求，请重试检测或检查登录项授权。"
+        }
+        return "未能关闭合盖休眠保护，请重试检测或检查系统助手状态。"
+    }
+
+    public static func fallbackMessage(for domain: Domain) -> String {
+        switch domain {
+        case .display:
+            return "外接显示器通讯暂时失败，未能读取最新状态，请重试。"
+        case .telemetry:
+            return "系统状态采样暂时失败，请稍后重试。"
+        case .usbC:
+            return "USB-C 接口信息读取失败，请重新扫描。"
+        case .clamshell:
+            return "系统助手未响应合盖休眠请求，请重试检测或检查登录项授权。"
+        case .power:
+            return "电源状态更新失败，请重试检测。"
+        case .agentQuota:
+            return "额度信息刷新失败，请稍后重试。"
+        case .general:
+            return "操作未能完成，请稍后重试。"
+        }
+    }
+
+    private static func isOpaqueFoundationMessage(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return lower.contains("the operation couldn’t be completed")
+            || lower.contains("the operation couldn't be completed")
+            || lower.contains("error domain=")
+            || lower.contains("deckbarerror")
+            || lower.contains("nserror")
+    }
+
+    private static func containsChinese(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            (0x4E00...0x9FFF).contains(scalar.value)
+        }
+    }
+}

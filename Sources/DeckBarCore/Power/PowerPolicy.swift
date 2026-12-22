@@ -54,12 +54,4 @@ public enum PowerPolicy {
 
         return nil
     }
-
-    public static func releaseReason(for autoDisableReason: PowerAutoDisableReason) -> PowerReleaseReason {
-        switch autoDisableReason {
-        case .timerExpired: .timerExpired
-        case .lowBattery: .lowBattery
-        case .overTemperature: .overTemperature
-        }
-    }
 }
