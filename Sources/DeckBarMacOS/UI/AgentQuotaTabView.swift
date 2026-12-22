@@ -5,7 +5,6 @@ import SwiftUI
 struct AgentQuotaTabView: View {
     let model: DeckBarAppModel
     @State private var showUninstalled = false
-    @State private var isRefreshing = false
 
     private var snapshots: [AgentQuotaSnapshot] {
         AgentQuotaHub.sorted(model.agentQuotaSnapshots)
@@ -27,6 +26,8 @@ struct AgentQuotaTabView: View {
                     ) {
                         model.requestOpenSettings()
                     }
+                } else if snapshots.isEmpty && (!model.hasLoadedQuota || model.isRefreshingQuota) {
+                    AgentQuotaLoadingRow()
                 } else if snapshots.isEmpty {
                     EmptyStateCard(
                         title: "未检测到本地 Agent",
@@ -34,7 +35,7 @@ struct AgentQuotaTabView: View {
                         systemImage: DeckBarSymbols.quota,
                         buttonTitle: "立即刷新"
                     ) {
-                        refreshNow()
+                        model.refreshAgentQuota()
                     }
                 } else {
                     ForEach(snapshots) { snapshot in
@@ -51,9 +52,6 @@ struct AgentQuotaTabView: View {
             await MainActor.run {
                 showUninstalled = initialValue
             }
-        }
-        .onChange(of: model.agentQuotaSnapshots) { _, _ in
-            isRefreshing = false
         }
     }
 
@@ -75,10 +73,10 @@ struct AgentQuotaTabView: View {
 
     private var refreshButton: some View {
         Button {
-            refreshNow()
+            model.refreshAgentQuota()
         } label: {
             ZStack {
-                if isRefreshing {
+                if model.isRefreshingQuota {
                     ProgressView()
                         .controlSize(.small)
                         .scaleEffect(0.72)
@@ -92,25 +90,34 @@ struct AgentQuotaTabView: View {
             .deckBarGlass(in: Circle(), interactive: true)
         }
         .buttonStyle(DeckBarPressButtonStyle())
-        .disabled(isRefreshing)
+        .disabled(model.isRefreshingQuota)
         .help("刷新全部额度")
-    }
-
-    private func refreshNow() {
-        guard !isRefreshing else { return }
-        isRefreshing = true
-        model.refreshAgentQuota()
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 9_000_000_000)
-            isRefreshing = false
-        }
     }
 
     private func updateShowUninstalled(_ newValue: Bool) {
         showUninstalled = newValue
         Task { @MainActor in
             await model.agentQuotaHub.setShowUninstalled(newValue)
-            refreshNow()
+            model.refreshAgentQuota()
+        }
+    }
+}
+
+private struct AgentQuotaLoadingRow: View {
+    var body: some View {
+        DeckBarCard(padding: 10) {
+            HStack(spacing: 9) {
+                ProgressView()
+                    .controlSize(.small)
+                    .scaleEffect(0.75)
+                    .frame(width: 28, height: 28)
+                    .background(DeckBarTheme.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 28 * 0.28, style: .continuous))
+                DeckBarTextPair(
+                    title: "正在检测本地 Agent…",
+                    detail: "正在读取本地已安装工具的实时额度"
+                )
+                Spacer(minLength: 0)
+            }
         }
     }
 }
@@ -118,6 +125,7 @@ struct AgentQuotaTabView: View {
 private struct CompactCapsuleToggle: View {
     let isOn: Bool
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
@@ -142,7 +150,7 @@ private struct CompactCapsuleToggle: View {
             .deckBarGlass(in: Capsule(), interactive: true)
         }
         .buttonStyle(.plain)
-        .animation(.easeInOut(duration: 0.16), value: isOn)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: isOn)
     }
 }
 

@@ -23,12 +23,23 @@ final class DeckBarAppModel {
     let displays = DisplayPresentationList()
     private(set) var telemetry = TelemetryPresentation()
     private(set) var displayError: String?
+    private(set) var isSynchronizingBrightness = false
+    private(set) var isRefreshingDisplays = false
     private(set) var externalOnlyModeRequested = false
+    var canEnableExternalOnlyMode: Bool {
+        BuiltInPanelPolicy.decision(
+            externalOnlyModeRequested: true,
+            displays: displays.cards.map(\.item),
+            currentSuppression: .none
+        ) == .suppress
+    }
     private(set) var batteryStatus: BatteryStatus?
     private(set) var powerKeep = PowerKeepState()
     private(set) var clamshellArmed = false
     private(set) var clamshellRequested = false
     private(set) var clamshellHelperStatus: ClamshellHelperStatus?
+    private(set) var isCheckingClamshellHelper = false
+    private(set) var isInstallingClamshellHelper = false
     private(set) var clamshellSafetyExplanation: String?
     private(set) var clamshellError: String?
     private(set) var powerError: String?
@@ -52,6 +63,8 @@ final class DeckBarAppModel {
     private(set) var clipboardSearchFocusRequestID = 0
     private(set) var agentQuotaSnapshots: [AgentQuotaSnapshot] = []
     private(set) var agentQuotaError: String?
+    private(set) var isRefreshingQuota = false
+    private(set) var hasLoadedQuota = false
     @ObservationIgnored private var latestState = DeckBarState()
     @ObservationIgnored var onMenuBarChange: (() -> Void)?
 
@@ -105,7 +118,6 @@ final class DeckBarAppModel {
     @ObservationIgnored private var displayedTab: DeckBarPopoverTabKind? = .display
     @ObservationIgnored private var volumesHaveLoaded = false
     @ObservationIgnored private var quotaLastUpdatedAt: Date?
-    @ObservationIgnored private var quotaRefreshInProgress = false
     @ObservationIgnored private var needsForcedQuotaRefresh = false
     @ObservationIgnored private var initialLoadTask: Task<Void, Never>?
     @ObservationIgnored private var telemetrySchedule: TelemetrySchedule?
@@ -413,7 +425,10 @@ final class DeckBarAppModel {
     }
 
     func refreshDisplays() {
+        guard !isRefreshingDisplays else { return }
+        isRefreshingDisplays = true
         spawn {
+            defer { isRefreshingDisplays = false }
             await coordinator.handleDisplayConfigurationChanged()
             await publishState()
         }
@@ -434,8 +449,16 @@ final class DeckBarAppModel {
     }
 
     func synchronizeBrightness() {
-        runCoordinatorAction {
-            _ = try await self.coordinator.synchronizeBrightness()
+        guard !isSynchronizingBrightness else { return }
+        isSynchronizingBrightness = true
+        spawn {
+            defer { isSynchronizingBrightness = false }
+            do {
+                _ = try await coordinator.synchronizeBrightness()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            await publishState()
         }
     }
 
@@ -483,11 +506,20 @@ final class DeckBarAppModel {
     }
 
     func retryClamshellHelperDetection() {
-        runCoordinatorAction { _ = await self.coordinator.evaluateClamshellSafety() }
+        guard !isCheckingClamshellHelper else { return }
+        isCheckingClamshellHelper = true
+        spawn {
+            defer { isCheckingClamshellHelper = false }
+            _ = await coordinator.evaluateClamshellSafety()
+            await publishState()
+        }
     }
 
     func installClamshellHelper() {
+        guard !isInstallingClamshellHelper else { return }
+        isInstallingClamshellHelper = true
         spawn {
+            defer { isInstallingClamshellHelper = false }
             let result = await coordinator.installClamshellHelper()
             await publishState()
             if case .unavailable(let message) = result {
@@ -663,12 +695,12 @@ final class DeckBarAppModel {
     }
 
     private func performQuotaRefresh(force: Bool) async {
-        guard !quotaRefreshInProgress else {
+        guard !isRefreshingQuota else {
             if force { needsForcedQuotaRefresh = true }
             return
         }
-        quotaRefreshInProgress = true
-        defer { quotaRefreshInProgress = false }
+        isRefreshingQuota = true
+        defer { isRefreshingQuota = false }
         var force = force
         repeat {
             needsForcedQuotaRefresh = false
@@ -676,6 +708,9 @@ final class DeckBarAppModel {
             _ = await coordinator.refreshAgentQuota(force: force)
             quotaLastUpdatedAt = Date()
             await publishState()
+            if !Task.isCancelled {
+                hasLoadedQuota = true
+            }
             for alert in latestState.quotaAlerts.dropFirst(beforeCount) {
                 _ = await quotaNotifier.send(alert)
             }

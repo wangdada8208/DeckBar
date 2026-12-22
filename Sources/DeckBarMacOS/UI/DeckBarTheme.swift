@@ -462,13 +462,20 @@ struct DeckBarIconButton: View {
 struct DeckBarSmallActionButton: View {
     let title: String
     let systemImage: String
+    var busy = false
+    var disabled = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 10, weight: .semibold))
+                if busy {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 10, weight: .semibold))
+                }
                 Text(title)
                     .font(.caption.weight(.medium))
             }
@@ -476,8 +483,10 @@ struct DeckBarSmallActionButton: View {
             .padding(.vertical, 6)
             .contentShape(Capsule())
             .deckBarGlass(in: Capsule(), interactive: true)
+            .opacity(disabled || busy ? 0.6 : 1)
         }
         .buttonStyle(DeckBarPressButtonStyle())
+        .disabled(disabled || busy)
     }
 }
 

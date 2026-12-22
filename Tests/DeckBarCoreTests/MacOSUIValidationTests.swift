@@ -149,6 +149,228 @@ final class AppModelLifecycleTests: XCTestCase {
         await model.publishState()
         XCTAssertEqual(model.lastAppliedRevision, applied)
     }
+
+    @MainActor
+    func testCanEnableExternalOnlyModeMirrorsBuiltInPanelPolicy() async {
+        let builtInOnline = DisplayItem(
+            id: DisplayID(1), name: "Built-in", isBuiltIn: true, isOnline: true,
+            controlMode: .appleNative, brightness: NormalizedLevel(0.6), volume: nil
+        )
+        let externalOnline = DisplayItem(
+            id: DisplayID(2), name: "External", isBuiltIn: false, isOnline: true,
+            controlMode: .ddcHardware, brightness: NormalizedLevel(0.7), volume: nil
+        )
+        let externalOffline = DisplayItem(
+            id: DisplayID(3), name: "External Offline", isBuiltIn: false, isOnline: false,
+            controlMode: .ddcHardware, brightness: NormalizedLevel(0.7), volume: nil
+        )
+
+        let model = makeUIModel()
+        XCTAssertFalse(model.canEnableExternalOnlyMode)
+
+        model.displays.apply([builtInOnline])
+        XCTAssertFalse(model.canEnableExternalOnlyMode)
+
+        model.displays.apply([builtInOnline, externalOffline])
+        XCTAssertFalse(model.canEnableExternalOnlyMode)
+
+        model.displays.apply([externalOnline])
+        XCTAssertFalse(model.canEnableExternalOnlyMode)
+
+        model.displays.apply([builtInOnline, externalOnline])
+        XCTAssertTrue(model.canEnableExternalOnlyMode)
+    }
+
+    @MainActor
+    func testQuotaRefreshClearsBusyImmediatelyAndCoalescesForcedFollowUp() async throws {
+        let gate = AsyncStepGate()
+        let fixedDate = Date(timeIntervalSince1970: 1_795_000_000)
+        let provider = GatedQuotaProvider(gate: gate, updatedAt: fixedDate)
+        let quotaHub = AgentQuotaHub(providers: [provider])
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            agentQuotaHub: quotaHub
+        )
+        let model = DeckBarAppModel(
+            coordinator: coordinator,
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier()
+        )
+        model.showsMenuBarSummary = false
+        model.start()
+        defer { model.stop() }
+
+        XCTAssertFalse(model.hasLoadedQuota)
+        XCTAssertFalse(model.isRefreshingQuota)
+
+        model.refreshAgentQuota()
+        await gate.waitUntilEntered(count: 1)
+        XCTAssertTrue(model.isRefreshingQuota)
+
+        // Trigger a second forced refresh while the first is still in flight.
+        model.refreshAgentQuota()
+        await gate.releaseNext()
+
+        // Coalesced follow-up refresh should start immediately without dropping.
+        await gate.waitUntilEntered(count: 2)
+        XCTAssertTrue(model.isRefreshingQuota)
+        await gate.releaseNext()
+
+        for _ in 0..<100 where model.isRefreshingQuota {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(model.isRefreshingQuota)
+        XCTAssertTrue(model.hasLoadedQuota)
+        XCTAssertEqual(model.agentQuotaSnapshots.count, 1)
+        let totalCalls = await gate.enteredCount
+        XCTAssertEqual(totalCalls, 2)
+    }
+
+    @MainActor
+    func testDisplayAndClamshellBusyFlagsClearOnCompletionAndError() async throws {
+        let builtIn = DisplayItem(
+            id: DisplayID(1), name: "Built-in", isBuiltIn: true, isOnline: true,
+            controlMode: .appleNative, brightness: NormalizedLevel(0.8), volume: nil
+        )
+        let displayGate = AsyncStepGate()
+        let displayBackend = GatedFailingDisplayBackend(
+            displays: [builtIn],
+            syncGate: displayGate
+        )
+        let clamshellBackend = StubClamshellBackend()
+        let quotaHub = AgentQuotaHub(providers: [])
+        let coordinator = DeckBarCoordinator(
+            displayBackend: displayBackend,
+            telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            clamshellBackend: clamshellBackend,
+            agentQuotaHub: quotaHub
+        )
+        await coordinator.seedDisplays([builtIn])
+        let model = DeckBarAppModel(
+            coordinator: coordinator,
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier()
+        )
+        model.showsMenuBarSummary = false
+        model.start()
+        defer { model.stop() }
+        await model.publishState()
+
+        model.synchronizeBrightness()
+        XCTAssertTrue(model.isSynchronizingBrightness)
+        await displayGate.waitUntilEntered(count: 1)
+        await displayGate.releaseNext()
+        for _ in 0..<100 where model.isSynchronizingBrightness {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(model.isSynchronizingBrightness)
+        XCTAssertNotNil(model.errorMessage)
+
+        model.refreshDisplays()
+        XCTAssertTrue(model.isRefreshingDisplays)
+        for _ in 0..<100 where model.isRefreshingDisplays {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(model.isRefreshingDisplays)
+
+        model.retryClamshellHelperDetection()
+        XCTAssertTrue(model.isCheckingClamshellHelper)
+        for _ in 0..<100 where model.isCheckingClamshellHelper {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(model.isCheckingClamshellHelper)
+
+        model.installClamshellHelper()
+        XCTAssertTrue(model.isInstallingClamshellHelper)
+        for _ in 0..<100 where model.isInstallingClamshellHelper {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(model.isInstallingClamshellHelper)
+    }
+}
+
+private actor AsyncStepGate {
+    private(set) var enteredCount = 0
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+    private var entryWaiters: [(target: Int, continuation: CheckedContinuation<Void, Never>)] = []
+
+    func enterAndWait() async {
+        enteredCount += 1
+        let remaining = entryWaiters.filter { $0.target > enteredCount }
+        let ready = entryWaiters.filter { $0.target <= enteredCount }
+        entryWaiters = remaining
+        for waiter in ready {
+            waiter.continuation.resume()
+        }
+        await withCheckedContinuation { continuation in
+            releaseWaiters.append(continuation)
+        }
+    }
+
+    func waitUntilEntered(count: Int) async {
+        guard enteredCount < count else { return }
+        await withCheckedContinuation { continuation in
+            entryWaiters.append((count, continuation))
+        }
+    }
+
+    func releaseNext() {
+        guard !releaseWaiters.isEmpty else { return }
+        releaseWaiters.removeFirst().resume()
+    }
+}
+
+private struct GatedQuotaProvider: AgentQuotaProvider {
+    let providerID = "gated-test"
+    let displayName = "Gated Agent"
+    let gate: AsyncStepGate
+    let updatedAt: Date
+
+    func isInstalledLocally() -> Bool { true }
+
+    func fetchQuota() async -> AgentQuotaSnapshot {
+        await gate.enterAndWait()
+        return AgentQuotaSnapshot(
+            id: providerID,
+            displayName: displayName,
+            status: .ok,
+            remainingPercent: 80,
+            usageSummary: "80% remaining",
+            resetsAt: nil,
+            updatedAt: updatedAt
+        )
+    }
+}
+
+private actor GatedFailingDisplayBackend: DisplayBackend {
+    private let displays: [DisplayItem]
+    private let syncGate: AsyncStepGate
+
+    init(displays: [DisplayItem], syncGate: AsyncStepGate) {
+        self.displays = displays
+        self.syncGate = syncGate
+    }
+
+    func listDisplays() async throws -> [DisplayItem] { displays }
+
+    func setBrightness(_ level: NormalizedLevel, for displayID: DisplayID) async throws {
+        await syncGate.enterAndWait()
+        throw DeckBarError.operationFailed("Simulated DDC failure")
+    }
+
+    func setVolume(_ level: NormalizedLevel, for displayID: DisplayID) async throws {}
+    func setMuted(_ muted: Bool, for displayID: DisplayID) async throws {}
+    func setBuiltInPanelSuppressed(_ suppressed: Bool) async throws {}
+}
+
+private struct StubClamshellBackend: ClamshellBackend {
+    func helperStatus() -> ClamshellHelperStatus { .notInstalled }
+    func installHelper() -> ClamshellHelperStatus { .needsApproval }
+    func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) { (false, nil) }
+    func disarmSafely() async -> Bool { true }
 }
 
 final class MacAppVersionInfoTests: XCTestCase {

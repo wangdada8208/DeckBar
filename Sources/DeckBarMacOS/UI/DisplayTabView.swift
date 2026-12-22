@@ -39,11 +39,21 @@ struct DisplayTabView: View {
 
     private var toolbar: some View {
         HStack(spacing: 7) {
-            DeckBarSmallActionButton(title: "同步全部亮度", systemImage: DeckBarSymbols.update) {
+            DeckBarSmallActionButton(
+                title: "同步全部亮度",
+                systemImage: DeckBarSymbols.update,
+                busy: model.isSynchronizingBrightness,
+                disabled: model.isSynchronizingBrightness
+            ) {
                 model.synchronizeBrightness()
             }
             Spacer()
-            DeckBarSmallActionButton(title: "重新识别", systemImage: DeckBarSymbols.display) {
+            DeckBarSmallActionButton(
+                title: "重新识别",
+                systemImage: DeckBarSymbols.display,
+                busy: model.isRefreshingDisplays,
+                disabled: model.isRefreshingDisplays
+            ) {
                 model.refreshDisplays()
             }
         }
@@ -161,6 +171,10 @@ private struct DisplayControlCard: View {
 private struct ExternalOnlyCard: View {
     let model: DeckBarAppModel
 
+    private var isToggleDisabled: Bool {
+        !model.canEnableExternalOnlyMode && !model.externalOnlyModeRequested
+    }
+
     var body: some View {
         DeckBarCard {
             HStack(alignment: .top, spacing: 10) {
@@ -175,9 +189,18 @@ private struct ExternalOnlyCard: View {
                         Text("内置屏一键黑屏")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
-                        DeckBarSwitch(isOn: Binding(get: { model.externalOnlyModeRequested }, set: { model.setExternalOnlyMode(enabled: $0) }))
+                        DeckBarSwitch(isOn: Binding(
+                            get: { model.externalOnlyModeRequested },
+                            set: { enabled in
+                                guard !enabled || model.canEnableExternalOnlyMode else { return }
+                                model.setExternalOnlyMode(enabled: enabled)
+                            }
+                        ))
+                        .disabled(isToggleDisabled)
                     }
-                    Text("关闭内置屏背光，只使用外接屏。拔掉外接屏或退出 DeckBar 时会自动恢复。")
+                    Text(isToggleDisabled
+                         ? "需连接外接显示器后才能启用内置屏黑屏"
+                         : "关闭内置屏背光，只使用外接屏。拔掉外接屏或退出 DeckBar 时会自动恢复。")
                         .deckBarSecondaryCaption()
                         .fixedSize(horizontal: false, vertical: true)
                 }

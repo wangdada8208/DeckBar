@@ -105,7 +105,7 @@ struct PeripheralsTabView: View {
             if model.externalVolumes.isEmpty {
                 DeckBarCompactEmptyRow(
                     systemImage: DeckBarSymbols.externalDrive,
-                    title: "暂无外接存储设备",
+                    title: model.isRefreshingVolumes ? "正在扫描外接存储…" : "暂无外接存储设备",
                     detail: "接入 U 盘、移动硬盘或读卡器后会自动显示。"
                 )
             } else {

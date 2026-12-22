@@ -706,10 +706,20 @@ private struct ClamshellHelpPanel: View {
                     .deckBarSecondaryCaption2()
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
-                    helpButton(title: "重试检测", systemImage: DeckBarSymbols.refresh) {
+                    helpButton(
+                        title: "重试检测",
+                        systemImage: DeckBarSymbols.refresh,
+                        busy: model.isCheckingClamshellHelper,
+                        disabled: model.isCheckingClamshellHelper
+                    ) {
                         model.retryClamshellHelperDetection()
                     }
-                    helpButton(title: "安装助手", systemImage: DeckBarSymbols.verified) {
+                    helpButton(
+                        title: "安装助手",
+                        systemImage: DeckBarSymbols.verified,
+                        busy: model.isInstallingClamshellHelper,
+                        disabled: model.isInstallingClamshellHelper
+                    ) {
                         model.installClamshellHelper()
                     }
                     helpButton(title: "登录项设置", systemImage: DeckBarSymbols.settings) {
@@ -737,11 +747,23 @@ private struct ClamshellHelpPanel: View {
         }
     }
 
-    private func helpButton(title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+    private func helpButton(
+        title: String,
+        systemImage: String,
+        busy: Bool = false,
+        disabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             HStack(spacing: 3) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 8, weight: .bold))
+                if busy {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.8)
+                } else {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 8, weight: .bold))
+                }
                 Text(title)
                     .font(.caption2.weight(.semibold))
             }
@@ -749,8 +771,10 @@ private struct ClamshellHelpPanel: View {
             .padding(.vertical, 5)
             .contentShape(Capsule())
             .deckBarGlass(in: Capsule(), interactive: true)
+            .opacity(disabled || busy ? 0.6 : 1)
         }
         .buttonStyle(DeckBarPressButtonStyle())
+        .disabled(disabled || busy)
     }
 }
 
