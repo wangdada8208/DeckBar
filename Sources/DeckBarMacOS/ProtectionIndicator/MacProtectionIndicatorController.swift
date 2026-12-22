@@ -122,7 +122,8 @@ private final class ScopedBookmarkGrant: @unchecked Sendable {
 private final class PreferencesFileWatcher: @unchecked Sendable {
     private let preferencesDirectory: String
     private let targetFilePath: String
-    private let lock = OSAllocatedUnfairLock<FSEventStreamRef?>(initialState: nil)
+    private let lock = NSLock()
+    private var stream: FSEventStreamRef?
     private var handler: (() -> Void)?
 
     init(fileURL: URL) {
@@ -175,7 +176,9 @@ private final class PreferencesFileWatcher: @unchecked Sendable {
         }
         FSEventStreamSetDispatchQueue(stream, .main)
         if FSEventStreamStart(stream) {
-            lock.withLock { $0 = stream }
+            lock.lock()
+            self.stream = stream
+            lock.unlock()
         } else {
             FSEventStreamInvalidate(stream)
             FSEventStreamRelease(stream)
@@ -183,11 +186,11 @@ private final class PreferencesFileWatcher: @unchecked Sendable {
     }
 
     func stop() {
+        lock.lock()
         handler = nil
-        let existing = lock.withLock { current -> FSEventStreamRef? in
-            defer { current = nil }
-            return current
-        }
+        let existing = stream
+        stream = nil
+        lock.unlock()
         guard let existing else { return }
         FSEventStreamStop(existing)
         FSEventStreamInvalidate(existing)
