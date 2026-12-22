@@ -99,4 +99,33 @@ final class UpdateInstallPlannerTests: XCTestCase {
             XCTAssertEqual(error as? UpdateFailure, .missingMainExecutable)
         }
     }
+
+    func testValidateRejectsEmptyAndPathTraversalExecutableNames() {
+        let invalidNames = [
+            "",
+            ".",
+            "..",
+            "../DeckBar",
+            "../../usr/bin/true",
+            "sub/DeckBar",
+            "sub\\DeckBar",
+            "Deck..Bar",
+            "DeckBar\0evil"
+        ]
+        for invalidName in invalidNames {
+            XCTAssertFalse(
+                UpdateInstallPlanner.isValidExecutableName(invalidName),
+                "Expected invalid executable name to be rejected: \(invalidName)"
+            )
+            let facts = UpdateBundleFacts(
+                bundleIdentifier: UpdateInstallPlanner.expectedBundleIdentifier,
+                executableName: invalidName,
+                mainExecutableExists: true
+            )
+            XCTAssertThrowsError(try UpdateInstallPlanner.validateBundleFacts(facts)) { error in
+                XCTAssertEqual(error as? UpdateFailure, .missingMainExecutable)
+            }
+        }
+        XCTAssertTrue(UpdateInstallPlanner.isValidExecutableName("DeckBar"))
+    }
 }

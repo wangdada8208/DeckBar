@@ -33,6 +33,24 @@ final class WebsiteUpdateManifestTests: XCTestCase, @unchecked Sendable {
         }
     }
 
+    func testRejectsPlaintextHTTPZipURLInWebsiteManifest() {
+        let data = jsonData([
+            "version": "0.12.0",
+            "build": 13,
+            "publishedAt": "2026-12-19T00:00:00Z",
+            "releaseNotes": "Insecure HTTP update",
+            "arm64": [
+                "dmgUrl": "https://deckbar.wangdada8208.xyz/downloads/DeckBar-v0.12.0-arm64.dmg",
+                "zipUrl": "http://deckbar.wangdada8208.xyz/downloads/DeckBar-v0.12.0-arm64.zip",
+                "sha256": validSHA,
+                "size": 123_456
+            ] as [String: Any]
+        ])
+        XCTAssertThrowsError(try GitHubReleaseParser.parseWebsiteManifest(data: data, architecture: "arm64")) { error in
+            XCTAssertEqual(error as? UpdateFailure, .invalidReleasePayload)
+        }
+    }
+
     func testAppUpdateConfigResolvesEnvironmentOverride() {
         let config = AppUpdateConfig.default
         XCTAssertEqual(config.resolvedManifestURL(environment: [:]), AppUpdateConfig.defaultWebsiteManifestURL)

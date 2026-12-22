@@ -5,6 +5,7 @@ import XCTest
 @testable import DeckBarMacOS
 
 final class MacUpdateInstallerIntegrationTests: XCTestCase {
+    #if DEBUG
     func testRealArchiveVerificationAtomicReplacementAndRollback() async throws {
         let replacementExecutable = Bundle(for: MacUpdateInstallerIntegrationTests.self).bundleURL
             .deletingLastPathComponent().appendingPathComponent("DeckBar")
@@ -15,7 +16,11 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         try fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: rootURL) }
 
-        let backend = MacUpdateInstallerBackend(openCommandForTesting: "/usr/bin/true", replacementExecutable: replacementExecutable)
+        let backend = MacUpdateInstallerBackend(
+            openCommandForTesting: "/usr/bin/true",
+            replacementExecutable: replacementExecutable,
+            signaturePolicy: .allowAdHocForTesting
+        )
         let sourceAppURL = rootURL.appendingPathComponent("source/DeckBar.app", isDirectory: true)
         try await makeFakeApp(at: sourceAppURL, marker: "new-version")
 
@@ -127,6 +132,188 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         )
         XCTAssertEqual(rollbackMarker, "rollback-original")
         XCTAssertFalse(fileManager.fileExists(atPath: rollbackBackupURL.path))
+    }
+    #endif
+
+    func testVerifyAndStageRejectsAdHocSignedBundleByDefault() async throws {
+        let replacementExecutable = Bundle(for: MacUpdateInstallerIntegrationTests.self).bundleURL
+            .deletingLastPathComponent().appendingPathComponent("DeckBar")
+        let fileManager = FileManager.default
+        let rootURL = fileManager.temporaryDirectory
+            .appendingPathComponent("DeckBarAdHocReject-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: rootURL) }
+
+        let backend = MacUpdateInstallerBackend(
+            openCommandForTesting: "/usr/bin/true",
+            replacementExecutable: replacementExecutable
+        )
+        let (update, archiveURL, expectedSHA256) = try await makeArchivedFakeUpdate(in: rootURL, marker: "adhoc-reject")
+
+        do {
+            _ = try await backend.verifyAndStage(
+                update: update,
+                archiveURL: archiveURL,
+                expectedSHA256: expectedSHA256
+            )
+            XCTFail("Expected verifyAndStage to reject ad-hoc-signed bundle by default")
+        } catch let failure as UpdateFailure {
+            XCTAssertEqual(failure, .codeSignatureInvalid)
+        }
+    }
+
+    func testVerifyAndStageRejectsMismatchedTeamIdentifier() async throws {
+        let replacementExecutable = Bundle(for: MacUpdateInstallerIntegrationTests.self).bundleURL
+            .deletingLastPathComponent().appendingPathComponent("DeckBar")
+        let fileManager = FileManager.default
+        let rootURL = fileManager.temporaryDirectory
+            .appendingPathComponent("DeckBarTeamReject-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: rootURL) }
+
+        let backend = MacUpdateInstallerBackend(
+            openCommandForTesting: "/usr/bin/true",
+            replacementExecutable: replacementExecutable,
+            signaturePolicy: .strictDeveloperID(expectedTeamIdentifier: "ABCDE12345")
+        )
+        let (update, archiveURL, expectedSHA256) = try await makeArchivedFakeUpdate(in: rootURL, marker: "wrong-team")
+
+        do {
+            _ = try await backend.verifyAndStage(
+                update: update,
+                archiveURL: archiveURL,
+                expectedSHA256: expectedSHA256
+            )
+            XCTFail("Expected verifyAndStage to reject bundle with mismatched Team ID")
+        } catch let failure as UpdateFailure {
+            XCTAssertEqual(failure, .codeSignatureInvalid)
+        }
+    }
+
+    #if DEBUG
+    func testVerifyAndStagePreservesQuarantineAttribute() async throws {
+        let replacementExecutable = Bundle(for: MacUpdateInstallerIntegrationTests.self).bundleURL
+            .deletingLastPathComponent().appendingPathComponent("DeckBar")
+        let fileManager = FileManager.default
+        let rootURL = fileManager.temporaryDirectory
+            .appendingPathComponent("DeckBarQuarantineKeep-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: rootURL) }
+
+        let backend = MacUpdateInstallerBackend(
+            openCommandForTesting: "/usr/bin/true",
+            replacementExecutable: replacementExecutable,
+            signaturePolicy: .allowAdHocForTesting
+        )
+        let sourceAppURL = rootURL.appendingPathComponent("source/DeckBar.app", isDirectory: true)
+        try await makeFakeApp(at: sourceAppURL, marker: "quarantine-check")
+        let customXattrName = "com.wangdada8208.deckbar.test-xattr"
+        try await runCommand("/usr/bin/xattr", [
+            "-w", customXattrName, "DeckBarTest", sourceAppURL.path
+        ])
+
+        let archiveName = "DeckBar-v9.9.9-arm64.zip"
+        let archiveURL = rootURL.appendingPathComponent(archiveName)
+        try await runCommand("/usr/bin/ditto", [
+            "-c", "-k", "--sequesterRsrc", "--keepParent",
+            sourceAppURL.path,
+            archiveURL.path
+        ])
+        let expectedSHA256 = try sha256Hex(forFileAt: archiveURL)
+        let archiveAttributes = try fileManager.attributesOfItem(atPath: archiveURL.path)
+        let archiveSizeBytes = (archiveAttributes[.size] as? NSNumber)?.int64Value ?? 0
+        let update = AvailableUpdate(
+            version: SemanticVersion(major: 9, minor: 9, patch: 9),
+            tagName: "v9.9.9",
+            releaseURL: "https://github.com/wangdada8208/DeckBar/releases/tag/v9.9.9",
+            releaseNotes: "quarantine preservation test",
+            zipAsset: ReleaseAsset(
+                id: 1,
+                name: archiveName,
+                apiURL: "https://api.github.com/repos/wangdada8208/DeckBar/releases/assets/1",
+                browserDownloadURL: "https://github.com/wangdada8208/DeckBar/releases/download/v9.9.9/\(archiveName)",
+                sizeBytes: archiveSizeBytes
+            ),
+            checksumAsset: nil,
+            publishedAt: nil
+        )
+
+        let staged = try await backend.verifyAndStage(
+            update: update,
+            archiveURL: archiveURL,
+            expectedSHA256: expectedSHA256
+        )
+        defer { try? fileManager.removeItem(at: staged.stagingDirectoryURL) }
+
+        let stagedXattrResult = try await MacCommandRunner.run(
+            executablePath: "/usr/bin/xattr",
+            arguments: ["-p", customXattrName, staged.stagedAppURL.path],
+            timeout: .seconds(10)
+        )
+        XCTAssertEqual(stagedXattrResult.terminationStatus, 0, "Expected custom xattr to remain intact after verifyAndStage")
+        let stagedXattrValue = String(data: stagedXattrResult.stdout, encoding: .utf8) ?? ""
+        XCTAssertTrue(stagedXattrValue.contains("DeckBarTest"))
+
+        try await runCommand("/usr/bin/xattr", [
+            "-w", "com.apple.quarantine", "0081;00000000;DeckBarTest;", staged.stagedAppURL.path
+        ])
+
+        let installDirectoryURL = rootURL.appendingPathComponent("install", isDirectory: true)
+        try fileManager.createDirectory(at: installDirectoryURL, withIntermediateDirectories: true)
+        let targetAppURL = installDirectoryURL.appendingPathComponent("DeckBar.app", isDirectory: true)
+        try await makeFakeApp(at: targetAppURL, marker: "old-version")
+
+        try await backend.scheduleInstallation(
+            of: staged,
+            replacingAppAt: targetAppURL,
+            processID: 999_999
+        )
+
+        let replacementSucceeded = try await waitForMarker("quarantine-check", in: targetAppURL)
+        XCTAssertTrue(replacementSucceeded)
+
+        let quarantineResult = try await MacCommandRunner.run(
+            executablePath: "/usr/bin/xattr",
+            arguments: ["-p", "com.apple.quarantine", targetAppURL.path],
+            timeout: .seconds(10)
+        )
+        XCTAssertEqual(quarantineResult.terminationStatus, 0, "Expected com.apple.quarantine to remain intact after scheduleInstallation")
+        let quarantineValue = String(data: quarantineResult.stdout, encoding: .utf8) ?? ""
+        XCTAssertTrue(quarantineValue.contains("DeckBarTest"))
+    }
+    #endif
+
+    private func makeArchivedFakeUpdate(in rootURL: URL, marker: String) async throws -> (AvailableUpdate, URL, String) {
+        let fileManager = FileManager.default
+        let sourceAppURL = rootURL.appendingPathComponent("source/DeckBar.app", isDirectory: true)
+        try await makeFakeApp(at: sourceAppURL, marker: marker)
+
+        let archiveName = "DeckBar-v9.9.9-arm64.zip"
+        let archiveURL = rootURL.appendingPathComponent(archiveName)
+        try await runCommand("/usr/bin/ditto", [
+            "-c", "-k", "--sequesterRsrc", "--keepParent",
+            sourceAppURL.path,
+            archiveURL.path
+        ])
+        let expectedSHA256 = try sha256Hex(forFileAt: archiveURL)
+        let archiveAttributes = try fileManager.attributesOfItem(atPath: archiveURL.path)
+        let archiveSizeBytes = (archiveAttributes[.size] as? NSNumber)?.int64Value ?? 0
+        let update = AvailableUpdate(
+            version: SemanticVersion(major: 9, minor: 9, patch: 9),
+            tagName: "v9.9.9",
+            releaseURL: "https://github.com/wangdada8208/DeckBar/releases/tag/v9.9.9",
+            releaseNotes: "security test",
+            zipAsset: ReleaseAsset(
+                id: 1,
+                name: archiveName,
+                apiURL: "https://api.github.com/repos/wangdada8208/DeckBar/releases/assets/1",
+                browserDownloadURL: "https://github.com/wangdada8208/DeckBar/releases/download/v9.9.9/\(archiveName)",
+                sizeBytes: archiveSizeBytes
+            ),
+            checksumAsset: nil,
+            publishedAt: nil
+        )
+        return (update, archiveURL, expectedSHA256)
     }
 
     private func makeFakeApp(at appURL: URL, marker: String) async throws {

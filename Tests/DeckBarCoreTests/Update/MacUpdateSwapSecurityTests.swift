@@ -66,6 +66,146 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
         }
     }
 
+    func testHasValidDeckBarPlistRejectsPathTraversalExecutable() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("DeckBarSwapExecTest-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root.appendingPathComponent("DeckBar.app/Contents", isDirectory: true), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let appURL = root.appendingPathComponent("DeckBar.app", isDirectory: true)
+        let traversalPlist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+          <key>CFBundleIdentifier</key><string>com.wangdada8208.deckbar</string>
+          <key>CFBundleExecutable</key><string>../../usr/bin/true</string>
+        </dict></plist>
+        """
+        try traversalPlist.write(to: appURL.appendingPathComponent("Contents/Info.plist"), atomically: true, encoding: .utf8)
+        XCTAssertFalse(MacUpdateInstallerBackend.hasValidDeckBarPlist(at: appURL))
+    }
+
+    func testRunSwapCommandRejectsAdHocSignedBundleByDefault() async throws {
+        let (root, target, incoming) = try await makeAdHocSwapFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        XCTAssertEqual(
+            MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app", incoming.path, target.path]),
+            1
+        )
+        let targetMarker = try String(
+            contentsOf: target.appendingPathComponent("Contents/Resources/marker.txt"),
+            encoding: .utf8
+        )
+        XCTAssertEqual(targetMarker, "original")
+    }
+
+    func testRunSwapCommandRejectsMismatchedTeamIdentifier() async throws {
+        let (root, target, incoming) = try await makeAdHocSwapFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        XCTAssertEqual(
+            MacUpdateInstallerBackend.runSwapCommand(
+                ["--swap-staged-app", incoming.path, target.path],
+                signaturePolicy: .strictDeveloperID(expectedTeamIdentifier: "ABCDE12345")
+            ),
+            1
+        )
+        let targetMarker = try String(
+            contentsOf: target.appendingPathComponent("Contents/Resources/marker.txt"),
+            encoding: .utf8
+        )
+        XCTAssertEqual(targetMarker, "original")
+    }
+
+    func testDesignatedRequirementAndTeamIDParsing() {
+        let developerIDOutput = """
+        Executable=/Applications/DeckBar.app/Contents/MacOS/DeckBar
+        Identifier=com.wangdada8208.deckbar
+        CodeDirectory v=20500 size=1000 flags=0x10000(runtime) hashes=10+7 location=embedded
+        Authority=Developer ID Application: Example Developer (ABCDE12345)
+        Authority=Developer ID Certification Authority
+        Authority=Apple Root CA
+        TeamIdentifier=ABCDE12345
+        """
+        XCTAssertEqual(
+            MacUpdateInstallerBackend.parseDeveloperIDTeamIdentifier(fromCodesignOutput: developerIDOutput),
+            "ABCDE12345"
+        )
+
+        let adHocOutput = """
+        Executable=/tmp/DeckBar.app/Contents/MacOS/DeckBar
+        Identifier=com.wangdada8208.deckbar
+        CodeDirectory v=20400 size=500 flags=0x2(adhoc) hashes=5+7 location=embedded
+        Signature=adhoc
+        TeamIdentifier=not set
+        """
+        XCTAssertNil(MacUpdateInstallerBackend.parseDeveloperIDTeamIdentifier(fromCodesignOutput: adHocOutput))
+
+        let selfSignedOutput = """
+        Executable=/tmp/DeckBar.app/Contents/MacOS/DeckBar
+        Identifier=com.wangdada8208.deckbar
+        Authority=DeckBar Local Signing
+        TeamIdentifier=ABCDE12345
+        """
+        XCTAssertNil(MacUpdateInstallerBackend.parseDeveloperIDTeamIdentifier(fromCodesignOutput: selfSignedOutput))
+
+        XCTAssertTrue(MacUpdateInstallerBackend.isValidTeamIdentifier("ABCDE12345"))
+        XCTAssertFalse(MacUpdateInstallerBackend.isValidTeamIdentifier("not set"))
+        XCTAssertFalse(MacUpdateInstallerBackend.isValidTeamIdentifier("abcde12345"))
+        XCTAssertFalse(MacUpdateInstallerBackend.isValidTeamIdentifier("ABCDE1234\""))
+
+        let requirement = MacUpdateInstallerBackend.designatedRequirement(teamIdentifier: "ABCDE12345")
+        XCTAssertNotNil(requirement)
+        XCTAssertTrue(requirement?.contains("anchor apple generic") == true)
+        XCTAssertTrue(requirement?.contains("identifier \"com.wangdada8208.deckbar\"") == true)
+        XCTAssertTrue(requirement?.contains("certificate leaf[subject.OU] = \"ABCDE12345\"") == true)
+        XCTAssertNil(MacUpdateInstallerBackend.designatedRequirement(teamIdentifier: "not set"))
+    }
+
+    private func makeAdHocSwapFixture() async throws -> (root: URL, target: URL, incoming: URL) {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("DeckBarSwapCodeSignTest-\(UUID().uuidString)", isDirectory: true)
+        let target = root.appendingPathComponent("DeckBar.app", isDirectory: true)
+        let incoming = root.appendingPathComponent(".DeckBar.app.incoming.4242", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let sourceURL = root.appendingPathComponent("main.c")
+        let binaryURL = root.appendingPathComponent("DeckBarBin")
+        try "int main(void) { return 0; }\n".write(to: sourceURL, atomically: true, encoding: .utf8)
+        let compile = try await MacCommandRunner.run(
+            executablePath: "/usr/bin/clang",
+            arguments: [sourceURL.path, "-o", binaryURL.path],
+            timeout: .seconds(30)
+        )
+        XCTAssertEqual(compile.terminationStatus, 0)
+
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+          <key>CFBundleIdentifier</key><string>com.wangdada8208.deckbar</string>
+          <key>CFBundleExecutable</key><string>DeckBar</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+        </dict></plist>
+        """
+        for (bundle, marker) in [(target, "original"), (incoming, "replacement")] {
+            let macOSDir = bundle.appendingPathComponent("Contents/MacOS", isDirectory: true)
+            let resourcesDir = bundle.appendingPathComponent("Contents/Resources", isDirectory: true)
+            try fm.createDirectory(at: macOSDir, withIntermediateDirectories: true)
+            try fm.createDirectory(at: resourcesDir, withIntermediateDirectories: true)
+            try plist.write(to: bundle.appendingPathComponent("Contents/Info.plist"), atomically: true, encoding: .utf8)
+            try marker.write(to: resourcesDir.appendingPathComponent("marker.txt"), atomically: true, encoding: .utf8)
+            try fm.copyItem(at: binaryURL, to: macOSDir.appendingPathComponent("DeckBar"))
+            let sign = try await MacCommandRunner.run(
+                executablePath: "/usr/bin/codesign",
+                arguments: ["--force", "--deep", "--sign", "-", "--timestamp=none", bundle.path],
+                timeout: .seconds(30)
+            )
+            XCTAssertEqual(sign.terminationStatus, 0)
+        }
+        return (root, target, incoming)
+    }
+
     // MARK: file token store
 
     func testTokenFileRoundTripAndPermissions() throws {
