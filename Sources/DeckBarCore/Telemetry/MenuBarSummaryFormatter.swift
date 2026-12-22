@@ -44,10 +44,6 @@ public enum MenuBarSummaryFormatter {
         return output
     }
 
-    public static func referenceText(enabledMetrics: Set<MenuBarMetric>) -> String {
-        MenuBarMetric.allCases.lazy.filter(enabledMetrics.contains).map(referenceSegment(for:)).joined(separator: separator)
-    }
-
     public static func compactNetworkRate(_ bytesPerSecond: UInt64) -> String {
         NetworkRate(bytesPerSecond).description
     }
@@ -122,16 +118,6 @@ public enum MenuBarSummaryFormatter {
         case .quota:
             guard let percent = input.quotaRemainingPercent else { return nil }
             return percentSegment(prefix: "AI", percent: percent)
-        }
-    }
-
-    private static func referenceSegment(for metric: MenuBarMetric) -> String {
-        switch metric {
-        case .cpu: "CPU 100%"
-        case .network: "↓999M"
-        case .memory: "MEM 100%"
-        case .temperature: "999°"
-        case .quota: "AI 100%"
         }
     }
 

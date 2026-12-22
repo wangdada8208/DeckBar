@@ -30,7 +30,7 @@ public struct MacQuotaFileSystem: QuotaFileSystem {
 
     public func readFile(atPath path: String, maxBytes: Int) -> Data? {
         guard maxBytes > 0 else { return Data() }
-        return withHandle(atPath: path) { $0.readData(ofLength: maxBytes) }
+        return withHandle(atPath: path) { try $0.read(upToCount: maxBytes) ?? Data() }
     }
 
     public func readTail(atPath path: String, maxBytes: Int) -> Data? {
@@ -68,5 +68,55 @@ public struct MacQuotaFileSystem: QuotaFileSystem {
             files.append(url.path)
         }
         return files.sorted()
+    }
+
+    public func recentFilesRecursively(
+        inDirectoryAtPath path: String,
+        withExtension pathExtension: String?,
+        limit: Int
+    ) -> [QuotaFileEntry] {
+        guard limit > 0 else { return [] }
+        let root = URL(fileURLWithPath: path)
+        let keys: [URLResourceKey] = [.isRegularFileKey, .contentModificationDateKey]
+        guard let enumerator = FileManager.default.enumerator(
+            at: root,
+            includingPropertiesForKeys: keys,
+            options: [.skipsPackageDescendants]
+        ) else {
+            return []
+        }
+
+        var top: [QuotaFileEntry] = []
+        top.reserveCapacity(min(limit, 64))
+
+        for case let url as URL in enumerator {
+            if let pathExtension, !pathExtension.isEmpty, url.pathExtension != pathExtension {
+                continue
+            }
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey]),
+                  values.isRegularFile == true else {
+                continue
+            }
+
+            let entry = QuotaFileEntry(path: url.path, modificationDate: values.contentModificationDate)
+            if top.count == limit, !Self.isOrderedBefore(entry, top[limit - 1]) {
+                continue
+            }
+            var insertIndex = top.count
+            while insertIndex > 0, Self.isOrderedBefore(entry, top[insertIndex - 1]) {
+                insertIndex -= 1
+            }
+            top.insert(entry, at: insertIndex)
+            if top.count > limit {
+                top.removeLast()
+            }
+        }
+        return top
+    }
+
+    private static func isOrderedBefore(_ lhs: QuotaFileEntry, _ rhs: QuotaFileEntry) -> Bool {
+        let leftDate = lhs.modificationDate ?? .distantPast
+        let rightDate = rhs.modificationDate ?? .distantPast
+        return leftDate != rightDate ? leftDate > rightDate : lhs.path > rhs.path
     }
 }

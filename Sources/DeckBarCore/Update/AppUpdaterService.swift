@@ -108,10 +108,12 @@ public actor AppUpdaterService {
         var authentication = UpdateAuthentication.none
 
         do {
-            authentication = await refreshAuthentication()
-            guard generation == operationGeneration else {
-                isChecking = false
-                return false
+            if config.requiresAuthentication() {
+                authentication = await refreshAuthentication()
+                guard generation == operationGeneration else {
+                    isChecking = false
+                    return false
+                }
             }
             let response = try await networkBackend.fetchLatestRelease(config: config, authentication: authentication)
             guard generation == operationGeneration else {
@@ -158,10 +160,12 @@ public actor AppUpdaterService {
         var downloadedArchiveURL: URL?
 
         do {
-            authentication = await refreshAuthentication()
-            guard generation == operationGeneration else {
-                isInstalling = false
-                return false
+            if Self.requiresAuthentication(for: update) {
+                authentication = await refreshAuthentication()
+                guard generation == operationGeneration else {
+                    isInstalling = false
+                    return false
+                }
             }
             let expectedSHA256: String
             if let manifestSHA = update.expectedSHA256 {
@@ -227,6 +231,18 @@ public actor AppUpdaterService {
             transition(to: .failed(message: UpdateUserMessage.message(for: error, secrets: secrets)))
             return false
         }
+    }
+
+    private static func requiresAuthentication(for update: AvailableUpdate) -> Bool {
+        if AppUpdateConfig.isGitHubURL(update.zipAsset.apiURL) {
+            return true
+        }
+        if update.expectedSHA256 == nil,
+           let checksumURL = update.checksumAsset?.apiURL,
+           AppUpdateConfig.isGitHubURL(checksumURL) {
+            return true
+        }
+        return false
     }
 
     private func updateDownloadProgress(version: SemanticVersion, progress: Double, generation: UInt64) {

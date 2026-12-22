@@ -39,30 +39,21 @@ public struct DevinQuotaProvider: AgentQuotaProvider {
     }
 
     public func isInstalledLocally() -> Bool {
-        candidateRootDirectories.contains { fileSystem.directoryExists(atPath: $0) }
-            || credentialCandidatePaths.contains { fileSystem.fileExists(atPath: $0) }
-            || cacheCandidatePaths.contains { fileSystem.fileExists(atPath: $0) }
+        QuotaProviderSupport.isInstalled(fileSystem: fileSystem, directories: candidateRootDirectories, files: credentialCandidatePaths + cacheCandidatePaths)
     }
 
     public func fetchQuota() async -> AgentQuotaSnapshot {
         let currentTime = now()
         guard isInstalledLocally() else { return QuotaProviderSupport.unavailableSnapshot(for: self, now: currentTime) }
 
-        var sawUnreadableCache = false
-        for path in cacheCandidatePaths where fileSystem.fileExists(atPath: path) {
-            guard let data = fileSystem.readFile(atPath: path, maxBytes: 512 * 1024),
-                  let parsed = Self.parseUsage(from: data, now: now()) else {
-                sawUnreadableCache = true
-                continue
-            }
-            if parsed.hasUsableData {
-                let observedAt = fileSystem.modificationDate(atPath: path) ?? now()
-                return snapshot(for: parsed, prefix: "本地缓存", updatedAt: observedAt)
-            }
-            sawUnreadableCache = true
+        let cache = QuotaProviderSupport.scanCaches(fileSystem: fileSystem, paths: cacheCandidatePaths) {
+            Self.parseUsage(from: $0, now: now()).flatMap { $0.hasUsableData ? $0 : nil }
+        }
+        if let parsed = cache.payload {
+            return snapshot(for: parsed, prefix: QuotaProviderSupport.localCachePrefix, updatedAt: cache.observedAt ?? now())
         }
         // A corrupt cache must not brick the online query; note it only as diagnostics.
-        let cacheDiagnostic = sawUnreadableCache ? "，且本地额度缓存损坏" : ""
+        let cacheDiagnostic = cache.corruptCacheDiagnostic
 
         let loaded = loadCredentials()
         if let blocked = QuotaProviderSupport.guardSnapshot(for: self, credentials: loaded, now: currentTime) { return blocked }

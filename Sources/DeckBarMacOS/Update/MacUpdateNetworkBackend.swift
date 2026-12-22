@@ -22,36 +22,23 @@ public final class MacUpdateNetworkBackend: UpdateNetworkBackend, @unchecked Sen
     }
 
     public func fetchLatestRelease(config: AppUpdateConfig, authentication: UpdateAuthentication) async throws -> UpdateHTTPResponse {
-        if let manifestURLString = config.resolvedManifestURL(),
-           let manifestURL = URL(string: manifestURLString) {
-            var request = URLRequest(url: manifestURL)
-            request.httpMethod = "GET"
-            request.setValue("application/json", forHTTPHeaderField: "Accept")
-            request.setValue("DeckBar-Updater", forHTTPHeaderField: "User-Agent")
-            // Website unified update feed never requires a GitHub token;
-            // only attach Authorization if explicitly pointed at api.github.com.
-            if Self.isGitHubAPIHost(manifestURL.host) {
-                applyAuthentication(authentication, to: &request)
-            }
-            let (data, response) = try await dataForRequest(request)
-            return UpdateHTTPResponse(statusCode: response.statusCode, data: data)
-        }
-
-        var components = URLComponents()
-        components.scheme = "https"
-        components.host = "api.github.com"
-        components.path = "/repos/\(config.owner)/\(config.repo)/releases/latest"
-        guard let url = components.url else {
+        guard let manifestURLString = config.resolvedManifestURL(),
+              let manifestURL = URL(string: manifestURLString),
+              let scheme = manifestURL.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              manifestURL.host != nil else {
             throw UpdateFailure.invalidReleasePayload
         }
 
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: manifestURL)
         request.httpMethod = "GET"
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("DeckBar-Updater", forHTTPHeaderField: "User-Agent")
-        applyAuthentication(authentication, to: &request)
-
+        // Website unified update feed never requires a GitHub token;
+        // only attach Authorization if explicitly pointed at api.github.com.
+        if Self.isGitHubAPIHost(manifestURL.host) {
+            applyAuthentication(authentication, to: &request)
+        }
         let (data, response) = try await dataForRequest(request)
         return UpdateHTTPResponse(statusCode: response.statusCode, data: data)
     }
@@ -75,7 +62,13 @@ public final class MacUpdateNetworkBackend: UpdateNetworkBackend, @unchecked Sen
         let directoryURL = fileManager.temporaryDirectory
             .appendingPathComponent("DeckBarUpdateDownload-\(UUID().uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        let destinationURL = directoryURL.appendingPathComponent(safeFileName(asset.name))
+        let destinationURL: URL
+        do {
+            destinationURL = try Self.validatedDestinationURL(forAssetNamed: asset.name, in: directoryURL)
+        } catch {
+            try? fileManager.removeItem(at: directoryURL)
+            throw error
+        }
 
         return try await withCheckedThrowingContinuation { continuation in
             let task = session.downloadTask(with: request)
@@ -110,8 +103,7 @@ public final class MacUpdateNetworkBackend: UpdateNetworkBackend, @unchecked Sen
     }
 
     private static func isGitHubAPIHost(_ host: String?) -> Bool {
-        guard let lower = host?.lowercased() else { return false }
-        return lower == "api.github.com" || lower == "github.com"
+        AppUpdateConfig.isGitHubHost(host)
     }
 
     private func dataForRequest(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -135,9 +127,31 @@ public final class MacUpdateNetworkBackend: UpdateNetworkBackend, @unchecked Sen
         }
     }
 
-    private func safeFileName(_ name: String) -> String {
-        let cleaned = name.replacingOccurrences(of: "/", with: "_")
-        return cleaned.isEmpty ? "DeckBar-update.zip" : cleaned
+    static func safeFileName(_ name: String) -> String {
+        guard !name.isEmpty,
+              name != ".",
+              name != "..",
+              !name.contains("/"),
+              !name.contains("\\"),
+              !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+            return "DeckBar-update.zip"
+        }
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, trimmed != ".", trimmed != ".." else {
+            return "DeckBar-update.zip"
+        }
+        return trimmed
+    }
+
+    static func validatedDestinationURL(forAssetNamed name: String, in directoryURL: URL) throws -> URL {
+        let resolvedDirectory = directoryURL.standardizedFileURL.resolvingSymlinksInPath()
+        let destinationURL = resolvedDirectory.appendingPathComponent(safeFileName(name), isDirectory: false)
+        let resolvedDestination = destinationURL.standardizedFileURL.resolvingSymlinksInPath()
+        guard resolvedDestination.deletingLastPathComponent().path == resolvedDirectory.path,
+              resolvedDestination.path != resolvedDirectory.path else {
+            throw UpdateFailure.downloadFailed
+        }
+        return resolvedDestination
     }
 
     static func failure(forHTTPStatus statusCode: Int) -> UpdateFailure? {

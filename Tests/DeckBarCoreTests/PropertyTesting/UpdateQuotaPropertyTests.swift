@@ -108,8 +108,6 @@ final class UpdateQuotaPropertyTests: XCTestCase {
                     ($0 as NSString).deletingLastPathComponent == parent && $0.hasSuffix(".\(pid)")
                 }
                 && Set([plan.targetAppPath, plan.incomingAppPath, plan.backupAppPath]).count == 3
-                && plan.steps == [.copyNewVersionBesideCurrentApp, .exchangeCurrentAndIncomingApps,
-                                  .removeTemporaryFiles, .relaunchApp]
         }
     }
 

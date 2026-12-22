@@ -44,6 +44,7 @@ struct ClipboardTabView: View {
                                         entry: entry,
                                         shortcutBadge: ClipboardSelectionLogic.shortcutBadge(forIndex: index),
                                         isSelected: model.selectedClipboardEntryID == entry.id,
+                                        isPinLocked: !model.isFeatureUnlocked(.clipboardProFeatures),
                                         onCopy: { model.selectClipboardEntry(entry) },
                                         onTogglePin: { model.toggleClipboardPin(id: entry.id) },
                                         onDelete: { model.deleteClipboardEntry(id: entry.id) }
@@ -71,8 +72,15 @@ struct ClipboardTabView: View {
         }
         .onAppear {
             model.reconcileClipboardSelection()
+            consumePendingSearchFocus()
         }
         .onChange(of: model.clipboardSearchFocusRequestID) { _, _ in
+            consumePendingSearchFocus()
+        }
+    }
+
+    private func consumePendingSearchFocus() {
+        if model.consumeClipboardSearchFocusRequest() {
             isSearchFocused = true
             model.resetClipboardSelectionToFirst()
         }
@@ -190,6 +198,7 @@ private struct ClipboardEntryCardView: View {
     let entry: ClipboardEntry
     let shortcutBadge: String?
     let isSelected: Bool
+    var isPinLocked: Bool = false
     let onCopy: () -> Void
     let onTogglePin: () -> Void
     let onDelete: () -> Void
@@ -222,18 +231,31 @@ private struct ClipboardEntryCardView: View {
                             .fixedSize()
                     }
 
-                    Button(action: onTogglePin) {
-                        Image(systemName: entry.isPinned ? DeckBarSymbols.pinFill : DeckBarSymbols.pin)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(entry.isPinned ? DeckBarTheme.accent : .secondary)
-                            .frame(width: 24, height: 24)
-                            .background(
-                                (entry.isPinned ? DeckBarTheme.accent.opacity(0.14) : Color.primary.opacity(0.06)),
-                                in: Circle()
+                    if isPinLocked {
+                        Button(action: onTogglePin) {
+                            DeckBarPill(
+                                text: "Pro",
+                                systemImage: DeckBarSymbols.pin,
+                                color: DeckBarTheme.amber,
+                                compact: true
                             )
+                        }
+                        .buttonStyle(DeckBarPressButtonStyle())
+                        .help("DeckBar Pro 能力：点击解锁剪贴板置顶、大图与自动粘贴")
+                    } else {
+                        Button(action: onTogglePin) {
+                            Image(systemName: entry.isPinned ? DeckBarSymbols.pinFill : DeckBarSymbols.pin)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(entry.isPinned ? DeckBarTheme.accent : .secondary)
+                                .frame(width: 24, height: 24)
+                                .background(
+                                    (entry.isPinned ? DeckBarTheme.accent.opacity(0.14) : Color.primary.opacity(0.06)),
+                                    in: Circle()
+                                )
+                        }
+                        .buttonStyle(DeckBarPressButtonStyle())
+                        .help(entry.isPinned ? "取消置顶" : "置顶")
                     }
-                    .buttonStyle(DeckBarPressButtonStyle())
-                    .help(entry.isPinned ? "取消置顶" : "置顶")
 
                     Button(action: onDelete) {
                         Image(systemName: DeckBarSymbols.trash)

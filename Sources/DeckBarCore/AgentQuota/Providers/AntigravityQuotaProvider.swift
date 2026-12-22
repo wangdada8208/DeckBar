@@ -28,29 +28,18 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
     }
 
     public func isInstalledLocally() -> Bool {
-        candidateRootDirectories.contains { fileSystem.directoryExists(atPath: $0) }
-            || credentialCandidatePaths.contains { fileSystem.fileExists(atPath: $0) }
-            || cacheCandidatePaths.contains { fileSystem.fileExists(atPath: $0) }
+        QuotaProviderSupport.isInstalled(fileSystem: fileSystem, directories: candidateRootDirectories, files: credentialCandidatePaths + cacheCandidatePaths)
     }
 
     public func fetchQuota() async -> AgentQuotaSnapshot {
         let currentTime = now()
         guard isInstalledLocally() else { return QuotaProviderSupport.unavailableSnapshot(for: self, now: currentTime) }
 
-        let cache = QuotaProviderSupport.scanWindowCaches(fileSystem: fileSystem, paths: cacheCandidatePaths) {
-            Self.parseUsageWindows(from: $0)
+        let cache = QuotaProviderSupport.scanCaches(fileSystem: fileSystem, paths: cacheCandidatePaths) {
+            let windows = Self.parseUsageWindows(from: $0); return windows.isEmpty ? nil : windows
         }
-        if let windows = cache.windows,
-           let cached = QuotaProviderSupport.snapshot(
-               for: self,
-               windows: windows,
-               now: now(),
-               prefix: "本地缓存",
-               updatedAt: cache.observedAt ?? now()
-           ) {
-            return cached
-        }
-        let cacheDiagnostic = cache.windows == nil && cache.sawUnreadable ? "，且本地额度缓存损坏" : ""
+        if let cached = QuotaProviderSupport.localCacheSnapshot(for: self, scan: cache, now: now()) { return cached }
+        let cacheDiagnostic = cache.corruptCacheDiagnostic
 
         let loaded = loadCredentials()
         if loaded?.isExpired(now: currentTime) == true, loaded?.refreshTokenPresent == true {
