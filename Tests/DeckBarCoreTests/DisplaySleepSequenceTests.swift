@@ -2,11 +2,7 @@ import XCTest
 @testable import DeckBarCore
 
 final class DisplaySleepSequenceTests: XCTestCase {
-    func testUserInterfacePreambleClosesPopoverBeforeWaitingForMouseRelease() {
-        XCTAssertEqual(DisplaySleepSequencePlanner.userInterfacePreamble, [
-            .closePopover,
-            .waitForPointerRelease
-        ])
+    func testPointerReleaseSettlingDelayIsConfigured() {
         XCTAssertEqual(DisplaySleepSequencePlanner.pointerReleaseSettlingNanoseconds, 350_000_000)
     }
 

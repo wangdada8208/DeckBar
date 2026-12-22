@@ -97,7 +97,7 @@ final class MenuBarController: NSObject {
     }
 
     private var configuredMetrics: Set<MenuBarMetric> {
-        model.showsMenuBarSummary ? model.enabledMenuBarMetrics : []
+        model.showsMenuBarSummary ? model.effectiveEnabledMenuBarMetrics : []
     }
 
     private func updatePopoverHeight(_ preferredHeight: CGFloat) {
@@ -134,7 +134,7 @@ final class MenuBarController: NSObject {
             pinModulesBeforeShow()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         popover.contentViewController?.view.window?.makeKey()
     }
 
@@ -145,7 +145,7 @@ final class MenuBarController: NSObject {
         } else {
             pinModulesBeforeShow()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            NSApp.activate(ignoringOtherApps: true)
+            NSApp.activate()
         }
     }
 }

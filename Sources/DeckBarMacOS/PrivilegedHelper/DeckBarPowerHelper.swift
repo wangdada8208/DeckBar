@@ -183,7 +183,7 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
         process.standardOutput = outputPipe
         process.standardError = FileHandle.nullDevice
         try process.run()
-        let data = outputPipe.fileHandleForReading.readDataToEndOfFile()
+        let data = try outputPipe.fileHandleForReading.readToEnd() ?? Data()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
             throw DeckBarPowerHelperError.pmsetFailed(terminationStatus: process.terminationStatus)
