@@ -85,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest]
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -118,7 +118,7 @@ jobs:
           plutil -lint dist/DeckBar.app/Contents/Info.plist
   macos-release-measurement:
     if: github.event_name == 'workflow_dispatch' && inputs.measurement != 'none'
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:
