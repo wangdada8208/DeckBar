@@ -84,7 +84,37 @@ final class WebsiteUpdateManifestTests: XCTestCase, @unchecked Sendable {
         }
     }
 
-    private func manifestJSON(version: String, build: Int, sha256: String, size: Int64) -> Data {
+    func testFallsBackToSafeZipNameForDotSegmentsAndNonZipURLs() throws {
+        let unsafeURLs = [
+            "https://deckbar.wangdada8208.xyz/downloads/..",
+            "https://deckbar.wangdada8208.xyz/downloads/.",
+            "https://deckbar.wangdada8208.xyz/",
+            "https://deckbar.wangdada8208.xyz/downloads/",
+            "https://deckbar.wangdada8208.xyz/download?channel=stable",
+            "https://deckbar.wangdada8208.xyz/downloads/DeckBar-v0.12.0-arm64.zip/"
+        ]
+
+        for unsafeURL in unsafeURLs {
+            let data = manifestJSON(version: "0.12.0", build: 13, sha256: validSHA, size: 123_456, zipUrl: unsafeURL)
+            let update = try GitHubReleaseParser.parseWebsiteManifest(data: data, architecture: "arm64")
+            XCTAssertEqual(update.zipAsset.name, "DeckBar-v0.12.0-arm64.zip", "Failed for zipUrl: \(unsafeURL)")
+        }
+    }
+
+    func testPreservesSafeZipNameWithQueryString() throws {
+        let url = "https://deckbar.wangdada8208.xyz/downloads/DeckBar-custom-arm64.zip?token=abc"
+        let data = manifestJSON(version: "0.12.0", build: 13, sha256: validSHA, size: 123_456, zipUrl: url)
+        let update = try GitHubReleaseParser.parseWebsiteManifest(data: data, architecture: "arm64")
+        XCTAssertEqual(update.zipAsset.name, "DeckBar-custom-arm64.zip")
+    }
+
+    private func manifestJSON(
+        version: String,
+        build: Int,
+        sha256: String,
+        size: Int64,
+        zipUrl: String? = nil
+    ) -> Data {
         jsonData([
             "version": version,
             "build": build,
@@ -92,7 +122,7 @@ final class WebsiteUpdateManifestTests: XCTestCase, @unchecked Sendable {
             "releaseNotes": "Unified website update",
             "arm64": [
                 "dmgUrl": "https://deckbar.wangdada8208.xyz/downloads/DeckBar-v\(version)-arm64.dmg",
-                "zipUrl": "https://deckbar.wangdada8208.xyz/downloads/DeckBar-v\(version)-arm64.zip",
+                "zipUrl": zipUrl ?? "https://deckbar.wangdada8208.xyz/downloads/DeckBar-v\(version)-arm64.zip",
                 "sha256": sha256,
                 "size": size
             ] as [String: Any]
