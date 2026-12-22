@@ -228,7 +228,22 @@ struct DeckBarPopoverView: View {
 
                 QuickActionsRow(model: model, activePanel: $activeQuickPanel)
 
-                SegmentedTabBar(selection: $selectedTab, namespaceID: tabSelectionAnimation)
+                DeckBarSegmentedBar(
+                    items: DeckBarPopoverTabKind.allCases,
+                    selection: selectedTab,
+                    namespaceID: tabSelectionAnimation,
+                    matchedGeometryID: "selected-tab",
+                    height: 32,
+                    itemSpacing: 3,
+                    iconSize: 10.5,
+                    horizontalPadding: 4,
+                    verticalPadding: 6,
+                    unselectedOpacity: 0.62,
+                    title: \.title,
+                    systemImage: \.systemImage
+                ) { tab in
+                    selectedTab = tab
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
 
@@ -419,15 +434,14 @@ private struct UpdateBannerView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
             .tint(DeckBarTheme.accent)
-            Button(action: { model.dismissUpdateBanner() }) {
-                Image(systemName: DeckBarSymbols.close)
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 19, height: 19)
-                    .background(Color.primary.opacity(0.08), in: Circle())
+            DeckBarCloseButton(
+                size: 19,
+                iconSize: 8,
+                backgroundOpacity: 0.08,
+                helpText: "暂时隐藏此版本提示"
+            ) {
+                model.dismissUpdateBanner()
             }
-            .buttonStyle(.plain)
-            .help("暂时隐藏此版本提示")
         }
     }
 
@@ -754,61 +768,6 @@ private struct ClamshellHelpPanel: View {
     }
 }
 
-private struct SegmentedTabBar: View {
-    @Binding var selection: DeckBarPopoverTabKind
-    let namespaceID: Namespace.ID
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(DeckBarPopoverTabKind.allCases, id: \.self) { tab in
-                Button {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.88)) {
-                        selection = tab
-                    }
-                } label: {
-                    ZStack {
-                        if selection == tab {
-                            Capsule()
-                                .fill(Color.primary.opacity(0.14))
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(
-                                            LinearGradient(
-                                                colors: [.white.opacity(0.30), .white.opacity(0.07)],
-                                                startPoint: .top,
-                                                endPoint: .bottom
-                                            ),
-                                            lineWidth: 0.8
-                                        )
-                                )
-                                .deckBarNativeGlass(in: Capsule())
-                                .matchedGeometryEffect(id: "selected-tab", in: namespaceID)
-                        }
-                        HStack(spacing: 3) {
-                            Image(systemName: tab.systemImage)
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text(tab.title)
-                                .font(.system(size: 11, weight: .semibold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                        }
-                        .foregroundStyle(selection == tab ? Color.primary : Color.primary.opacity(0.62))
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 6)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(DeckBarPressButtonStyle())
-            }
-        }
-        .padding(3)
-        .deckBarGlass(in: Capsule())
-        .frame(height: 32)
-    }
-}
-
 private struct ErrorToast: View {
     let message: String
     let dismiss: () -> Void
@@ -825,15 +784,13 @@ private struct ErrorToast: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .help(message)
             Spacer(minLength: 4)
-            Button(action: dismiss) {
-                Image(systemName: DeckBarSymbols.close)
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20)
-                    .background(Color.primary.opacity(0.09), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .help("关闭提示")
+            DeckBarCloseButton(
+                size: 20,
+                iconSize: 9,
+                backgroundOpacity: 0.09,
+                helpText: "关闭提示",
+                action: dismiss
+            )
         }
         .padding(10)
         .deckBarGlass(in: RoundedRectangle(cornerRadius: 13, style: .continuous), tint: DeckBarTheme.amber)

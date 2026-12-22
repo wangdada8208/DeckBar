@@ -63,17 +63,9 @@ struct ClipboardTabView: View {
                     .font(.caption)
                     .focused($isSearchFocused)
                 if !searchText.isEmpty {
-                    Button {
+                    DeckBarCloseButton(helpText: "清空搜索") {
                         searchText = ""
-                    } label: {
-                        Image(systemName: DeckBarSymbols.close)
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 16, height: 16)
-                            .background(Color.primary.opacity(0.08), in: Circle())
                     }
-                    .buttonStyle(.plain)
-                    .help("清空搜索")
                 }
             }
             .padding(.horizontal, 10)

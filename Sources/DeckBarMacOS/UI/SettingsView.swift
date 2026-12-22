@@ -39,19 +39,7 @@ struct SettingsView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Button(action: onBack) {
-                HStack(spacing: 4) {
-                    Image(systemName: DeckBarSymbols.back)
-                        .font(.system(size: 10, weight: .bold))
-                    Text("返回")
-                        .font(.caption.weight(.semibold))
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .contentShape(Capsule())
-                .deckBarGlass(in: Capsule(), interactive: true)
-            }
-            .buttonStyle(DeckBarPressButtonStyle())
+            DeckBarBackButton(action: onBack)
 
             Spacer()
             Text("设置")

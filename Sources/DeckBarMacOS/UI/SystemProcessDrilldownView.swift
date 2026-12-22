@@ -24,7 +24,7 @@ struct SystemProcessDrilldownView: View {
     }
 
     private var tint: Color {
-        categoryTint(category)
+        DeckBarTheme.categoryTint(category)
     }
 
     var body: some View {
@@ -32,14 +32,25 @@ struct SystemProcessDrilldownView: View {
             header
                 .fixedSize(horizontal: false, vertical: true)
 
-            CategorySwitcherBar(
+            DeckBarSegmentedBar(
+                items: SystemMetricCategory.allCases,
                 selection: category,
                 namespaceID: categoryAnimation,
-                onSelect: { next in
-                    disarmTermination()
-                    onSelectCategory(next)
-                }
-            )
+                matchedGeometryID: "selected-process-category",
+                height: 30,
+                itemSpacing: 4,
+                iconSize: 10,
+                horizontalPadding: 6,
+                verticalPadding: 5,
+                unselectedOpacity: 0.64,
+                title: \.shortTitle,
+                systemImage: \.symbolName,
+                selectedTint: { DeckBarTheme.categoryTint($0).opacity(0.35) },
+                iconTint: { DeckBarTheme.categoryTint($0) }
+            ) { next in
+                disarmTermination()
+                onSelectCategory(next)
+            }
             .fixedSize(horizontal: false, vertical: true)
 
             if let banner = controller.feedbackBanner {
@@ -92,20 +103,7 @@ struct SystemProcessDrilldownView: View {
 
     private var header: some View {
         HStack(spacing: 7) {
-            Button(action: onBack) {
-                HStack(spacing: 4) {
-                    Image(systemName: DeckBarSymbols.back)
-                        .font(.system(size: 10, weight: .bold))
-                    Text("返回")
-                        .font(.caption.weight(.semibold))
-                }
-                .fixedSize()
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .contentShape(Capsule())
-                .deckBarGlass(in: Capsule(), interactive: true)
-            }
-            .buttonStyle(DeckBarPressButtonStyle())
+            DeckBarBackButton(action: onBack)
 
             HStack(spacing: 6) {
                 Text(category.detailTitle)
@@ -226,88 +224,12 @@ struct SystemProcessDrilldownView: View {
         }
     }
 
-    private func categoryTint(_ category: SystemMetricCategory) -> Color {
-        switch category {
-        case .cpu: DeckBarTheme.accent
-        case .network: DeckBarTheme.green
-        case .memory: DeckBarTheme.violet
-        case .disk: DeckBarTheme.amber
-        }
-    }
-
     private func armTermination(for entry: ProcessUsageEntry) {
         armedTerminationIdentity = (pid: entry.pid, startAbsTime: entry.startAbsTime)
     }
 
     private func disarmTermination() {
         armedTerminationIdentity = nil
-    }
-}
-
-private struct CategorySwitcherBar: View {
-    let selection: SystemMetricCategory
-    let namespaceID: Namespace.ID
-    let onSelect: (SystemMetricCategory) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(SystemMetricCategory.allCases) { category in
-                let isSelected = selection == category
-                Button {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.88)) {
-                        onSelect(category)
-                    }
-                } label: {
-                    ZStack {
-                        if isSelected {
-                            Capsule()
-                                .fill(Color.primary.opacity(0.14))
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(
-                                            LinearGradient(
-                                                colors: [.white.opacity(0.30), .white.opacity(0.07)],
-                                                startPoint: .top,
-                                                endPoint: .bottom
-                                            ),
-                                            lineWidth: 0.8
-                                        )
-                                )
-                                .deckBarNativeGlass(in: Capsule(), tint: categoryTint(category).opacity(0.35))
-                                .matchedGeometryEffect(id: "selected-process-category", in: namespaceID)
-                        }
-                        HStack(spacing: 4) {
-                            Image(systemName: category.symbolName)
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(isSelected ? categoryTint(category) : .secondary)
-                            Text(category.shortTitle)
-                                .font(.system(size: 11, weight: .semibold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                        }
-                        .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.64))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 5)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(DeckBarPressButtonStyle())
-            }
-        }
-        .padding(3)
-        .deckBarGlass(in: Capsule())
-        .frame(height: 30)
-    }
-
-    private func categoryTint(_ category: SystemMetricCategory) -> Color {
-        switch category {
-        case .cpu: DeckBarTheme.accent
-        case .network: DeckBarTheme.green
-        case .memory: DeckBarTheme.violet
-        case .disk: DeckBarTheme.amber
-        }
     }
 }
 
@@ -452,14 +374,7 @@ private struct ProcessFeedbackPill: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 4)
-            Button(action: dismiss) {
-                Image(systemName: DeckBarSymbols.close)
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 16, height: 16)
-                    .background(Color.primary.opacity(0.08), in: Circle())
-            }
-            .buttonStyle(.plain)
+            DeckBarCloseButton(action: dismiss)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)

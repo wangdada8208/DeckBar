@@ -23,6 +23,15 @@ enum DeckBarTheme {
 
     static let spring = Animation.spring(response: 0.34, dampingFraction: 0.72)
     static let quickSpring = Animation.spring(response: 0.28, dampingFraction: 0.76)
+
+    static func categoryTint(_ category: SystemMetricCategory) -> Color {
+        switch category {
+        case .cpu: accent
+        case .network: green
+        case .memory: violet
+        case .disk: amber
+        }
+    }
 }
 
 struct VisualEffectBackground: NSViewRepresentable {
@@ -478,6 +487,128 @@ struct DeckBarSmallActionButton: View {
             .deckBarGlass(in: Capsule(), interactive: true)
         }
         .buttonStyle(DeckBarPressButtonStyle())
+    }
+}
+
+struct DeckBarBackButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: DeckBarSymbols.back)
+                    .font(.system(size: 10, weight: .bold))
+                Text("返回")
+                    .font(.caption.weight(.semibold))
+            }
+            .fixedSize()
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .contentShape(Capsule())
+            .deckBarGlass(in: Capsule(), interactive: true)
+        }
+        .buttonStyle(DeckBarPressButtonStyle())
+    }
+}
+
+struct DeckBarCloseButton: View {
+    var size: CGFloat = 16
+    var iconSize: CGFloat = 8
+    var backgroundOpacity: Double = 0.08
+    var helpText: String? = nil
+    let action: () -> Void
+
+    var body: some View {
+        let button = Button(action: action) {
+            Image(systemName: DeckBarSymbols.close)
+                .font(.system(size: iconSize, weight: .bold))
+                .foregroundStyle(.secondary)
+                .frame(width: size, height: size)
+                .background(Color.primary.opacity(backgroundOpacity), in: Circle())
+        }
+        .buttonStyle(.plain)
+
+        if let helpText {
+            button.help(helpText)
+        } else {
+            button
+        }
+    }
+}
+
+struct DeckBarSegmentedBar<Item: Hashable>: View {
+    let items: [Item]
+    let selection: Item
+    let namespaceID: Namespace.ID
+    let matchedGeometryID: String
+    var height: CGFloat = 32
+    var itemSpacing: CGFloat = 3
+    var iconSize: CGFloat = 10.5
+    var horizontalPadding: CGFloat = 4
+    var verticalPadding: CGFloat = 6
+    var unselectedOpacity: Double = 0.62
+    let title: (Item) -> String
+    let systemImage: (Item) -> String
+    var selectedTint: ((Item) -> Color)? = nil
+    var iconTint: ((Item) -> Color)? = nil
+    let onSelect: (Item) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(items, id: \.self) { item in
+                let isSelected = selection == item
+                Button {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.88)) {
+                        onSelect(item)
+                    }
+                } label: {
+                    ZStack {
+                        if isSelected {
+                            Capsule()
+                                .fill(Color.primary.opacity(0.14))
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(
+                                            LinearGradient(
+                                                colors: [.white.opacity(0.30), .white.opacity(0.07)],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            ),
+                                            lineWidth: 0.8
+                                        )
+                                )
+                                .deckBarNativeGlass(in: Capsule(), tint: selectedTint?(item))
+                                .matchedGeometryEffect(id: matchedGeometryID, in: namespaceID)
+                        }
+                        HStack(spacing: itemSpacing) {
+                            if let iconTint {
+                                Image(systemName: systemImage(item))
+                                    .font(.system(size: iconSize, weight: .semibold))
+                                    .foregroundStyle(isSelected ? iconTint(item) : .secondary)
+                            } else {
+                                Image(systemName: systemImage(item))
+                                    .font(.system(size: iconSize, weight: .semibold))
+                            }
+                            Text(title(item))
+                                .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(unselectedOpacity))
+                        .padding(.horizontal, horizontalPadding)
+                        .padding(.vertical, verticalPadding)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(DeckBarPressButtonStyle())
+            }
+        }
+        .padding(3)
+        .deckBarGlass(in: Capsule())
+        .frame(height: height)
     }
 }
 
