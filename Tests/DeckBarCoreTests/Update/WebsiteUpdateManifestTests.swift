@@ -42,16 +42,41 @@ final class WebsiteUpdateManifestTests: XCTestCase, @unchecked Sendable {
         )
     }
 
+    func testAppUpdateConfigGitHubHostAndAuthenticationRequirement() {
+        XCTAssertTrue(AppUpdateConfig.isGitHubHost("api.github.com"))
+        XCTAssertTrue(AppUpdateConfig.isGitHubHost("API.GITHUB.COM"))
+        XCTAssertTrue(AppUpdateConfig.isGitHubHost("github.com"))
+        XCTAssertTrue(AppUpdateConfig.isGitHubHost("GitHub.com"))
+        XCTAssertFalse(AppUpdateConfig.isGitHubHost("deckbar.wangdada8208.xyz"))
+        XCTAssertFalse(AppUpdateConfig.isGitHubHost("evil-github.com"))
+        XCTAssertFalse(AppUpdateConfig.isGitHubHost(nil))
+
+        let config = AppUpdateConfig.default
+        XCTAssertFalse(config.requiresAuthentication(environment: [:]))
+        XCTAssertFalse(
+            config.requiresAuthentication(environment: ["DECKBAR_UPDATE_MANIFEST_URL": "http://localhost:8787/api/updates/latest.json"])
+        )
+        XCTAssertTrue(
+            config.requiresAuthentication(environment: ["DECKBAR_UPDATE_MANIFEST_URL": "https://api.github.com/repos/wangdada8208/DeckBar/releases/latest"])
+        )
+        XCTAssertTrue(
+            config.requiresAuthentication(environment: ["DECKBAR_UPDATE_MANIFEST_URL": "https://GITHUB.COM/wangdada8208/DeckBar/releases/latest"])
+        )
+        XCTAssertTrue(AppUpdateConfig(manifestURL: nil).requiresAuthentication(environment: [:]))
+        XCTAssertTrue(AppUpdateConfig(manifestURL: "https://example.com:notaport/latest.json").requiresAuthentication(environment: [:]))
+    }
+
     func testUpdaterInstallsFromWebsiteManifestWithoutChecksumAssetDownload() async {
         let data = manifestJSON(version: "0.12.0", build: 13, sha256: validSHA, size: 42_000)
         let network = MockManifestNetwork(response: UpdateHTTPResponse(statusCode: 200, data: data))
         let installer = MockManifestInstaller()
+        let auth = MockManifestAuth()
         let service = AppUpdaterService(
             currentVersion: SemanticVersion(major: 0, minor: 11, patch: 0),
             architecture: "arm64",
             networkBackend: network,
             installerBackend: installer,
-            authProvider: MockManifestAuth()
+            authProvider: auth
         )
 
         let found = await service.checkForUpdates(manual: true)
@@ -61,8 +86,14 @@ final class WebsiteUpdateManifestTests: XCTestCase, @unchecked Sendable {
 
         let assetDataCalls = await network.assetDataCalls
         let lastSHA = await installer.lastSHA
+        let authCalls = await auth.authenticationCallCount
+        let lastFetchAuth = await network.lastFetchAuthentication
+        let lastDownloadAuth = await network.lastDownloadAuthentication
         XCTAssertEqual(assetDataCalls, 0)
         XCTAssertEqual(lastSHA, validSHA)
+        XCTAssertEqual(authCalls, 0)
+        XCTAssertEqual(lastFetchAuth, UpdateAuthentication.none)
+        XCTAssertEqual(lastDownloadAuth, UpdateAuthentication.none)
     }
 
     func testUpdaterPreventsDowngradeFromWebsiteManifest() async {
@@ -133,13 +164,16 @@ final class WebsiteUpdateManifestTests: XCTestCase, @unchecked Sendable {
 private actor MockManifestNetwork: UpdateNetworkBackend {
     let response: UpdateHTTPResponse
     private(set) var assetDataCalls = 0
+    private(set) var lastFetchAuthentication: UpdateAuthentication?
+    private(set) var lastDownloadAuthentication: UpdateAuthentication?
 
     init(response: UpdateHTTPResponse) {
         self.response = response
     }
 
     func fetchLatestRelease(config: AppUpdateConfig, authentication: UpdateAuthentication) async throws -> UpdateHTTPResponse {
-        response
+        lastFetchAuthentication = authentication
+        return response
     }
 
     func downloadAssetData(_ asset: ReleaseAsset, authentication: UpdateAuthentication) async throws -> Data {
@@ -152,6 +186,7 @@ private actor MockManifestNetwork: UpdateNetworkBackend {
         authentication: UpdateAuthentication,
         progress: @escaping @Sendable (Double) async -> Void
     ) async throws -> URL {
+        lastDownloadAuthentication = authentication
         await progress(1.0)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("manifest-test-\(UUID().uuidString).zip")
         try Data("zip".utf8).write(to: url)
@@ -175,8 +210,14 @@ private actor MockManifestInstaller: UpdateInstallerBackend {
     func scheduleInstallation(of stagedInstallation: UpdateStagedInstallation) async throws {}
 }
 
-private struct MockManifestAuth: UpdateAuthProvider {
-    func authentication() async -> UpdateAuthentication { .none }
+private actor MockManifestAuth: UpdateAuthProvider {
+    private(set) var authenticationCallCount = 0
+
+    func authentication() async -> UpdateAuthentication {
+        authenticationCallCount += 1
+        return .none
+    }
+
     func saveToken(_ token: String) async throws {}
     func clearToken() async throws {}
 }

@@ -23,6 +23,26 @@ public struct AppUpdateConfig: Equatable, Sendable, Codable {
         }
         return configured
     }
+
+    public static func isGitHubHost(_ host: String?) -> Bool {
+        guard let lower = host?.lowercased() else { return false }
+        return lower == "api.github.com" || lower == "github.com"
+    }
+
+    public static func isGitHubURL(_ urlString: String?) -> Bool {
+        guard let urlString, let url = URL(string: urlString) else { return false }
+        return isGitHubHost(url.host)
+    }
+
+    public func requiresAuthentication(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        guard let manifestURLString = resolvedManifestURL(environment: environment),
+              let manifestURL = URL(string: manifestURLString) else {
+            return true
+        }
+        return Self.isGitHubHost(manifestURL.host)
+    }
 }
 
 public struct WebsiteUpdateAsset: Equatable, Sendable, Codable {

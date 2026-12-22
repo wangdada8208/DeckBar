@@ -194,5 +194,19 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
         backend.removeIfInsideTemporaryDirectory(childDir, temporaryDirectory: fakeTemp)
         XCTAssertFalse(fm.fileExists(atPath: childDir.path), "child directory inside temporary directory should be removed")
     }
+
+    func testGhTokenCacheDistinguishesNegativeHitFromMissAndResetsOnClear() {
+        let cache = GhTokenCache()
+        XCTAssertEqual(cache.lookup(), .miss)
+
+        cache.store(nil)
+        XCTAssertEqual(cache.lookup(), .hit(nil))
+
+        cache.store("gho_exampletoken123")
+        XCTAssertEqual(cache.lookup(), .hit("gho_exampletoken123"))
+
+        cache.clear()
+        XCTAssertEqual(cache.lookup(), .miss)
+    }
 }
 #endif
