@@ -30,40 +30,58 @@ enum DeckBarTheme {
         }
     }
 
-    static func colorAppearance(for appearance: NSAppearance) -> DeckBarColorAppearance {
-        switch appearance.name {
+    static func colorAppearance(
+        for appearanceName: NSAppearance.Name,
+        increasedContrast: Bool = false
+    ) -> DeckBarColorAppearance {
+        switch appearanceName {
         case .accessibilityHighContrastDarkAqua, .accessibilityHighContrastVibrantDark:
             return .highContrastDark
         case .accessibilityHighContrastAqua, .accessibilityHighContrastVibrantLight:
             return .highContrastLight
         case .darkAqua, .vibrantDark:
-            return .dark
-        case .aqua, .vibrantLight:
-            return .light
+            return increasedContrast ? .highContrastDark : .dark
+        default:
+            return increasedContrast ? .highContrastLight : .light
+        }
+    }
+
+    static func colorAppearance(
+        for appearance: NSAppearance,
+        increasedContrast: Bool = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    ) -> DeckBarColorAppearance {
+        switch appearance.name {
+        case .accessibilityHighContrastDarkAqua, .accessibilityHighContrastVibrantDark:
+            return .highContrastDark
+        case .accessibilityHighContrastAqua, .accessibilityHighContrastVibrantLight:
+            return .highContrastLight
         default:
             break
         }
 
-        switch appearance.bestMatch(from: [
+        let matchedName = appearance.bestMatch(from: [
             .accessibilityHighContrastDarkAqua,
             .accessibilityHighContrastAqua,
+            .accessibilityHighContrastVibrantDark,
+            .accessibilityHighContrastVibrantLight,
             .darkAqua,
-            .aqua
-        ]) {
-        case .accessibilityHighContrastDarkAqua:
-            return .highContrastDark
-        case .accessibilityHighContrastAqua:
-            return .highContrastLight
-        case .darkAqua:
-            return .dark
-        default:
-            return .light
-        }
+            .vibrantDark,
+            .aqua,
+            .vibrantLight
+        ]) ?? appearance.name
+
+        return colorAppearance(for: matchedName, increasedContrast: increasedContrast)
     }
 
-    static func adaptiveNSColor(for token: DeckBarSemanticColorToken) -> NSColor {
-        NSColor(name: "DeckBarTheme.\(token.rawValue)") { appearance in
-            let variant = colorAppearance(for: appearance)
+    static func adaptiveNSColor(
+        for token: DeckBarSemanticColorToken,
+        increasedContrast: Bool? = nil
+    ) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let variant = colorAppearance(
+                for: appearance,
+                increasedContrast: increasedContrast ?? NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            )
             let srgb = token.srgbColor(for: variant)
             return NSColor(
                 srgbRed: CGFloat(srgb.red),

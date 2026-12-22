@@ -99,32 +99,56 @@ final class DeckBarThemePaletteContrastTests: XCTestCase {
 
 #if os(macOS)
 final class DeckBarThemeMacOSContrastTests: XCTestCase {
+    func testAppearanceNameMappingCoversStandardAndAccessibilityAppearances() {
+        XCTAssertEqual(DeckBarTheme.colorAppearance(for: .aqua, increasedContrast: false), .light)
+        XCTAssertEqual(DeckBarTheme.colorAppearance(for: .vibrantLight, increasedContrast: false), .light)
+        XCTAssertEqual(DeckBarTheme.colorAppearance(for: .aqua, increasedContrast: true), .highContrastLight)
+        XCTAssertEqual(DeckBarTheme.colorAppearance(for: .accessibilityHighContrastAqua, increasedContrast: false), .highContrastLight)
+        XCTAssertEqual(DeckBarTheme.colorAppearance(for: .accessibilityHighContrastVibrantLight, increasedContrast: false), .highContrastLight)
+
+        XCTAssertEqual(DeckBarTheme.colorAppearance(for: .darkAqua, increasedContrast: false), .dark)
+        XCTAssertEqual(DeckBarTheme.colorAppearance(for: .vibrantDark, increasedContrast: false), .dark)
+        XCTAssertEqual(DeckBarTheme.colorAppearance(for: .darkAqua, increasedContrast: true), .highContrastDark)
+        XCTAssertEqual(DeckBarTheme.colorAppearance(for: .accessibilityHighContrastDarkAqua, increasedContrast: false), .highContrastDark)
+        XCTAssertEqual(DeckBarTheme.colorAppearance(for: .accessibilityHighContrastVibrantDark, increasedContrast: false), .highContrastDark)
+    }
+
     @MainActor
     func testDynamicNSColorTokensResolveAndMeetWCAGContrastForAllAppearances() throws {
-        let cases: [(NSAppearance.Name, DeckBarColorAppearance, [DeckBarSRGBColor], Double)] = [
-            (.aqua, .light, [.pureWhite, .lightCardSurface], 4.5),
-            (.accessibilityHighContrastAqua, .highContrastLight, [.pureWhite, .lightCardSurface], 7.0),
-            (.darkAqua, .dark, [.darkCardSurface], 4.5),
-            (.accessibilityHighContrastDarkAqua, .highContrastDark, [.darkCardSurface], 7.0)
+        // On headless macOS runners where system Increase Contrast is disabled,
+        // NSAppearance(named: .accessibilityHighContrastAqua/.accessibilityHighContrastDarkAqua)
+        // resolves as standard Aqua/DarkAqua unless Increase Contrast is active.
+        // Pass increasedContrast explicitly to verify both standard (AA) and high-contrast (AAA)
+        // dynamic NSColor resolution deterministically.
+        let cases: [(NSAppearance.Name, Bool, DeckBarColorAppearance, [DeckBarSRGBColor], Double)] = [
+            (.aqua, false, .light, [.pureWhite, .lightCardSurface], 4.5),
+            (.aqua, true, .highContrastLight, [.pureWhite, .lightCardSurface], 7.0),
+            (.accessibilityHighContrastAqua, true, .highContrastLight, [.pureWhite, .lightCardSurface], 7.0),
+            (.darkAqua, false, .dark, [.darkCardSurface], 4.5),
+            (.darkAqua, true, .highContrastDark, [.darkCardSurface], 7.0),
+            (.accessibilityHighContrastDarkAqua, true, .highContrastDark, [.darkCardSurface], 7.0)
         ]
 
-        for (appearanceName, expectedVariant, surfaces, minimumRatio) in cases {
+        for (appearanceName, increasedContrast, expectedVariant, surfaces, minimumRatio) in cases {
             let appearance = try XCTUnwrap(NSAppearance(named: appearanceName))
             for token in DeckBarSemanticColorToken.allCases {
-                let dynamicColor = DeckBarTheme.adaptiveNSColor(for: token)
+                let dynamicColor = DeckBarTheme.adaptiveNSColor(
+                    for: token,
+                    increasedContrast: increasedContrast
+                )
                 let resolvedSRGB = try resolveSRGB(dynamicColor, under: appearance)
                 let expected = token.srgbColor(for: expectedVariant)
 
-                XCTAssertEqual(resolvedSRGB.red, expected.red, accuracy: 0.005, "\(token.rawValue) \(appearanceName.rawValue) red")
-                XCTAssertEqual(resolvedSRGB.green, expected.green, accuracy: 0.005, "\(token.rawValue) \(appearanceName.rawValue) green")
-                XCTAssertEqual(resolvedSRGB.blue, expected.blue, accuracy: 0.005, "\(token.rawValue) \(appearanceName.rawValue) blue")
+                XCTAssertEqual(resolvedSRGB.red, expected.red, accuracy: 0.005, "\(token.rawValue) \(appearanceName.rawValue) increasedContrast=\(increasedContrast) red")
+                XCTAssertEqual(resolvedSRGB.green, expected.green, accuracy: 0.005, "\(token.rawValue) \(appearanceName.rawValue) increasedContrast=\(increasedContrast) green")
+                XCTAssertEqual(resolvedSRGB.blue, expected.blue, accuracy: 0.005, "\(token.rawValue) \(appearanceName.rawValue) increasedContrast=\(increasedContrast) blue")
 
                 for surface in surfaces {
                     let ratio = resolvedSRGB.contrastRatio(against: surface)
                     XCTAssertGreaterThanOrEqual(
                         ratio,
                         minimumRatio,
-                        "\(token.rawValue) under \(appearanceName.rawValue) had contrast \(ratio), expected >= \(minimumRatio)"
+                        "\(token.rawValue) under \(appearanceName.rawValue) (increasedContrast=\(increasedContrast)) had contrast \(ratio), expected >= \(minimumRatio)"
                     )
                 }
             }
@@ -133,12 +157,25 @@ final class DeckBarThemeMacOSContrastTests: XCTestCase {
 
     @MainActor
     func testSwiftUIColorTokensResolveForLightAndDarkEnvironments() throws {
-        let cases: [(NSAppearance.Name, ColorScheme, DeckBarColorAppearance, [DeckBarSRGBColor])] = [
-            (.aqua, .light, .light, [.pureWhite, .lightCardSurface]),
-            (.darkAqua, .dark, .dark, [.darkCardSurface])
+        let systemIncreasedContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let cases: [(NSAppearance.Name, ColorScheme, DeckBarColorAppearance, [DeckBarSRGBColor], Double)] = [
+            (
+                .aqua,
+                .light,
+                systemIncreasedContrast ? .highContrastLight : .light,
+                [.pureWhite, .lightCardSurface],
+                systemIncreasedContrast ? 7.0 : 4.5
+            ),
+            (
+                .darkAqua,
+                .dark,
+                systemIncreasedContrast ? .highContrastDark : .dark,
+                [.darkCardSurface],
+                systemIncreasedContrast ? 7.0 : 4.5
+            )
         ]
 
-        for (appearanceName, scheme, expectedVariant, surfaces) in cases {
+        for (appearanceName, scheme, expectedVariant, surfaces, minimumRatio) in cases {
             let appearance = try XCTUnwrap(NSAppearance(named: appearanceName))
             var environment = EnvironmentValues()
             environment.colorScheme = scheme
@@ -170,8 +207,8 @@ final class DeckBarThemeMacOSContrastTests: XCTestCase {
                     let ratio = srgb.contrastRatio(against: surface)
                     XCTAssertGreaterThanOrEqual(
                         ratio,
-                        4.5,
-                        "SwiftUI \(token.rawValue) under \(scheme) had contrast \(ratio), expected >= 4.5"
+                        minimumRatio,
+                        "SwiftUI \(token.rawValue) under \(scheme) had contrast \(ratio), expected >= \(minimumRatio)"
                     )
                 }
             }
