@@ -280,7 +280,8 @@ public enum ExternalVolumePolicy {
         if trimmed == "/"
             || trimmed == "/System" || trimmed.hasPrefix("/System/")
             || trimmed == "/private" || trimmed.hasPrefix("/private/")
-            || trimmed == "/dev" || trimmed.hasPrefix("/dev/") {
+            || trimmed == "/dev" || trimmed.hasPrefix("/dev/")
+        {
             return false
         }
 
@@ -352,13 +353,15 @@ public enum ExternalVolumePolicy {
         var volumes: [ExternalVolumeInfo] = []
 
         for raw in rawInputs {
-            guard shouldIncludeVolume(
-                mountPath: raw.mountPath,
-                isLocal: raw.isLocal,
-                isInternal: raw.isInternal,
-                isRemovable: raw.isRemovable,
-                isEjectable: raw.isEjectable
-            ) else {
+            guard
+                shouldIncludeVolume(
+                    mountPath: raw.mountPath,
+                    isLocal: raw.isLocal,
+                    isInternal: raw.isInternal,
+                    isRemovable: raw.isRemovable,
+                    isEjectable: raw.isEjectable
+                )
+            else {
                 continue
             }
             guard seenIDs.insert(raw.id).inserted else { continue }
@@ -410,14 +413,16 @@ public enum ExternalVolumePolicy {
             || lowered.contains("in use")
             || lowered.contains("resource busy")
             || lowered.contains("occupied")
-            || lowered.contains("占用") {
+            || lowered.contains("占用")
+        {
             return "无法推出「\(volumeName)」：有应用正在占用其中的文件，请关闭后重试"
         }
         if posixCode == 1 || posixCode == 13
             || lowered.contains("permission")
             || lowered.contains("not permitted")
             || lowered.contains("unauthorized")
-            || lowered.contains("权限") {
+            || lowered.contains("权限")
+        {
             return "无法推出「\(volumeName)」：系统权限不足"
         }
         if let detail = errorDescription?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {

@@ -1,18 +1,32 @@
 import DeckBarCore
 import Foundation
+import XCTest
+
 #if os(macOS)
 import Observation
 #endif
-import XCTest
 
 final class PerformanceRatchetTests: XCTestCase, @unchecked Sendable {
     func testHotPaths() throws {
         let metrics = Set(MenuBarMetric.allCases)
-        let previous = (0..<16).map { CPUCoreTicks(coreID: $0, cluster: .performance, user: 100, system: 100, idle: 200, nice: 0) }
-        let current = (0..<16).map { CPUCoreTicks(coreID: $0, cluster: .performance, user: 110, system: 100, idle: 210, nice: 0) }
-        let usb = Data(#"{"SPUSBDataType":[{"_items":[{"_name":"Disk","location_id":"0x00100000","device_speed":"Up to 10 Gb/s"}]}]}"#.utf8)
-        try measurePath("menu", count: 3000, limit: .milliseconds(100), expected: "CPU 50% ↓1.5K MEM 40% 52° AI 80%".utf8.count * 3000) { _ in
-            MenuBarSummaryFormatter.text(input: .init(cpuFraction: 0.5, networkDownBytesPerSecond: 1500, memoryFraction: 0.4, temperatureCelsius: 52, quotaRemainingPercent: 80), enabledMetrics: metrics).utf8.count
+        let previous = (0..<16).map {
+            CPUCoreTicks(coreID: $0, cluster: .performance, user: 100, system: 100, idle: 200, nice: 0)
+        }
+        let current = (0..<16).map {
+            CPUCoreTicks(coreID: $0, cluster: .performance, user: 110, system: 100, idle: 210, nice: 0)
+        }
+        let usb = Data(
+            #"{"SPUSBDataType":[{"_items":[{"_name":"Disk","location_id":"0x00100000","device_speed":"Up to 10 Gb/s"}]}]}"#
+                .utf8)
+        try measurePath(
+            "menu", count: 3000, limit: .milliseconds(100),
+            expected: "CPU 50% ↓1.5K MEM 40% 52° AI 80%".utf8.count * 3000
+        ) { _ in
+            MenuBarSummaryFormatter.text(
+                input: .init(
+                    cpuFraction: 0.5, networkDownBytesPerSecond: 1500, memoryFraction: 0.4, temperatureCelsius: 52,
+                    quotaRemainingPercent: 80), enabledMetrics: metrics
+            ).utf8.count
         }
         try measurePath("cpu", count: 3000, limit: .milliseconds(100), expected: 16 * 3000) { _ in
             CPUUsageCalculator.calculate(previous: previous, current: current)?.perCore.count ?? 0
@@ -36,7 +50,8 @@ final class PerformanceRatchetTests: XCTestCase, @unchecked Sendable {
         let coordinator = DeckBarCoordinator(
             displayBackend: backend,
             telemetryBackend: MockTelemetryBackend(snapshot: telemetrySample()),
-            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            powerBackend: MockPowerBackend(
+                battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
             usbCInspector: UsbCInspectorService(backend: usb),
             agentQuotaHub: AgentQuotaHub(providers: [quota]),
             initialState: DeckBarState(displays: [display])
@@ -111,10 +126,14 @@ final class PerformanceRatchetTests: XCTestCase, @unchecked Sendable {
         let observedTitleChanges = ObservationCount()
         withObservationTracking {
             _ = displays.cards[0].item
-        } onChange: { observedDisplayChanges.record() }
+        } onChange: {
+            observedDisplayChanges.record()
+        }
         withObservationTracking {
             _ = title.text
-        } onChange: { observedTitleChanges.record() }
+        } onChange: {
+            observedTitleChanges.record()
+        }
 
         #endif
 
@@ -122,7 +141,9 @@ final class PerformanceRatchetTests: XCTestCase, @unchecked Sendable {
             let snapshot = telemetrySample(offset: offset)
             displays.apply([display])
             if originalCard !== displays.cards[0] || originalCard.item != display { displayChanges += 1 }
-            if title.apply(MenuBarSummaryFormatter.text(input: .init(cpuFraction: snapshot.cpuTotal), enabledMetrics: [.cpu])) {
+            if title.apply(
+                MenuBarSummaryFormatter.text(input: .init(cpuFraction: snapshot.cpuTotal), enabledMetrics: [.cpu]))
+            {
                 titleChanges += 1
             }
         }
@@ -139,19 +160,23 @@ final class PerformanceRatchetTests: XCTestCase, @unchecked Sendable {
     #endif
 
     private func sampleDisplay() -> DisplayItem {
-        DisplayItem(id: DisplayID(1), name: "Display", isBuiltIn: true, isOnline: true,
-                    controlMode: .appleNative, brightness: .zero, volume: nil, isMuted: false)
+        DisplayItem(
+            id: DisplayID(1), name: "Display", isBuiltIn: true, isOnline: true,
+            controlMode: .appleNative, brightness: .zero, volume: nil, isMuted: false)
     }
 
     private func telemetrySample(offset: Int = 0) -> SystemSnapshot {
-        SystemSnapshot(timestamp: Date(timeIntervalSince1970: Double(offset)), cpuTotal: 0.42,
-                       cpuPerformanceCores: nil, cpuEfficiencyCores: nil, memoryUsedBytes: 4,
-                       memoryTotalBytes: 8, memoryPressure: .normal, diskFreeBytes: 0,
-                       diskReadBytesPerSec: 0, diskWriteBytesPerSec: 0, cpuTempCelsius: nil,
-                       fanRpm: [], systemPowerWatts: nil, netDownBytesPerSec: 0, netUpBytesPerSec: 0)
+        SystemSnapshot(
+            timestamp: Date(timeIntervalSince1970: Double(offset)), cpuTotal: 0.42,
+            cpuPerformanceCores: nil, cpuEfficiencyCores: nil, memoryUsedBytes: 4,
+            memoryTotalBytes: 8, memoryPressure: .normal, diskFreeBytes: 0,
+            diskReadBytesPerSec: 0, diskWriteBytesPerSec: 0, cpuTempCelsius: nil,
+            fanRpm: [], systemPowerWatts: nil, netDownBytesPerSec: 0, netUpBytesPerSec: 0)
     }
 
-    private func measurePath(_ name: String, count: Int, limit: Duration, expected: Int, work: (Int) throws -> Int) throws {
+    private func measurePath(_ name: String, count: Int, limit: Duration, expected: Int, work: (Int) throws -> Int)
+        throws
+    {
         _ = try work(0)
         let start = ContinuousClock.now
         var checksum = 0
@@ -163,7 +188,6 @@ final class PerformanceRatchetTests: XCTestCase, @unchecked Sendable {
         print("PERF \(name) \(Double(parts.seconds) * 1000 + Double(parts.attoseconds) / 1e15) \(checksum)")
     }
 }
-
 
 private struct SlowUSB: UsbCBackend {
     let started: AsyncStream<Void>.Continuation
@@ -187,8 +211,9 @@ private struct SlowQuota: AgentQuotaProvider {
         started.yield(())
         started.finish()
         try? await Task.sleep(for: .milliseconds(300))
-        return AgentQuotaSnapshot(id: providerID, displayName: displayName, status: .ok,
-                                  remainingPercent: 80, usageSummary: "80%", resetsAt: nil, updatedAt: Date())
+        return AgentQuotaSnapshot(
+            id: providerID, displayName: displayName, status: .ok,
+            remainingPercent: 80, usageSummary: "80%", resetsAt: nil, updatedAt: Date())
     }
 }
 

@@ -45,10 +45,12 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
         guard !isRecordingPaused else {
             return ClipboardMutationResult(didMutate: false, removedThumbnailPaths: rejectedThumbnail)
         }
-        guard !ClipboardPrivacyFilter.shouldIgnore(
-            pasteboardTypes: input.pasteboardTypes,
-            sourceBundleID: input.sourceBundleID
-        ) else {
+        guard
+            !ClipboardPrivacyFilter.shouldIgnore(
+                pasteboardTypes: input.pasteboardTypes,
+                sourceBundleID: input.sourceBundleID
+            )
+        else {
             return ClipboardMutationResult(didMutate: false, removedThumbnailPaths: rejectedThumbnail)
         }
 
@@ -61,7 +63,8 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
             }
         }
 
-        let resolvedHash = input.contentHash.flatMap { $0.isEmpty ? nil : $0 }
+        let resolvedHash =
+            input.contentHash.flatMap { $0.isEmpty ? nil : $0 }
             ?? ClipboardEntry.defaultHash(for: input.content)
 
         var removedPaths: [String] = []
@@ -70,8 +73,9 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
         if let existingIndex = index(forContentHash: resolvedHash) {
             var existing = entries.remove(at: existingIndex)
             if let incomingThumb = input.content.thumbnailPath,
-               let existingThumb = existing.content.thumbnailPath,
-               incomingThumb != existingThumb {
+                let existingThumb = existing.content.thumbnailPath,
+                incomingThumb != existingThumb
+            {
                 removedPaths.append(incomingThumb)
             }
             existing.copiedAt = input.copiedAt
@@ -157,7 +161,8 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
             let text = entry.content.textValue
             if text?.localizedCaseInsensitiveContains(trimmed) == true { return true }
             if text?.utf8.elementsEqual(entry.previewText.utf8) != true,
-               entry.previewText.localizedCaseInsensitiveContains(trimmed) {
+                entry.previewText.localizedCaseInsensitiveContains(trimmed)
+            {
                 return true
             }
             if let appName = entry.sourceAppName, appName.localizedCaseInsensitiveContains(trimmed) {

@@ -42,7 +42,8 @@ public struct SemanticVersion: Comparable, Equatable, Hashable, Sendable, Codabl
         var identifiers: [String] = []
         if let prereleasePart {
             guard !prereleasePart.isEmpty,
-                  Self.isValidDotSeparatedIdentifiers(prereleasePart, allowNumericLeadingZero: false) else {
+                Self.isValidDotSeparatedIdentifiers(prereleasePart, allowNumericLeadingZero: false)
+            else {
                 return nil
             }
             identifiers = prereleasePart.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
@@ -98,7 +99,8 @@ public struct SemanticVersion: Comparable, Equatable, Hashable, Sendable, Codabl
         let container = try decoder.singleValueContainer()
         let value = try container.decode(String.self)
         guard let parsed = SemanticVersion(parsing: value) else {
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid semantic version: \(value)")
+            throw DecodingError.dataCorruptedError(
+                in: container, debugDescription: "Invalid semantic version: \(value)")
         }
         self = parsed
     }
@@ -128,9 +130,11 @@ public struct SemanticVersion: Comparable, Equatable, Hashable, Sendable, Codabl
         let parts = value.split(separator: ".", omittingEmptySubsequences: false)
         guard !parts.isEmpty else { return false }
         return parts.allSatisfy { part in
-            guard !part.isEmpty, part.utf8.allSatisfy({ byte in
-                isDigit(byte) || (65...90).contains(byte) || (97...122).contains(byte) || byte == 45
-            }) else { return false }
+            guard !part.isEmpty,
+                part.utf8.allSatisfy({ byte in
+                    isDigit(byte) || (65...90).contains(byte) || (97...122).contains(byte) || byte == 45
+                })
+            else { return false }
             if !allowNumericLeadingZero, part.utf8.allSatisfy(isDigit) {
                 return part == "0" || !part.hasPrefix("0")
             }

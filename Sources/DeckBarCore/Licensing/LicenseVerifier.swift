@@ -1,4 +1,5 @@
 import Foundation
+
 #if canImport(CryptoKit)
 import CryptoKit
 #endif
@@ -15,12 +16,14 @@ public struct LicenseVerifier: Sendable {
 
     public static func official() -> LicenseVerifier {
         guard let key = Data(base64Encoded: DeckBarLicenseConstants.officialPublicKeyBase64),
-              key.count == 32 else {
+            key.count == 32
+        else {
             preconditionFailure("Invalid embedded DeckBar Ed25519 public key")
         }
-        return (try? LicenseVerifier(publicKey: key)) ?? {
-            preconditionFailure("Invalid embedded DeckBar Ed25519 public key")
-        }()
+        return (try? LicenseVerifier(publicKey: key))
+            ?? {
+                preconditionFailure("Invalid embedded DeckBar Ed25519 public key")
+            }()
     }
 
     public func verify(_ rawKey: String) throws -> ValidatedLicense {
@@ -39,7 +42,8 @@ public struct LicenseVerifier: Sendable {
         let signatureSegment = String(parts[1])
 
         guard let payloadData = Base64URL.decode(payloadSegment),
-              let signatureData = Base64URL.decode(signatureSegment) else {
+            let signatureData = Base64URL.decode(signatureSegment)
+        else {
             throw LicenseValidationError.invalidBase64
         }
         guard signatureData.count == 64 else {

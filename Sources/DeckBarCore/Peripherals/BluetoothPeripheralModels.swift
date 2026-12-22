@@ -148,15 +148,30 @@ public enum BluetoothPeripheralClassifier {
 
     private static let nameRules: [(BluetoothPeripheralCategory, [String])] = [
         (.trackpad, ["trackpad", "触控板"]),
-        (.mouse, ["mouse", "鼠标", "mx master", "mx anywhere", "mx vertical", "lift", "deathadder",
-                  "viper", "superlight", "g pro x", "g304", "g502"]),
+        (
+            .mouse,
+            [
+                "mouse", "鼠标", "mx master", "mx anywhere", "mx vertical", "lift", "deathadder",
+                "viper", "superlight", "g pro x", "g304", "g502"
+            ]
+        ),
         (.keyboard, ["keyboard", "keychron", "hhkb", "nuphy", "mx keys", "mx mechanical", "realforce", "键盘"]),
-        (.headphones, ["airpods", "beats", "headphone", "headset", "earbud", "earphone", "bose",
-                       "sennheiser", "wh-1000xm", "wf-1000xm", "homepod", "耳机"]),
-        (.gamepad, ["gamepad", "controller", "dualsense", "dualshock", "xbox", "switch pro", "joy-con", "8bitdo", "手柄"])
+        (
+            .headphones,
+            [
+                "airpods", "beats", "headphone", "headset", "earbud", "earphone", "bose",
+                "sennheiser", "wh-1000xm", "wf-1000xm", "homepod", "耳机"
+            ]
+        ),
+        (
+            .gamepad,
+            ["gamepad", "controller", "dualsense", "dualshock", "xbox", "switch pro", "joy-con", "8bitdo", "手柄"]
+        )
     ]
 
-    private static func match(_ text: String, rules: [(BluetoothPeripheralCategory, [String])]) -> BluetoothPeripheralCategory? {
+    private static func match(_ text: String, rules: [(BluetoothPeripheralCategory, [String])])
+        -> BluetoothPeripheralCategory?
+    {
         rules.first { _, terms in terms.contains { text.contains($0) } }?.0
     }
 
@@ -223,8 +238,8 @@ public protocol BluetoothBatteryBackend: Sendable {
     func collectConnectedBatteries(allowAudioFallback: Bool, force: Bool) async -> [BluetoothPeripheralBattery]
 }
 
-public extension BluetoothBatteryBackend {
-    func collectConnectedBatteries(allowAudioFallback: Bool, force: Bool) async -> [BluetoothPeripheralBattery] {
+extension BluetoothBatteryBackend {
+    public func collectConnectedBatteries(allowAudioFallback: Bool, force: Bool) async -> [BluetoothPeripheralBattery] {
         await collectConnectedBatteries(allowAudioFallback: allowAudioFallback)
     }
 }

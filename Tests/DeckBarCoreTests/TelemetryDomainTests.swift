@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DeckBarCore
 
 final class TelemetryDomainTests: XCTestCase {
@@ -33,14 +34,20 @@ final class TelemetryDomainTests: XCTestCase {
 
     func testNetworkRatesExcludeLoopbackAndInactiveInterfaces() {
         let previous = [
-            NetworkInterfaceCounters(name: "en0", isLoopback: false, isActive: true, bytesReceived: 1000, bytesSent: 2000),
-            NetworkInterfaceCounters(name: "lo0", isLoopback: true, isActive: true, bytesReceived: 10_000, bytesSent: 10_000),
-            NetworkInterfaceCounters(name: "en1", isLoopback: false, isActive: false, bytesReceived: 500, bytesSent: 500)
+            NetworkInterfaceCounters(
+                name: "en0", isLoopback: false, isActive: true, bytesReceived: 1000, bytesSent: 2000),
+            NetworkInterfaceCounters(
+                name: "lo0", isLoopback: true, isActive: true, bytesReceived: 10_000, bytesSent: 10_000),
+            NetworkInterfaceCounters(
+                name: "en1", isLoopback: false, isActive: false, bytesReceived: 500, bytesSent: 500)
         ]
         let current = [
-            NetworkInterfaceCounters(name: "en0", isLoopback: false, isActive: true, bytesReceived: 3000, bytesSent: 5000),
-            NetworkInterfaceCounters(name: "lo0", isLoopback: true, isActive: true, bytesReceived: 30_000, bytesSent: 30_000),
-            NetworkInterfaceCounters(name: "en1", isLoopback: false, isActive: false, bytesReceived: 2500, bytesSent: 2500)
+            NetworkInterfaceCounters(
+                name: "en0", isLoopback: false, isActive: true, bytesReceived: 3000, bytesSent: 5000),
+            NetworkInterfaceCounters(
+                name: "lo0", isLoopback: true, isActive: true, bytesReceived: 30_000, bytesSent: 30_000),
+            NetworkInterfaceCounters(
+                name: "en1", isLoopback: false, isActive: false, bytesReceived: 2500, bytesSent: 2500)
         ]
         XCTAssertEqual(
             NetworkRateCalculator.rates(previous: previous, current: current, elapsedSeconds: 2),
@@ -49,8 +56,13 @@ final class TelemetryDomainTests: XCTestCase {
     }
 
     func testNetworkRatesIgnoreCounterResetAndRejectNonPositiveElapsedTime() {
-        let previous = [NetworkInterfaceCounters(name: "en0", isLoopback: false, isActive: true, bytesReceived: 5000, bytesSent: 5000)]
-        let current = [NetworkInterfaceCounters(name: "en0", isLoopback: false, isActive: true, bytesReceived: 100, bytesSent: 100)]
+        let previous = [
+            NetworkInterfaceCounters(
+                name: "en0", isLoopback: false, isActive: true, bytesReceived: 5000, bytesSent: 5000)
+        ]
+        let current = [
+            NetworkInterfaceCounters(name: "en0", isLoopback: false, isActive: true, bytesReceived: 100, bytesSent: 100)
+        ]
         XCTAssertEqual(NetworkRateCalculator.rates(previous: previous, current: current, elapsedSeconds: 1), .zero)
         XCTAssertNil(NetworkRateCalculator.rates(previous: previous, current: current, elapsedSeconds: 0))
     }
@@ -85,11 +97,12 @@ final class TelemetryDomainTests: XCTestCase {
             ),
             DiskIORates.zero
         )
-        XCTAssertNil(DiskRateCalculator.rates(
-            previous: DiskIOCounters(bytesRead: 1000, bytesWritten: 2000),
-            current: DiskIOCounters(bytesRead: 999, bytesWritten: 2000),
-            elapsedSeconds: 0
-        ))
+        XCTAssertNil(
+            DiskRateCalculator.rates(
+                previous: DiskIOCounters(bytesRead: 1000, bytesWritten: 2000),
+                current: DiskIOCounters(bytesRead: 999, bytesWritten: 2000),
+                elapsedSeconds: 0
+            ))
     }
 
     func testCPUCoreTicksSaturateInsteadOfTrappingOnOverflow() {
@@ -116,10 +129,12 @@ final class TelemetryDomainTests: XCTestCase {
         // The previous sample was taken while en0 was down; traffic
         // during the flap must not be dropped wholesale.
         let previous = [
-            NetworkInterfaceCounters(name: "en0", isLoopback: false, isActive: false, bytesReceived: 1000, bytesSent: 2000)
+            NetworkInterfaceCounters(
+                name: "en0", isLoopback: false, isActive: false, bytesReceived: 1000, bytesSent: 2000)
         ]
         let current = [
-            NetworkInterfaceCounters(name: "en0", isLoopback: false, isActive: true, bytesReceived: 3000, bytesSent: 5000)
+            NetworkInterfaceCounters(
+                name: "en0", isLoopback: false, isActive: true, bytesReceived: 3000, bytesSent: 5000)
         ]
         XCTAssertEqual(
             NetworkRateCalculator.rates(previous: previous, current: current, elapsedSeconds: 2),
@@ -140,15 +155,18 @@ final class TelemetryDomainTests: XCTestCase {
 
     func testAdaptiveProfilePrefersPopoverThenMenuBarThenIdle() {
         XCTAssertEqual(
-            TelemetryRatePolicy.profile(for: TelemetryPresentationContext(isPopoverOpen: true, showsMenuBarSummary: true)),
+            TelemetryRatePolicy.profile(
+                for: TelemetryPresentationContext(isPopoverOpen: true, showsMenuBarSummary: true)),
             .popoverOpen
         )
         XCTAssertEqual(
-            TelemetryRatePolicy.profile(for: TelemetryPresentationContext(isPopoverOpen: false, showsMenuBarSummary: true)),
+            TelemetryRatePolicy.profile(
+                for: TelemetryPresentationContext(isPopoverOpen: false, showsMenuBarSummary: true)),
             .menuBarVisible
         )
         XCTAssertEqual(
-            TelemetryRatePolicy.profile(for: TelemetryPresentationContext(isPopoverOpen: false, showsMenuBarSummary: false)),
+            TelemetryRatePolicy.profile(
+                for: TelemetryPresentationContext(isPopoverOpen: false, showsMenuBarSummary: false)),
             .backgroundIdle
         )
     }

@@ -176,11 +176,15 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
         }
 
         var next = AirPodsHighStereoSnapshot(
-            devices: devices.map { .init(id: $0.uid, name: $0.name, sampleRate: AirPodsHighStereoState.sampleRateLabel($0.rate)) },
+            devices: devices.map {
+                .init(id: $0.uid, name: $0.name, sampleRate: AirPodsHighStereoState.sampleRateLabel($0.rate))
+            },
             selectedUID: selected?.uid
         )
         let wantsKeeper = preferences.instantMicEnabled && micAuthorized
-        if !wantsKeeper || selected?.profile != HAL.handsFree || (selected?.rate ?? 0) < AirPodsHighStereoPolicy.highStereoMinSampleRate {
+        if !wantsKeeper || selected?.profile != HAL.handsFree
+            || (selected?.rate ?? 0) < AirPodsHighStereoPolicy.highStereoMinSampleRate
+        {
             keeper.stop()
         }
 
@@ -189,7 +193,8 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
         let idleSeconds = selected != nil && idleMinutes > 0 ? Self.userIdleSeconds() : 0
         let decision = AirPodsHighStereoPolicy.evaluate(
             preferences: preferences, headset: selected?.policyInput,
-            bluetoothHIDNames: selected?.supportsHighStereo == true && selected?.formatAllowed == false ? HAL.hidNames() : [],
+            bluetoothHIDNames: selected?.supportsHighStereo == true && selected?.formatAllowed == false
+                ? HAL.hidNames() : [],
             reconnectRequiresManualStart: manualStartNeeded, isScreenLocked: screenLocked,
             idleSeconds: idleSeconds, requestedHighStereo: session != nil, micReady: keeper.isHolding
         )
@@ -238,7 +243,8 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
                     if selected.rate >= AirPodsHighStereoPolicy.highStereoMinSampleRate {
                         let elapsed = now - (session?.enteredAt ?? now)
                         if wantsKeeper, let input = selected.input, !keeper.isHolding,
-                           session?.keeperAttempted == false {
+                            session?.keeperAttempted == false
+                        {
                             if elapsed >= 0.06 {
                                 session?.keeperAttempted = true
                                 _ = keeper.start(on: input)
@@ -247,14 +253,16 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
                             }
                         }
                         next.state = .highStereo(micReady: keeper.isHolding)
-                        next.micWarmupFailed = wantsKeeper
+                        next.micWarmupFailed =
+                            wantsKeeper
                             && (selected.input == nil || (session?.keeperAttempted == true && !keeper.isHolding))
 
                     } else {
                         let settled = now - (session?.enteredAt ?? now) >= 0.4
                         let inputBusy = selected.input.map(HAL.running) ?? false
                         if settled, !selected.isPlaying, !inputBusy, !triedRecovery,
-                           next.state == .lowStereo || next.state == .mono {
+                            next.state == .lowStereo || next.state == .mono
+                        {
                             triedRecovery = true
                             release()
                             delay = 0.12
@@ -290,18 +298,25 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
     private func engage(_ headset: HAL.Headset, at now: TimeInterval) -> Bool {
         guard !pendingFormatReleases.contains(headset.output) else { return false }
         guard HAL.alive(headset.output), HAL.uint(headset.output, HAL.allowed) != 0,
-              HAL.uint(headset.output, HAL.profile) == HAL.a2dp else { return false }
+            HAL.uint(headset.output, HAL.profile) == HAL.a2dp
+        else { return false }
         let savedVolume = HAL.volume(headset.output)
         // Recheck playback on the audio queue immediately before writing btfo.
         guard !HAL.running(headset.output), HAL.setHighStereo(headset.output, enabled: true) else { return false }
         session = Session(output: headset.output, input: headset.input, savedVolume: savedVolume, requestedAt: now)
         // Per-channel scalar listeners (1/2) plus the virtual main volume.
         // The scalar main element (0) duplicates 1/2 on most HAL devices.
-        volumeListeners = (1...2).compactMap { channel in
-            listen(headset.output, kAudioDevicePropertyVolumeScalar,
-                   scope: kAudioDevicePropertyScopeOutput, element: UInt32(channel))
-        } + [listen(headset.output, kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
-                    scope: kAudioDevicePropertyScopeOutput, element: 0)].compactMap { $0 }
+        volumeListeners =
+            (1...2).compactMap { channel in
+                listen(
+                    headset.output, kAudioDevicePropertyVolumeScalar,
+                    scope: kAudioDevicePropertyScopeOutput, element: UInt32(channel))
+            }
+            + [
+                listen(
+                    headset.output, kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+                    scope: kAudioDevicePropertyScopeOutput, element: 0)
+            ].compactMap { $0 }
         return true
     }
 
@@ -318,7 +333,8 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
         guard !current.volumeRestoreApplied else { return }
         session?.volumeRestoreApplied = true
         if let saved = current.savedVolume,
-           abs(observed.left - saved.left) > 0.01 || abs(observed.right - saved.right) > 0.01 {
+            abs(observed.left - saved.left) > 0.01 || abs(observed.right - saved.right) > 0.01
+        {
             HAL.setVolume(saved, on: headset.output, expecting: HAL.handsFree)
             session?.lastObservedVolume = saved
         }
@@ -344,11 +360,13 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
         let target: AirPodsStereoVolume? = current.lastObservedVolume ?? recorded
 
         if target != nil, HAL.running(current.output),
-           HAL.uint(current.output, HAL.profile) == HAL.handsFree,
-           let level = HAL.volume(current.output) {
+            HAL.uint(current.output, HAL.profile) == HAL.handsFree,
+            let level = HAL.volume(current.output)
+        {
             for step in [Float(0.75), 0.5, 0.25, 0] {
-                HAL.setVolume(.init(left: level.left * step, right: level.right * step),
-                              on: current.output, expecting: HAL.handsFree)
+                HAL.setVolume(
+                    .init(left: level.left * step, right: level.right * step),
+                    on: current.output, expecting: HAL.handsFree)
                 if step > 0 { Thread.sleep(forTimeInterval: 0.015) }
             }
         }
@@ -386,8 +404,10 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
         observedOutput = headset?.output
         observedInput = headset?.input
         guard let headset else { return }
-        let selectors = [HAL.profile, HAL.allowed, kAudioDevicePropertyNominalSampleRate,
-                         kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyDeviceIsRunningSomewhere]
+        let selectors = [
+            HAL.profile, HAL.allowed, kAudioDevicePropertyNominalSampleRate,
+            kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyDeviceIsRunningSomewhere
+        ]
         deviceListeners = selectors.compactMap { listen(headset.output, $0) }
         if let input = headset.input, input != headset.output {
             deviceListeners += [kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyDeviceIsRunningSomewhere]
@@ -395,11 +415,15 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
         }
     }
 
-    private func listen(_ device: AudioDeviceID, _ selector: AudioObjectPropertySelector,
-                        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
-                        element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain) -> AirPodsAudioListener? {
-        AirPodsAudioListener(device: device, property: HAL.address(selector, scope: scope, element: element),
-                             queue: queue) { [weak self] in
+    private func listen(
+        _ device: AudioDeviceID, _ selector: AudioObjectPropertySelector,
+        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
+        element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain
+    ) -> AirPodsAudioListener? {
+        AirPodsAudioListener(
+            device: device, property: HAL.address(selector, scope: scope, element: element),
+            queue: queue
+        ) { [weak self] in
             // Some realtime HAL properties can invoke their block synchronously on an IO thread.
             self?.queue.async { [weak self] in self?.deviceChanged() }
         }
@@ -435,7 +459,9 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
     }
 
     private static func userIdleSeconds() -> TimeInterval {
-        let events: [CGEventType] = [.keyDown, .mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel, .flagsChanged]
+        let events: [CGEventType] = [
+            .keyDown, .mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel, .flagsChanged
+        ]
         return events.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
     }
 }

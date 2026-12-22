@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import DeckBarCore
 
 private actor StubExternalVolumeBackend: ExternalVolumeBackend {
@@ -39,11 +40,18 @@ private actor StubExternalVolumeBackend: ExternalVolumeBackend {
 final class ExternalVolumeTests: XCTestCase {
     func testDiskImageDetectionUsesDeviceMetadata() {
         XCTAssertTrue(ExternalVolumePolicy.isDiskImage(deviceProtocol: "dIsK iMaGe", deviceModel: nil, mediaName: nil))
-        XCTAssertTrue(ExternalVolumePolicy.isDiskImage(deviceProtocol: nil, deviceModel: "Apple Disk Image Media", mediaName: nil))
-        XCTAssertTrue(ExternalVolumePolicy.isDiskImage(deviceProtocol: nil, deviceModel: nil, mediaName: "Virtual udif media"))
-        XCTAssertTrue(ExternalVolumePolicy.isDiskImage(deviceProtocol: "Virtual", deviceModel: nil, mediaName: "disk image"))
-        XCTAssertFalse(ExternalVolumePolicy.isDiskImage(deviceProtocol: "USB", deviceModel: "Portable SSD", mediaName: "AppleAPFSMedia"))
-        XCTAssertFalse(ExternalVolumePolicy.isDiskImage(deviceProtocol: "Disk Image Adapter", deviceModel: nil, mediaName: nil))
+        XCTAssertTrue(
+            ExternalVolumePolicy.isDiskImage(deviceProtocol: nil, deviceModel: "Apple Disk Image Media", mediaName: nil)
+        )
+        XCTAssertTrue(
+            ExternalVolumePolicy.isDiskImage(deviceProtocol: nil, deviceModel: nil, mediaName: "Virtual udif media"))
+        XCTAssertTrue(
+            ExternalVolumePolicy.isDiskImage(deviceProtocol: "Virtual", deviceModel: nil, mediaName: "disk image"))
+        XCTAssertFalse(
+            ExternalVolumePolicy.isDiskImage(
+                deviceProtocol: "USB", deviceModel: "Portable SSD", mediaName: "AppleAPFSMedia"))
+        XCTAssertFalse(
+            ExternalVolumePolicy.isDiskImage(deviceProtocol: "Disk Image Adapter", deviceModel: nil, mediaName: nil))
         XCTAssertFalse(ExternalVolumePolicy.isDiskImage(deviceProtocol: nil, deviceModel: nil, mediaName: nil))
     }
 
@@ -107,19 +115,20 @@ final class ExternalVolumeTests: XCTestCase {
 
     func testPreviouslyEncodedVolumeDefaultsToWritableExternalDrive() throws {
         let legacyJSON = """
-        {
-            "id": "drive", "name": "Drive", "mountPath": "/Volumes/Drive",
-            "totalBytes": 1000, "availableBytes": 500, "busKind": "unknown",
-            "isSlowUSB2": false, "isEjecting": false
-        }
-        """
+            {
+                "id": "drive", "name": "Drive", "mountPath": "/Volumes/Drive",
+                "totalBytes": 1000, "availableBytes": 500, "busKind": "unknown",
+                "isSlowUSB2": false, "isEjecting": false
+            }
+            """
         let volume = try JSONDecoder().decode(ExternalVolumeInfo.self, from: Data(legacyJSON.utf8))
         XCTAssertEqual(volume.kind, .externalDrive)
         XCTAssertFalse(volume.isReadOnly)
     }
 
     private func makeVolume(id: String, kind: ExternalVolumeKind) -> ExternalVolumeInfo {
-        ExternalVolumeInfo(id: id, name: id, mountPath: "/Volumes/\(id)", totalBytes: 18_000_000, availableBytes: 0, kind: kind)
+        ExternalVolumeInfo(
+            id: id, name: id, mountPath: "/Volumes/\(id)", totalBytes: 18_000_000, availableBytes: 0, kind: kind)
     }
 
     func testFormatCapacityFormatsMegabytesGigabytesAndTerabytes() {
@@ -134,8 +143,10 @@ final class ExternalVolumeTests: XCTestCase {
 
     func testAvailableRatioHandlesZeroAndClampsBounds() {
         XCTAssertEqual(ExternalVolumePolicy.availableRatio(availableBytes: 100, totalBytes: 0), 0)
-        XCTAssertEqual(ExternalVolumePolicy.availableRatio(availableBytes: 250, totalBytes: 1000), 0.25, accuracy: 0.0001)
-        XCTAssertEqual(ExternalVolumePolicy.availableRatio(availableBytes: 1500, totalBytes: 1000), 1.0, accuracy: 0.0001)
+        XCTAssertEqual(
+            ExternalVolumePolicy.availableRatio(availableBytes: 250, totalBytes: 1000), 0.25, accuracy: 0.0001)
+        XCTAssertEqual(
+            ExternalVolumePolicy.availableRatio(availableBytes: 1500, totalBytes: 1000), 1.0, accuracy: 0.0001)
     }
 
     func testSlowUSB2DetectionRequiresUSBAndKnownLowSpeed() {
@@ -160,17 +171,37 @@ final class ExternalVolumeTests: XCTestCase {
     }
 
     func testVolumeFilteringExcludesInternalNetworkAndTimeMachineSnapshots() {
-        XCTAssertFalse(ExternalVolumePolicy.shouldIncludeVolume(mountPath: "/", isLocal: true, isInternal: true, isRemovable: false, isEjectable: false))
-        XCTAssertFalse(ExternalVolumePolicy.shouldIncludeVolume(mountPath: "/Volumes/Macintosh HD", isLocal: true, isInternal: true, isRemovable: false, isEjectable: false))
-        XCTAssertFalse(ExternalVolumePolicy.shouldIncludeVolume(mountPath: "/Volumes/NAS", isLocal: false, isInternal: false, isRemovable: true, isEjectable: true))
-        XCTAssertFalse(ExternalVolumePolicy.shouldIncludeVolume(mountPath: "/Volumes/.timemachine/backup", isLocal: true, isInternal: false, isRemovable: true, isEjectable: true))
-        XCTAssertFalse(ExternalVolumePolicy.shouldIncludeVolume(mountPath: "/Volumes/Recovery", isLocal: true, isInternal: false, isRemovable: false, isEjectable: false))
+        XCTAssertFalse(
+            ExternalVolumePolicy.shouldIncludeVolume(
+                mountPath: "/", isLocal: true, isInternal: true, isRemovable: false, isEjectable: false))
+        XCTAssertFalse(
+            ExternalVolumePolicy.shouldIncludeVolume(
+                mountPath: "/Volumes/Macintosh HD", isLocal: true, isInternal: true, isRemovable: false,
+                isEjectable: false))
+        XCTAssertFalse(
+            ExternalVolumePolicy.shouldIncludeVolume(
+                mountPath: "/Volumes/NAS", isLocal: false, isInternal: false, isRemovable: true, isEjectable: true))
+        XCTAssertFalse(
+            ExternalVolumePolicy.shouldIncludeVolume(
+                mountPath: "/Volumes/.timemachine/backup", isLocal: true, isInternal: false, isRemovable: true,
+                isEjectable: true))
+        XCTAssertFalse(
+            ExternalVolumePolicy.shouldIncludeVolume(
+                mountPath: "/Volumes/Recovery", isLocal: true, isInternal: false, isRemovable: false, isEjectable: false
+            ))
         // E-04: a genuinely external drive merely named like a system
         // volume must not be hidden by the name prefixes. Only
         // non-removable, non-ejectable volumes keep the exclusion.
-        XCTAssertTrue(ExternalVolumePolicy.shouldIncludeVolume(mountPath: "/Volumes/Update", isLocal: true, isInternal: false, isRemovable: true, isEjectable: true))
-        XCTAssertFalse(ExternalVolumePolicy.shouldIncludeVolume(mountPath: "/Volumes/Update", isLocal: true, isInternal: false, isRemovable: false, isEjectable: false))
-        XCTAssertTrue(ExternalVolumePolicy.shouldIncludeVolume(mountPath: "/Volumes/Samsung T7", isLocal: true, isInternal: false, isRemovable: true, isEjectable: true))
+        XCTAssertTrue(
+            ExternalVolumePolicy.shouldIncludeVolume(
+                mountPath: "/Volumes/Update", isLocal: true, isInternal: false, isRemovable: true, isEjectable: true))
+        XCTAssertFalse(
+            ExternalVolumePolicy.shouldIncludeVolume(
+                mountPath: "/Volumes/Update", isLocal: true, isInternal: false, isRemovable: false, isEjectable: false))
+        XCTAssertTrue(
+            ExternalVolumePolicy.shouldIncludeVolume(
+                mountPath: "/Volumes/Samsung T7", isLocal: true, isInternal: false, isRemovable: true, isEjectable: true
+            ))
     }
 
     func testNormalizeAndSortPlacesSlowUSB2FirstThenSortsByName() {
@@ -260,27 +291,34 @@ final class ExternalVolumeTests: XCTestCase {
     // must be refused; the identical device passes; rows listed without
     // any identifier fall back to path-only matching (legacy).
     func testEjectIdentityMatchesRejectsSwappedDeviceAtSamePath() {
-        XCTAssertTrue(ExternalVolumePolicy.ejectIdentityMatches(
-            listedBSDName: "disk4s1", listedVolumeUUID: nil,
-            currentBSDName: "disk4s1", currentVolumeUUID: nil))
-        XCTAssertFalse(ExternalVolumePolicy.ejectIdentityMatches(
-            listedBSDName: "disk4s1", listedVolumeUUID: nil,
-            currentBSDName: "disk7s1", currentVolumeUUID: nil))
-        XCTAssertFalse(ExternalVolumePolicy.ejectIdentityMatches(
-            listedBSDName: nil, listedVolumeUUID: "AAAA-1111",
-            currentBSDName: "disk7s1", currentVolumeUUID: "bbbb-2222"))
-        XCTAssertTrue(ExternalVolumePolicy.ejectIdentityMatches(
-            listedBSDName: nil, listedVolumeUUID: "AAAA-1111",
-            currentBSDName: "disk7s1", currentVolumeUUID: "aaaa-1111"))
-        XCTAssertTrue(ExternalVolumePolicy.ejectIdentityMatches(
-            listedBSDName: nil, listedVolumeUUID: nil,
-            currentBSDName: "disk7s1", currentVolumeUUID: nil))
+        XCTAssertTrue(
+            ExternalVolumePolicy.ejectIdentityMatches(
+                listedBSDName: "disk4s1", listedVolumeUUID: nil,
+                currentBSDName: "disk4s1", currentVolumeUUID: nil))
+        XCTAssertFalse(
+            ExternalVolumePolicy.ejectIdentityMatches(
+                listedBSDName: "disk4s1", listedVolumeUUID: nil,
+                currentBSDName: "disk7s1", currentVolumeUUID: nil))
+        XCTAssertFalse(
+            ExternalVolumePolicy.ejectIdentityMatches(
+                listedBSDName: nil, listedVolumeUUID: "AAAA-1111",
+                currentBSDName: "disk7s1", currentVolumeUUID: "bbbb-2222"))
+        XCTAssertTrue(
+            ExternalVolumePolicy.ejectIdentityMatches(
+                listedBSDName: nil, listedVolumeUUID: "AAAA-1111",
+                currentBSDName: "disk7s1", currentVolumeUUID: "aaaa-1111"))
+        XCTAssertTrue(
+            ExternalVolumePolicy.ejectIdentityMatches(
+                listedBSDName: nil, listedVolumeUUID: nil,
+                currentBSDName: "disk7s1", currentVolumeUUID: nil))
         XCTAssertTrue(ExternalVolumePolicy.ejectIdentityChangedMessage.contains("已变更"))
     }
 
     func testCoordinatorRefreshesAndEjectsVolumes() async {
-        let vol1 = ExternalVolumeInfo(id: "v1", name: "Disk 1", mountPath: "/Volumes/Disk 1", totalBytes: 1000, availableBytes: 500)
-        let vol2 = ExternalVolumeInfo(id: "v2", name: "Disk 2", mountPath: "/Volumes/Disk 2", totalBytes: 2000, availableBytes: 800)
+        let vol1 = ExternalVolumeInfo(
+            id: "v1", name: "Disk 1", mountPath: "/Volumes/Disk 1", totalBytes: 1000, availableBytes: 500)
+        let vol2 = ExternalVolumeInfo(
+            id: "v2", name: "Disk 2", mountPath: "/Volumes/Disk 2", totalBytes: 2000, availableBytes: 800)
         let image = makeVolume(id: "image", kind: .diskImage)
         let backend = StubExternalVolumeBackend(volumes: [vol1, vol2, image])
         await backend.setEjectResult(
@@ -290,13 +328,15 @@ final class ExternalVolumeTests: XCTestCase {
 
         let coordinator = DeckBarCoordinator(
             displayBackend: MockDisplayBackend(displays: []),
-            telemetryBackend: MockTelemetryBackend(snapshot: SystemSnapshot(
-                timestamp: Date(), cpuTotal: 0, cpuPerformanceCores: nil, cpuEfficiencyCores: nil,
-                memoryUsedBytes: 1, memoryTotalBytes: 2, memoryPressure: .normal,
-                diskFreeBytes: 1, diskReadBytesPerSec: 0, diskWriteBytesPerSec: 0,
-                cpuTempCelsius: nil, fanRpm: [], systemPowerWatts: nil, netDownBytesPerSec: 0, netUpBytesPerSec: 0
-            )),
-            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            telemetryBackend: MockTelemetryBackend(
+                snapshot: SystemSnapshot(
+                    timestamp: Date(), cpuTotal: 0, cpuPerformanceCores: nil, cpuEfficiencyCores: nil,
+                    memoryUsedBytes: 1, memoryTotalBytes: 2, memoryPressure: .normal,
+                    diskFreeBytes: 1, diskReadBytesPerSec: 0, diskWriteBytesPerSec: 0,
+                    cpuTempCelsius: nil, fanRpm: [], systemPowerWatts: nil, netDownBytesPerSec: 0, netUpBytesPerSec: 0
+                )),
+            powerBackend: MockPowerBackend(
+                battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
             externalVolumeBackend: backend
         )
 

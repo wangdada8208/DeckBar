@@ -1,7 +1,9 @@
 import Foundation
 
 public enum ClamshellSafetyController {
-    public static func decision(for input: ClamshellSafetyInput, config: ClamshellSafetyConfig = ClamshellSafetyConfig()) -> ClamshellSafetyDecision {
+    public static func decision(
+        for input: ClamshellSafetyInput, config: ClamshellSafetyConfig = ClamshellSafetyConfig()
+    ) -> ClamshellSafetyDecision {
         if input.isAppTerminating, config.autoRestoreOnExit {
             if input.currentlyArmed {
                 return ClamshellSafetyDecision(

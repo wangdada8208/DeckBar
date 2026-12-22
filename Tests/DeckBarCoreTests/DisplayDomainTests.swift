@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DeckBarCore
 
 final class DisplayDomainTests: XCTestCase {

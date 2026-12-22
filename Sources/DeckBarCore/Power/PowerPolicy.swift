@@ -31,13 +31,15 @@ public enum PowerPolicy {
         guard state.preventIdleSleep != .off else { return nil }
 
         if let temperature = sample.maxTemperatureCelsius,
-           temperature >= state.autoDisableTempCelsius {
+            temperature >= state.autoDisableTempCelsius
+        {
             return .overTemperature
         }
 
         if let battery = sample.batteryPercentage,
-           sample.isCharging != true,
-           battery.value <= state.autoDisableBatteryThreshold.value {
+            sample.isCharging != true,
+            battery.value <= state.autoDisableBatteryThreshold.value
+        {
             return .lowBattery
         }
 
@@ -46,9 +48,10 @@ public enum PowerPolicy {
         }
 
         if case .untilBatteryBelow(let threshold) = state.preventIdleSleep,
-           let battery = sample.batteryPercentage,
-           sample.isCharging != true,
-           battery.value <= threshold.value {
+            let battery = sample.batteryPercentage,
+            sample.isCharging != true,
+            battery.value <= threshold.value
+        {
             return .lowBattery
         }
 

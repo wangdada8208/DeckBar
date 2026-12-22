@@ -14,11 +14,13 @@ public struct AppUpdateConfig: Equatable, Sendable, Codable {
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> String? {
         if let override = environment[Self.manifestURLEnvironmentKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !override.isEmpty {
+            !override.isEmpty
+        {
             return override
         }
         guard let configured = manifestURL?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !configured.isEmpty else {
+            !configured.isEmpty
+        else {
             return nil
         }
         return configured
@@ -45,7 +47,16 @@ public struct WebsiteUpdateManifest: Equatable, Sendable, Codable {
     public let publishedAt: String?
     public let releaseNotes: String?
     public let arm64: WebsiteUpdateAsset?
-    public let x86_64: WebsiteUpdateAsset?
+    public let x8664: WebsiteUpdateAsset?
+
+    private enum CodingKeys: String, CodingKey {
+        case version
+        case build
+        case publishedAt
+        case releaseNotes
+        case arm64
+        case x8664 = "x86_64"
+    }
 
     public init(
         version: String,
@@ -53,20 +64,20 @@ public struct WebsiteUpdateManifest: Equatable, Sendable, Codable {
         publishedAt: String? = nil,
         releaseNotes: String? = nil,
         arm64: WebsiteUpdateAsset? = nil,
-        x86_64: WebsiteUpdateAsset? = nil
+        x8664: WebsiteUpdateAsset? = nil
     ) {
         self.version = version
         self.build = build
         self.publishedAt = publishedAt
         self.releaseNotes = releaseNotes
         self.arm64 = arm64
-        self.x86_64 = x86_64
+        self.x8664 = x8664
     }
 
     public func asset(for architecture: String) -> WebsiteUpdateAsset? {
         switch architecture.lowercased() {
         case "arm64": arm64
-        case "x86_64": x86_64
+        case "x86_64": x8664
         default: nil
         }
     }
@@ -158,7 +169,9 @@ public struct UpdateAuthentication: Equatable, Sendable, CustomStringConvertible
     }
 
     public var description: String {
-        hasToken ? "UpdateAuthentication(source: \(source.rawValue), token: 〈已隐藏〉)" : "UpdateAuthentication(source: \(source.rawValue), token: none)"
+        hasToken
+            ? "UpdateAuthentication(source: \(source.rawValue), token: 〈已隐藏〉)"
+            : "UpdateAuthentication(source: \(source.rawValue), token: none)"
     }
 }
 

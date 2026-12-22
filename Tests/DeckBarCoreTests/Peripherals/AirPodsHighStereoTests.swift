@@ -85,14 +85,16 @@ final class AirPodsHighStereoTests: XCTestCase {
         ]
         let names = AirPodsHighStereoPolicy.bluetoothHIDNames(from: devices)
         XCTAssertEqual(names, ["妙控键盘", "妙控板", "手柄"])
-        let blocked = AirPodsHighStereoPolicy.evaluate(preferences: enabled(), headset: headset(allowed: false),
-                                                       bluetoothHIDNames: names, requestedHighStereo: true)
+        let blocked = AirPodsHighStereoPolicy.evaluate(
+            preferences: enabled(), headset: headset(allowed: false),
+            bluetoothHIDNames: names, requestedHighStereo: true)
         XCTAssertEqual(blocked.state, .blockedByBluetoothHID(names))
         XCTAssertEqual(blocked.action, .release)
         XCTAssertTrue(try XCTUnwrap(blocked.state.detail).contains("妙控键盘、妙控板、手柄"))
 
-        let unblocked = AirPodsHighStereoPolicy.evaluate(preferences: enabled(), headset: headset(),
-                                                         bluetoothHIDNames: names)
+        let unblocked = AirPodsHighStereoPolicy.evaluate(
+            preferences: enabled(), headset: headset(),
+            bluetoothHIDNames: names)
         XCTAssertEqual(unblocked.action, .engage)
     }
 
@@ -111,36 +113,49 @@ final class AirPodsHighStereoTests: XCTestCase {
         XCTAssertEqual(stopped.action, .release)
 
         settings.keepActiveWhilePlaying = false
-        XCTAssertEqual(AirPodsHighStereoPolicy.evaluate(
-            preferences: settings, headset: headset(playing: true), idleSeconds: 600
-        ).state, .pausedForIdle)
+        XCTAssertEqual(
+            AirPodsHighStereoPolicy.evaluate(
+                preferences: settings, headset: headset(playing: true), idleSeconds: 600
+            ).state, .pausedForIdle)
         settings.idlePauseMinutes = 0
-        XCTAssertEqual(AirPodsHighStereoPolicy.evaluate(
-            preferences: settings, headset: headset(), idleSeconds: 3_600
-        ).action, .engage)
+        XCTAssertEqual(
+            AirPodsHighStereoPolicy.evaluate(
+                preferences: settings, headset: headset(), idleSeconds: 3_600
+            ).action, .engage)
         settings.idlePauseMinutes = 5
-        XCTAssertEqual(AirPodsHighStereoPolicy.evaluate(
-            preferences: settings, headset: headset(), idleSeconds: 1
-        ).action, .engage)
+        XCTAssertEqual(
+            AirPodsHighStereoPolicy.evaluate(
+                preferences: settings, headset: headset(), idleSeconds: 1
+            ).action, .engage)
     }
 
     func testSleepScreenLockAndReconnect() {
         var settings = enabled()
-        XCTAssertEqual(AirPodsHighStereoPolicy.evaluate(preferences: settings, headset: headset(), isSleeping: true).state,
-                       .pausedForSleep)
+        XCTAssertEqual(
+            AirPodsHighStereoPolicy.evaluate(preferences: settings, headset: headset(), isSleeping: true).state,
+            .pausedForSleep)
         settings.pauseOnSleep = false
-        XCTAssertEqual(AirPodsHighStereoPolicy.evaluate(preferences: settings, headset: headset(), isSleeping: true).action,
-                       .release)
-        XCTAssertEqual(AirPodsHighStereoPolicy.evaluate(preferences: settings, headset: headset(), isScreenLocked: true).action,
-                       .engage)
+        XCTAssertEqual(
+            AirPodsHighStereoPolicy.evaluate(preferences: settings, headset: headset(), isSleeping: true).action,
+            .release)
+        XCTAssertEqual(
+            AirPodsHighStereoPolicy.evaluate(preferences: settings, headset: headset(), isScreenLocked: true).action,
+            .engage)
         settings.pauseOnScreenLock = true
-        XCTAssertEqual(AirPodsHighStereoPolicy.evaluate(preferences: settings, headset: headset(), isScreenLocked: true).state,
-                       .pausedForLock)
-        XCTAssertEqual(AirPodsHighStereoPolicy.evaluate(preferences: settings, headset: headset(),
-                                                        reconnectRequiresManualStart: true).action, .engage)
+        XCTAssertEqual(
+            AirPodsHighStereoPolicy.evaluate(preferences: settings, headset: headset(), isScreenLocked: true).state,
+            .pausedForLock)
+        XCTAssertEqual(
+            AirPodsHighStereoPolicy.evaluate(
+                preferences: settings, headset: headset(),
+                reconnectRequiresManualStart: true
+            ).action, .engage)
         settings.autoEnableOnConnect = false
-        XCTAssertEqual(AirPodsHighStereoPolicy.evaluate(preferences: settings, headset: headset(),
-                                                        reconnectRequiresManualStart: true).state, .awaitingReconnect)
+        XCTAssertEqual(
+            AirPodsHighStereoPolicy.evaluate(
+                preferences: settings, headset: headset(),
+                reconnectRequiresManualStart: true
+            ).state, .awaitingReconnect)
     }
 
     func testUnnormalizedIdleMinutesCannotTrapOrSkewPolicy() {
@@ -202,7 +217,8 @@ final class AirPodsHighStereoTests: XCTestCase {
     }
 
     private func headset(allowed: Bool = true, playing: Bool = false, handsFree: Bool = false, rate: Double = 48_000)
-        -> AirPodsHighStereoPolicy.Headset {
+        -> AirPodsHighStereoPolicy.Headset
+    {
         .init(formatAllowed: allowed, isPlaying: playing, isInHandsFreeProfile: handsFree, sampleRate: rate)
     }
 }

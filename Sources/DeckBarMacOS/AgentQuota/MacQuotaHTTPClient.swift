@@ -1,8 +1,9 @@
+import DeckBarCore
 import Foundation
+
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
-import DeckBarCore
 
 public struct MacQuotaHTTPClient: QuotaHTTPClient {
     private let session: URLSession
@@ -42,7 +43,8 @@ public struct MacQuotaHTTPClient: QuotaHTTPClient {
                 return .failure(.timeout)
             case .cancelled:
                 return .failure(.cancelled)
-            case .notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
+            case .notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost,
+                .dnsLookupFailed:
                 return .failure(.unreachable)
             default:
                 return .failure(.transportFailure)

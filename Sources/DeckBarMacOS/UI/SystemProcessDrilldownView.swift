@@ -67,7 +67,8 @@ struct SystemProcessDrilldownView: View {
             try? await Task.sleep(for: .seconds(3.5))
             guard !Task.isCancelled else { return }
             if armedTerminationIdentity?.pid == armed.pid,
-               armedTerminationIdentity?.startAbsTime == armed.startAbsTime {
+                armedTerminationIdentity?.startAbsTime == armed.startAbsTime
+            {
                 armedTerminationIdentity = nil
             }
         }

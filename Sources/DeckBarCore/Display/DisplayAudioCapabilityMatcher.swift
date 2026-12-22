@@ -38,8 +38,9 @@ public enum DisplayAudioCapabilityMatcher {
         allowsUnnamedSingleDeviceFallback: Bool = true
     ) -> Bool {
         guard !isBuiltIn,
-              let ddcSpeakerVolumeMaximum,
-              ddcSpeakerVolumeMaximum > 0 else {
+            let ddcSpeakerVolumeMaximum,
+            ddcSpeakerVolumeMaximum > 0
+        else {
             return false
         }
         return matchingAudioOutput(
@@ -70,9 +71,10 @@ public enum DisplayAudioCapabilityMatcher {
             return contained
         }
         if allowsUnnamedSingleDeviceFallback,
-           eligibleDevices.count == 1,
-           let onlyDevice = eligibleDevices.first,
-           onlyDevice.transport != .usb {
+            eligibleDevices.count == 1,
+            let onlyDevice = eligibleDevices.first,
+            onlyDevice.transport != .usb
+        {
             return onlyDevice
         }
         return nil

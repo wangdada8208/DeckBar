@@ -33,7 +33,8 @@ public struct QuotaAlertEvaluator: Equatable, Sendable {
 
     public mutating func evaluate(_ snapshot: AgentQuotaSnapshot, now: Date = Date()) -> QuotaAlert? {
         guard snapshot.status == .ok || snapshot.status == .warning || snapshot.status == .exhausted,
-              let remainingPercent = snapshot.remainingPercent, remainingPercent.isFinite else {
+            let remainingPercent = snapshot.remainingPercent, remainingPercent.isFinite
+        else {
             return nil
         }
 
@@ -58,7 +59,9 @@ public struct QuotaAlertEvaluator: Equatable, Sendable {
 
         let title = level == .critical ? "\(snapshot.displayName) 额度即将耗尽" : "\(snapshot.displayName) 额度偏低"
         var bodyParts = ["剩余 \(QuotaFormatting.percentString(percent))"]
-        if let resetsAt = snapshot.resetsAt { bodyParts.append(QuotaFormatting.resetCountdown(from: now, to: resetsAt)) }
+        if let resetsAt = snapshot.resetsAt {
+            bodyParts.append(QuotaFormatting.resetCountdown(from: now, to: resetsAt))
+        }
 
         return QuotaAlert(
             id: key,

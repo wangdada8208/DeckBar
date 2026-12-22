@@ -57,7 +57,8 @@ public struct ClipboardEntry: Identifiable, Equatable, Sendable, Codable {
     public static func makePreviewText(for content: ClipboardEntryContent) -> String {
         switch content {
         case .text(let text):
-            let collapsed = text
+            let collapsed =
+                text
                 .components(separatedBy: .whitespacesAndNewlines)
                 .filter { !$0.isEmpty }
                 .joined(separator: " ")

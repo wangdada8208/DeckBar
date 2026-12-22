@@ -12,7 +12,12 @@ public enum SystemMetricCategory: String, CaseIterable, Equatable, Hashable, Sen
     // seven parallel switches this replaces were kept in sync by hand).
     // `title` was deleted with this consolidation: it had no production
     // callers and duplicated `detailTitle`/`shortTitle` values.
-    private var text: (shortTitle: String, detailTitle: String, symbolName: String, samplingMessage: String, emptyStateTitle: String, emptyStateMessage: String) {
+    private var text:
+        (
+            shortTitle: String, detailTitle: String, symbolName: String, samplingMessage: String,
+            emptyStateTitle: String, emptyStateMessage: String
+        )
+    {
         switch self {
         case .cpu:
             ("CPU", "CPU 占用", "cpu", "正在采样 CPU 占用…", "暂无明显 CPU 占用", "目前各可读取进程的 CPU 占用率均接近 0%。")
@@ -281,7 +286,8 @@ public enum NettopOutputParser {
             }
 
             guard let activeLayout = layout,
-                  fields.count >= activeLayout.minimumFieldCount else {
+                fields.count >= activeLayout.minimumFieldCount
+            else {
                 continue
             }
 
@@ -296,7 +302,8 @@ public enum NettopOutputParser {
             let bytesInIndex = fields.count - 1 - activeLayout.bytesInOffsetFromEnd
             let bytesOutIndex = fields.count - 1 - activeLayout.bytesOutOffsetFromEnd
             guard let bytesIn = parseByteCount(fields[bytesInIndex]),
-                  let bytesOut = parseByteCount(fields[bytesOutIndex]) else {
+                let bytesOut = parseByteCount(fields[bytesOutIndex])
+            else {
                 continue
             }
 
@@ -329,8 +336,9 @@ public enum NettopOutputParser {
     private static func parseHeaderLayout(from fields: [String]) -> HeaderLayout? {
         let normalized = fields.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
         guard let bytesInIndex = normalized.lastIndex(of: "bytes_in"),
-              let bytesOutIndex = normalized.lastIndex(of: "bytes_out"),
-              !normalized.isEmpty else {
+            let bytesOutIndex = normalized.lastIndex(of: "bytes_out"),
+            !normalized.isEmpty
+        else {
             return nil
         }
 
@@ -356,10 +364,11 @@ public enum NettopOutputParser {
         let name = String(token[..<dotIndex]).trimmingCharacters(in: .whitespaces)
         let pidString = String(token[token.index(after: dotIndex)...]).trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty,
-              !pidString.isEmpty,
-              pidString.allSatisfy(\.isASCII),
-              let pid = Int32(pidString),
-              pid >= 0 else {
+            !pidString.isEmpty,
+            pidString.allSatisfy(\.isASCII),
+            let pid = Int32(pidString),
+            pid >= 0
+        else {
             return nil
         }
         return (name, pid)
@@ -374,24 +383,26 @@ public enum NettopOutputParser {
 
         let parts = trimmed.split(whereSeparator: \.isWhitespace)
         guard parts.count == 2,
-              let number = Double(parts[0]),
-              number.isFinite,
-              number >= 0 else {
+            let number = Double(parts[0]),
+            number.isFinite,
+            number >= 0
+        else {
             return nil
         }
 
-        let multiplier: Double? = switch parts[1].lowercased() {
-        case "b": 1
-        case "kib": 1_024
-        case "mib": 1_024 * 1_024
-        case "gib": 1_024 * 1_024 * 1_024
-        case "tib": 1_024 * 1_024 * 1_024 * 1_024
-        case "kb": 1_000
-        case "mb": 1_000_000
-        case "gb": 1_000_000_000
-        case "tb": 1_000_000_000_000
-        default: nil
-        }
+        let multiplier: Double? =
+            switch parts[1].lowercased() {
+            case "b": 1
+            case "kib": 1_024
+            case "mib": 1_024 * 1_024
+            case "gib": 1_024 * 1_024 * 1_024
+            case "tib": 1_024 * 1_024 * 1_024 * 1_024
+            case "kb": 1_000
+            case "mb": 1_000_000
+            case "gb": 1_000_000_000
+            case "tb": 1_000_000_000_000
+            default: nil
+            }
         guard let multiplier else { return nil }
         let scaled = (number * multiplier).rounded()
         return UInt64(exactly: scaled)
@@ -447,13 +458,15 @@ public enum ProcessMetricsCalculator {
             var diskWriteRate = 0.0
 
             if validElapsed,
-               let prev = previousByPID[sample.pid],
-               isSameProcessInstance(previous: prev, current: sample) {
+                let prev = previousByPID[sample.pid],
+                isSameProcessInstance(previous: prev, current: sample)
+            {
                 if sample.cpuUserTicks >= prev.cpuUserTicks, sample.cpuSystemTicks >= prev.cpuSystemTicks {
                     let userDelta = sample.cpuUserTicks - prev.cpuUserTicks
                     let systemDelta = sample.cpuSystemTicks - prev.cpuSystemTicks
                     let sum = userDelta.addingReportingOverflow(systemDelta)
-                    let cpuSeconds = sum.overflow
+                    let cpuSeconds =
+                        sum.overflow
                         ? timebase.seconds(fromTickDelta: userDelta) + timebase.seconds(fromTickDelta: systemDelta)
                         : timebase.seconds(fromTickDelta: sum.partialValue)
                     let rawPercent = (cpuSeconds / dt) * 100.0

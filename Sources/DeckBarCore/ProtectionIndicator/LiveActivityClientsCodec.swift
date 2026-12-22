@@ -76,7 +76,8 @@ public enum LiveActivityClientsCodec {
         if let clients = state["clients"] as? [[String: Any]] {
             for entry in clients {
                 guard let client = entry["client"] as? [String: Any],
-                      let identityKey = client["identityKey"] as? String else {
+                    let identityKey = client["identityKey"] as? String
+                else {
                     throw ProtectionIndicatorError.malformedLiveActivityFormat
                 }
                 if let normalized = normalizeIdentityKey(identityKey) {
@@ -90,8 +91,9 @@ public enum LiveActivityClientsCodec {
         if let usageList = state["usage"] as? [[String: Any]] {
             for usage in usageList {
                 if let source = usage["source"] as? [String: Any],
-                   let identityKey = source["identityKey"] as? String,
-                   let normalized = normalizeIdentityKey(identityKey) {
+                    let identityKey = source["identityKey"] as? String,
+                    let normalized = normalizeIdentityKey(identityKey)
+                {
                     ids.insert(normalized)
                 }
             }

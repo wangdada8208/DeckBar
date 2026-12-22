@@ -39,7 +39,8 @@ private func makeUIModel(isGateEnforced: Bool = false) -> DeckBarAppModel {
         coordinator: DeckBarCoordinator(
             displayBackend: MockDisplayBackend(displays: []),
             telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
-            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            powerBackend: MockPowerBackend(
+                battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
             agentQuotaHub: quotaHub
         ),
         agentQuotaHub: quotaHub,
@@ -67,7 +68,8 @@ final class SFSymbolValidationTests: XCTestCase {
 
     func testSystemMetricCategorySymbolsAreIncludedInValidation() {
         for category in SystemMetricCategory.allCases {
-            XCTAssertTrue(DeckBarSymbols.all.contains(category.symbolName), "Missing category symbol \(category.symbolName)")
+            XCTAssertTrue(
+                DeckBarSymbols.all.contains(category.symbolName), "Missing category symbol \(category.symbolName)")
             XCTAssertNotNil(NSImage(systemSymbolName: category.symbolName, accessibilityDescription: nil))
         }
     }
@@ -103,12 +105,14 @@ final class AppModelLifecycleTests: XCTestCase {
         let coordinator = DeckBarCoordinator(
             displayBackend: MockDisplayBackend(displays: []),
             telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
-            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            powerBackend: MockPowerBackend(
+                battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
             agentQuotaHub: quotaHub
         )
         await coordinator.seedDisplays([
-            DisplayItem(id: DisplayID(7), name: "Built-in", isBuiltIn: true, isOnline: true,
-                        controlMode: .appleNative, brightness: NormalizedLevel(0.3), volume: nil)
+            DisplayItem(
+                id: DisplayID(7), name: "Built-in", isBuiltIn: true, isOnline: true,
+                controlMode: .appleNative, brightness: NormalizedLevel(0.3), volume: nil)
         ])
         let model = DeckBarAppModel(
             coordinator: coordinator,
@@ -312,7 +316,9 @@ final class PopoverFittingSizeTests: XCTestCase {
     }
 
     @MainActor
-    private func assertPopoverFitsEachPage(appearance: NSAppearance.Name, colorScheme: ColorScheme, isGateEnforced: Bool) async throws {
+    private func assertPopoverFitsEachPage(
+        appearance: NSAppearance.Name, colorScheme: ColorScheme, isGateEnforced: Bool
+    ) async throws {
         _ = NSApplication.shared
         let model = makeUIModel(isGateEnforced: isGateEnforced)
         let sampleEntries: [ProcessUsageEntry] = (1...12).map { (index: Int) -> ProcessUsageEntry in
@@ -352,13 +358,16 @@ final class PopoverFittingSizeTests: XCTestCase {
 
         for (surface, tab, panel, heightRange) in pages {
             var preferredHeight: CGFloat = 0
-            let root = DeckBarPopoverView(model: model, initialSurface: surface, initialTab: tab, initialQuickPanel: panel) {
+            let root = DeckBarPopoverView(
+                model: model, initialSurface: surface, initialTab: tab, initialQuickPanel: panel
+            ) {
                 preferredHeight = $0
             }
             .environment(\.colorScheme, colorScheme)
             let hosting = NSHostingView(rootView: root)
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: DeckBarTheme.windowWidth, height: DeckBarTheme.defaultWindowHeight),
+                contentRect: NSRect(
+                    x: 0, y: 0, width: DeckBarTheme.windowWidth, height: DeckBarTheme.defaultWindowHeight),
                 styleMask: [.borderless],
                 backing: .buffered,
                 defer: false

@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import DeckBarCore
 @testable import DeckBarMacOS
 
@@ -14,7 +15,8 @@ final class MacAdapterTests: XCTestCase {
     }
 
     func testMacFileSystemReadsOnlyExistingFilePrefixAndTail() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("deckbar-v3-tests-\(UUID().uuidString)")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "deckbar-v3-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
@@ -30,7 +32,8 @@ final class MacAdapterTests: XCTestCase {
     }
 
     func testMacFileSystemRecursivelyListsMatchingFiles() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("deckbar-v3-tests-\(UUID().uuidString)")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "deckbar-v3-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 

@@ -298,8 +298,10 @@ private struct HeaderView: View {
             Spacer()
             DeckBarGlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
-                    DeckBarIconButton(systemImage: DeckBarSymbols.help, nativeGlass: true, helpText: "使用引导", action: onShowOnboarding)
-                    DeckBarIconButton(systemImage: DeckBarSymbols.settings, nativeGlass: true, helpText: "设置", action: onShowSettings)
+                    DeckBarIconButton(
+                        systemImage: DeckBarSymbols.help, nativeGlass: true, helpText: "使用引导", action: onShowOnboarding)
+                    DeckBarIconButton(
+                        systemImage: DeckBarSymbols.settings, nativeGlass: true, helpText: "设置", action: onShowSettings)
                     DeckBarIconButton(systemImage: DeckBarSymbols.power, nativeGlass: true, helpText: "退出 DeckBar") {
                         NSApp.terminate(nil)
                     }
@@ -505,18 +507,24 @@ private struct QuickActionsRow: View {
 
     private var tiles: [QuickActionTile] {
         [
-            QuickActionTile(title: "一键息屏", subtitle: "熄屏不停机", systemImage: DeckBarSymbols.sleepDisplays,
-                            tint: DeckBarTheme.cyan, isActive: false,
-                            help: "熄灭屏幕，同时保持系统继续运行") { model.sleepDisplaysKeepingSystemAwake() },
-            QuickActionTile(title: "永不休眠", subtitle: keepAwakeSubtitle,
-                            systemImage: keepAwakeIsOff ? DeckBarSymbols.keepAwakeOff : DeckBarSymbols.bolt,
-                            tint: DeckBarTheme.amber, isActive: !keepAwakeIsOff || activePanel == .keepAwake,
-                            help: "当前：\(model.keepAwakeDescription)。点按展开定时预设。") { togglePanel(.keepAwake) },
-            QuickActionTile(title: "合盖运行", subtitle: clamshellSubtitle,
-                            systemImage: model.clamshellArmed ? DeckBarSymbols.laptopClosed : DeckBarSymbols.laptop,
-                            tint: DeckBarTheme.violet,
-                            isActive: model.clamshellArmed || model.clamshellRequested || activePanel == .clamshell,
-                            help: model.clamshellSafetyExplanation ?? "合盖运行需要安装并授权系统助手；低电量或过热时会自动保护。") { handleClamshellTap() },
+            QuickActionTile(
+                title: "一键息屏", subtitle: "熄屏不停机", systemImage: DeckBarSymbols.sleepDisplays,
+                tint: DeckBarTheme.cyan, isActive: false,
+                help: "熄灭屏幕，同时保持系统继续运行"
+            ) { model.sleepDisplaysKeepingSystemAwake() },
+            QuickActionTile(
+                title: "永不休眠", subtitle: keepAwakeSubtitle,
+                systemImage: keepAwakeIsOff ? DeckBarSymbols.keepAwakeOff : DeckBarSymbols.bolt,
+                tint: DeckBarTheme.amber, isActive: !keepAwakeIsOff || activePanel == .keepAwake,
+                help: "当前：\(model.keepAwakeDescription)。点按展开定时预设。"
+            ) { togglePanel(.keepAwake) },
+            QuickActionTile(
+                title: "合盖运行", subtitle: clamshellSubtitle,
+                systemImage: model.clamshellArmed ? DeckBarSymbols.laptopClosed : DeckBarSymbols.laptop,
+                tint: DeckBarTheme.violet,
+                isActive: model.clamshellArmed || model.clamshellRequested || activePanel == .clamshell,
+                help: model.clamshellSafetyExplanation ?? "合盖运行需要安装并授权系统助手；低电量或过热时会自动保护。"
+            ) { handleClamshellTap() }
         ]
     }
 

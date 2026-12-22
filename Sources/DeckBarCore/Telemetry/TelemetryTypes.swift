@@ -19,8 +19,10 @@ public struct MemoryBreakdown: Equatable, Sendable, Codable {
     public let compressedBytes: UInt64
     public let cachedFileBytes: UInt64
 
-    public init(internalPages: UInt32, purgeablePages: UInt32, wiredPages: UInt32,
-                compressedPages: UInt32, externalPages: UInt32, pageSize: UInt64) {
+    public init(
+        internalPages: UInt32, purgeablePages: UInt32, wiredPages: UInt32,
+        compressedPages: UInt32, externalPages: UInt32, pageSize: UInt64
+    ) {
         appBytes = UInt64(internalPages - min(internalPages, purgeablePages)) &* pageSize
         wiredBytes = UInt64(wiredPages) &* pageSize
         compressedBytes = UInt64(compressedPages) &* pageSize

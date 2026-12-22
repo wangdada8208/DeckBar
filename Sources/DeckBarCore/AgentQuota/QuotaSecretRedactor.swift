@@ -27,7 +27,10 @@ public enum QuotaSecretRedactor {
     }
 
     private static let rules: [(NSRegularExpression, String)] = [
-        (#"(?i)(\"(?:access_token|accessToken|refresh_token|refreshToken|api_key|apiKey|authorization|token|id_token|idToken)\"\s*:\s*\")[^\"]*(\")"#, "$1\(redactionPlaceholder)$2"),
+        (
+            #"(?i)(\"(?:access_token|accessToken|refresh_token|refreshToken|api_key|apiKey|authorization|token|id_token|idToken)\"\s*:\s*\")[^\"]*(\")"#,
+            "$1\(redactionPlaceholder)$2"
+        ),
         (#"(?i)(bearer\s+)[A-Za-z0-9._~+/=\-]{4,}"#, "$1\(redactionPlaceholder)"),
         (#"(?i)((?:access_token|refresh_token|api_key|token)=)[^&\s]+"#, "$1\(redactionPlaceholder)")
     ].compactMap { pattern, template in

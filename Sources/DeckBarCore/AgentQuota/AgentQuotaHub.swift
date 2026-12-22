@@ -43,8 +43,9 @@ public actor AgentQuotaHub {
 
         let startedAt = now()
         if !force,
-           let lastRefreshAt,
-           startedAt.timeIntervalSince(lastRefreshAt) < refreshInterval {
+            let lastRefreshAt,
+            startedAt.timeIntervalSince(lastRefreshAt) < refreshInterval
+        {
             return cachedSnapshots
         }
 
@@ -83,15 +84,18 @@ public actor AgentQuotaHub {
     public func menuBarSummary() -> AgentQuotaMenuSummary? {
         let candidates = cachedSnapshots.compactMap { snapshot -> (snapshot: AgentQuotaSnapshot, percent: Double)? in
             guard snapshot.status == .ok || snapshot.status == .warning || snapshot.status == .exhausted,
-                  let percent = snapshot.remainingPercent else {
+                let percent = snapshot.remainingPercent
+            else {
                 return nil
             }
             return (snapshot, percent)
         }
-        guard let lowest = candidates.min(by: { lhs, rhs in
-            if lhs.percent != rhs.percent { return lhs.percent < rhs.percent }
-            return lhs.snapshot.displayName < rhs.snapshot.displayName
-        }) else {
+        guard
+            let lowest = candidates.min(by: { lhs, rhs in
+                if lhs.percent != rhs.percent { return lhs.percent < rhs.percent }
+                return lhs.snapshot.displayName < rhs.snapshot.displayName
+            })
+        else {
             return nil
         }
 
@@ -111,7 +115,7 @@ public actor AgentQuotaHub {
             if leftRank != rightRank { return leftRank < rightRank }
 
             switch (lhs.remainingPercent, rhs.remainingPercent) {
-            case let (left?, right?) where left != right:
+            case (let left?, let right?) where left != right:
                 return left < right
             case (_?, nil):
                 return true
@@ -149,7 +153,8 @@ public actor AgentQuotaHub {
             id: provider.providerID, displayName: provider.displayName, status: .unavailable,
             remainingPercent: nil, usageSummary: "查询超时，暂未获取到额度", resetsAt: nil, updatedAt: now()
         )
-        return await raceWithTimeout(timeout: timeout, operation: { await provider.fetchQuota() }, timeoutValue: { timeoutSnapshot })
+        return await raceWithTimeout(
+            timeout: timeout, operation: { await provider.fetchQuota() }, timeoutValue: { timeoutSnapshot })
     }
 }
 

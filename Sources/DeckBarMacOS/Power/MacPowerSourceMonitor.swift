@@ -27,13 +27,16 @@ final class MacPowerSourceMonitor {
     }
 
     func start() {
-        guard registration == nil, let handle = IOPSNotificationCreateRunLoopSource({ context in
-            guard let context else { return }
-            let monitor = Unmanaged<MacPowerSourceMonitor>.fromOpaque(context).takeUnretainedValue()
-            MainActor.assumeIsolated {
-                monitor.onChange()
-            }
-        }, Unmanaged.passUnretained(self).toOpaque()) else { return }
+        guard registration == nil,
+            let handle = IOPSNotificationCreateRunLoopSource(
+                { context in
+                    guard let context else { return }
+                    let monitor = Unmanaged<MacPowerSourceMonitor>.fromOpaque(context).takeUnretainedValue()
+                    MainActor.assumeIsolated {
+                        monitor.onChange()
+                    }
+                }, Unmanaged.passUnretained(self).toOpaque())
+        else { return }
         let source = handle.takeRetainedValue()
         registration = Registration(source, monitor: self)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)

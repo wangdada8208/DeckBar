@@ -23,21 +23,21 @@ public enum DeckBarFeature: String, Equatable, Sendable, CaseIterable {
     public var requiresPro: Bool {
         switch self {
         case .basicTelemetry,
-             .softwareDimming,
-             .clipboardHistory,
-             .bluetoothPeripheralList,
-             .externalVolumeEject,
-             .keepAwakeDisplay,
-             .autoUpdate:
+            .softwareDimming,
+            .clipboardHistory,
+            .bluetoothPeripheralList,
+            .externalVolumeEject,
+            .keepAwakeDisplay,
+            .autoUpdate:
             false
         case .agentQuota,
-             .bluetoothMicRouting,
-             .usbCDiagnostics,
-             .processDrilldown,
-             .ddcHardwareBrightness,
-             .clamshellKeepAwake,
-             .smoothMouseScroll,
-             .clipboardProFeatures:
+            .bluetoothMicRouting,
+            .usbCDiagnostics,
+            .processDrilldown,
+            .ddcHardwareBrightness,
+            .clamshellKeepAwake,
+            .smoothMouseScroll,
+            .clipboardProFeatures:
             true
         }
     }

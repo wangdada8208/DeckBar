@@ -16,15 +16,16 @@ public actor MacBluetoothBatteryBackend: BluetoothBatteryBackend {
         let ioKitDevices = Self.collectIOKitHIDDevices()
         let audioNames = Set(AirPodsAudioHardware.audioDevices(bluetoothOnly: true).map { $0.name.lowercased() })
 
-        let decision = BluetoothAudioFallbackPolicy.decide(inputs: .init(
-            hidDeviceCount: ioKitDevices.count(where: \.hasValidBatteryReading),
-            hidNamesWithBattery: Set(ioKitDevices.filter(\.hasValidBatteryReading).map { $0.name.lowercased() }),
-            bluetoothAudioNames: audioNames,
-            allowAudioFallback: allowAudioFallback,
-            lastProfilerFetchAt: lastProfilerFetchAt,
-            cachedProfilerDevices: cachedProfilerDevices,
-            now: Date()
-        ), force: force)
+        let decision = BluetoothAudioFallbackPolicy.decide(
+            inputs: .init(
+                hidDeviceCount: ioKitDevices.count(where: \.hasValidBatteryReading),
+                hidNamesWithBattery: Set(ioKitDevices.filter(\.hasValidBatteryReading).map { $0.name.lowercased() }),
+                bluetoothAudioNames: audioNames,
+                allowAudioFallback: allowAudioFallback,
+                lastProfilerFetchAt: lastProfilerFetchAt,
+                cachedProfilerDevices: cachedProfilerDevices,
+                now: Date()
+            ), force: force)
 
         var profilerDevices: [BluetoothPeripheralBattery] = []
         if decision.runProfiler {
@@ -57,12 +58,14 @@ public actor MacBluetoothBatteryBackend: BluetoothBatteryBackend {
     }
 
     private static func fetchSystemProfilerBluetooth() async -> [BluetoothPeripheralBattery]? {
-        guard let result = try? await MacCommandRunner.run(
-            executablePath: "/usr/sbin/system_profiler",
-            arguments: ["-json", "SPBluetoothDataType"],
-            timeout: .seconds(6),
-            captureStandardError: false
-        ), result.terminationStatus == 0 else { return nil }
+        guard
+            let result = try? await MacCommandRunner.run(
+                executablePath: "/usr/sbin/system_profiler",
+                arguments: ["-json", "SPBluetoothDataType"],
+                timeout: .seconds(6),
+                captureStandardError: false
+            ), result.terminationStatus == 0
+        else { return nil }
         return try? BluetoothBatteryParser.parseSystemProfilerBluetooth(data: result.stdout)
     }
 }

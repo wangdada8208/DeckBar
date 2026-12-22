@@ -10,10 +10,10 @@ struct PropertyRandom: RandomNumberGenerator {
 
     // SplitMix64. Explicit sampling keeps the stream independent of Swift stdlib algorithms.
     mutating func next() -> UInt64 {
-        state &+= 0x9E3779B97F4A7C15
+        state &+= 0x9E37_79B9_7F4A_7C15
         var value = state
-        value = (value ^ (value >> 30)) &* 0xBF58476D1CE4E5B9
-        value = (value ^ (value >> 27)) &* 0x94D049BB133111EB
+        value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
         return value ^ (value >> 31)
     }
 
@@ -127,8 +127,7 @@ private struct PropertyCases {
 }
 
 private func propertyFailure(_ check: () throws -> Bool) -> String? {
-    do { return try check() ? nil : "predicate returned false" }
-    catch { return String(reflecting: error) }
+    do { return try check() ? nil : "predicate returned false" } catch { return String(reflecting: error) }
 }
 
 func assertProperty<Input>(
@@ -158,8 +157,9 @@ func assertProperty<Input>(
                 }
             }
         }
-        XCTFail(cases.diagnostic(name, seed: seed, iteration: iteration, original: input, minimal: minimal, reason: reason),
-                file: file, line: line)
+        XCTFail(
+            cases.diagnostic(name, seed: seed, iteration: iteration, original: input, minimal: minimal, reason: reason),
+            file: file, line: line)
         return
     }
 }
@@ -177,8 +177,9 @@ func assertAsyncProperty<Input: Sendable>(
     line: UInt = #line
 ) async {
     @MainActor @Sendable func failure(_ input: Input) async -> String? {
-        do { return try await check(input) ? nil : "predicate returned false" }
-        catch { return String(reflecting: error) }
+        do { return try await check(input) ? nil : "predicate returned false" } catch {
+            return String(reflecting: error)
+        }
     }
 
     var random = PropertyRandom(seed: seed)
@@ -217,8 +218,10 @@ func assertAsyncProperty<Input: Sendable>(
                 }
             }
         }
-        XCTFail(cases.diagnostic(name, seed: seed, iteration: first + offset, original: input, minimal: minimal, reason: reason),
-                file: file, line: line)
+        XCTFail(
+            cases.diagnostic(
+                name, seed: seed, iteration: first + offset, original: input, minimal: minimal, reason: reason),
+            file: file, line: line)
         return
     }
 }

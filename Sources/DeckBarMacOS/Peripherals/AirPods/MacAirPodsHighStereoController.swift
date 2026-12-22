@@ -42,7 +42,8 @@ final class MacAirPodsHighStereoController {
 
     init(defaults: UserDefaults?) {
         self.defaults = defaults
-        routingMode = defaults?.string(forKey: Self.routeKey).flatMap(MicrophoneInputRoutingMode.init(rawValue:)) ?? .followSystem
+        routingMode =
+            defaults?.string(forKey: Self.routeKey).flatMap(MicrophoneInputRoutingMode.init(rawValue:)) ?? .followSystem
         preferences = defaults.map(AirPodsHighStereoPreferences.init(defaults:)) ?? .init()
         #if arch(arm64)
         if #available(macOS 26, *) {
@@ -91,8 +92,10 @@ final class MacAirPodsHighStereoController {
     }
 
     private func startRouting() {
-        let selectors = [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice,
-                         kAudioHardwarePropertyDefaultOutputDevice]
+        let selectors = [
+            kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice,
+            kAudioHardwarePropertyDefaultOutputDevice
+        ]
         routeListeners = selectors.compactMap { selector in
             AirPodsAudioListener(device: HAL.system, property: HAL.address(selector), queue: .main) { [weak self] in
                 Task { @MainActor in self?.refreshRouting(debounce: true) }
@@ -120,14 +123,17 @@ final class MacAirPodsHighStereoController {
             self.audioNames = devices.filter(\.isBluetooth).map(\.name)
             self.headsetName = active ?? devices.first(where: \.isHeadset)?.name
             let inputs = devices.filter(\.hasInput).map {
-                AudioInputDeviceDescriptor(id: $0.id, name: $0.name,
-                                           isBuiltIn: $0.transport == kAudioDeviceTransportTypeBuiltIn,
-                                           isBluetoothHeadset: $0.isHeadset)
+                AudioInputDeviceDescriptor(
+                    id: $0.id, name: $0.name,
+                    isBuiltIn: $0.transport == kAudioDeviceTransportTypeBuiltIn,
+                    isBluetoothHeadset: $0.isHeadset)
             }
             let current = HAL.uint(HAL.system, kAudioHardwarePropertyDefaultInputDevice)
             self.routeFailed = false
-            if let target = self.routingMode.target(currentDefaultInputID: current, availableInputs: inputs,
-                                                    activeBluetoothOutput: active) {
+            if let target = self.routingMode.target(
+                currentDefaultInputID: current, availableInputs: inputs,
+                activeBluetoothOutput: active)
+            {
                 self.routeFailed = !HAL.setDefaultInput(target)
             }
             let actual = HAL.uint(HAL.system, kAudioHardwarePropertyDefaultInputDevice)
@@ -209,7 +215,8 @@ final class MacAirPodsHighStereoController {
         case .notDetermined where request:
             // The SwiftPM executable can also be launched directly, outside DeckBar.app.
             guard let description = Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") as? String,
-                  !description.isEmpty else {
+                !description.isEmpty
+            else {
                 microphonePermission = .needsPermission
                 return
             }
@@ -226,8 +233,10 @@ final class MacAirPodsHighStereoController {
         }
     }
 
-    private func observe(_ center: NotificationCenter, _ name: Notification.Name,
-                         perform: @escaping @MainActor (MacAirPodsHighStereoController) -> Void) {
+    private func observe(
+        _ center: NotificationCenter, _ name: Notification.Name,
+        perform: @escaping @MainActor (MacAirPodsHighStereoController) -> Void
+    ) {
         let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 if let self, self.started { perform(self) }

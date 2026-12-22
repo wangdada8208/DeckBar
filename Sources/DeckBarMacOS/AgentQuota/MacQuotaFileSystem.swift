@@ -1,5 +1,5 @@
-import Foundation
 import DeckBarCore
+import Foundation
 
 public struct MacQuotaFileSystem: QuotaFileSystem {
     public let homeDirectoryPath: String
@@ -48,18 +48,21 @@ public struct MacQuotaFileSystem: QuotaFileSystem {
 
     public func filesRecursively(inDirectoryAtPath path: String, withExtension pathExtension: String?) -> [String] {
         let root = URL(fileURLWithPath: path)
-        guard let enumerator = FileManager.default.enumerator(
-            at: root,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsPackageDescendants]
-        ) else {
+        guard
+            let enumerator = FileManager.default.enumerator(
+                at: root,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsPackageDescendants]
+            )
+        else {
             return []
         }
 
         var files: [String] = []
         for case let url as URL in enumerator {
             guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey]),
-                  values.isRegularFile == true else {
+                values.isRegularFile == true
+            else {
                 continue
             }
             if let pathExtension, !pathExtension.isEmpty, url.pathExtension != pathExtension {

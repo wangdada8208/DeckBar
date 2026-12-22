@@ -14,14 +14,16 @@ public enum BuiltInPanelPolicy {
         let hasOnlineExternalDisplay = displays.contains { !$0.isBuiltIn && $0.isOnline }
 
         if externalOnlyModeRequested,
-           hasBuiltInPanel,
-           hasOnlineExternalDisplay,
-           currentSuppression == .none {
+            hasBuiltInPanel,
+            hasOnlineExternalDisplay,
+            currentSuppression == .none
+        {
             return .suppress
         }
 
-        if (!externalOnlyModeRequested || !hasOnlineExternalDisplay),
-           currentSuppression != .none {
+        if !externalOnlyModeRequested || !hasOnlineExternalDisplay,
+            currentSuppression != .none
+        {
             return .restore
         }
 

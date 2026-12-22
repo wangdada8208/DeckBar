@@ -69,7 +69,8 @@ public enum CPUUsageCalculator {
                 func delta(_ current: UInt64, _ previous: UInt64) -> UInt64 {
                     UInt64(UInt32(truncatingIfNeeded: current) &- UInt32(truncatingIfNeeded: previous))
                 }
-                let busyDelta = delta(currentCore.user, previousCore.user)
+                let busyDelta =
+                    delta(currentCore.user, previousCore.user)
                     &+ delta(currentCore.system, previousCore.system)
                     &+ delta(currentCore.nice, previousCore.nice)
                 deltaBusy = busyDelta
@@ -100,8 +101,10 @@ public enum CPUUsageCalculator {
         guard totalDelta > 0 else { return nil }
         return CPULoadBreakdown(
             total: min(1, max(0, Double(totalBusyDelta) / Double(totalDelta))),
-            performanceCores: performanceDelta > 0 ? min(1, max(0, Double(performanceBusyDelta) / Double(performanceDelta))) : nil,
-            efficiencyCores: efficiencyDelta > 0 ? min(1, max(0, Double(efficiencyBusyDelta) / Double(efficiencyDelta))) : nil,
+            performanceCores: performanceDelta > 0
+                ? min(1, max(0, Double(performanceBusyDelta) / Double(performanceDelta))) : nil,
+            efficiencyCores: efficiencyDelta > 0
+                ? min(1, max(0, Double(efficiencyBusyDelta) / Double(efficiencyDelta))) : nil,
             perCore: perCore
         )
     }
@@ -155,7 +158,8 @@ public enum NetworkRateCalculator {
             // that flapped DOWN between samples must not drop a whole
             // interval of traffic (Wi-Fi roam / sleep-wake).
             guard seen.insert(currentInterface.name).inserted,
-                  let previousInterface = previous.first(where: { $0.name == currentInterface.name && !$0.isLoopback }) else { continue }
+                let previousInterface = previous.first(where: { $0.name == currentInterface.name && !$0.isLoopback })
+            else { continue }
             if currentInterface.bytesReceived >= previousInterface.bytesReceived {
                 down.add(currentInterface.bytesReceived - previousInterface.bytesReceived)
             }
@@ -164,7 +168,8 @@ public enum NetworkRateCalculator {
             }
         }
 
-        return NetworkRates(downBytesPerSec: down.rate(over: elapsedNanoseconds), upBytesPerSec: up.rate(over: elapsedNanoseconds))
+        return NetworkRates(
+            downBytesPerSec: down.rate(over: elapsedNanoseconds), upBytesPerSec: up.rate(over: elapsedNanoseconds))
     }
 
 }
@@ -187,18 +192,22 @@ public struct DiskIORates: Equatable, Sendable, Codable {
 }
 
 public enum DiskRateCalculator {
-    public static func rates(previous: DiskIOCounters, current: DiskIOCounters, elapsedSeconds: Double) -> DiskIORates? {
+    public static func rates(previous: DiskIOCounters, current: DiskIOCounters, elapsedSeconds: Double) -> DiskIORates?
+    {
         guard let elapsedNanoseconds = RateInterval.nanoseconds(elapsedSeconds) else { return nil }
         return rates(previous: previous, current: current, elapsedNanoseconds: elapsedNanoseconds)
     }
 
-    public static func rates(previous: DiskIOCounters, current: DiskIOCounters, elapsedNanoseconds: UInt64) -> DiskIORates? {
+    public static func rates(previous: DiskIOCounters, current: DiskIOCounters, elapsedNanoseconds: UInt64)
+        -> DiskIORates?
+    {
         guard elapsedNanoseconds > 0 else { return nil }
         // A single counter moving backwards (e.g. a removable volume was
         // ejected between samples) must not zero out the whole interval:
         // that direction contributes nothing, the other still reports.
         let readDelta = current.bytesRead >= previous.bytesRead ? current.bytesRead - previous.bytesRead : 0
-        let writeDelta = current.bytesWritten >= previous.bytesWritten ? current.bytesWritten - previous.bytesWritten : 0
+        let writeDelta =
+            current.bytesWritten >= previous.bytesWritten ? current.bytesWritten - previous.bytesWritten : 0
         return DiskIORates(
             readBytesPerSec: ByteDelta(low: readDelta).rate(over: elapsedNanoseconds),
             writeBytesPerSec: ByteDelta(low: writeDelta).rate(over: elapsedNanoseconds)

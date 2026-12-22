@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import DeckBarCore
 
 final class ProtectionIndicatorTests: XCTestCase {
@@ -31,7 +32,9 @@ final class ProtectionIndicatorTests: XCTestCase {
 
     func testStatusBadgeAndAuthorizationFlags() {
         XCTAssertFalse(ProtectionIndicatorStatus.unsupported(reason: "old").isAuthorized)
-        XCTAssertFalse(ProtectionIndicatorStatus.needsAuthorization(controlCenterGranted: true, universalAccessGranted: false).isAuthorized)
+        XCTAssertFalse(
+            ProtectionIndicatorStatus.needsAuthorization(controlCenterGranted: true, universalAccessGranted: false)
+                .isAuthorized)
         XCTAssertTrue(ProtectionIndicatorStatus.ready.isAuthorized)
         XCTAssertTrue(ProtectionIndicatorStatus.active.isAuthorized)
         XCTAssertTrue(ProtectionIndicatorStatus.restored.isAuthorized)
@@ -90,9 +93,10 @@ final class ProtectionIndicatorTests: XCTestCase {
         let restored = try concurrentTable.restoring(from: snapshot)
         XCTAssertEqual(restored.allowed, true)
 
-        let decodedRestored = try PropertyListSerialization.propertyList(
-            from: restored.data, options: [], format: nil
-        ) as? [[String: Any]]
+        let decodedRestored =
+            try PropertyListSerialization.propertyList(
+                from: restored.data, options: [], format: nil
+            ) as? [[String: Any]]
         XCTAssertEqual(decodedRestored?[1]["isAllowed"] as? Bool, false)
         XCTAssertEqual(decodedRestored?[1]["customMetadata"] as? String, "keep-me")
         XCTAssertEqual(decodedRestored?[3]["unknownFutureField"] as? String, "preserve-verbatim")
@@ -148,7 +152,8 @@ final class ProtectionIndicatorTests: XCTestCase {
 
     func testLiveActivityClientExtractionAndNormalization() throws {
         XCTAssertEqual(LiveActivityClientsCodec.normalizeIdentityKey("bundle:com.foo.bar"), "com.foo.bar")
-        XCTAssertEqual(LiveActivityClientsCodec.normalizeIdentityKey("path:/Applications/Foo.app"), "/Applications/Foo.app")
+        XCTAssertEqual(
+            LiveActivityClientsCodec.normalizeIdentityKey("path:/Applications/Foo.app"), "/Applications/Foo.app")
         XCTAssertNil(LiveActivityClientsCodec.normalizeIdentityKey("bundle:"))
         XCTAssertNil(LiveActivityClientsCodec.normalizeIdentityKey(""))
 
@@ -158,8 +163,10 @@ final class ProtectionIndicatorTests: XCTestCase {
                 ["client": ["identityKey": "path:/Applications/Helper.app", "displayName": "Helper"]]
             ],
             usage: [
-                ["source": ["identityKey": "bundle:com.example.SourceB", "displayName": "Source B"],
-                 "target": ["identityKey": "bundle:com.example.UnrelatedTarget"]]
+                [
+                    "source": ["identityKey": "bundle:com.example.SourceB", "displayName": "Source B"],
+                    "target": ["identityKey": "bundle:com.example.UnrelatedTarget"]
+                ]
             ]
         )
         let uaDict: [String: Any] = [
@@ -168,11 +175,13 @@ final class ProtectionIndicatorTests: XCTestCase {
         ]
 
         let detected = try LiveActivityClientsCodec.extractClientIDs(fromUniversalAccessDict: uaDict)
-        XCTAssertEqual(detected, [
-            "com.example.ClientA",
-            "/Applications/Helper.app",
-            "com.example.SourceB"
-        ])
+        XCTAssertEqual(
+            detected,
+            [
+                "com.example.ClientA",
+                "/Applications/Helper.app",
+                "com.example.SourceB"
+            ])
         XCTAssertFalse(detected.contains("com.example.UnrelatedTarget"))
 
         let hidden = try LiveActivityClientsCodec.extractHiddenClients(fromUniversalAccessDict: uaDict)
@@ -187,12 +196,14 @@ final class ProtectionIndicatorTests: XCTestCase {
         XCTAssertEqual(try LiveActivityClientsCodec.extractClientIDs(fromUniversalAccessDict: [:]), [])
 
         // Wrong formats fail cleanly.
-        XCTAssertThrowsError(try LiveActivityClientsCodec.extractHiddenClients(fromUniversalAccessDict: [
-            ProtectionIndicatorConstants.hiddenClientsKey: "not-an-array"
-        ]))
-        XCTAssertThrowsError(try LiveActivityClientsCodec.extractClientIDs(fromUniversalAccessDict: [
-            ProtectionIndicatorConstants.displayInUseStateKey: Data("broken".utf8)
-        ]))
+        XCTAssertThrowsError(
+            try LiveActivityClientsCodec.extractHiddenClients(fromUniversalAccessDict: [
+                ProtectionIndicatorConstants.hiddenClientsKey: "not-an-array"
+            ]))
+        XCTAssertThrowsError(
+            try LiveActivityClientsCodec.extractClientIDs(fromUniversalAccessDict: [
+                ProtectionIndicatorConstants.displayInUseStateKey: Data("broken".utf8)
+            ]))
     }
 
     func testLiveActivityHideRestoreAndReconcilePreserveUserOptOuts() {
@@ -332,7 +343,7 @@ final class ProtectionIndicatorTests: XCTestCase {
         fsm.finishApplyFailure(now: 120)
         XCTAssertEqual(fsm.nextAllowedAttemptUptime, 165)
         fsm.finishApplyFailure(now: 165)
-        XCTAssertEqual(fsm.nextAllowedAttemptUptime, 285) // capped at 120s
+        XCTAssertEqual(fsm.nextAllowedAttemptUptime, 285)  // capped at 120s
 
         fsm.finishApplySuccess(now: 300)
         XCTAssertEqual(fsm.consecutiveFailures, 0)

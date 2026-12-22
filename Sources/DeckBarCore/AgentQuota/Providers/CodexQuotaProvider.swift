@@ -42,7 +42,9 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
         let currentTime = now()
         guard isInstalledLocally() else { return QuotaProviderSupport.unavailableSnapshot(for: self, now: currentTime) }
         let loaded = loadCredentials()
-        if let blocked = QuotaProviderSupport.guardSnapshot(for: self, credentials: loaded, now: currentTime) { return blocked }
+        if let blocked = QuotaProviderSupport.guardSnapshot(for: self, credentials: loaded, now: currentTime) {
+            return blocked
+        }
         let credentials = loaded!
 
         var onlineProblem: String?
@@ -57,7 +59,9 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
             let online = QuotaProviderSupport.onlineProblem(result: result, providerName: displayName) {
                 Self.parseUsageWindows(from: $0, now: now())
             }
-            if let live = QuotaProviderSupport.snapshot(for: self, windows: online.windows, now: now(), secrets: credentials.secrets, updatedAt: now()) {
+            if let live = QuotaProviderSupport.snapshot(
+                for: self, windows: online.windows, now: now(), secrets: credentials.secrets, updatedAt: now())
+            {
                 return live
             }
             onlineProblem = online.problem
@@ -66,15 +70,16 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
         }
 
         if let localSnapshot = loadLatestLocalRateSnapshot(),
-           now().timeIntervalSince(localSnapshot.observedAt) <= 24 * 3600,
-           let cached = QuotaProviderSupport.snapshot(
-               for: self,
-               windows: localSnapshot.windows,
-               now: now(),
-               prefix: "本地最近会话快照",
-               secrets: credentials.secrets,
-               updatedAt: localSnapshot.observedAt
-           ) {
+            now().timeIntervalSince(localSnapshot.observedAt) <= 24 * 3600,
+            let cached = QuotaProviderSupport.snapshot(
+                for: self,
+                windows: localSnapshot.windows,
+                now: now(),
+                prefix: "本地最近会话快照",
+                secrets: credentials.secrets,
+                updatedAt: localSnapshot.observedAt
+            )
+        {
             return cached
         }
 
@@ -101,10 +106,11 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
 
     static func parseSessionEvent(_ line: String, now: Date) -> (windows: [AgentQuotaWindow], observedAt: Date?)? {
         guard let root = QuotaJSON.object(from: line),
-              let payload = QuotaJSON.dictionary(root["payload"]),
-              let rateLimits = QuotaJSON.dictionary(payload["rate_limits"] ?? payload["rateLimits"])
-                  ?? QuotaJSON.dictionary(QuotaJSON.value(atPath: ["payload", "info", "rate_limits"], in: root))
-                  ?? QuotaJSON.dictionary(QuotaJSON.value(atPath: ["payload", "info", "rateLimits"], in: root)) else {
+            let payload = QuotaJSON.dictionary(root["payload"]),
+            let rateLimits = QuotaJSON.dictionary(payload["rate_limits"] ?? payload["rateLimits"])
+                ?? QuotaJSON.dictionary(QuotaJSON.value(atPath: ["payload", "info", "rate_limits"], in: root))
+                ?? QuotaJSON.dictionary(QuotaJSON.value(atPath: ["payload", "info", "rateLimits"], in: root))
+        else {
             return nil
         }
         let observedAt = QuotaDateParser.parse(root["timestamp"])
@@ -122,37 +128,46 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
         ]
         for spec in specs {
             guard let object = spec.aliases.lazy.compactMap({ QuotaJSON.dictionary(limits[$0]) }).first,
-                  let window = window(from: object, fallbackLabel: spec.fallback, now: now) else { continue }
+                let window = window(from: object, fallbackLabel: spec.fallback, now: now)
+            else { continue }
             let qualified = prefix.map { "\($0) \(window.label)" } ?? window.label
-            windows.append(AgentQuotaWindow(label: qualified, remainingPercent: window.remainingPercent, resetsAt: window.resetsAt))
+            windows.append(
+                AgentQuotaWindow(label: qualified, remainingPercent: window.remainingPercent, resetsAt: window.resetsAt)
+            )
         }
     }
 
     private static func window(from object: [String: Any]?, fallbackLabel: String, now: Date) -> AgentQuotaWindow? {
         guard let object else { return nil }
-        guard let parsed = QuotaProviderSupport.percentageWindow(
-            from: object,
-            fallbackLabel: fallbackLabel,
-            directKeys: ["remaining_percent", "remainingPercent"],
-            fractionKeys: [],
-            usedPercentKeys: ["used_percent", "usedPercent", "utilization"],
-            labelKeys: [],
-            usedFirst: true
-        ) else { return nil }
+        guard
+            let parsed = QuotaProviderSupport.percentageWindow(
+                from: object,
+                fallbackLabel: fallbackLabel,
+                directKeys: ["remaining_percent", "remainingPercent"],
+                fractionKeys: [],
+                usedPercentKeys: ["used_percent", "usedPercent", "utilization"],
+                labelKeys: [],
+                usedFirst: true
+            )
+        else { return nil }
 
         var resetsAt = parsed.resetsAt
         if resetsAt == nil,
-           let seconds = QuotaJSON.firstNumber(in: object, keys: ["reset_after_seconds", "resetAfterSeconds"]),
-           seconds > 0 {
+            let seconds = QuotaJSON.firstNumber(in: object, keys: ["reset_after_seconds", "resetAfterSeconds"]),
+            seconds > 0
+        {
             // Align to a 5-minute grid so relative resets don't drift the alert dedup key each poll.
             resetsAt = now.addingTimeInterval((seconds / 300).rounded(.down) * 300)
         }
-        return AgentQuotaWindow(label: label(for: object, fallback: fallbackLabel), remainingPercent: parsed.remainingPercent, resetsAt: resetsAt)
+        return AgentQuotaWindow(
+            label: label(for: object, fallback: fallbackLabel), remainingPercent: parsed.remainingPercent,
+            resetsAt: resetsAt)
     }
 
     private static func label(for object: [String: Any], fallback: String) -> String {
         let seconds = QuotaJSON.firstNumber(in: object, keys: ["limit_window_seconds", "limitWindowSeconds"])
-        let minutes = QuotaJSON.firstNumber(in: object, keys: ["window_minutes", "windowMinutes"]) ?? seconds.map { $0 / 60 }
+        let minutes =
+            QuotaJSON.firstNumber(in: object, keys: ["window_minutes", "windowMinutes"]) ?? seconds.map { $0 / 60 }
         if minutes == 300 { return "5 小时额度" }
         if minutes == 10080 { return "周额度" }
         return fallback
@@ -171,21 +186,24 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
     }
 
     private func loadCredentials() -> QuotaCredentials? {
-        guard var credentials = QuotaProviderSupport.credential(
-            fileSystem: fileSystem,
-            paths: [authFilePath],
-            containerKeys: ["tokens"],
-            accessTokenKeys: ["access_token", "accessToken"],
-            expiryKeys: ["expires_at", "expiresAt", "expiry"]
-        ), let text = fileSystem.readText(atPath: authFilePath, maxBytes: 128 * 1024),
-           let root = QuotaJSON.object(from: text) else { return nil }
+        guard
+            var credentials = QuotaProviderSupport.credential(
+                fileSystem: fileSystem,
+                paths: [authFilePath],
+                containerKeys: ["tokens"],
+                accessTokenKeys: ["access_token", "accessToken"],
+                expiryKeys: ["expires_at", "expiresAt", "expiry"]
+            ), let text = fileSystem.readText(atPath: authFilePath, maxBytes: 128 * 1024),
+            let root = QuotaJSON.object(from: text)
+        else { return nil }
         let tokens = QuotaJSON.dictionary(root["tokens"]) ?? root
         credentials.accountID = QuotaJSON.firstString(in: tokens, keys: ["account_id", "accountId"])
         if let idToken = QuotaJSON.firstString(in: tokens, keys: ["id_token", "idToken"]) {
             credentials.secrets.append(idToken)
             if credentials.accountID == nil,
-               let payload = QuotaJWTParser.payload(for: idToken),
-               let claims = QuotaJSON.dictionary(payload["https://api.openai.com/auth"]) {
+                let payload = QuotaJWTParser.payload(for: idToken),
+                let claims = QuotaJSON.dictionary(payload["https://api.openai.com/auth"])
+            {
                 credentials.accountID = QuotaJSON.firstString(in: claims, keys: ["account_id", "accountId"])
             }
         }
@@ -202,7 +220,8 @@ public struct CodexQuotaProvider: AgentQuotaProvider {
 
         for path in files.prefix(6) {
             guard let data = fileSystem.readTail(atPath: path, maxBytes: 256 * 1024),
-                  let text = String(data: data, encoding: .utf8) else { continue }
+                let text = String(data: data, encoding: .utf8)
+            else { continue }
             for line in text.split(whereSeparator: \.isNewline).map(String.init).reversed() {
                 if let parsed = Self.parseSessionEvent(line, now: now()) {
                     let observedAt = parsed.observedAt ?? fileSystem.modificationDate(atPath: path) ?? now()

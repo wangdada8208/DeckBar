@@ -203,7 +203,6 @@ struct DeckBarSettingToggle: View {
     }
 }
 
-
 struct DeckBarTextPair: View {
     let title: String
     let detail: String
@@ -313,10 +312,13 @@ struct MenuBarMetricToggles: View {
 
     var body: some View {
         ForEach(MenuBarMetric.allCases, id: \.self) { metric in
-            Toggle(metric.title, isOn: Binding(
-                get: { model.enabledMenuBarMetrics.contains(metric) },
-                set: { model.setMenuBarItem(metric, enabled: $0) }
-            ))
+            Toggle(
+                metric.title,
+                isOn: Binding(
+                    get: { model.enabledMenuBarMetrics.contains(metric) },
+                    set: { model.setMenuBarItem(metric, enabled: $0) }
+                )
+            )
             .toggleStyle(.switch)
             .controlSize(.small)
             .font(.subheadline)
@@ -363,7 +365,8 @@ struct DeckBarMiniBadge: View {
     @MainActor
     private static let bundledImage: NSImage? = {
         if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
-           let image = NSImage(contentsOf: icnsURL) {
+            let image = NSImage(contentsOf: icnsURL)
+        {
             return image
         }
         if Bundle.main.bundleURL.pathExtension == "app" {
@@ -406,7 +409,9 @@ struct DeckBarMiniBadge: View {
                 Capsule()
                     .fill(
                         LinearGradient(
-                            colors: [Color(red: 0.85, green: 0.94, blue: 1.0), Color(red: 0.62, green: 0.78, blue: 0.90)],
+                            colors: [
+                                Color(red: 0.85, green: 0.94, blue: 1.0), Color(red: 0.62, green: 0.78, blue: 0.90)
+                            ],
                             startPoint: .top,
                             endPoint: .bottom
                         )
@@ -420,7 +425,9 @@ struct DeckBarMiniBadge: View {
                 RoundedRectangle(cornerRadius: size * 0.11, style: .continuous)
                     .fill(
                         LinearGradient(
-                            colors: [Color(red: 0.90, green: 0.94, blue: 0.98), Color(red: 0.71, green: 0.78, blue: 0.86)],
+                            colors: [
+                                Color(red: 0.90, green: 0.94, blue: 0.98), Color(red: 0.71, green: 0.78, blue: 0.86)
+                            ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )

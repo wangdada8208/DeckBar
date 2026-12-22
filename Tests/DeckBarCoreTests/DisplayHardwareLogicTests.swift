@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DeckBarCore
 
 final class DisplayHardwareLogicTests: XCTestCase {
@@ -14,85 +15,97 @@ final class DisplayHardwareLogicTests: XCTestCase {
 
     func testAudioCapabilityRejectsMissingOrZeroMaximumEvenWithMatchingAudioDevice() {
         let devices = [DisplayAudioOutputDevice(name: "DELL U2723QE", transport: .displayPort, outputChannelCount: 2)]
-        XCTAssertFalse(DisplayAudioCapabilityMatcher.supportsVolumeControl(
-            displayName: "DELL U2723QE",
-            isBuiltIn: false,
-            ddcSpeakerVolumeMaximum: nil,
-            audioOutputDevices: devices
-        ))
-        XCTAssertFalse(DisplayAudioCapabilityMatcher.supportsVolumeControl(
-            displayName: "DELL U2723QE",
-            isBuiltIn: false,
-            ddcSpeakerVolumeMaximum: 0,
-            audioOutputDevices: devices
-        ))
+        XCTAssertFalse(
+            DisplayAudioCapabilityMatcher.supportsVolumeControl(
+                displayName: "DELL U2723QE",
+                isBuiltIn: false,
+                ddcSpeakerVolumeMaximum: nil,
+                audioOutputDevices: devices
+            ))
+        XCTAssertFalse(
+            DisplayAudioCapabilityMatcher.supportsVolumeControl(
+                displayName: "DELL U2723QE",
+                isBuiltIn: false,
+                ddcSpeakerVolumeMaximum: 0,
+                audioOutputDevices: devices
+            ))
     }
 
     func testAudioCapabilityAcceptsExactAndContainedHDMIOrDisplayPortNames() {
         let exact = DisplayAudioOutputDevice(name: "DELL U2723QE", transport: .displayPort, outputChannelCount: 2)
-        XCTAssertEqual(DisplayAudioCapabilityMatcher.matchingAudioOutput(
-            displayName: "DELL U2723QE",
-            audioOutputDevices: [exact]
-        ), exact)
+        XCTAssertEqual(
+            DisplayAudioCapabilityMatcher.matchingAudioOutput(
+                displayName: "DELL U2723QE",
+                audioOutputDevices: [exact]
+            ), exact)
 
-        let contained = DisplayAudioOutputDevice(name: "LG UltraFine HDMI Audio", transport: .hdmi, outputChannelCount: 2)
-        XCTAssertEqual(DisplayAudioCapabilityMatcher.matchingAudioOutput(
-            displayName: "LG UltraFine",
-            audioOutputDevices: [contained]
-        ), contained)
+        let contained = DisplayAudioOutputDevice(
+            name: "LG UltraFine HDMI Audio", transport: .hdmi, outputChannelCount: 2)
+        XCTAssertEqual(
+            DisplayAudioCapabilityMatcher.matchingAudioOutput(
+                displayName: "LG UltraFine",
+                audioOutputDevices: [contained]
+            ), contained)
     }
 
     func testAudioCapabilityCanUseSingleCorrespondingDigitalVideoAudioOutput() {
         let output = DisplayAudioOutputDevice(name: "HDMI", transport: .hdmi, outputChannelCount: 2)
-        XCTAssertTrue(DisplayAudioCapabilityMatcher.supportsVolumeControl(
-            displayName: "External Monitor",
-            isBuiltIn: false,
-            ddcSpeakerVolumeMaximum: 100,
-            audioOutputDevices: [output]
-        ))
-        XCTAssertFalse(DisplayAudioCapabilityMatcher.supportsVolumeControl(
-            displayName: "External Monitor",
-            isBuiltIn: false,
-            ddcSpeakerVolumeMaximum: 100,
-            audioOutputDevices: [output],
-            allowsUnnamedSingleDeviceFallback: false
-        ))
+        XCTAssertTrue(
+            DisplayAudioCapabilityMatcher.supportsVolumeControl(
+                displayName: "External Monitor",
+                isBuiltIn: false,
+                ddcSpeakerVolumeMaximum: 100,
+                audioOutputDevices: [output]
+            ))
+        XCTAssertFalse(
+            DisplayAudioCapabilityMatcher.supportsVolumeControl(
+                displayName: "External Monitor",
+                isBuiltIn: false,
+                ddcSpeakerVolumeMaximum: 100,
+                audioOutputDevices: [output],
+                allowsUnnamedSingleDeviceFallback: false
+            ))
     }
 
     func testUSBOutputRequiresANameMatchInsteadOfSingleDeviceFallback() {
         let headset = DisplayAudioOutputDevice(name: "USB Headset", transport: .usb, outputChannelCount: 2)
-        XCTAssertFalse(DisplayAudioCapabilityMatcher.supportsVolumeControl(
-            displayName: "External Monitor",
-            isBuiltIn: false,
-            ddcSpeakerVolumeMaximum: 100,
-            audioOutputDevices: [headset]
-        ))
+        XCTAssertFalse(
+            DisplayAudioCapabilityMatcher.supportsVolumeControl(
+                displayName: "External Monitor",
+                isBuiltIn: false,
+                ddcSpeakerVolumeMaximum: 100,
+                audioOutputDevices: [headset]
+            ))
 
-        let usbDisplay = DisplayAudioOutputDevice(name: "External Monitor USB Audio", transport: .usb, outputChannelCount: 2)
-        XCTAssertTrue(DisplayAudioCapabilityMatcher.supportsVolumeControl(
-            displayName: "External Monitor",
-            isBuiltIn: false,
-            ddcSpeakerVolumeMaximum: 100,
-            audioOutputDevices: [usbDisplay]
-        ))
+        let usbDisplay = DisplayAudioOutputDevice(
+            name: "External Monitor USB Audio", transport: .usb, outputChannelCount: 2)
+        XCTAssertTrue(
+            DisplayAudioCapabilityMatcher.supportsVolumeControl(
+                displayName: "External Monitor",
+                isBuiltIn: false,
+                ddcSpeakerVolumeMaximum: 100,
+                audioOutputDevices: [usbDisplay]
+            ))
     }
 
     func testAudioCapabilityRequiresOutputChannelsAndNeverAppliesToBuiltInDisplay() {
         let noChannels = DisplayAudioOutputDevice(name: "DELL U2723QE", transport: .hdmi, outputChannelCount: 0)
-        XCTAssertFalse(DisplayAudioCapabilityMatcher.supportsVolumeControl(
-            displayName: "DELL U2723QE",
-            isBuiltIn: false,
-            ddcSpeakerVolumeMaximum: 100,
-            audioOutputDevices: [noChannels]
-        ))
+        XCTAssertFalse(
+            DisplayAudioCapabilityMatcher.supportsVolumeControl(
+                displayName: "DELL U2723QE",
+                isBuiltIn: false,
+                ddcSpeakerVolumeMaximum: 100,
+                audioOutputDevices: [noChannels]
+            ))
 
         let builtInAudio = DisplayAudioOutputDevice(name: "Built-in Display", transport: .hdmi, outputChannelCount: 2)
-        XCTAssertFalse(DisplayAudioCapabilityMatcher.supportsVolumeControl(
-            displayName: "Built-in Display",
-            isBuiltIn: true,
-            ddcSpeakerVolumeMaximum: 100,
-            audioOutputDevices: [builtInAudio]
-        ))
+        XCTAssertFalse(
+            DisplayAudioCapabilityMatcher.supportsVolumeControl(
+                displayName: "Built-in Display",
+                isBuiltIn: true,
+                ddcSpeakerVolumeMaximum: 100,
+                audioOutputDevices: [builtInAudio]
+            ))
     }
 
     func testSoftwareDimmingReachesPureBlackAtZero() {
@@ -109,7 +122,8 @@ final class DisplayHardwareLogicTests: XCTestCase {
         XCTAssertEqual(full.hardwareLevel, .one)
         XCTAssertEqual(full.overlayAlpha, .zero)
 
-        let floor = DisplayDimmingCurve.plan(for: NormalizedLevel(DisplayDimmingCurve.ddcHardwareFloor), mode: .ddcHardware)
+        let floor = DisplayDimmingCurve.plan(
+            for: NormalizedLevel(DisplayDimmingCurve.ddcHardwareFloor), mode: .ddcHardware)
         XCTAssertEqual(floor.hardwareLevel, .zero)
         XCTAssertEqual(floor.overlayAlpha, .zero)
     }
@@ -150,23 +164,27 @@ final class DisplayHardwareLogicTests: XCTestCase {
             alreadySaved: nil
         )
         XCTAssertEqual(first, NormalizedLevel(0.8))
-        XCTAssertEqual(BuiltInPanelBrightnessPolicy.brightnessToSave(
-            current: NormalizedLevel(0.2),
-            alreadySaved: first
-        ), first)
+        XCTAssertEqual(
+            BuiltInPanelBrightnessPolicy.brightnessToSave(
+                current: NormalizedLevel(0.2),
+                alreadySaved: first
+            ), first)
     }
 
     func testBuiltInPanelUsesFallbackWhenCurrentBrightnessIsAlreadyTooLow() {
-        XCTAssertEqual(BuiltInPanelBrightnessPolicy.brightnessToSave(
-            current: NormalizedLevel(0.02),
-            alreadySaved: nil
-        ), NormalizedLevel(0.5))
+        XCTAssertEqual(
+            BuiltInPanelBrightnessPolicy.brightnessToSave(
+                current: NormalizedLevel(0.02),
+                alreadySaved: nil
+            ), NormalizedLevel(0.5))
         XCTAssertEqual(BuiltInPanelBrightnessPolicy.suppressionHardwareBrightness, .zero)
     }
 
     func testBuiltInPanelRestoreNeverReturnsUnsafeNearZeroBrightness() {
-        XCTAssertEqual(BuiltInPanelBrightnessPolicy.restoreBrightness(saved: NormalizedLevel(0.8)), NormalizedLevel(0.8))
-        XCTAssertEqual(BuiltInPanelBrightnessPolicy.restoreBrightness(saved: NormalizedLevel(0.1)), NormalizedLevel(0.35))
+        XCTAssertEqual(
+            BuiltInPanelBrightnessPolicy.restoreBrightness(saved: NormalizedLevel(0.8)), NormalizedLevel(0.8))
+        XCTAssertEqual(
+            BuiltInPanelBrightnessPolicy.restoreBrightness(saved: NormalizedLevel(0.1)), NormalizedLevel(0.35))
         XCTAssertEqual(BuiltInPanelBrightnessPolicy.restoreBrightness(saved: nil), NormalizedLevel(0.5))
     }
 }

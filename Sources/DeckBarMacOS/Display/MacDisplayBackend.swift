@@ -80,23 +80,28 @@ actor MacDisplayBackend: DisplayBackend {
                 let fallbackBrightness = previous?.brightness ?? NormalizedLevel(0.5)
                 var hardwareBrightness: NormalizedLevel?
                 if let reply = try? await ddcController.readVCP(displayID: rawID, code: VCPCode.brightness.rawValue),
-                   reply.result == .noError, reply.maximumValue > 0 {
+                    reply.result == .noError, reply.maximumValue > 0
+                {
                     maximums[VCPCode.brightness.rawValue] = reply.maximumValue
-                    hardwareBrightness = VCPValueConverter.normalizedLevel(for: reply.currentValue, maximum: reply.maximumValue)
+                    hardwareBrightness = VCPValueConverter.normalizedLevel(
+                        for: reply.currentValue, maximum: reply.maximumValue)
                 }
                 let detectedLogicalBrightness = hardwareBrightness.map {
                     DisplayDimmingCurve.logicalLevel(forHardwareLevel: $0, mode: .ddcHardware)
                 }
                 let brightness: NormalizedLevel
                 if hardwareBrightness?.value == 0,
-                   let previous,
-                   previous.brightness.value <= DisplayDimmingCurve.ddcHardwareFloor {
+                    let previous,
+                    previous.brightness.value <= DisplayDimmingCurve.ddcHardwareFloor
+                {
                     brightness = previous.brightness
                 } else {
                     brightness = detectedLogicalBrightness ?? fallbackBrightness
                 }
-                let volumeMaximumReply = try? await ddcController.readVCP(displayID: rawID, code: VCPCode.speakerVolume.rawValue)
-                let hasReadableVolumeMaximum = volumeMaximumReply?.result == .noError && (volumeMaximumReply?.maximumValue ?? 0) > 0
+                let volumeMaximumReply = try? await ddcController.readVCP(
+                    displayID: rawID, code: VCPCode.speakerVolume.rawValue)
+                let hasReadableVolumeMaximum =
+                    volumeMaximumReply?.result == .noError && (volumeMaximumReply?.maximumValue ?? 0) > 0
                 var detectedVolume: NormalizedLevel?
                 var detectedVolumeMaximum: UInt16?
                 if hasReadableVolumeMaximum, let volumeMaximumReply {
@@ -122,28 +127,30 @@ actor MacDisplayBackend: DisplayBackend {
                 }
                 let muted = supportsVolume && muteReply?.currentValue == 1
                 vcpMaximums[displayID] = maximums
-                result.append(DisplayItem(
-                    id: displayID,
-                    name: name,
-                    isBuiltIn: false,
-                    isOnline: true,
-                    controlMode: .ddcHardware,
-                    brightness: brightness,
-                    volume: supportsVolume ? detectedVolume : nil,
-                    isMuted: supportsVolume ? muted : false
-                ))
+                result.append(
+                    DisplayItem(
+                        id: displayID,
+                        name: name,
+                        isBuiltIn: false,
+                        isOnline: true,
+                        controlMode: .ddcHardware,
+                        brightness: brightness,
+                        volume: supportsVolume ? detectedVolume : nil,
+                        isMuted: supportsVolume ? muted : false
+                    ))
             } else {
                 activeSoftwareIDs.insert(rawID)
-                result.append(DisplayItem(
-                    id: displayID,
-                    name: name,
-                    isBuiltIn: false,
-                    isOnline: true,
-                    controlMode: .softwareDimming,
-                    brightness: previous?.brightness ?? .one,
-                    volume: nil,
-                    isMuted: false
-                ))
+                result.append(
+                    DisplayItem(
+                        id: displayID,
+                        name: name,
+                        isBuiltIn: false,
+                        isOnline: true,
+                        controlMode: .softwareDimming,
+                        brightness: previous?.brightness ?? .one,
+                        volume: nil,
+                        isMuted: false
+                    ))
             }
         }
 
@@ -151,8 +158,12 @@ actor MacDisplayBackend: DisplayBackend {
             let id = result[index].id
             if let previous = previousDisplays[id], let current = cachedDisplays[id] {
                 if current.brightness != previous.brightness { result[index].brightness = current.brightness }
-                if current.volume != previous.volume, result[index].supportsVolume { result[index].volume = current.volume }
-                if current.isMuted != previous.isMuted, result[index].supportsVolume { result[index].isMuted = current.isMuted }
+                if current.volume != previous.volume, result[index].supportsVolume {
+                    result[index].volume = current.volume
+                }
+                if current.isMuted != previous.isMuted, result[index].supportsVolume {
+                    result[index].isMuted = current.isMuted
+                }
             }
         }
         cachedDisplays = Dictionary(uniqueKeysWithValues: result.map { ($0.id, $0) })
@@ -171,7 +182,8 @@ actor MacDisplayBackend: DisplayBackend {
         switch display.controlMode {
         case .appleNative:
             guard let hardwareLevel = plan.hardwareLevel,
-                  nativeBrightness.setBrightness(displayID: rawID, level: hardwareLevel.value) else {
+                nativeBrightness.setBrightness(displayID: rawID, level: hardwareLevel.value)
+            else {
                 throw DeckBarError.operationFailed("Native brightness write failed for display \(rawID)")
             }
             await applyOverlay(alpha: plan.overlayAlpha, displayID: rawID)
@@ -197,7 +209,9 @@ actor MacDisplayBackend: DisplayBackend {
             throw DeckBarError.unsupported("Volume requires DDC hardware control and a matching audio output device")
         }
         let maximum = vcpMaximums[displayID]?[VCPCode.speakerVolume.rawValue] ?? 100
-        try await ddcController.writeVCP(displayID: display.id.rawValue, code: VCPCode.speakerVolume.rawValue, value: VCPValueConverter.vcpValue(for: level, maximum: maximum))
+        try await ddcController.writeVCP(
+            displayID: display.id.rawValue, code: VCPCode.speakerVolume.rawValue,
+            value: VCPValueConverter.vcpValue(for: level, maximum: maximum))
         cachedDisplays[displayID]?.volume = level
     }
 
@@ -206,7 +220,9 @@ actor MacDisplayBackend: DisplayBackend {
         guard display.controlMode == .ddcHardware, display.supportsVolume else {
             throw DeckBarError.unsupported("Mute requires DDC hardware control and a matching audio output device")
         }
-        try await ddcController.writeVCP(displayID: display.id.rawValue, code: VCPCode.audioMute.rawValue, value: VCPValueConverter.muteValue(isMuted: muted))
+        try await ddcController.writeVCP(
+            displayID: display.id.rawValue, code: VCPCode.audioMute.rawValue,
+            value: VCPValueConverter.muteValue(isMuted: muted))
         cachedDisplays[displayID]?.isMuted = muted
     }
 
@@ -248,10 +264,12 @@ actor MacDisplayBackend: DisplayBackend {
         guard isStillRequested() else { throw CancellationError() }
         let ids = onlineDisplayIDs()
         guard let builtInID = ids.first(where: { CGDisplayIsBuiltin($0) != 0 }),
-              ids.contains(where: { CGDisplayIsBuiltin($0) == 0 }) else {
+            ids.contains(where: { CGDisplayIsBuiltin($0) == 0 })
+        else {
             throw DeckBarError.unsupported("Blackout requires a built-in and an online external display")
         }
-        let currentBrightness = nativeBrightness.brightness(displayID: builtInID).map(NormalizedLevel.init)
+        let currentBrightness =
+            nativeBrightness.brightness(displayID: builtInID).map(NormalizedLevel.init)
             ?? cachedDisplays.values.first(where: { $0.isBuiltIn })?.brightness
         let brightnessToPersist = BuiltInPanelBrightnessPolicy.brightnessToSave(
             current: currentBrightness,
@@ -351,7 +369,8 @@ actor MacDisplayBackend: DisplayBackend {
         // (CGDirectDisplayIDs are not stable identities) — writing
         // brightness there would light the wrong panel. Fall back to the
         // persisted ID only if it is still a built-in display.
-        let targetID = firstBuiltInDisplayID()
+        let targetID =
+            firstBuiltInDisplayID()
             ?? persisted.displayID.flatMap { CGDisplayIsBuiltin($0) != 0 ? $0 : nil }
         guard let targetID else { return }
         let target = BuiltInPanelBrightnessPolicy.restoreBrightness(
@@ -360,12 +379,16 @@ actor MacDisplayBackend: DisplayBackend {
         for attempt in 0..<3 {
             if nativeBrightness.setBrightness(displayID: targetID, level: target.value) {
                 clearPersistedSuppression()
-                NSLog("DeckBar restored built-in panel brightness after suppressed-state crash (level %@)", NSNumber(value: target.value))
+                NSLog(
+                    "DeckBar restored built-in panel brightness after suppressed-state crash (level %@)",
+                    NSNumber(value: target.value))
                 return
             }
             if attempt < 2 { try? await Task.sleep(for: .milliseconds(120)) }
         }
-        NSLog("DeckBar could not restore built-in panel brightness on startup; persisted suppression kept for next launch")
+        NSLog(
+            "DeckBar could not restore built-in panel brightness on startup; persisted suppression kept for next launch"
+        )
     }
 
     private func applyOverlay(alpha: NormalizedLevel, displayID: CGDirectDisplayID) async {
@@ -397,11 +420,14 @@ actor MacDisplayBackend: DisplayBackend {
 
     private func builtInDisplay(_ rawID: CGDirectDisplayID, name: String) -> DisplayItem {
         let id = DisplayID(rawID)
-        let brightness = nativeBrightness.brightness(displayID: rawID).map(NormalizedLevel.init)
+        let brightness =
+            nativeBrightness.brightness(displayID: rawID).map(NormalizedLevel.init)
             ?? cachedDisplays[id]?.brightness ?? NormalizedLevel(0.5)
-        let mode: DisplayControlMode = nativeBrightness.canChangeBrightness(displayID: rawID) ? .appleNative : .softwareDimming
-        return DisplayItem(id: id, name: name, isBuiltIn: true, isOnline: true, controlMode: mode,
-                           brightness: brightness, volume: nil, isMuted: false)
+        let mode: DisplayControlMode =
+            nativeBrightness.canChangeBrightness(displayID: rawID) ? .appleNative : .softwareDimming
+        return DisplayItem(
+            id: id, name: name, isBuiltIn: true, isOnline: true, controlMode: mode,
+            brightness: brightness, volume: nil, isMuted: false)
     }
 
     private func firstBuiltInDisplayID() -> CGDirectDisplayID? {

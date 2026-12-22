@@ -135,7 +135,8 @@ public struct TrackedApplicationsTable: Equatable, Sendable {
 
     public static func bundleID(fromKey key: [String: Any]) -> String? {
         guard let bundle = key["bundle"] as? [String: Any],
-              let id = bundle["_0"] as? String else {
+            let id = bundle["_0"] as? String
+        else {
             return nil
         }
         return id
@@ -143,9 +144,10 @@ public struct TrackedApplicationsTable: Equatable, Sendable {
 
     private static func isTargetKey(_ key: [String: Any], bundleID: String) -> Bool {
         guard key.count == 1,
-              let bundle = key["bundle"] as? [String: Any],
-              bundle.count == 1,
-              let id = bundle["_0"] as? String else {
+            let bundle = key["bundle"] as? [String: Any],
+            bundle.count == 1,
+            let id = bundle["_0"] as? String
+        else {
             return false
         }
         return id == bundleID

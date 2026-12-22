@@ -43,8 +43,9 @@ final class SoftwareDimmingOverlayController {
             _ = applyDimming(displayID: displayID, alpha: alpha)
         }
         if let builtInBlackoutWindow,
-           let builtInID = onlineDisplayIDs().first(where: { CGDisplayIsBuiltin($0) != 0 }),
-           let screen = screen(for: builtInID) {
+            let builtInID = onlineDisplayIDs().first(where: { CGDisplayIsBuiltin($0) != 0 }),
+            let screen = screen(for: builtInID)
+        {
             builtInBlackoutWindow.setFrame(screen.frame, display: true)
             builtInBlackoutWindow.orderFrontRegardless()
         }
@@ -75,8 +76,9 @@ final class SoftwareDimmingOverlayController {
         }
         let ids = onlineDisplayIDs()
         guard let builtIn = ids.first(where: { CGDisplayIsBuiltin($0) != 0 }),
-              ids.contains(where: { CGDisplayIsBuiltin($0) == 0 }),
-              let screen = screen(for: builtIn), isStillRequested() else { return false }
+            ids.contains(where: { CGDisplayIsBuiltin($0) == 0 }),
+            let screen = screen(for: builtIn), isStillRequested()
+        else { return false }
         let window = builtInBlackoutWindow ?? makeOverlayWindow(for: screen)
         window.setFrame(screen.frame, display: true)
         window.contentView?.layer?.backgroundColor = NSColor.black.withAlphaComponent(1).cgColor

@@ -62,7 +62,8 @@ struct PeripheralsTabView: View {
             HStack(spacing: 6) {
                 DeckBarSectionTitle(
                     title: summary.sectionTitle,
-                    systemImage: summary.diskImageCount > 0 && summary.externalDriveCount == 0 ? DeckBarSymbols.diskImage : DeckBarSymbols.externalDrive,
+                    systemImage: summary.diskImageCount > 0 && summary.externalDriveCount == 0
+                        ? DeckBarSymbols.diskImage : DeckBarSymbols.externalDrive,
                     tint: DeckBarTheme.cyan
                 )
                 if !model.externalVolumes.isEmpty {
@@ -122,9 +123,11 @@ struct PeripheralsTabView: View {
         let lowCount = model.bluetoothPeripherals.filter(\.isLowBattery).count
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
-                DeckBarSectionTitle(title: "蓝牙外设", systemImage: DeckBarSymbols.bluetoothDevice, tint: DeckBarTheme.accent)
+                DeckBarSectionTitle(
+                    title: "蓝牙外设", systemImage: DeckBarSymbols.bluetoothDevice, tint: DeckBarTheme.accent)
                 if lowCount > 0 {
-                    DeckBarPill(text: "\(lowCount) 台低电", systemImage: DeckBarSymbols.warningFill, color: DeckBarTheme.amber)
+                    DeckBarPill(
+                        text: "\(lowCount) 台低电", systemImage: DeckBarSymbols.warningFill, color: DeckBarTheme.amber)
                 }
                 Spacer()
                 if model.isRefreshingBluetooth {
@@ -268,7 +271,8 @@ private struct ExternalVolumeCardView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center, spacing: 8) {
                     DeckBarIconBadge(
-                        systemImage: volume.kind == .diskImage ? DeckBarSymbols.diskImage : DeckBarSymbols.externalDrive,
+                        systemImage: volume.kind == .diskImage
+                            ? DeckBarSymbols.diskImage : DeckBarSymbols.externalDrive,
                         color: volume.isSlowUSB2 ? DeckBarTheme.amber : DeckBarTheme.cyan,
                         size: 29
                     )
@@ -299,10 +303,14 @@ private struct ExternalVolumeCardView: View {
                         .deckBarSecondaryDigitCaption2()
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
-                        DeckBarProgressBar(value: volume.usedFraction, color: volume.isSlowUSB2 ? DeckBarTheme.amber : DeckBarTheme.cyan, height: 5)
+                        DeckBarProgressBar(
+                            value: volume.usedFraction,
+                            color: volume.isSlowUSB2 ? DeckBarTheme.amber : DeckBarTheme.cyan, height: 5)
                         HStack {
-                            Text("可用 \(ExternalVolumePolicy.formatCapacity(volume.availableBytes)) / 共 \(ExternalVolumePolicy.formatCapacity(volume.totalBytes))")
-                                .deckBarSecondaryDigitCaption2()
+                            Text(
+                                "可用 \(ExternalVolumePolicy.formatCapacity(volume.availableBytes)) / 共 \(ExternalVolumePolicy.formatCapacity(volume.totalBytes))"
+                            )
+                            .deckBarSecondaryDigitCaption2()
                             Spacer()
                             Text("空闲 \(Int((volume.availableFraction * 100).rounded()))%")
                                 .font(.caption2.weight(.medium).monospacedDigit())
@@ -313,7 +321,8 @@ private struct ExternalVolumeCardView: View {
 
                 if volume.isSlowUSB2 {
                     HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: DeckBarSymbols.warningFill).font(.caption2).foregroundStyle(DeckBarTheme.amber)
+                        Image(systemName: DeckBarSymbols.warningFill).font(.caption2).foregroundStyle(
+                            DeckBarTheme.amber)
                         Text("当前仅协商到 USB 2.0（480 Mb/s），建议检查数据线或改插高速雷雳接口。")
                             .font(.caption2)
                             .foregroundStyle(DeckBarTheme.amber)
@@ -321,7 +330,8 @@ private struct ExternalVolumeCardView: View {
                     }
                     .padding(7)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(DeckBarTheme.amber.opacity(0.11), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(
+                        DeckBarTheme.amber.opacity(0.11), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
             }
         }
@@ -348,10 +358,14 @@ private struct BluetoothBatteryRowView: View {
                 }
                 Spacer(minLength: 4)
                 HStack(spacing: 4) {
-                    Image(systemName: device.batteryPercent == nil ? DeckBarSymbols.checkmarkCircle :
-                          BluetoothPeripheralClassifier.batterySymbolName(percent: device.batteryPercent, isCharging: device.isCharging))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(accentColor)
+                    Image(
+                        systemName: device.batteryPercent == nil
+                            ? DeckBarSymbols.checkmarkCircle
+                            : BluetoothPeripheralClassifier.batterySymbolName(
+                                percent: device.batteryPercent, isCharging: device.isCharging)
+                    )
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(accentColor)
                     Text(percentText)
                         .font(.caption.weight(.bold).monospacedDigit())
                         .foregroundStyle(device.batteryPercent == nil ? .secondary : .primary)
@@ -367,7 +381,10 @@ private struct BluetoothBatteryRowView: View {
                     ForEach(device.subBatteries, id: \.label) { sub in
                         Text("\(sub.label) \(sub.percent)%")
                             .font(.caption2.monospacedDigit())
-                            .foregroundStyle(sub.percent <= BluetoothPeripheralBattery.lowBatteryThreshold && !device.isCharging ? DeckBarTheme.amber : .secondary)
+                            .foregroundStyle(
+                                sub.percent <= BluetoothPeripheralBattery.lowBatteryThreshold && !device.isCharging
+                                    ? DeckBarTheme.amber : .secondary
+                            )
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Color.primary.opacity(0.06), in: Capsule())

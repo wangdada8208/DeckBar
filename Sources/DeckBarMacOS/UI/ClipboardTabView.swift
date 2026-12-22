@@ -84,12 +84,17 @@ struct ClipboardTabView: View {
             Button {
                 model.setClipboardRecordingEnabled(!model.clipboardSettings.isRecordingEnabled)
             } label: {
-                Image(systemName: model.clipboardSettings.isRecordingEnabled ? DeckBarSymbols.pauseCircle : DeckBarSymbols.playCircle)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(model.clipboardSettings.isRecordingEnabled ? Color.primary.opacity(0.86) : DeckBarTheme.amber)
-                    .frame(width: 30, height: 30)
-                    .contentShape(Circle())
-                    .deckBarGlass(in: Circle(), interactive: true)
+                Image(
+                    systemName: model.clipboardSettings.isRecordingEnabled
+                        ? DeckBarSymbols.pauseCircle : DeckBarSymbols.playCircle
+                )
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(
+                    model.clipboardSettings.isRecordingEnabled ? Color.primary.opacity(0.86) : DeckBarTheme.amber
+                )
+                .frame(width: 30, height: 30)
+                .contentShape(Circle())
+                .deckBarGlass(in: Circle(), interactive: true)
             }
             .buttonStyle(DeckBarPressButtonStyle())
             .help(model.clipboardSettings.isRecordingEnabled ? "暂停记录剪贴板" : "恢复记录剪贴板")

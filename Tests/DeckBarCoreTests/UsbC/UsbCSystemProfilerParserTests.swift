@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DeckBarCore
 
 final class UsbCSystemProfilerParserTests: XCTestCase {
@@ -99,21 +100,21 @@ final class UsbCSystemProfilerParserTests: XCTestCase {
 
     func testThunderboltParserDoesNotInventAConnectedDeviceForAnEmptyPort() throws {
         let json = """
-        {
-          "SPThunderboltDataType": [
             {
-              "_name": "ThunderboltBus",
-              "_items": [
+              "SPThunderboltDataType": [
                 {
-                  "_name": "Thunderbolt 4 (USB-C) Port",
-                  "receptacle_id": "4",
-                  "link_status": "disconnected"
+                  "_name": "ThunderboltBus",
+                  "_items": [
+                    {
+                      "_name": "Thunderbolt 4 (USB-C) Port",
+                      "receptacle_id": "4",
+                      "link_status": "disconnected"
+                    }
+                  ]
                 }
               ]
             }
-          ]
-        }
-        """
+            """
         let input = try UsbCSystemProfilerParser.parse(data: Data(json.utf8))
         let port = try XCTUnwrap(input.thunderboltPorts.first)
         XCTAssertFalse(port.isConnected)
@@ -123,35 +124,35 @@ final class UsbCSystemProfilerParserTests: XCTestCase {
 
     func testParsesRealWorldThunderboltReceptacleTagSchema() throws {
         let json = """
-        {
-          "SPThunderboltDataType": [
             {
-              "_name": "thunderbolt_bus",
-              "device_name_key": "Mac mini",
-              "_items": [
+              "SPThunderboltDataType": [
                 {
-                  "_name": "UltraStudio Mini Recorder",
-                  "device_name_key": "UltraStudio Mini Recorder",
-                  "vendor_name_key": "Blackmagic Design",
-                  "route_string_key": "1"
+                  "_name": "thunderbolt_bus",
+                  "device_name_key": "Mac mini",
+                  "_items": [
+                    {
+                      "_name": "UltraStudio Mini Recorder",
+                      "device_name_key": "UltraStudio Mini Recorder",
+                      "vendor_name_key": "Blackmagic Design",
+                      "route_string_key": "1"
+                    }
+                  ],
+                  "receptacle_1_tag": {
+                    "current_speed_key": "Up to 10 Gb/s x1",
+                    "link_status_key": "0x2",
+                    "receptacle_id_key": "1",
+                    "receptacle_status_key": "receptacle_connected"
+                  },
+                  "receptacle_2_tag": {
+                    "current_speed_key": "Up to 10 Gb/s x1",
+                    "link_status_key": "0x7",
+                    "receptacle_id_key": "2",
+                    "receptacle_status_key": "receptacle_disconnected"
+                  }
                 }
-              ],
-              "receptacle_1_tag": {
-                "current_speed_key": "Up to 10 Gb/s x1",
-                "link_status_key": "0x2",
-                "receptacle_id_key": "1",
-                "receptacle_status_key": "receptacle_connected"
-              },
-              "receptacle_2_tag": {
-                "current_speed_key": "Up to 10 Gb/s x1",
-                "link_status_key": "0x7",
-                "receptacle_id_key": "2",
-                "receptacle_status_key": "receptacle_disconnected"
-              }
+              ]
             }
-          ]
-        }
-        """
+            """
         let input = try UsbCSystemProfilerParser.parse(data: Data(json.utf8))
         XCTAssertEqual(input.thunderboltPorts.count, 2)
 
@@ -164,7 +165,6 @@ final class UsbCSystemProfilerParserTests: XCTestCase {
         XCTAssertFalse(empty.isConnected)
         XCTAssertNil(empty.deviceName)
     }
-
 
     func testP0HugeSpeedTextDoesNotTrapAndReturnsNil() {
         // P0 回归：畸形超大速率不得触发 Int(Double) 溢出 trap（SIGILL）。
@@ -200,62 +200,62 @@ final class UsbCSystemProfilerParserTests: XCTestCase {
 
     private func parseFixture() throws -> UsbCInspectionInput {
         let json = """
-        {
-          "SPUSBDataType": [
             {
-              "_name": "USB3.1 Bus",
-              "host_controller": "AppleUSBXHCI",
-              "_items": [
+              "SPUSBDataType": [
                 {
-                  "_name": "USB3.0 Hub",
-                  "location_id": "0x02100000 / 2",
-                  "device_speed": "Up to 5 Gb/s",
-                  "vendor_id": "0x05e3",
-                  "product_id": "0x0612",
+                  "_name": "USB3.1 Bus",
+                  "host_controller": "AppleUSBXHCI",
                   "_items": [
                     {
-                      "_name": "Samsung Portable SSD T7",
-                      "location_id": "0x02110000 / 3",
-                      "device_speed": "Up to 10 Gb/s",
-                      "vendor_id": "0x04e8",
-                      "product_id": "0x61f5"
+                      "_name": "USB3.0 Hub",
+                      "location_id": "0x02100000 / 2",
+                      "device_speed": "Up to 5 Gb/s",
+                      "vendor_id": "0x05e3",
+                      "product_id": "0x0612",
+                      "_items": [
+                        {
+                          "_name": "Samsung Portable SSD T7",
+                          "location_id": "0x02110000 / 3",
+                          "device_speed": "Up to 10 Gb/s",
+                          "vendor_id": "0x04e8",
+                          "product_id": "0x61f5"
+                        }
+                      ]
                     }
                   ]
                 }
-              ]
-            }
-          ],
-          "SPThunderboltDataType": [
-            {
-              "_name": "ThunderboltBus",
-              "_items": [
+              ],
+              "SPThunderboltDataType": [
                 {
-                  "_name": "Thunderbolt 4 (USB-C) Port",
-                  "receptacle_id": "1",
-                  "current_speed_key": "40Gb/s",
-                  "link_status": "connected",
-                  "device_name": "CalDigit TS4"
-                },
+                  "_name": "ThunderboltBus",
+                  "_items": [
+                    {
+                      "_name": "Thunderbolt 4 (USB-C) Port",
+                      "receptacle_id": "1",
+                      "current_speed_key": "40Gb/s",
+                      "link_status": "connected",
+                      "device_name": "CalDigit TS4"
+                    },
+                    {
+                      "_name": "Thunderbolt 4 (USB-C) Port",
+                      "receptacle_id": "2",
+                      "link_status": "disconnected"
+                    }
+                  ]
+                }
+              ],
+              "SPPowerDataType": [
                 {
-                  "_name": "Thunderbolt 4 (USB-C) Port",
-                  "receptacle_id": "2",
-                  "link_status": "disconnected"
+                  "sppower_battery_charger": {
+                    "sppower_ac_charger_watts": "96",
+                    "sppower_ac_charger_voltage": "20000",
+                    "sppower_ac_charger_amperage": "4800",
+                    "sppower_ac_charger_description": "96W USB-C Power Adapter"
+                  }
                 }
               ]
             }
-          ],
-          "SPPowerDataType": [
-            {
-              "sppower_battery_charger": {
-                "sppower_ac_charger_watts": "96",
-                "sppower_ac_charger_voltage": "20000",
-                "sppower_ac_charger_amperage": "4800",
-                "sppower_ac_charger_description": "96W USB-C Power Adapter"
-              }
-            }
-          ]
-        }
-        """
+            """
         return try UsbCSystemProfilerParser.parse(data: Data(json.utf8))
     }
 }

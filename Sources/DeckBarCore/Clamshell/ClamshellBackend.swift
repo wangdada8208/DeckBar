@@ -12,12 +12,12 @@ public protocol ClamshellBackend: Sendable {
     func heartbeatClamshellLease(leaseSeconds: Int) async -> Bool
 }
 
-public extension ClamshellBackend {
-    func isSleepDisabled() async -> Bool? { nil }
+extension ClamshellBackend {
+    public func isSleepDisabled() async -> Bool? { nil }
 
-    func heartbeatClamshellLease(leaseSeconds: Int) async -> Bool { false }
+    public func heartbeatClamshellLease(leaseSeconds: Int) async -> Bool { false }
 
-    func installHelper() -> ClamshellHelperStatus {
+    public func installHelper() -> ClamshellHelperStatus {
         .unavailable("当前后端不支持安装特权助手。")
     }
 }

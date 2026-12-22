@@ -34,7 +34,9 @@ public struct ClaudeCodeQuotaProvider: AgentQuotaProvider {
         let currentTime = now()
         guard isInstalledLocally() else { return QuotaProviderSupport.unavailableSnapshot(for: self, now: currentTime) }
         let loaded = loadCredentials()
-        if let blocked = QuotaProviderSupport.guardSnapshot(for: self, credentials: loaded, now: currentTime) { return blocked }
+        if let blocked = QuotaProviderSupport.guardSnapshot(for: self, credentials: loaded, now: currentTime) {
+            return blocked
+        }
         let credentials = loaded!
         guard let httpClient else {
             return snapshot(status: .unavailable, summary: "当前未配置只读网络查询，无法获取 Claude Code 额度", updatedAt: currentTime)
@@ -70,18 +72,19 @@ public struct ClaudeCodeQuotaProvider: AgentQuotaProvider {
             ("seven_day_opus", "Opus 周额度"),
             ("seven_day_sonnet", "Sonnet 周额度")
         ]
-        return QuotaProviderSupport.deduplicated(bucketSpecs.compactMap { spec in
-            guard let bucket = QuotaJSON.dictionary(root[spec.key]) else { return nil }
-            return QuotaProviderSupport.percentageWindow(
-                from: bucket,
-                fallbackLabel: spec.label,
-                directKeys: ["remaining_percent", "remainingPercent"],
-                fractionKeys: [],
-                usedPercentKeys: ["utilization", "used_percent", "usedPercent"],
-                labelKeys: [],
-                usedFirst: true
-            )
-        })
+        return QuotaProviderSupport.deduplicated(
+            bucketSpecs.compactMap { spec in
+                guard let bucket = QuotaJSON.dictionary(root[spec.key]) else { return nil }
+                return QuotaProviderSupport.percentageWindow(
+                    from: bucket,
+                    fallbackLabel: spec.label,
+                    directKeys: ["remaining_percent", "remainingPercent"],
+                    fractionKeys: [],
+                    usedPercentKeys: ["utilization", "used_percent", "usedPercent"],
+                    labelKeys: [],
+                    usedFirst: true
+                )
+            })
     }
 
     private var claudeDirectoryPath: String {

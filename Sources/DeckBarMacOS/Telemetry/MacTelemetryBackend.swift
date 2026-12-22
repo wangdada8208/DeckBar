@@ -50,11 +50,13 @@ actor MacTelemetryBackend: TelemetryBackend {
         let networkRates = demand.contains(.network) ? readNetworkRates() : .zero
         if !demand.contains(.network) { previousNetwork = nil }
 
-        let cpuTemperature = demand.contains(.temperature)
+        let cpuTemperature =
+            demand.contains(.temperature)
             ? hidTemperatureReader.cpuTemperatureCelsius() ?? smcReader.temperatureCelsius()
             : nil
         let fanRPMs = demand.contains(.sensors) ? smcReader.fanRPMs() : []
-        let systemPower = demand.contains(.sensors)
+        let systemPower =
+            demand.contains(.sensors)
             ? (smcReader.systemPowerWatts()
                 ?? SmartBatteryTelemetryParser.systemLoadWatts(
                     from: MacIORegistry.properties(matchingServiceClass: "AppleSmartBattery").first
@@ -137,21 +139,23 @@ actor MacTelemetryBackend: TelemetryBackend {
         for index in 0..<Int(cpuCount) {
             let base = index * Int(CPU_STATE_MAX)
             guard base + Int(CPU_STATE_NICE) < Int(cpuInfoCount) else { break }
-            ticks.append(CPUCoreTicks(
-                coreID: index,
-                cluster: cpuClusters[index],
-                user: UInt64(UInt32(bitPattern: cpuInfo[base + Int(CPU_STATE_USER)])),
-                system: UInt64(UInt32(bitPattern: cpuInfo[base + Int(CPU_STATE_SYSTEM)])),
-                idle: UInt64(UInt32(bitPattern: cpuInfo[base + Int(CPU_STATE_IDLE)])),
-                nice: UInt64(UInt32(bitPattern: cpuInfo[base + Int(CPU_STATE_NICE)]))
-            ))
+            ticks.append(
+                CPUCoreTicks(
+                    coreID: index,
+                    cluster: cpuClusters[index],
+                    user: UInt64(UInt32(bitPattern: cpuInfo[base + Int(CPU_STATE_USER)])),
+                    system: UInt64(UInt32(bitPattern: cpuInfo[base + Int(CPU_STATE_SYSTEM)])),
+                    idle: UInt64(UInt32(bitPattern: cpuInfo[base + Int(CPU_STATE_IDLE)])),
+                    nice: UInt64(UInt32(bitPattern: cpuInfo[base + Int(CPU_STATE_NICE)]))
+                ))
         }
         return ticks
     }
 
     private static func coreClusters(totalCoreCount: Int) -> [CPUCoreCluster] {
         guard totalCoreCount > 0,
-              let levelCount = sysctlInt32("hw.nperflevels"), levelCount > 1 else {
+            let levelCount = sysctlInt32("hw.nperflevels"), levelCount > 1
+        else {
             return Array(repeating: .unknown, count: totalCoreCount)
         }
 
@@ -212,7 +216,7 @@ actor MacTelemetryBackend: TelemetryBackend {
 
     private static func readDiskCapacity() -> (important: UInt64, immediate: UInt64?) {
         let values = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [
-            .volumeAvailableCapacityKey, .volumeAvailableCapacityForImportantUsageKey,
+            .volumeAvailableCapacityKey, .volumeAvailableCapacityForImportantUsageKey
         ])
         let immediate = values?.volumeAvailableCapacity.flatMap(UInt64.init(exactly:))
         let important = values?.volumeAvailableCapacityForImportantUsage.flatMap(UInt64.init(exactly:))
@@ -252,7 +256,8 @@ actor MacTelemetryBackend: TelemetryBackend {
                 let offset = cursor
                 cursor += size
                 guard bytes[offset + 2] == UInt8(RTM_VERSION), bytes[offset + 3] == UInt8(RTM_IFINFO2),
-                      size >= headerSize + addressNameOffset else { continue }
+                    size >= headerSize + addressNameOffset
+                else { continue }
                 let header = bytes.loadUnaligned(fromByteOffset: offset, as: if_msghdr2.self)
                 let nameStart = offset + headerSize + addressNameOffset
                 let nameLength = Int(bytes[offset + headerSize + 5])
@@ -261,13 +266,14 @@ actor MacTelemetryBackend: TelemetryBackend {
                 // A bridge, tunnel or Apple side interface can report the same traffic as its en uplink.
                 guard name.hasPrefix("en"), name.dropFirst(2).allSatisfy(\.isNumber) else { continue }
                 let flags = UInt32(bitPattern: header.ifm_flags)
-                result.append(NetworkInterfaceCounters(
-                    name: name,
-                    isLoopback: (flags & UInt32(IFF_LOOPBACK)) != 0,
-                    isActive: (flags & UInt32(IFF_UP)) != 0 && (flags & UInt32(IFF_RUNNING)) != 0,
-                    bytesReceived: header.ifm_data.ifi_ibytes,
-                    bytesSent: header.ifm_data.ifi_obytes
-                ))
+                result.append(
+                    NetworkInterfaceCounters(
+                        name: name,
+                        isLoopback: (flags & UInt32(IFF_LOOPBACK)) != 0,
+                        isActive: (flags & UInt32(IFF_UP)) != 0 && (flags & UInt32(IFF_RUNNING)) != 0,
+                        bytesReceived: header.ifm_data.ifi_ibytes,
+                        bytesSent: header.ifm_data.ifi_obytes
+                    ))
             }
             return result
         }

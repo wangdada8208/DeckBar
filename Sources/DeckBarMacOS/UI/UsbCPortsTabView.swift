@@ -18,7 +18,8 @@ struct UsbCPortsSectionView: View {
                 InfoBanner(text: "这里只展示设备当前已经协商成功的真实规格，不推测线材或接口没有启用时的理论上限。")
 
                 if let error = model.usbCError {
-                    InfoBanner(text: "接口信息暂时不可用：\(error)", systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
+                    InfoBanner(
+                        text: "接口信息暂时不可用：\(error)", systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
                 }
 
                 if model.isRefreshingUsbC && model.usbCPorts.isEmpty {
@@ -70,7 +71,8 @@ struct UsbCPortCardView: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(protocolColor)
                         .frame(width: 32, height: 32)
-                        .background(protocolColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .background(
+                            protocolColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(portTitle)
@@ -117,7 +119,8 @@ struct UsbCPortCardView: View {
                                 .deckBarSecondaryCaption()
                             Spacer()
                             DeckBarPill(
-                                text: port.dpAltModeActive ? "DP 已启用" : (port.connectedDeviceName == nil ? "未连接" : "未启用"),
+                                text: port.dpAltModeActive
+                                    ? "DP 已启用" : (port.connectedDeviceName == nil ? "未连接" : "未启用"),
                                 systemImage: port.dpAltModeActive ? DeckBarSymbols.checkmark : nil,
                                 color: port.dpAltModeActive ? DeckBarTheme.green : .gray
                             )
@@ -256,7 +259,9 @@ struct UsbCPortCardView: View {
         .foregroundStyle(isCritical ? DeckBarTheme.red : DeckBarTheme.amber)
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background((isCritical ? DeckBarTheme.red : DeckBarTheme.amber).opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .background(
+            (isCritical ? DeckBarTheme.red : DeckBarTheme.amber).opacity(0.12),
+            in: RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }
 #endif

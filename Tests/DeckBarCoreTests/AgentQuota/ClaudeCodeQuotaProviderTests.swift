@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import DeckBarCore
 
 final class ClaudeCodeQuotaProviderTests: XCTestCase, @unchecked Sendable {
@@ -32,11 +33,13 @@ final class ClaudeCodeQuotaProviderTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(snapshot.resetsAt, TestClock.date(secondsFromNow: 24 * 3600))
         XCTAssertEqual(snapshot.windows.map(\.label), ["5 小时额度", "周额度", "Sonnet 周额度"])
         XCTAssertEqual(snapshot.windows.map(\.remainingPercent), [75, 26, 70])
-        XCTAssertEqual(snapshot.windows.map(\.resetsAt), [
-            TestClock.date(secondsFromNow: 2 * 3600),
-            TestClock.date(secondsFromNow: 24 * 3600),
-            TestClock.date(secondsFromNow: 48 * 3600)
-        ])
+        XCTAssertEqual(
+            snapshot.windows.map(\.resetsAt),
+            [
+                TestClock.date(secondsFromNow: 2 * 3600),
+                TestClock.date(secondsFromNow: 24 * 3600),
+                TestClock.date(secondsFromNow: 48 * 3600)
+            ])
     }
 
     func testLowRemainingMapsToWarning() async {
@@ -77,7 +80,8 @@ final class ClaudeCodeQuotaProviderTests: XCTestCase, @unchecked Sendable {
 
     func testNonFiniteUtilizationIsIgnoredInsteadOfFabricatingExhaustion() async {
         for payload in ["nan", "inf", "-inf", "1e400"] {
-            let body = "{\"five_hour\":{\"utilization\":\"\(payload)\",\"resets_at\":\"\(iso8601String(TestClock.now.addingTimeInterval(3600)))\"},\"seven_day\":{\"utilization\":30}}"
+            let body =
+                "{\"five_hour\":{\"utilization\":\"\(payload)\",\"resets_at\":\"\(iso8601String(TestClock.now.addingTimeInterval(3600)))\"},\"seven_day\":{\"utilization\":30}}"
             let http = MockQuotaHTTPClient(result: .success(QuotaHTTPResponse(statusCode: 200, data: Data(body.utf8))))
             let snapshot = await makeProvider(http: http).fetchQuota()
             XCTAssertEqual(snapshot.remainingPercent ?? -1, 70, accuracy: 0.001, "payload \(payload)")
@@ -105,7 +109,8 @@ final class ClaudeCodeQuotaProviderTests: XCTestCase, @unchecked Sendable {
     }
 
     func testBadJSONReturnsUnavailable() async {
-        let http = MockQuotaHTTPClient(result: .success(QuotaHTTPResponse(statusCode: 200, data: Data("not-json".utf8))))
+        let http = MockQuotaHTTPClient(
+            result: .success(QuotaHTTPResponse(statusCode: 200, data: Data("not-json".utf8))))
         let snapshot = await makeProvider(http: http).fetchQuota()
         XCTAssertEqual(snapshot.status, .unavailable)
         XCTAssertNil(snapshot.remainingPercent)
@@ -138,20 +143,26 @@ final class ClaudeCodeQuotaProviderTests: XCTestCase, @unchecked Sendable {
     // v0.6.0 cefb0e1: a provider must preserve both usage windows and their separate reset times.
     @MainActor
     func testIndependentQuotaWindowsThroughProviderProperty() async {
-        await assertAsyncProperty(generator: { ($0.int(-20...120), $0.int(-20...120)) }, shrink: { input in
-            PropertyShrink.int(input.0).map { ($0, input.1) }
-                + PropertyShrink.int(input.1).map { (input.0, $0) }
-        }) { [self] primary, secondary in
-            let response = quotaResponse(fiveHourUtilization: Double(primary), weeklyUtilization: Double(secondary))
-            let provider = makeProvider(http: MockQuotaHTTPClient(result: .success(response)))
-            let snapshot = await provider.fetchQuota()
-            let remaining = [primary, secondary].map { Double(min(100, max(0, 100 - $0))) }
-            return snapshot.windows.map(\.label) == ["5 小时额度", "周额度"]
-                && snapshot.windows.map(\.remainingPercent) == remaining
-                && snapshot.windows.map(\.resetsAt) == [TestClock.date(secondsFromNow: 3600),
-                                                       TestClock.date(secondsFromNow: 86400)]
-                && snapshot.remainingPercent == remaining.min()
-        }
+        await assertAsyncProperty(
+            generator: { ($0.int(-20...120), $0.int(-20...120)) },
+            shrink: { input in
+                PropertyShrink.int(input.0).map { ($0, input.1) }
+                    + PropertyShrink.int(input.1).map { (input.0, $0) }
+            },
+            check: { [self] primary, secondary in
+                let response = quotaResponse(fiveHourUtilization: Double(primary), weeklyUtilization: Double(secondary))
+                let provider = makeProvider(http: MockQuotaHTTPClient(result: .success(response)))
+                let snapshot = await provider.fetchQuota()
+                let remaining = [primary, secondary].map { Double(min(100, max(0, 100 - $0))) }
+                return snapshot.windows.map(\.label) == ["5 小时额度", "周额度"]
+                    && snapshot.windows.map(\.remainingPercent) == remaining
+                    && snapshot.windows.map(\.resetsAt) == [
+                        TestClock.date(secondsFromNow: 3600),
+                        TestClock.date(secondsFromNow: 86400)
+                    ]
+                    && snapshot.remainingPercent == remaining.min()
+            }
+        )
     }
 
     private func makeProvider(http: MockQuotaHTTPClient) -> ClaudeCodeQuotaProvider {

@@ -132,14 +132,16 @@ final class MacMouseScrollController: @unchecked Sendable {
         setTornDown(false)
         let mask = CGEventMask(1) << CGEventMask(CGEventType.scrollWheel.rawValue)
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
-        guard let tap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: mask,
-            callback: deckBarScrollWheelTapCallback,
-            userInfo: userInfo
-        ) else {
+        guard
+            let tap = CGEvent.tapCreate(
+                tap: .cgSessionEventTap,
+                place: .headInsertEventTap,
+                options: .defaultTap,
+                eventsOfInterest: mask,
+                callback: deckBarScrollWheelTapCallback,
+                userInfo: userInfo
+            )
+        else {
             return
         }
 
@@ -292,14 +294,16 @@ final class MacMouseScrollController: @unchecked Sendable {
         stateLock.unlock()
 
         guard emitX != 0 || emitY != 0 else { return }
-        guard let syntheticEvent = CGEvent(
-            scrollWheelEvent2Source: nil,
-            units: .pixel,
-            wheelCount: 2,
-            wheel1: emitY,
-            wheel2: emitX,
-            wheel3: 0
-        ) else {
+        guard
+            let syntheticEvent = CGEvent(
+                scrollWheelEvent2Source: nil,
+                units: .pixel,
+                wheelCount: 2,
+                wheel1: emitY,
+                wheel2: emitX,
+                wheel3: 0
+            )
+        else {
             return
         }
         syntheticEvent.setIntegerValueField(.eventSourceUserData, value: ScrollWheelEventTag.syntheticMagic)
@@ -328,7 +332,8 @@ private func deckBarScrollWheelTapCallback(
     }
 
     guard type == .scrollWheel,
-          event.getIntegerValueField(.eventSourceUserData) != ScrollWheelEventTag.syntheticMagic else {
+        event.getIntegerValueField(.eventSourceUserData) != ScrollWheelEventTag.syntheticMagic
+    else {
         return Unmanaged.passUnretained(event)
     }
 

@@ -21,9 +21,12 @@ public final class MacUpdateNetworkBackend: UpdateNetworkBackend, @unchecked Sen
         self.session = URLSession(configuration: configuration, delegate: sessionDelegate, delegateQueue: nil)
     }
 
-    public func fetchLatestRelease(config: AppUpdateConfig, authentication: UpdateAuthentication) async throws -> UpdateHTTPResponse {
+    public func fetchLatestRelease(config: AppUpdateConfig, authentication: UpdateAuthentication) async throws
+        -> UpdateHTTPResponse
+    {
         if let manifestURLString = config.resolvedManifestURL(),
-           let manifestURL = URL(string: manifestURLString) {
+            let manifestURL = URL(string: manifestURLString)
+        {
             var request = URLRequest(url: manifestURL)
             request.httpMethod = "GET"
             request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -145,7 +148,9 @@ public final class MacUpdateNetworkBackend: UpdateNetworkBackend, @unchecked Sen
     }
 }
 
-private final class UpdateNetworkSessionDelegate: NSObject, URLSessionTaskDelegate, URLSessionDownloadDelegate, @unchecked Sendable {
+private final class UpdateNetworkSessionDelegate: NSObject, URLSessionTaskDelegate, URLSessionDownloadDelegate,
+    @unchecked Sendable
+{
     private struct DownloadState {
         let destinationURL: URL
         let expectedBytes: Int64
@@ -210,7 +215,8 @@ private final class UpdateNetworkSessionDelegate: NSObject, URLSessionTaskDelega
     ) {
         guard let state = downloadState(for: downloadTask.taskIdentifier) else { return }
         if let httpResponse = downloadTask.response as? HTTPURLResponse,
-           let failure = MacUpdateNetworkBackend.failure(forHTTPStatus: httpResponse.statusCode) {
+            let failure = MacUpdateNetworkBackend.failure(forHTTPStatus: httpResponse.statusCode)
+        {
             finishDownload(taskIdentifier: downloadTask.taskIdentifier, result: .failure(failure))
             return
         }

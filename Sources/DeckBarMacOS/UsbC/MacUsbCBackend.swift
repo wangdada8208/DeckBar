@@ -66,11 +66,11 @@ public final class MacUsbCBackend: UsbCBackend, BackendHotplugObserving, @unchec
             return .started(task)
         }
         switch action {
-        case let .cached(snapshot):
+        case .cached(let snapshot):
             return snapshot
-        case let .existing(task):
+        case .existing(let task):
             return try await task.value
-        case let .started(task):
+        case .started(let task):
             do {
                 let result = try await task.value
                 cacheLock.withLock {
@@ -97,17 +97,22 @@ public final class MacUsbCBackend: UsbCBackend, BackendHotplugObserving, @unchec
     }
 
     private func collectSystemProfilerInputOrNil() async -> UsbCInspectionInput? {
-        guard let result = try? await MacCommandRunner.run(
-            executablePath: "/usr/sbin/system_profiler",
-            arguments: ["-json", "SPUSBDataType", "SPThunderboltDataType", "SPPowerDataType"],
-            timeout: .seconds(4),
-            captureStandardError: false
-        ), result.terminationStatus == 0 else { return nil }
+        guard
+            let result = try? await MacCommandRunner.run(
+                executablePath: "/usr/sbin/system_profiler",
+                arguments: ["-json", "SPUSBDataType", "SPThunderboltDataType", "SPPowerDataType"],
+                timeout: .seconds(4),
+                captureStandardError: false
+            ), result.terminationStatus == 0
+        else { return nil }
         return try? UsbCSystemProfilerParser.parse(data: result.stdout)
     }
 
     private func collectIORegistryInput() -> UsbCInspectionInput {
-        let serviceClasses = ["AppleSmartBattery", "AppleARMPMUCharger", "IOUSBHostDevice"] + Self.typeCPhyServiceClasses + ["IOThunderboltPort"]
+        let serviceClasses =
+            ["AppleSmartBattery", "AppleARMPMUCharger", "IOUSBHostDevice"] + Self.typeCPhyServiceClasses + [
+                "IOThunderboltPort"
+            ]
         var properties = ioPortDictionariesWithChildren()
         properties.append(contentsOf: serviceClasses.flatMap { registryProperties(matchingServiceClass: $0) })
         return UsbCIORegistryParser.parseProperties(properties)
@@ -116,7 +121,8 @@ public final class MacUsbCBackend: UsbCBackend, BackendHotplugObserving, @unchec
     private func ioPortDictionariesWithChildren() -> [[String: Any]] {
         var iterator = io_iterator_t()
         guard let matching = IOServiceMatching("IOPort"),
-              IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else {
+            IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS
+        else {
             return []
         }
         defer { IOObjectRelease(iterator) }
@@ -147,8 +153,9 @@ public final class MacUsbCBackend: UsbCBackend, BackendHotplugObserving, @unchec
     private func registryDictionary(for service: io_registry_entry_t, serviceClass: String?) -> [String: Any]? {
         var propertiesReference: Unmanaged<CFMutableDictionary>?
         guard IORegistryEntryCreateCFProperties(service, &propertiesReference, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-              let propertiesObject = propertiesReference?.takeRetainedValue(),
-              var properties = propertiesObject as? [String: Any] else {
+            let propertiesObject = propertiesReference?.takeRetainedValue(),
+            var properties = propertiesObject as? [String: Any]
+        else {
             return nil
         }
         if let serviceClass {
@@ -245,7 +252,7 @@ private final class IOHotplugObserver: @unchecked Sendable {
         if let port {
             IONotificationPortDestroy(port)
         }
-        _ = contexts // 屏障内释放，确保在途回调全部完成后再回收。
+        _ = contexts  // 屏障内释放，确保在途回调全部完成后再回收。
     }
 
     fileprivate func emit(_ event: UsbCHardwareEvent) {

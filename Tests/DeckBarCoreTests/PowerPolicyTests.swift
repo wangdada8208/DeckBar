@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DeckBarCore
 
 final class PowerPolicyTests: XCTestCase {
@@ -87,8 +88,11 @@ final class PowerPolicyTests: XCTestCase {
     }
 
     func testSignedWattsRetainDischargeSign() {
-        XCTAssertEqual(BatteryTelemetry.watts(signedMilliamps: -1_249, millivoltsSigned: 12_113) ?? .nan, -15.129137, accuracy: 1e-9)
-        XCTAssertEqual(BatteryTelemetry.watts(signedMilliamps: 2_000, millivoltsSigned: 12_000) ?? .nan, 24, accuracy: 1e-12)
+        XCTAssertEqual(
+            BatteryTelemetry.watts(signedMilliamps: -1_249, millivoltsSigned: 12_113) ?? .nan, -15.129137,
+            accuracy: 1e-9)
+        XCTAssertEqual(
+            BatteryTelemetry.watts(signedMilliamps: 2_000, millivoltsSigned: 12_000) ?? .nan, 24, accuracy: 1e-12)
     }
 
     func testSignedWattsRejectImplausibleReadings() {

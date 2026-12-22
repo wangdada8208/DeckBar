@@ -62,7 +62,8 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
         return helperStatus()
     }
 
-    public func setDisableSleep(_ enabled: Bool, leaseSeconds: Int = 30) async -> (success: Bool, errorMessage: String?) {
+    public func setDisableSleep(_ enabled: Bool, leaseSeconds: Int = 30) async -> (success: Bool, errorMessage: String?)
+    {
         await performXPC { proxy, resumer, _ in
             proxy.setDisableSleep(enabled, leaseSeconds: leaseSeconds) { success, errorMessage in
                 resumer.resume((success, errorMessage))
@@ -140,7 +141,8 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
     /// (and the next round-trip rebuilds), so a wedged helper cannot
     /// keep the safety evaluation chain blocked behind it.
     private func performXPC<Value: Sendable>(
-        _ request: (_ proxy: ClamshellHelperProtocol, _ resumer: XPCResumer<Value>, _ connection: NSXPCConnection) -> Void,
+        _ request: (_ proxy: ClamshellHelperProtocol, _ resumer: XPCResumer<Value>, _ connection: NSXPCConnection) ->
+            Void,
         makeFallback: @escaping @Sendable (_ timedOut: Bool, _ error: Error?) -> Value
     ) async -> Value {
         await withCheckedContinuation { (continuation: CheckedContinuation<Value, Never>) in
@@ -153,10 +155,12 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
                 self?.invalidateSharedConnection(boxedConnection.value)
             }
 
-            guard let proxy = connection.remoteObjectProxyWithErrorHandler({ [weak self] error in
-                resumer.resume(makeFallback(false, error))
-                self?.invalidateSharedConnection(boxedConnection.value)
-            }) as? ClamshellHelperProtocol else {
+            guard
+                let proxy = connection.remoteObjectProxyWithErrorHandler({ [weak self] error in
+                    resumer.resume(makeFallback(false, error))
+                    self?.invalidateSharedConnection(boxedConnection.value)
+                }) as? ClamshellHelperProtocol
+            else {
                 resumer.resume(makeFallback(false, nil))
                 invalidateSharedConnection(connection)
                 return

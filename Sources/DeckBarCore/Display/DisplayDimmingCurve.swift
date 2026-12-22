@@ -32,7 +32,9 @@ public enum DisplayDimmingCurve {
         }
     }
 
-    public static func logicalLevel(forHardwareLevel hardwareLevel: NormalizedLevel, mode: DisplayControlMode) -> NormalizedLevel {
+    public static func logicalLevel(forHardwareLevel hardwareLevel: NormalizedLevel, mode: DisplayControlMode)
+        -> NormalizedLevel
+    {
         switch mode {
         case .ddcHardware:
             return NormalizedLevel(ddcHardwareFloor + hardwareLevel.value * (1 - ddcHardwareFloor))

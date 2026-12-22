@@ -26,10 +26,12 @@ enum QuotaProviderSupport {
         now: Date
     ) -> AgentQuotaSnapshot? {
         if credentials == nil {
-            return provider.snapshot(status: .signedOut, summary: "未找到 \(provider.displayName) 登录凭证，请先登录", updatedAt: now)
+            return provider.snapshot(
+                status: .signedOut, summary: "未找到 \(provider.displayName) 登录凭证，请先登录", updatedAt: now)
         }
         if credentials!.isExpired(now: now) {
-            return provider.snapshot(status: .signedOut, summary: "\(provider.displayName) 登录凭证已过期，请重新登录", updatedAt: now)
+            return provider.snapshot(
+                status: .signedOut, summary: "\(provider.displayName) 登录凭证已过期，请重新登录", updatedAt: now)
         }
         return nil
     }
@@ -48,13 +50,15 @@ enum QuotaProviderSupport {
     ) -> QuotaCredentials? {
         for path in paths {
             guard let text = fileSystem.readText(atPath: path, maxBytes: 128 * 1024),
-                  let root = QuotaJSON.object(from: text) else { continue }
+                let root = QuotaJSON.object(from: text)
+            else { continue }
             let container = containerKeys.lazy.compactMap { QuotaJSON.dictionary(root[$0]) }.first ?? root
             guard let token = QuotaJSON.firstString(in: container, keys: accessTokenKeys) else { continue }
             var secrets = [token]
             let refreshToken = QuotaJSON.firstString(in: container, keys: refreshTokenKeys)
             if let refreshToken { secrets.append(refreshToken) }
-            let expiry = expiryKeys.lazy.compactMap { QuotaDateParser.parse(container[$0]) }.first
+            let expiry =
+                expiryKeys.lazy.compactMap { QuotaDateParser.parse(container[$0]) }.first
                 ?? QuotaJWTParser.expirationDate(for: token)
             return QuotaCredentials(
                 accessToken: token,
@@ -144,11 +148,14 @@ enum QuotaProviderSupport {
         makeSnapshot: ((Data, [AgentQuotaWindow]) -> AgentQuotaSnapshot?)? = nil
     ) -> AgentQuotaSnapshot {
         switch result {
-        case let .failure(error):
+        case .failure(let error):
             let summary = failureSummary(error, providerName: provider.displayName) + suffix
             return provider.snapshot(status: .unavailable, summary: summary, updatedAt: now)
-        case let .success(response):
-            if let problem = responseProblem(statusCode: response.statusCode, providerName: provider.displayName, rateLimitedSummary: rateLimitedSummary) {
+        case .success(let response):
+            if let problem = responseProblem(
+                statusCode: response.statusCode, providerName: provider.displayName,
+                rateLimitedSummary: rateLimitedSummary)
+            {
                 return provider.snapshot(status: problem.status, summary: problem.summary + suffix, updatedAt: now)
             }
             let windows = parseWindows(response.data)
@@ -158,7 +165,8 @@ enum QuotaProviderSupport {
             if let live = snapshot(for: provider, windows: windows, now: now, secrets: secrets, updatedAt: now) {
                 return live
             }
-            return provider.snapshot(status: .unavailable, summary: "\(provider.displayName) 用量接口返回格式无法识别" + suffix, updatedAt: now)
+            return provider.snapshot(
+                status: .unavailable, summary: "\(provider.displayName) 用量接口返回格式无法识别" + suffix, updatedAt: now)
         }
     }
 
@@ -171,7 +179,7 @@ enum QuotaProviderSupport {
         parseWindows: (Data) -> [AgentQuotaWindow]
     ) -> (windows: [AgentQuotaWindow], problem: String?) {
         switch result {
-        case let .success(response):
+        case .success(let response):
             if let problem = responseProblem(
                 statusCode: response.statusCode,
                 providerName: providerName,
@@ -181,12 +189,14 @@ enum QuotaProviderSupport {
             }
             let windows = parseWindows(response.data)
             return windows.isEmpty ? ([], "\(providerName) 用量接口返回格式无法识别") : (windows, nil)
-        case let .failure(error):
+        case .failure(let error):
             return ([], failureSummary(error, providerName: providerName, timeoutSuffix: ""))
         }
     }
 
-    static func failureSummary(_ error: QuotaHTTPFailure, providerName: String, timeoutSuffix: String = "，请稍后刷新") -> String {
+    static func failureSummary(_ error: QuotaHTTPFailure, providerName: String, timeoutSuffix: String = "，请稍后刷新")
+        -> String
+    {
         switch error {
         case .timeout:
             "\(providerName) 用量查询超时\(timeoutSuffix)"
@@ -223,7 +233,9 @@ enum QuotaProviderSupport {
     static func percentageWindow(
         from object: [String: Any],
         fallbackLabel: String,
-        directKeys: [String] = ["remaining_percent", "remainingPercent", "quota_remaining_percent", "quotaRemainingPercent"],
+        directKeys: [String] = [
+            "remaining_percent", "remainingPercent", "quota_remaining_percent", "quotaRemainingPercent"
+        ],
         fractionKeys: [String] = ["remaining_fraction", "remainingFraction"],
         usedPercentKeys: [String] = ["used_percent", "usedPercent", "percentUsed", "utilization"],
         resetKeys: [String] = ["resets_at", "reset_at", "resetsAt", "resetAt", "resetTime"],

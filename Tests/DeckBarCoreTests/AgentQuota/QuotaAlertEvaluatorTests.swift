@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import DeckBarCore
 
 final class QuotaAlertEvaluatorTests: XCTestCase {
@@ -50,8 +51,11 @@ final class QuotaAlertEvaluatorTests: XCTestCase {
 
     func testRelativeResetDriftWithinSixHourBucketDoesNotRealert() {
         var evaluator = QuotaAlertEvaluator()
-        let first = evaluator.evaluate(snapshot(percent: 4, resetsAt: TestClock.date(secondsFromNow: 3600)), now: TestClock.now)
-        let drifted = evaluator.evaluate(snapshot(percent: 4, resetsAt: TestClock.date(secondsFromNow: 3900)), now: TestClock.date(secondsFromNow: 300))
+        let first = evaluator.evaluate(
+            snapshot(percent: 4, resetsAt: TestClock.date(secondsFromNow: 3600)), now: TestClock.now)
+        let drifted = evaluator.evaluate(
+            snapshot(percent: 4, resetsAt: TestClock.date(secondsFromNow: 3900)),
+            now: TestClock.date(secondsFromNow: 300))
         XCTAssertNotNil(first)
         XCTAssertNil(drifted)
     }
@@ -61,7 +65,8 @@ final class QuotaAlertEvaluatorTests: XCTestCase {
         XCTAssertNotNil(evaluator.evaluate(snapshot(percent: 18, resetsAt: nil), now: TestClock.now))
         XCTAssertNil(evaluator.evaluate(snapshot(percent: 18, resetsAt: nil), now: TestClock.now))
         _ = evaluator.evaluate(snapshot(percent: 80, resetsAt: nil), now: TestClock.now)
-        XCTAssertNotNil(evaluator.evaluate(snapshot(percent: 18, resetsAt: nil), now: TestClock.date(secondsFromNow: 86_400)))
+        XCTAssertNotNil(
+            evaluator.evaluate(snapshot(percent: 18, resetsAt: nil), now: TestClock.date(secondsFromNow: 86_400)))
     }
 
     func testNonFinitePercentNeverAlerts() {
@@ -81,8 +86,10 @@ final class QuotaAlertEvaluatorTests: XCTestCase {
 
     func testSignedOutAndUnavailableNeverAlert() {
         var evaluator = QuotaAlertEvaluator()
-        XCTAssertNil(evaluator.evaluate(makeSnapshot(id: "a", status: .signedOut, remainingPercent: 0), now: TestClock.now))
-        XCTAssertNil(evaluator.evaluate(makeSnapshot(id: "b", status: .unavailable, remainingPercent: 0), now: TestClock.now))
+        XCTAssertNil(
+            evaluator.evaluate(makeSnapshot(id: "a", status: .signedOut, remainingPercent: 0), now: TestClock.now))
+        XCTAssertNil(
+            evaluator.evaluate(makeSnapshot(id: "b", status: .unavailable, remainingPercent: 0), now: TestClock.now))
     }
 
     func testResetHistoryAllowsTestingANewCycleExplicitly() {

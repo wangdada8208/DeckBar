@@ -4,10 +4,13 @@ import Darwin
 import IOKit
 
 enum MacIORegistry {
-    static func properties(matchingServiceClass serviceClass: String, includeServiceClass: Bool = false) -> [[String: Any]] {
+    static func properties(matchingServiceClass serviceClass: String, includeServiceClass: Bool = false) -> [[String:
+        Any]]
+    {
         var iterator = io_iterator_t()
         guard let matching = IOServiceMatching(serviceClass),
-              IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else {
+            IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS
+        else {
             return []
         }
         defer { IOObjectRelease(iterator) }
@@ -16,9 +19,12 @@ enum MacIORegistry {
         while case let service = IOIteratorNext(iterator), service != 0 {
             defer { IOObjectRelease(service) }
             var propertiesReference: Unmanaged<CFMutableDictionary>?
-            guard IORegistryEntryCreateCFProperties(service, &propertiesReference, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-                  let propertiesObject = propertiesReference?.takeRetainedValue(),
-                  var properties = propertiesObject as? [String: Any] else {
+            guard
+                IORegistryEntryCreateCFProperties(service, &propertiesReference, kCFAllocatorDefault, 0)
+                    == KERN_SUCCESS,
+                let propertiesObject = propertiesReference?.takeRetainedValue(),
+                var properties = propertiesObject as? [String: Any]
+            else {
                 continue
             }
             if includeServiceClass {

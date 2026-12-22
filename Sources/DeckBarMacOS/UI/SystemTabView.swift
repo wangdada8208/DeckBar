@@ -73,12 +73,18 @@ struct SystemTabView: View {
         ) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Label(TelemetryFormatting.bytesPerSecond(telemetry.netDownBytesPerSec), systemImage: DeckBarSymbols.downloadArrow)
-                        .foregroundStyle(DeckBarTheme.cyan)
+                    Label(
+                        TelemetryFormatting.bytesPerSecond(telemetry.netDownBytesPerSec),
+                        systemImage: DeckBarSymbols.downloadArrow
+                    )
+                    .foregroundStyle(DeckBarTheme.cyan)
                 }
                 Spacer()
-                Label(TelemetryFormatting.bytesPerSecond(telemetry.netUpBytesPerSec), systemImage: DeckBarSymbols.uploadArrow)
-                    .foregroundStyle(DeckBarTheme.violet)
+                Label(
+                    TelemetryFormatting.bytesPerSecond(telemetry.netUpBytesPerSec),
+                    systemImage: DeckBarSymbols.uploadArrow
+                )
+                .foregroundStyle(DeckBarTheme.violet)
             }
             .font(.caption.weight(.semibold).monospacedDigit())
             .labelStyle(.titleAndIcon)
@@ -99,13 +105,17 @@ struct SystemTabView: View {
                     .font(.system(size: 23, weight: .bold, design: .rounded))
                     .monospacedDigit()
                 Spacer()
-                DeckBarPill(text: memoryPressureLabel(telemetry.memoryPressure), color: memoryPressureColor(telemetry.memoryPressure))
+                DeckBarPill(
+                    text: memoryPressureLabel(telemetry.memoryPressure),
+                    color: memoryPressureColor(telemetry.memoryPressure))
             }
             DeckBarProgressBar(value: ratio, color: memoryPressureColor(telemetry.memoryPressure), height: 7)
-            Text("\(TelemetryFormatting.byteCount(telemetry.memoryUsedBytes)) / \(TelemetryFormatting.byteCount(telemetry.memoryTotalBytes))")
-                .help(memoryDetails(telemetry.memoryBreakdown))
-                .deckBarSecondaryDigitCaption2()
-                .lineLimit(1)
+            Text(
+                "\(TelemetryFormatting.byteCount(telemetry.memoryUsedBytes)) / \(TelemetryFormatting.byteCount(telemetry.memoryTotalBytes))"
+            )
+            .help(memoryDetails(telemetry.memoryBreakdown))
+            .deckBarSecondaryDigitCaption2()
+            .lineLimit(1)
         }
     }
 
@@ -126,9 +136,13 @@ struct SystemTabView: View {
             }
             Spacer(minLength: 0)
             HStack {
-                Label("读 \(TelemetryFormatting.bytesPerSecond(telemetry.diskReadBytesPerSec))", systemImage: DeckBarSymbols.diskRead)
+                Label(
+                    "读 \(TelemetryFormatting.bytesPerSecond(telemetry.diskReadBytesPerSec))",
+                    systemImage: DeckBarSymbols.diskRead)
                 Spacer()
-                Label("写 \(TelemetryFormatting.bytesPerSecond(telemetry.diskWriteBytesPerSec))", systemImage: DeckBarSymbols.diskWrite)
+                Label(
+                    "写 \(TelemetryFormatting.bytesPerSecond(telemetry.diskWriteBytesPerSec))",
+                    systemImage: DeckBarSymbols.diskWrite)
             }
             .deckBarSecondaryDigitCaption2()
             .lineLimit(1)
@@ -153,7 +167,8 @@ struct SystemTabView: View {
     private func memoryDetails(_ details: MemoryBreakdown?) -> String {
         guard let details else { return "" }
         let bytes = TelemetryFormatting.byteCount
-        return "应用 \(bytes(details.appBytes)) · 固定 \(bytes(details.wiredBytes)) · 压缩 \(bytes(details.compressedBytes)) · 缓存 \(bytes(details.cachedFileBytes))"
+        return
+            "应用 \(bytes(details.appBytes)) · 固定 \(bytes(details.wiredBytes)) · 压缩 \(bytes(details.compressedBytes)) · 缓存 \(bytes(details.cachedFileBytes))"
     }
 
     private func diskDetails(_ telemetry: SystemSnapshot) -> String {

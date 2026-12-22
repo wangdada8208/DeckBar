@@ -45,7 +45,8 @@ public enum MenuBarSummaryFormatter {
     }
 
     public static func referenceText(enabledMetrics: Set<MenuBarMetric>) -> String {
-        MenuBarMetric.allCases.lazy.filter(enabledMetrics.contains).map(referenceSegment(for:)).joined(separator: separator)
+        MenuBarMetric.allCases.lazy.filter(enabledMetrics.contains).map(referenceSegment(for:)).joined(
+            separator: separator)
     }
 
     public static func compactNetworkRate(_ bytesPerSecond: UInt64) -> String {

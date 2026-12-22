@@ -11,21 +11,21 @@ public protocol QuotaFileSystem: Sendable {
     func filesRecursively(inDirectoryAtPath path: String, withExtension pathExtension: String?) -> [String]
 }
 
-public extension QuotaFileSystem {
-    func readText(atPath path: String, maxBytes: Int = 256 * 1024) -> String? {
+extension QuotaFileSystem {
+    public func readText(atPath path: String, maxBytes: Int = 256 * 1024) -> String? {
         guard let data = readFile(atPath: path, maxBytes: maxBytes) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
-    func readTail(atPath path: String, maxBytes: Int) -> Data? {
+    public func readTail(atPath path: String, maxBytes: Int) -> Data? {
         readFile(atPath: path, maxBytes: maxBytes).map { $0.count > maxBytes ? $0.suffix(maxBytes) : $0 }
     }
 
-    func modificationDate(atPath path: String) -> Date? {
+    public func modificationDate(atPath path: String) -> Date? {
         nil
     }
 
-    func filesRecursively(inDirectoryAtPath path: String, withExtension pathExtension: String?) -> [String] {
+    public func filesRecursively(inDirectoryAtPath path: String, withExtension pathExtension: String?) -> [String] {
         []
     }
 }

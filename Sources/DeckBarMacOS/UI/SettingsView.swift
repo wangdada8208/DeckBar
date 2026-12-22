@@ -64,7 +64,10 @@ struct SettingsView: View {
     }
 
     private var proLicenseSection: some View {
-        SettingsSection(title: "DeckBar Pro", systemImage: DeckBarSymbols.key, color: model.isProUnlocked ? DeckBarTheme.green : DeckBarTheme.amber) {
+        SettingsSection(
+            title: "DeckBar Pro", systemImage: DeckBarSymbols.key,
+            color: model.isProUnlocked ? DeckBarTheme.green : DeckBarTheme.amber
+        ) {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 8) {
                     DeckBarTextPair(
@@ -163,10 +166,13 @@ struct SettingsView: View {
                 Divider()
                     .opacity(0.35)
 
-                Toggle("显示 DeckBar 图标", isOn: Binding(
-                    get: { model.menuBarShowsIcon },
-                    set: { model.setMenuBarShowsIcon($0) }
-                ))
+                Toggle(
+                    "显示 DeckBar 图标",
+                    isOn: Binding(
+                        get: { model.menuBarShowsIcon },
+                        set: { model.setMenuBarShowsIcon($0) }
+                    )
+                )
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .font(.subheadline)
@@ -189,7 +195,9 @@ struct SettingsView: View {
                 DeckBarSettingToggle(
                     title: "启用剪贴板历史记录",
                     detail: "自动跳过密码应用与隐私标记内容。",
-                    isOn: Binding(get: { model.clipboardSettings.isRecordingEnabled }, set: { model.setClipboardRecordingEnabled($0) })
+                    isOn: Binding(
+                        get: { model.clipboardSettings.isRecordingEnabled },
+                        set: { model.setClipboardRecordingEnabled($0) })
                 )
 
                 Divider().opacity(0.35)
@@ -197,7 +205,8 @@ struct SettingsView: View {
                 DeckBarSettingToggle(
                     title: "全局快捷键呼出剪贴板（⌘⇧V）",
                     detail: "无需辅助功能权限即可打开剪贴板页。",
-                    isOn: Binding(get: { model.clipboardSettings.hotKeyEnabled }, set: { model.setClipboardHotKeyEnabled($0) })
+                    isOn: Binding(
+                        get: { model.clipboardSettings.hotKeyEnabled }, set: { model.setClipboardHotKeyEnabled($0) })
                 )
 
                 Divider().opacity(0.35)
@@ -206,7 +215,9 @@ struct SettingsView: View {
                     DeckBarSettingToggle(
                         title: "点击条目后直接粘贴",
                         detail: "已授权辅助功能时自动粘贴；未授权则仅复制。",
-                        isOn: Binding(get: { model.clipboardSettings.pasteOnSelectEnabled }, set: { model.setClipboardPasteOnSelectEnabled($0) })
+                        isOn: Binding(
+                            get: { model.clipboardSettings.pasteOnSelectEnabled },
+                            set: { model.setClipboardPasteOnSelectEnabled($0) })
                     )
 
                     if model.clipboardSettings.pasteOnSelectEnabled && !model.isAccessibilityTrusted {
@@ -231,7 +242,8 @@ struct SettingsView: View {
         SettingsSection(title: "应用更新", systemImage: DeckBarSymbols.update, color: DeckBarTheme.green) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 9) {
-                    DeckBarTextPair(title: "当前版本", detail: model.currentVersionDisplay, prominent: true, monospacedDetail: true)
+                    DeckBarTextPair(
+                        title: "当前版本", detail: model.currentVersionDisplay, prominent: true, monospacedDetail: true)
                     Spacer()
                     Button {
                         model.checkForUpdates(manual: true)
@@ -313,7 +325,8 @@ struct SettingsView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
-                        DeckBarIconBadge(systemImage: DeckBarSymbols.key, color: DeckBarTheme.violet, size: 20, iconSize: 10)
+                        DeckBarIconBadge(
+                            systemImage: DeckBarSymbols.key, color: DeckBarTheme.violet, size: 20, iconSize: 10)
                         DeckBarTextPair(title: "私有仓库凭据", detail: "只用于访问 GitHub 更新，不会写入日志。", prominent: true)
                         Spacer()
                         DeckBarPill(text: updateAuthBadgeText, color: updateAuthBadgeColor)
@@ -327,9 +340,9 @@ struct SettingsView: View {
                                 .onSubmit(saveGitHubToken)
                             HStack(spacing: 8) {
                                 Button("保存到钥匙串", action: saveGitHubToken)
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .disabled(gitHubTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .disabled(gitHubTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                                 Button("清除已存令牌") {
                                     model.clearGitHubToken()
@@ -461,7 +474,8 @@ struct SettingsView: View {
             VStack(spacing: 9) {
                 HStack {
                     DeckBarMiniBadge(size: 30)
-                    DeckBarTextPair(title: "DeckBar", detail: model.currentVersionDisplay, prominent: true, monospacedDetail: true)
+                    DeckBarTextPair(
+                        title: "DeckBar", detail: model.currentVersionDisplay, prominent: true, monospacedDetail: true)
                     Spacer()
                 }
 

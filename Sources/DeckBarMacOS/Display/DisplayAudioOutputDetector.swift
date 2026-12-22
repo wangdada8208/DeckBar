@@ -11,13 +11,15 @@ final class DisplayAudioOutputDetector: @unchecked Sendable {
             mElement: kAudioObjectPropertyElementMain
         )
         var propertySize: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            0,
-            nil,
-            &propertySize
-        ) == noErr, propertySize > 0 else {
+        guard
+            AudioObjectGetPropertyDataSize(
+                AudioObjectID(kAudioObjectSystemObject),
+                &address,
+                0,
+                nil,
+                &propertySize
+            ) == noErr, propertySize > 0
+        else {
             return []
         }
 
@@ -40,8 +42,9 @@ final class DisplayAudioOutputDetector: @unchecked Sendable {
     private func deviceInfo(for deviceID: AudioDeviceID) -> DisplayAudioOutputDevice? {
         let channels = outputChannelCount(for: deviceID)
         guard channels > 0,
-              let transport = transportType(for: deviceID),
-              transport.isVideoAudioTransport else {
+            let transport = transportType(for: deviceID),
+            transport.isVideoAudioTransport
+        else {
             return nil
         }
         return DisplayAudioOutputDevice(
@@ -59,7 +62,8 @@ final class DisplayAudioOutputDetector: @unchecked Sendable {
         )
         var propertySize: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(deviceID, &address, 0, nil, &propertySize) == noErr,
-              propertySize >= UInt32(MemoryLayout<AudioBufferList>.size) else {
+            propertySize >= UInt32(MemoryLayout<AudioBufferList>.size)
+        else {
             return 0
         }
 

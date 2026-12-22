@@ -64,7 +64,8 @@ public struct UsbCPortStatus: Identifiable, Equatable, Sendable, Codable {
         self.pdPowerWatts = try container.decodeIfPresent(Double.self, forKey: .pdPowerWatts)
         self.dpAltModeActive = try container.decode(Bool.self, forKey: .dpAltModeActive)
         self.bottleneckWarning = try container.decodeIfPresent(String.self, forKey: .bottleneckWarning)
-        self.bottleneckSeverity = try container.decodeIfPresent(UsbCBottleneckSeverity.self, forKey: .bottleneckSeverity) ?? .none
+        self.bottleneckSeverity =
+            try container.decodeIfPresent(UsbCBottleneckSeverity.self, forKey: .bottleneckSeverity) ?? .none
         self.portKind = try container.decodeIfPresent(UsbCPortKind.self, forKey: .portKind) ?? .usbC
         self.isPowerDeliveryActive = try container.decodeIfPresent(Bool.self, forKey: .isPowerDeliveryActive) ?? false
         self.realTimePowerWatts = try container.decodeIfPresent(Double.self, forKey: .realTimePowerWatts)

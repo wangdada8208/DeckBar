@@ -11,7 +11,8 @@ extension DeckBarPowerHelperError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidLeaseSeconds:
-            return "心跳租约秒数必须在 \(ClamshellLeasePolicy.minimumLeaseSeconds)…\(ClamshellLeasePolicy.maximumLeaseSeconds) 秒之间。"
+            return
+                "心跳租约秒数必须在 \(ClamshellLeasePolicy.minimumLeaseSeconds)…\(ClamshellLeasePolicy.maximumLeaseSeconds) 秒之间。"
         case .pmsetFailed(let terminationStatus):
             return "pmset 执行失败，退出码 \(terminationStatus)。"
         }

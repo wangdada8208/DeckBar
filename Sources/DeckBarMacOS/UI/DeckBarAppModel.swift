@@ -226,16 +226,18 @@ final class DeckBarAppModel {
             defaults: enablesLiveHardwareMonitors ? .standard : nil,
             enablesLiveMonitoring: enablesLiveHardwareMonitors
         )
-        let resolvedInspector = processInspector ?? (enablesLiveHardwareMonitors ? MacProcessInspector() : NoopProcessInspector())
+        let resolvedInspector =
+            processInspector ?? (enablesLiveHardwareMonitors ? MacProcessInspector() : NoopProcessInspector())
         processDrilldown = SystemProcessDrilldownController(inspector: resolvedInspector)
         let defaults = UserDefaults.standard
         launchAtLogin = SMAppService.mainApp.status == .enabled
         showsMenuBarSummary = defaults.object(forKey: "menuBar.showsSummary") as? Bool ?? true
         menuBarShowsIcon = defaults.bool(forKey: "menuBar.showsIcon")
         let defaultMetrics: Set<MenuBarMetric> = [.cpu, .network, .quota]
-        enabledMenuBarMetrics = Set(MenuBarMetric.allCases.filter { metric in
-            defaults.object(forKey: metric.defaultsKey) as? Bool ?? defaultMetrics.contains(metric)
-        })
+        enabledMenuBarMetrics = Set(
+            MenuBarMetric.allCases.filter { metric in
+                defaults.object(forKey: metric.defaultsKey) as? Bool ?? defaultMetrics.contains(metric)
+            })
         hasCompletedOnboarding = defaults.object(forKey: "app.hasCompletedOnboarding") as? Bool ?? false
         autoCheckUpdates = defaults.object(forKey: "updates.autoCheckEnabled") as? Bool ?? true
         dismissedUpdateTagName = defaults.string(forKey: "updates.dismissedTagName")
@@ -243,7 +245,8 @@ final class DeckBarAppModel {
         mouseScrollSettings = MouseScrollSettings(
             reverseExternalMouseScroll: Self.boolDefault(defaults, "mouseScroll.reverseExternal", fallback: false),
             smoothMouseScrollEnabled: Self.boolDefault(defaults, "mouseScroll.smoothEnabled", fallback: false),
-            smoothScrollStrength: defaults.object(forKey: "mouseScroll.smoothStrength") as? Double ?? MouseScrollSettings.defaultStrength
+            smoothScrollStrength: defaults.object(forKey: "mouseScroll.smoothStrength") as? Double
+                ?? MouseScrollSettings.defaultStrength
         )
         clipboardSettings = ClipboardSettings(
             isRecordingEnabled: Self.boolDefault(defaults, "clipboard.recordingEnabled", fallback: true),
@@ -310,7 +313,9 @@ final class DeckBarAppModel {
 
     func stop() {
         isRunning = false
-        lifecycleObservers.forEach { $0.0.removeObserver($0.1) }
+        for (center, observer) in lifecycleObservers {
+            center.removeObserver(observer)
+        }
         lifecycleObservers.removeAll()
         powerSourceMonitor?.stop()
         powerSourceMonitor = nil
@@ -572,7 +577,13 @@ final class DeckBarAppModel {
     }
 
     func setReverseExternalMouseScroll(_ enabled: Bool) {
-        applyBool(enabled, isEnabled: { self.mouseScrollSettings.reverseExternalMouseScroll }, set: { self.mouseScrollSettings.reverseExternalMouseScroll = $0 }, key: "mouseScroll.reverseExternal") { self.applyMouseScrollConfiguration() }
+        applyBool(
+            enabled,
+            isEnabled: { self.mouseScrollSettings.reverseExternalMouseScroll },
+            set: { self.mouseScrollSettings.reverseExternalMouseScroll = $0 },
+            key: "mouseScroll.reverseExternal",
+            apply: { self.applyMouseScrollConfiguration() }
+        )
     }
 
     func setSmoothMouseScrollEnabled(_ enabled: Bool) {
@@ -580,7 +591,13 @@ final class DeckBarAppModel {
             requestOpenSettings()
             return
         }
-        applyBool(enabled, isEnabled: { self.mouseScrollSettings.smoothMouseScrollEnabled }, set: { self.mouseScrollSettings.smoothMouseScrollEnabled = $0 }, key: "mouseScroll.smoothEnabled") { self.applyMouseScrollConfiguration() }
+        applyBool(
+            enabled,
+            isEnabled: { self.mouseScrollSettings.smoothMouseScrollEnabled },
+            set: { self.mouseScrollSettings.smoothMouseScrollEnabled = $0 },
+            key: "mouseScroll.smoothEnabled",
+            apply: { self.applyMouseScrollConfiguration() }
+        )
     }
 
     func setSmoothScrollStrength(_ strength: Double) {
@@ -605,11 +622,23 @@ final class DeckBarAppModel {
     }
 
     func setClipboardRecordingEnabled(_ enabled: Bool) {
-        applyBool(enabled, isEnabled: { self.clipboardSettings.isRecordingEnabled }, set: { self.clipboardSettings.isRecordingEnabled = $0 }, key: "clipboard.recordingEnabled") { self.clipboardMonitor?.setRecordingEnabled(enabled) }
+        applyBool(
+            enabled,
+            isEnabled: { self.clipboardSettings.isRecordingEnabled },
+            set: { self.clipboardSettings.isRecordingEnabled = $0 },
+            key: "clipboard.recordingEnabled",
+            apply: { self.clipboardMonitor?.setRecordingEnabled(enabled) }
+        )
     }
 
     func setClipboardHotKeyEnabled(_ enabled: Bool) {
-        applyBool(enabled, isEnabled: { self.clipboardSettings.hotKeyEnabled }, set: { self.clipboardSettings.hotKeyEnabled = $0 }, key: "clipboard.hotKeyEnabled") { self.hotKeyManager?.setEnabled(enabled) }
+        applyBool(
+            enabled,
+            isEnabled: { self.clipboardSettings.hotKeyEnabled },
+            set: { self.clipboardSettings.hotKeyEnabled = $0 },
+            key: "clipboard.hotKeyEnabled",
+            apply: { self.hotKeyManager?.setEnabled(enabled) }
+        )
     }
 
     func setClipboardPasteOnSelectEnabled(_ enabled: Bool) {
@@ -617,18 +646,25 @@ final class DeckBarAppModel {
             requestOpenSettings()
             return
         }
-        applyBool(enabled, isEnabled: { self.clipboardSettings.pasteOnSelectEnabled }, set: { self.clipboardSettings.pasteOnSelectEnabled = $0 }, key: "clipboard.pasteOnSelectEnabled") {
-            if enabled { self.refreshAccessibilityStatus() }
-        }
+        applyBool(
+            enabled,
+            isEnabled: { self.clipboardSettings.pasteOnSelectEnabled },
+            set: { self.clipboardSettings.pasteOnSelectEnabled = $0 },
+            key: "clipboard.pasteOnSelectEnabled",
+            apply: {
+                if enabled { self.refreshAccessibilityStatus() }
+            }
+        )
     }
 
     func selectClipboardEntry(_ entry: ClipboardEntry) {
         clipboardMonitor?.copyEntryToPasteboard(entry)
         showClipboardCopiedFeedback("已复制")
         if isFeatureUnlocked(.clipboardProFeatures),
-           clipboardSettings.pasteOnSelectEnabled,
-           enablesLiveHardwareMonitors,
-           MacAccessibilityPermission.isTrusted() {
+            clipboardSettings.pasteOnSelectEnabled,
+            enablesLiveHardwareMonitors,
+            MacAccessibilityPermission.isTrusted()
+        {
             onRequestClosePopover?()
             spawn {
                 try? await Task.sleep(for: .milliseconds(100))
@@ -697,14 +733,26 @@ final class DeckBarAppModel {
     }
 
     func setShowsMenuBarSummary(_ enabled: Bool) {
-        applyBool(enabled, isEnabled: { self.showsMenuBarSummary }, set: { self.showsMenuBarSummary = $0 }, key: "menuBar.showsSummary") {
-            self.onMenuBarChange?()
-            self.refreshSchedules()
-        }
+        applyBool(
+            enabled,
+            isEnabled: { self.showsMenuBarSummary },
+            set: { self.showsMenuBarSummary = $0 },
+            key: "menuBar.showsSummary",
+            apply: {
+                self.onMenuBarChange?()
+                self.refreshSchedules()
+            }
+        )
     }
 
     func setMenuBarShowsIcon(_ enabled: Bool) {
-        applyBool(enabled, isEnabled: { self.menuBarShowsIcon }, set: { self.menuBarShowsIcon = $0 }, key: "menuBar.showsIcon") { self.onMenuBarChange?() }
+        applyBool(
+            enabled,
+            isEnabled: { self.menuBarShowsIcon },
+            set: { self.menuBarShowsIcon = $0 },
+            key: "menuBar.showsIcon",
+            apply: { self.onMenuBarChange?() }
+        )
     }
 
     func setMenuBarItem(_ item: MenuBarMetric, enabled: Bool) {
@@ -750,10 +798,16 @@ final class DeckBarAppModel {
     }
 
     func setAutoCheckUpdates(_ enabled: Bool) {
-        applyBool(enabled, isEnabled: { self.autoCheckUpdates }, set: { self.autoCheckUpdates = $0 }, key: "updates.autoCheckEnabled") {
-            self.updateAutoCheckSchedule()
-            self.spawn { await self.updateService.setAutoCheckEnabled(enabled) }
-        }
+        applyBool(
+            enabled,
+            isEnabled: { self.autoCheckUpdates },
+            set: { self.autoCheckUpdates = $0 },
+            key: "updates.autoCheckEnabled",
+            apply: {
+                self.updateAutoCheckSchedule()
+                self.spawn { await self.updateService.setAutoCheckEnabled(enabled) }
+            }
+        )
     }
 
     func saveGitHubToken(_ token: String) {
@@ -826,7 +880,8 @@ final class DeckBarAppModel {
     func menuBarSummaryText(for metrics: Set<MenuBarMetric>, tracksTelemetry: Bool = false) -> String {
         let snapshot = tracksTelemetry ? telemetry.snapshot : latestState.telemetry
         guard !metrics.isEmpty, let telemetry = snapshot else { return "" }
-        let memoryFraction: Double? = telemetry.memoryTotalBytes > 0
+        let memoryFraction: Double? =
+            telemetry.memoryTotalBytes > 0
             ? Double(telemetry.memoryUsedBytes) / Double(telemetry.memoryTotalBytes)
             : nil
         return MenuBarSummaryFormatter.text(
@@ -840,7 +895,6 @@ final class DeckBarAppModel {
             enabledMetrics: metrics
         )
     }
-
 
     private static func makeDefaultUpdateService() -> AppUpdaterService {
         AppUpdaterService(
@@ -905,7 +959,8 @@ final class DeckBarAppModel {
             guard let self else { return }
             optimisticLevels[control] = nil
             if let item = latestState.displays.first(where: { $0.id == control.displayID }),
-               let card = displays.cards.first(where: { $0.id == control.displayID }) {
+                let card = displays.cards.first(where: { $0.id == control.displayID })
+            {
                 card.apply(withOptimisticLevels(item))
             }
         }
@@ -1001,7 +1056,8 @@ final class DeckBarAppModel {
 
     private func applyMouseScrollConfiguration() {
         guard enablesLiveHardwareMonitors, let mouseScrollController else {
-            let expected: MouseScrollTapStatus = mouseScrollSettings.requiresEventTap
+            let expected: MouseScrollTapStatus =
+                mouseScrollSettings.requiresEventTap
                 ? (isAccessibilityTrusted ? .active : .needsAccessibilityPermission)
                 : .disabled
             if mouseScrollTapStatus != expected {
@@ -1070,11 +1126,13 @@ final class DeckBarAppModel {
     }
 
     private func updateBluetoothSchedule() {
-        guard isRunning, enablesLiveHardwareMonitors, !samplingSuspended, isPopoverOpen, displayedTab == .peripherals else {
+        guard isRunning, enablesLiveHardwareMonitors, !samplingSuspended, isPopoverOpen, displayedTab == .peripherals
+        else {
             polling.cancel(.bluetooth)
             return
         }
-        polling.schedule(.bluetooth, every: .seconds(45), tolerance: .seconds(12), firstDelay: .seconds(45)) { [weak self] in
+        polling.schedule(.bluetooth, every: .seconds(45), tolerance: .seconds(12), firstDelay: .seconds(45)) {
+            [weak self] in
             await self?.performRefresh(kind: .bluetooth(allowAudioFallback: true))
         }
     }
@@ -1090,7 +1148,8 @@ final class DeckBarAppModel {
     }
 
     private func updateTelemetrySchedule() {
-        let safetyNeedsTemperature = latestState.clamshellRequested || latestState.clamshellArmed
+        let safetyNeedsTemperature =
+            latestState.clamshellRequested || latestState.clamshellArmed
             || latestState.powerKeep.preventIdleSleep != .off
         let isSystemVisible = isPopoverOpen && displayedTab == .system && !samplingSuspended
         let metrics: Set<MenuBarMetric> = showsMenuBarSummary && !samplingSuspended ? enabledMenuBarMetrics : []
@@ -1160,7 +1219,8 @@ final class DeckBarAppModel {
         }
         let now = ContinuousClock.now
         let delay = nextUpdateCheck.map { max(.zero, now.duration(to: $0)) } ?? .seconds(5)
-        polling.schedule(.updates, every: .seconds(21_600), tolerance: .seconds(900), firstDelay: delay) { [weak self] in
+        polling.schedule(.updates, every: .seconds(21_600), tolerance: .seconds(900), firstDelay: delay) {
+            [weak self] in
             guard let self else { return }
             await self.performUpdateCheck(manual: false)
             self.nextUpdateCheck = ContinuousClock.now + .seconds(21_600)
@@ -1176,18 +1236,21 @@ final class DeckBarAppModel {
         }
         let interval = AgentQuotaHub.defaultRefreshInterval
         let elapsed = quotaLastUpdatedAt.map { Date().timeIntervalSince($0) } ?? interval
-        polling.schedule(.quota, every: .seconds(interval), tolerance: .seconds(30),
-                         firstDelay: .seconds(max(0, interval - elapsed))) { [weak self] in
+        polling.schedule(
+            .quota, every: .seconds(interval), tolerance: .seconds(30),
+            firstDelay: .seconds(max(0, interval - elapsed))
+        ) { [weak self] in
             guard let self, self.isQuotaStale else { return }
             await self.performQuotaRefresh(force: false)
         }
     }
 
     private func updatePowerSchedule() {
-        let needsSafety = latestState.clamshellRequested || latestState.clamshellArmed
+        let needsSafety =
+            latestState.clamshellRequested || latestState.clamshellArmed
             || latestState.powerKeep.preventIdleSleep != .off
         let needsLiveBattery = isPopoverOpen && !samplingSuspended
-        guard isRunning, (needsSafety || needsLiveBattery), !systemSleeping else {
+        guard isRunning, needsSafety || needsLiveBattery, !systemSleeping else {
             polling.cancel(.power)
             return
         }
@@ -1305,20 +1368,30 @@ final class DeckBarAppModel {
             latestState = newState
             if oldState.displays != newState.displays { displays.apply(newState.displays.map(withOptimisticLevels)) }
             if displayError != newState.displayError { displayError = newState.displayError }
-            if externalOnlyModeRequested != newState.externalOnlyModeRequested { externalOnlyModeRequested = newState.externalOnlyModeRequested }
+            if externalOnlyModeRequested != newState.externalOnlyModeRequested {
+                externalOnlyModeRequested = newState.externalOnlyModeRequested
+            }
             if batteryStatus != newState.batteryStatus { batteryStatus = newState.batteryStatus }
             if powerKeep != newState.powerKeep { powerKeep = newState.powerKeep }
             if clamshellArmed != newState.clamshellArmed { clamshellArmed = newState.clamshellArmed }
             if clamshellRequested != newState.clamshellRequested { clamshellRequested = newState.clamshellRequested }
-            if clamshellHelperStatus != newState.clamshellHelperStatus { clamshellHelperStatus = newState.clamshellHelperStatus }
-            if clamshellSafetyExplanation != newState.clamshellSafetyExplanation { clamshellSafetyExplanation = newState.clamshellSafetyExplanation }
+            if clamshellHelperStatus != newState.clamshellHelperStatus {
+                clamshellHelperStatus = newState.clamshellHelperStatus
+            }
+            if clamshellSafetyExplanation != newState.clamshellSafetyExplanation {
+                clamshellSafetyExplanation = newState.clamshellSafetyExplanation
+            }
             if clamshellError != newState.clamshellError { clamshellError = newState.clamshellError }
             if powerError != newState.powerError { powerError = newState.powerError }
             if usbCPorts != newState.usbCPorts { usbCPorts = newState.usbCPorts }
             if usbCError != newState.usbCError { usbCError = newState.usbCError }
             if externalVolumes != newState.externalVolumes { externalVolumes = newState.externalVolumes }
-            if scannedBluetoothDevices != newState.bluetoothPeripherals { scannedBluetoothDevices = newState.bluetoothPeripherals }
-            if agentQuotaSnapshots != newState.agentQuotaSnapshots { agentQuotaSnapshots = newState.agentQuotaSnapshots }
+            if scannedBluetoothDevices != newState.bluetoothPeripherals {
+                scannedBluetoothDevices = newState.bluetoothPeripherals
+            }
+            if agentQuotaSnapshots != newState.agentQuotaSnapshots {
+                agentQuotaSnapshots = newState.agentQuotaSnapshots
+            }
             if agentQuotaError != newState.agentQuotaError { agentQuotaError = newState.agentQuotaError }
 
             if telemetry.snapshot != newState.telemetry || telemetry.error != newState.telemetryError {
@@ -1333,16 +1406,19 @@ final class DeckBarAppModel {
             }
             if showsMenuBarSummary {
                 let metrics = enabledMenuBarMetrics
-                let oldMenu = MenuBarVisualSnapshot(metrics: metrics, telemetry: oldState.telemetry,
-                                                    quotaRemaining: oldState.agentQuotaMenuSummary?.lowestRemainingPercent,
-                                                    showsIcon: menuBarShowsIcon)
-                let newMenu = MenuBarVisualSnapshot(metrics: metrics, telemetry: newState.telemetry,
-                                                    quotaRemaining: newState.agentQuotaMenuSummary?.lowestRemainingPercent,
-                                                    showsIcon: menuBarShowsIcon)
+                let oldMenu = MenuBarVisualSnapshot(
+                    metrics: metrics, telemetry: oldState.telemetry,
+                    quotaRemaining: oldState.agentQuotaMenuSummary?.lowestRemainingPercent,
+                    showsIcon: menuBarShowsIcon)
+                let newMenu = MenuBarVisualSnapshot(
+                    metrics: metrics, telemetry: newState.telemetry,
+                    quotaRemaining: newState.agentQuotaMenuSummary?.lowestRemainingPercent,
+                    showsIcon: menuBarShowsIcon)
                 if oldMenu != newMenu { onMenuBarChange?() }
             }
             if oldState.clamshellRequested != newState.clamshellRequested
-                || oldState.clamshellArmed != newState.clamshellArmed || oldState.powerKeep != newState.powerKeep {
+                || oldState.clamshellArmed != newState.clamshellArmed || oldState.powerKeep != newState.powerKeep
+            {
                 updateTelemetrySchedule()
                 updatePowerSchedule()
             }

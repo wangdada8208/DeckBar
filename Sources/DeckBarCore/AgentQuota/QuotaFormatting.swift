@@ -18,8 +18,9 @@ public struct AgentQuotaWindow: Identifiable, Equatable, Sendable, Codable {
     static func redacting(_ windows: [Self], secrets: [String]) -> [Self] {
         func redact(_ text: String) -> String { QuotaSecretRedactor.redact(text, secrets: secrets) }
         return windows.map {
-            Self(id: redact($0.id), label: redact($0.label), remainingPercent: $0.remainingPercent,
-                 resetsAt: $0.resetsAt, detail: $0.detail.map(redact))
+            Self(
+                id: redact($0.id), label: redact($0.label), remainingPercent: $0.remainingPercent,
+                resetsAt: $0.resetsAt, detail: $0.detail.map(redact))
         }
     }
 
@@ -33,7 +34,7 @@ public struct AgentQuotaWindow: Identifiable, Equatable, Sendable, Codable {
                 return lhs.remainingPercent < rhs.remainingPercent
             }
             switch (lhs.resetsAt, rhs.resetsAt) {
-            case let (left?, right?):
+            case (let left?, let right?):
                 return left < right
             case (_?, nil):
                 return true

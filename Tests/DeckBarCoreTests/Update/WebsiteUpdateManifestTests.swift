@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DeckBarCore
 
 final class WebsiteUpdateManifestTests: XCTestCase, @unchecked Sendable {
@@ -28,7 +29,8 @@ final class WebsiteUpdateManifestTests: XCTestCase, @unchecked Sendable {
 
     func testRejectsMissingArchitectureInWebsiteManifest() {
         let data = manifestJSON(version: "0.12.0", build: 13, sha256: validSHA, size: 123_456)
-        XCTAssertThrowsError(try GitHubReleaseParser.parseWebsiteManifest(data: data, architecture: "x86_64")) { error in
+        XCTAssertThrowsError(try GitHubReleaseParser.parseWebsiteManifest(data: data, architecture: "x86_64")) {
+            error in
             XCTAssertEqual(error as? UpdateFailure, .noCompatibleAsset(architecture: "x86_64"))
         }
     }
@@ -37,7 +39,9 @@ final class WebsiteUpdateManifestTests: XCTestCase, @unchecked Sendable {
         let config = AppUpdateConfig.default
         XCTAssertEqual(config.resolvedManifestURL(environment: [:]), AppUpdateConfig.defaultWebsiteManifestURL)
         XCTAssertEqual(
-            config.resolvedManifestURL(environment: ["DECKBAR_UPDATE_MANIFEST_URL": "http://localhost:8787/api/updates/latest.json"]),
+            config.resolvedManifestURL(environment: [
+                "DECKBAR_UPDATE_MANIFEST_URL": "http://localhost:8787/api/updates/latest.json"
+            ]),
             "http://localhost:8787/api/updates/latest.json"
         )
     }
@@ -108,7 +112,9 @@ private actor MockManifestNetwork: UpdateNetworkBackend {
         self.response = response
     }
 
-    func fetchLatestRelease(config: AppUpdateConfig, authentication: UpdateAuthentication) async throws -> UpdateHTTPResponse {
+    func fetchLatestRelease(config: AppUpdateConfig, authentication: UpdateAuthentication) async throws
+        -> UpdateHTTPResponse
+    {
         response
     }
 
@@ -123,7 +129,8 @@ private actor MockManifestNetwork: UpdateNetworkBackend {
         progress: @escaping @Sendable (Double) async -> Void
     ) async throws -> URL {
         await progress(1.0)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("manifest-test-\(UUID().uuidString).zip")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "manifest-test-\(UUID().uuidString).zip")
         try Data("zip".utf8).write(to: url)
         return url
     }
@@ -132,7 +139,9 @@ private actor MockManifestNetwork: UpdateNetworkBackend {
 private actor MockManifestInstaller: UpdateInstallerBackend {
     private(set) var lastSHA: String?
 
-    func verifyAndStage(update: AvailableUpdate, archiveURL: URL, expectedSHA256: String) async throws -> UpdateStagedInstallation {
+    func verifyAndStage(update: AvailableUpdate, archiveURL: URL, expectedSHA256: String) async throws
+        -> UpdateStagedInstallation
+    {
         lastSHA = expectedSHA256
         return UpdateStagedInstallation(
             version: update.version,

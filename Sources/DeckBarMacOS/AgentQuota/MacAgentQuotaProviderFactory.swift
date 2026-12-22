@@ -1,5 +1,5 @@
-import Foundation
 import DeckBarCore
+import Foundation
 
 public enum MacAgentQuotaProviderFactory {
     public static func makeDefaultProviders(
@@ -59,7 +59,8 @@ public enum MacCursorCredentialReader {
                 return nil
             }
             guard sqlite3_step(statement) == SQLITE_ROW,
-                  let valuePointer = sqlite3_column_text(statement, 0) else {
+                let valuePointer = sqlite3_column_text(statement, 0)
+            else {
                 return nil
             }
             let value = String(cString: valuePointer)
@@ -72,7 +73,8 @@ public enum MacCursorCredentialReader {
         guard !trimmed.isEmpty else { return nil }
         if trimmed.hasPrefix("{"), let data = trimmed.data(using: .utf8) {
             guard let rawObject = try? JSONSerialization.jsonObject(with: data),
-                  let object = rawObject as? [String: Any] else {
+                let object = rawObject as? [String: Any]
+            else {
                 return nil
             }
             for key in ["accessToken", "access_token", "token"] {

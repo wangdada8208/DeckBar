@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import DeckBarCore
 
 actor IntegrationUsbCBackend: UsbCBackend {
@@ -55,7 +56,8 @@ actor IntegrationVolumeBackend: ExternalVolumeBackend {
     private let started: AsyncStream<Void>.Continuation?
     private let gate: AsyncStream<Void>?
 
-    init(volumes: [ExternalVolumeInfo], started: AsyncStream<Void>.Continuation? = nil, gate: AsyncStream<Void>? = nil) {
+    init(volumes: [ExternalVolumeInfo], started: AsyncStream<Void>.Continuation? = nil, gate: AsyncStream<Void>? = nil)
+    {
         self.volumes = volumes
         self.started = started
         self.gate = gate
@@ -111,7 +113,8 @@ final class IntegratedCoordinatorTests: XCTestCase {
 
     private func makeBase(
         temperature: Double = 50,
-        battery: BatteryStatus = BatteryStatus(percentage: BatteryPercentage(clamping: 80), isCharging: false, isOnACPower: true),
+        battery: BatteryStatus = BatteryStatus(
+            percentage: BatteryPercentage(clamping: 80), isCharging: false, isOnACPower: true),
         clamshell: IntegrationClamshellBackend = IntegrationClamshellBackend(),
         quotaHub: AgentQuotaHub? = nil,
         usbC: UsbCInspectorService? = nil,
@@ -147,7 +150,8 @@ final class IntegratedCoordinatorTests: XCTestCase {
         let battery = BatteryStatus(percentage: BatteryPercentage(clamping: 80), isCharging: false, isOnACPower: true)
         let (coordinator, _, power, clamshell) = makeBase(battery: battery)
         await coordinator.setClamshellEnabled(true)
-        await power.setBattery(BatteryStatus(percentage: BatteryPercentage(clamping: 15), isCharging: false, isOnACPower: false))
+        await power.setBattery(
+            BatteryStatus(percentage: BatteryPercentage(clamping: 15), isCharging: false, isOnACPower: false))
 
         _ = await coordinator.evaluatePowerSafety()
         let state = await coordinator.state
@@ -244,8 +248,9 @@ final class IntegratedCoordinatorTests: XCTestCase {
     }
 
     func testStateRevisionIncreasesOnEveryMutation() async {
-        let display = DisplayItem(id: DisplayID(1), name: "Display", isBuiltIn: true, isOnline: true,
-                                  controlMode: .appleNative, brightness: NormalizedLevel(0.4), volume: nil)
+        let display = DisplayItem(
+            id: DisplayID(1), name: "Display", isBuiltIn: true, isOnline: true,
+            controlMode: .appleNative, brightness: NormalizedLevel(0.4), volume: nil)
         let (coordinator, _, _, _) = makeBase(initialDisplays: [display])
         let initial = await coordinator.stateRevision
         await coordinator.refreshPowerSource()
@@ -278,7 +283,8 @@ final class IntegratedCoordinatorTests: XCTestCase {
     }
 
     func testVolumeEjectIsMarkedEjectingWhileInFlight() async {
-        let volume = ExternalVolumeInfo(id: "vol-1", name: "USB", mountPath: "/Volumes/USB", totalBytes: 10, availableBytes: 5)
+        let volume = ExternalVolumeInfo(
+            id: "vol-1", name: "USB", mountPath: "/Volumes/USB", totalBytes: 10, availableBytes: 5)
         let started = AsyncStream<Void>.makeStream()
         let gate = AsyncStream<Void>.makeStream()
         let backend = IntegrationVolumeBackend(volumes: [volume], started: started.continuation, gate: gate.stream)
@@ -295,7 +301,8 @@ final class IntegratedCoordinatorTests: XCTestCase {
     }
 
     func testMarkVolumesEjectingBumpsRevision() async {
-        let volume = ExternalVolumeInfo(id: "vol-1", name: "USB", mountPath: "/Volumes/USB", totalBytes: 10, availableBytes: 5)
+        let volume = ExternalVolumeInfo(
+            id: "vol-1", name: "USB", mountPath: "/Volumes/USB", totalBytes: 10, availableBytes: 5)
         let backend = IntegrationVolumeBackend(volumes: [volume])
         let (coordinator, _, _, _) = makeBase(volumes: backend)
         _ = await coordinator.refreshExternalVolumes()

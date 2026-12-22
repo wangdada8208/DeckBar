@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DeckBarCore
 
 final class UsbCBottleneckAnalyzerTests: XCTestCase {
@@ -235,7 +236,6 @@ final class UsbCBottleneckAnalyzerTests: XCTestCase {
         XCTAssertNil(UsbCBottleneckAnalyzer.powerDeliverySummary(voltageVolts: nil, currentAmps: nil, watts: nil))
     }
 
-
     func test480WithoutCapabilityEvidenceStillWarnsButNotesMissingEvidence() {
         let input = UsbCAnalysisInput(
             isConnected: true,
@@ -267,7 +267,8 @@ final class UsbCBottleneckAnalyzerTests: XCTestCase {
 
     func testLinkProtocolHandlesZeroAndOutOfRangeSpeeds() {
         func protocolFor(_ speed: Int) -> String {
-            UsbCBottleneckAnalyzer.analyze(UsbCAnalysisInput(isConnected: true, negotiatedSpeedMbps: speed)).linkProtocol
+            UsbCBottleneckAnalyzer.analyze(UsbCAnalysisInput(isConnected: true, negotiatedSpeedMbps: speed))
+                .linkProtocol
         }
         XCTAssertEqual(protocolFor(0), "USB-C（速率未报告）")
         XCTAssertEqual(protocolFor(-1), "速率异常")

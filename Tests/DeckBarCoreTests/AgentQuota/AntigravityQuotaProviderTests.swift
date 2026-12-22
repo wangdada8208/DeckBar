@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import DeckBarCore
 
 final class AntigravityQuotaProviderTests: XCTestCase {
@@ -34,15 +35,15 @@ final class AntigravityQuotaProviderTests: XCTestCase {
 
     func testAgentTankStyleUsageModelsAreParsed() async {
         let json = """
-        {
-          "usage": {
-            "models": [
-              {"model":"Gemini · Five Hour Limit Remaining","usageLeft":90.3,"resetsAt":"\(iso8601String(TestClock.date(secondsFromNow: 3600)))"},
-              {"model":"Claude and GPT · Weekly Limit Remaining","usageLeft":12.5,"resetsAt":"\(iso8601String(TestClock.date(secondsFromNow: 86400)))"}
-            ]
-          }
-        }
-        """
+            {
+              "usage": {
+                "models": [
+                  {"model":"Gemini · Five Hour Limit Remaining","usageLeft":90.3,"resetsAt":"\(iso8601String(TestClock.date(secondsFromNow: 3600)))"},
+                  {"model":"Claude and GPT · Weekly Limit Remaining","usageLeft":12.5,"resetsAt":"\(iso8601String(TestClock.date(secondsFromNow: 86400)))"}
+                ]
+              }
+            }
+            """
         let fs = FakeQuotaFileSystem(files: [cachePath: json])
         let snapshot = await AntigravityQuotaProvider(fileSystem: fs, now: { TestClock.now }).fetchQuota()
 
@@ -53,8 +54,8 @@ final class AntigravityQuotaProviderTests: XCTestCase {
 
     func testContextWindowPercentOutsideQuotaSectionIsNotMisreadAsAccountQuota() async {
         let json = """
-        {"contextWindow":{"remaining_percent":3},"session":{"percentUsed":90}}
-        """
+            {"contextWindow":{"remaining_percent":3},"session":{"percentUsed":90}}
+            """
         let fs = FakeQuotaFileSystem(files: [cachePath: json])
         let snapshot = await AntigravityQuotaProvider(fileSystem: fs, now: { TestClock.now }).fetchQuota()
         XCTAssertNil(snapshot.remainingPercent)
@@ -66,11 +67,14 @@ final class AntigravityQuotaProviderTests: XCTestCase {
             cachePath: "{ broken json",
             credentialsPath: credentialText()
         ])
-        let http = MockQuotaHTTPClient(result: .success(QuotaHTTPResponse(
-            statusCode: 200,
-            data: jsonData(["buckets": [["modelId": "gemini-pro", "remainingFraction": 0.44]]])
-        )))
-        let snapshot = await AntigravityQuotaProvider(fileSystem: fs, httpClient: http, now: { TestClock.now }).fetchQuota()
+        let http = MockQuotaHTTPClient(
+            result: .success(
+                QuotaHTTPResponse(
+                    statusCode: 200,
+                    data: jsonData(["buckets": [["modelId": "gemini-pro", "remainingFraction": 0.44]]])
+                )))
+        let snapshot = await AntigravityQuotaProvider(fileSystem: fs, httpClient: http, now: { TestClock.now })
+            .fetchQuota()
         XCTAssertEqual(snapshot.status, .ok)
         XCTAssertEqual(snapshot.remainingPercent ?? -1, 44, accuracy: 0.001)
     }
@@ -104,7 +108,8 @@ final class AntigravityQuotaProviderTests: XCTestCase {
             ])
         )
         let http = MockQuotaHTTPClient(result: .success(response))
-        let provider = AntigravityQuotaProvider(fileSystem: credentialFileSystem(), httpClient: http, now: { TestClock.now })
+        let provider = AntigravityQuotaProvider(
+            fileSystem: credentialFileSystem(), httpClient: http, now: { TestClock.now })
 
         let snapshot = await provider.fetchQuota()
 
@@ -127,13 +132,17 @@ final class AntigravityQuotaProviderTests: XCTestCase {
 
     func testBadLiveJSONReturnsUnavailable() async {
         let http = MockQuotaHTTPClient(result: .success(QuotaHTTPResponse(statusCode: 200, data: Data("bad".utf8))))
-        let snapshot = await AntigravityQuotaProvider(fileSystem: credentialFileSystem(), httpClient: http, now: { TestClock.now }).fetchQuota()
+        let snapshot = await AntigravityQuotaProvider(
+            fileSystem: credentialFileSystem(), httpClient: http, now: { TestClock.now }
+        ).fetchQuota()
         XCTAssertEqual(snapshot.status, .unavailable)
     }
 
     func testNetworkTimeoutReturnsUnavailable() async {
         let http = MockQuotaHTTPClient(result: .failure(.timeout))
-        let snapshot = await AntigravityQuotaProvider(fileSystem: credentialFileSystem(), httpClient: http, now: { TestClock.now }).fetchQuota()
+        let snapshot = await AntigravityQuotaProvider(
+            fileSystem: credentialFileSystem(), httpClient: http, now: { TestClock.now }
+        ).fetchQuota()
         XCTAssertEqual(snapshot.status, .unavailable)
         XCTAssertTrue(snapshot.usageSummary.contains("超时"))
     }
@@ -146,7 +155,9 @@ final class AntigravityQuotaProviderTests: XCTestCase {
             ])
         )
         let http = MockQuotaHTTPClient(result: .success(response))
-        let snapshot = await AntigravityQuotaProvider(fileSystem: credentialFileSystem(), httpClient: http, now: { TestClock.now }).fetchQuota()
+        let snapshot = await AntigravityQuotaProvider(
+            fileSystem: credentialFileSystem(), httpClient: http, now: { TestClock.now }
+        ).fetchQuota()
         let requests = await http.requests()
 
         XCTAssertEqual(requests.first?.method, .post)

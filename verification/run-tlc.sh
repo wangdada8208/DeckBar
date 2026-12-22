@@ -34,9 +34,13 @@ result=0
 for config in "$verification_dir"/tla/*."$config_extension"; do
     model=$(basename -- "$config" ".$config_extension")
     [[ -z $model_filter || $model == "$model_filter" ]] || continue
-    while read -r kind invariant rest; do
+    invariants=()
+    while read -r kind invariant _; do
         [[ $kind == INVARIANT ]] || continue
         [[ -z $invariant_filter || $invariant == "$invariant_filter" ]] || continue
+        invariants+=("$invariant")
+    done < "$config"
+    for invariant in "${invariants[@]}"; do
         run_dir="$scratch/$model/$invariant"
         mkdir -p -- "$run_dir"
         if $mutation; then
@@ -67,7 +71,7 @@ for config in "$verification_dir"/tla/*."$config_extension"; do
             printf 'Unexpected TLC result for %s.%s (exit %s)\n' "$model" "$invariant" "$tlc_status" >&2
             result=2
         fi
-    done < "$config"
+    done
 done
 
 if ! $matched; then

@@ -11,7 +11,8 @@ struct ProFeatureLockCard: View {
         DeckBarCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    DeckBarIconBadge(systemImage: DeckBarSymbols.lock, color: DeckBarTheme.amber, size: 28, iconSize: 12)
+                    DeckBarIconBadge(
+                        systemImage: DeckBarSymbols.lock, color: DeckBarTheme.amber, size: 28, iconSize: 12)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
                             Text(feature.displayName)

@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DeckBarCore
 
 final class GitHubReleaseParserTests: XCTestCase {
@@ -48,7 +49,9 @@ final class GitHubReleaseParserTests: XCTestCase {
     }
 
     func testInvalidTagThrowsVersionError() {
-        XCTAssertThrowsError(try GitHubReleaseParser.parseLatestRelease(data: releaseJSON(tagName: "next"), architecture: "arm64")) { error in
+        XCTAssertThrowsError(
+            try GitHubReleaseParser.parseLatestRelease(data: releaseJSON(tagName: "next"), architecture: "arm64")
+        ) { error in
             XCTAssertEqual(error as? UpdateFailure, .invalidReleaseVersion("next"))
         }
     }
@@ -62,19 +65,24 @@ final class GitHubReleaseParserTests: XCTestCase {
 
     func testParsesChecksumWithBinaryMarkerAndUppercaseHex() throws {
         let uppercase = String(repeating: "A", count: 64)
-        let parsed = try GitHubReleaseParser.parseSHA256Sums("\(uppercase) *DeckBar-v0.3.0-arm64.zip", fileName: "DeckBar-v0.3.0-arm64.zip")
+        let parsed = try GitHubReleaseParser.parseSHA256Sums(
+            "\(uppercase) *DeckBar-v0.3.0-arm64.zip", fileName: "DeckBar-v0.3.0-arm64.zip")
         XCTAssertEqual(parsed, uppercase.lowercased())
     }
 
     func testMissingChecksumEntryThrows() {
         let text = "\(String(repeating: "a", count: 64))  other.zip\n"
-        XCTAssertThrowsError(try GitHubReleaseParser.parseSHA256Sums(text, fileName: "DeckBar-v0.3.0-arm64.zip")) { error in
+        XCTAssertThrowsError(try GitHubReleaseParser.parseSHA256Sums(text, fileName: "DeckBar-v0.3.0-arm64.zip")) {
+            error in
             XCTAssertEqual(error as? UpdateFailure, .checksumMissing(fileName: "DeckBar-v0.3.0-arm64.zip"))
         }
     }
 
     func testMalformedChecksumForTargetThrows() {
-        XCTAssertThrowsError(try GitHubReleaseParser.parseSHA256Sums("not-a-hash  DeckBar-v0.3.0-arm64.zip", fileName: "DeckBar-v0.3.0-arm64.zip")) { error in
+        XCTAssertThrowsError(
+            try GitHubReleaseParser.parseSHA256Sums(
+                "not-a-hash  DeckBar-v0.3.0-arm64.zip", fileName: "DeckBar-v0.3.0-arm64.zip")
+        ) { error in
             XCTAssertEqual(error as? UpdateFailure, .invalidChecksumManifest)
         }
     }

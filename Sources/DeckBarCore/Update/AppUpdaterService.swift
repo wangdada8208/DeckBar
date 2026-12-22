@@ -1,7 +1,8 @@
 import Foundation
 
 public protocol UpdateNetworkBackend: Sendable {
-    func fetchLatestRelease(config: AppUpdateConfig, authentication: UpdateAuthentication) async throws -> UpdateHTTPResponse
+    func fetchLatestRelease(config: AppUpdateConfig, authentication: UpdateAuthentication) async throws
+        -> UpdateHTTPResponse
     func downloadAssetData(_ asset: ReleaseAsset, authentication: UpdateAuthentication) async throws -> Data
     func downloadAssetToFile(
         _ asset: ReleaseAsset,
@@ -11,7 +12,8 @@ public protocol UpdateNetworkBackend: Sendable {
 }
 
 public protocol UpdateInstallerBackend: Sendable {
-    func verifyAndStage(update: AvailableUpdate, archiveURL: URL, expectedSHA256: String) async throws -> UpdateStagedInstallation
+    func verifyAndStage(update: AvailableUpdate, archiveURL: URL, expectedSHA256: String) async throws
+        -> UpdateStagedInstallation
     func scheduleInstallation(of stagedInstallation: UpdateStagedInstallation) async throws
 }
 
@@ -96,7 +98,8 @@ public actor AppUpdaterService {
         if !manual {
             guard config.autoCheckEnabled else { return false }
             if let lastAutomaticCheckAt,
-               clock.now().timeIntervalSince(lastAutomaticCheckAt) < config.checkIntervalSeconds {
+                clock.now().timeIntervalSince(lastAutomaticCheckAt) < config.checkIntervalSeconds
+            {
                 return false
             }
         }
@@ -118,7 +121,9 @@ public actor AppUpdaterService {
                 isChecking = false
                 return false
             }
-            if let failure = GitHubReleaseParser.failure(forHTTPStatus: response.statusCode, responseBody: response.data) {
+            if let failure = GitHubReleaseParser.failure(
+                forHTTPStatus: response.statusCode, responseBody: response.data)
+            {
                 throw failure
             }
             let update = try GitHubReleaseParser.parseLatestRelease(data: response.data, architecture: architecture)
@@ -174,7 +179,8 @@ public actor AppUpdaterService {
                 guard let checksumAsset = update.checksumAsset else {
                     throw UpdateFailure.checksumManifestMissing
                 }
-                let checksumData = try await networkBackend.downloadAssetData(checksumAsset, authentication: authentication)
+                let checksumData = try await networkBackend.downloadAssetData(
+                    checksumAsset, authentication: authentication)
                 guard generation == operationGeneration else {
                     isInstalling = false
                     return false

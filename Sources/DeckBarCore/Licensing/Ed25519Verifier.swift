@@ -48,32 +48,32 @@ public enum Ed25519PureSwift {
 
 enum SHA512 {
     private static let k: [UInt64] = [
-        0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc,
-        0x3956c25bf348b538, 0x59f111f1b605d019, 0x923f82a4af194f9b, 0xab1c5ed5da6d8118,
-        0xd807aa98a3030242, 0x12835b0145706fbe, 0x243185be4ee4b28c, 0x550c7dc3d5ffb4e2,
-        0x72be5d74f27b896f, 0x80deb1fe3b1696b1, 0x9bdc06a725c71235, 0xc19bf174cf692694,
-        0xe49b69c19ef14ad2, 0xefbe4786384f25e3, 0x0fc19dc68b8cd5b5, 0x240ca1cc77ac9c65,
-        0x2de92c6f592b0275, 0x4a7484aa6ea6e483, 0x5cb0a9dcbd41fbd4, 0x76f988da831153b5,
-        0x983e5152ee66dfab, 0xa831c66d2db43210, 0xb00327c898fb213f, 0xbf597fc7beef0ee4,
-        0xc6e00bf33da88fc2, 0xd5a79147930aa725, 0x06ca6351e003826f, 0x142929670a0e6e70,
-        0x27b70a8546d22ffc, 0x2e1b21385c26c926, 0x4d2c6dfc5ac42aed, 0x53380d139d95b3df,
-        0x650a73548baf63de, 0x766a0abb3c77b2a8, 0x81c2c92e47edaee6, 0x92722c851482353b,
-        0xa2bfe8a14cf10364, 0xa81a664bbc423001, 0xc24b8b70d0f89791, 0xc76c51a30654be30,
-        0xd192e819d6ef5218, 0xd69906245565a910, 0xf40e35855771202a, 0x106aa07032bbd1b8,
-        0x19a4c116b8d2d0c8, 0x1e376c085141ab53, 0x2748774cdf8eeb99, 0x34b0bcb5e19b48a8,
-        0x391c0cb3c5c95a63, 0x4ed8aa4ae3418acb, 0x5b9cca4f7763e373, 0x682e6ff3d6b2b8a3,
-        0x748f82ee5defb2fc, 0x78a5636f43172f60, 0x84c87814a1f0ab72, 0x8cc702081a6439ec,
-        0x90befffa23631e28, 0xa4506cebde82bde9, 0xbef9a3f7b2c67915, 0xc67178f2e372532b,
-        0xca273eceea26619c, 0xd186b8c721c0c207, 0xeada7dd6cde0eb1e, 0xf57d4f7fee6ed178,
-        0x06f067aa72176fba, 0x0a637dc5a2c898a6, 0x113f9804bef90dae, 0x1b710b35131c471b,
-        0x28db77f523047d84, 0x32caab7b40c72493, 0x3c9ebe0a15c9bebc, 0x431d67c49c100d4c,
-        0x4cc5d4becb3e42b6, 0x597f299cfc657e2a, 0x5fcb6fab3ad6faec, 0x6c44198c4a475817
+        0x428a_2f98_d728_ae22, 0x7137_4491_23ef_65cd, 0xb5c0_fbcf_ec4d_3b2f, 0xe9b5_dba5_8189_dbbc,
+        0x3956_c25b_f348_b538, 0x59f1_11f1_b605_d019, 0x923f_82a4_af19_4f9b, 0xab1c_5ed5_da6d_8118,
+        0xd807_aa98_a303_0242, 0x1283_5b01_4570_6fbe, 0x2431_85be_4ee4_b28c, 0x550c_7dc3_d5ff_b4e2,
+        0x72be_5d74_f27b_896f, 0x80de_b1fe_3b16_96b1, 0x9bdc_06a7_25c7_1235, 0xc19b_f174_cf69_2694,
+        0xe49b_69c1_9ef1_4ad2, 0xefbe_4786_384f_25e3, 0x0fc1_9dc6_8b8c_d5b5, 0x240c_a1cc_77ac_9c65,
+        0x2de9_2c6f_592b_0275, 0x4a74_84aa_6ea6_e483, 0x5cb0_a9dc_bd41_fbd4, 0x76f9_88da_8311_53b5,
+        0x983e_5152_ee66_dfab, 0xa831_c66d_2db4_3210, 0xb003_27c8_98fb_213f, 0xbf59_7fc7_beef_0ee4,
+        0xc6e0_0bf3_3da8_8fc2, 0xd5a7_9147_930a_a725, 0x06ca_6351_e003_826f, 0x1429_2967_0a0e_6e70,
+        0x27b7_0a85_46d2_2ffc, 0x2e1b_2138_5c26_c926, 0x4d2c_6dfc_5ac4_2aed, 0x5338_0d13_9d95_b3df,
+        0x650a_7354_8baf_63de, 0x766a_0abb_3c77_b2a8, 0x81c2_c92e_47ed_aee6, 0x9272_2c85_1482_353b,
+        0xa2bf_e8a1_4cf1_0364, 0xa81a_664b_bc42_3001, 0xc24b_8b70_d0f8_9791, 0xc76c_51a3_0654_be30,
+        0xd192_e819_d6ef_5218, 0xd699_0624_5565_a910, 0xf40e_3585_5771_202a, 0x106a_a070_32bb_d1b8,
+        0x19a4_c116_b8d2_d0c8, 0x1e37_6c08_5141_ab53, 0x2748_774c_df8e_eb99, 0x34b0_bcb5_e19b_48a8,
+        0x391c_0cb3_c5c9_5a63, 0x4ed8_aa4a_e341_8acb, 0x5b9c_ca4f_7763_e373, 0x682e_6ff3_d6b2_b8a3,
+        0x748f_82ee_5def_b2fc, 0x78a5_636f_4317_2f60, 0x84c8_7814_a1f0_ab72, 0x8cc7_0208_1a64_39ec,
+        0x90be_fffa_2363_1e28, 0xa450_6ceb_de82_bde9, 0xbef9_a3f7_b2c6_7915, 0xc671_78f2_e372_532b,
+        0xca27_3ece_ea26_619c, 0xd186_b8c7_21c0_c207, 0xeada_7dd6_cde0_eb1e, 0xf57d_4f7f_ee6e_d178,
+        0x06f0_67aa_7217_6fba, 0x0a63_7dc5_a2c8_98a6, 0x113f_9804_bef9_0dae, 0x1b71_0b35_131c_471b,
+        0x28db_77f5_2304_7d84, 0x32ca_ab7b_40c7_2493, 0x3c9e_be0a_15c9_bebc, 0x431d_67c4_9c10_0d4c,
+        0x4cc5_d4be_cb3e_42b6, 0x597f_299c_fc65_7e2a, 0x5fcb_6fab_3ad6_faec, 0x6c44_198c_4a47_5817
     ]
 
     static func hash(_ message: [UInt8]) -> [UInt8] {
         var h: [UInt64] = [
-            0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
-            0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179
+            0x6a09_e667_f3bc_c908, 0xbb67_ae85_84ca_a73b, 0x3c6e_f372_fe94_f82b, 0xa54f_f53a_5f1d_36f1,
+            0x510e_527f_ade6_82d1, 0x9b05_688c_2b3e_6c1f, 0x1f83_d9ab_fb41_bd6b, 0x5be0_cd19_137e_2179
         ]
 
         let bitLength = UInt64(message.count) &* 8
@@ -104,8 +104,14 @@ enum SHA512 {
                 w[i] = w[i - 16] &+ s0 &+ w[i - 7] &+ s1
             }
 
-            var a = h[0], b = h[1], c = h[2], d = h[3]
-            var e = h[4], f = h[5], g = h[6], hh = h[7]
+            var a = h[0]
+            var b = h[1]
+            var c = h[2]
+            var d = h[3]
+            var e = h[4]
+            var f = h[5]
+            var g = h[6]
+            var hh = h[7]
 
             for i in 0..<80 {
                 let s1 = rotr(e, 14) ^ rotr(e, 18) ^ rotr(e, 41)
@@ -155,49 +161,77 @@ enum SHA512 {
 
 private struct FieldElement {
     // Each limb fits comfortably in Int64; carries keep limbs in ~[0, 65535].
-    var v: (
-        Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64,
-        Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64
-    )
+    var v:
+        (
+            Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64,
+            Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64
+        )
 
     static let zero = FieldElement(v: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     static let one = FieldElement(v: (1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
     // d = -121665 / 121666 mod p
-    static let d = FieldElement(v: (
-        0x78a3, 0x1359, 0x4dca, 0x75eb, 0xd8ab, 0x4141, 0x0a4d, 0x0070,
-        0xe898, 0x7779, 0x4079, 0x8cc7, 0xfe73, 0x2b6f, 0x6cee, 0x5203
-    ))
+    static let d = FieldElement(
+        v: (
+            0x78a3, 0x1359, 0x4dca, 0x75eb, 0xd8ab, 0x4141, 0x0a4d, 0x0070,
+            0xe898, 0x7779, 0x4079, 0x8cc7, 0xfe73, 0x2b6f, 0x6cee, 0x5203
+        ))
 
     // 2*d mod p
-    static let d2 = FieldElement(v: (
-        0xf159, 0x26b2, 0x9b94, 0xebd6, 0xb156, 0x8283, 0x149a, 0x00e0,
-        0xd130, 0xeef3, 0x80f2, 0x198e, 0xfce7, 0x56df, 0xd9dc, 0x2406
-    ))
+    static let d2 = FieldElement(
+        v: (
+            0xf159, 0x26b2, 0x9b94, 0xebd6, 0xb156, 0x8283, 0x149a, 0x00e0,
+            0xd130, 0xeef3, 0x80f2, 0x198e, 0xfce7, 0x56df, 0xd9dc, 0x2406
+        ))
 
     // sqrt(-1) mod p = 2^((p-1)/4) mod p
-    static let sqrtM1 = FieldElement(v: (
-        0xa0b0, 0x4a0e, 0x1b27, 0xc4ee, 0xe478, 0xad2f, 0x1806, 0x2f43,
-        0xd7a7, 0x3dfb, 0x0099, 0x2b4d, 0xdf0b, 0x4fc1, 0x2480, 0x2b83
-    ))
+    static let sqrtM1 = FieldElement(
+        v: (
+            0xa0b0, 0x4a0e, 0x1b27, 0xc4ee, 0xe478, 0xad2f, 0x1806, 0x2f43,
+            0xd7a7, 0x3dfb, 0x0099, 0x2b4d, 0xdf0b, 0x4fc1, 0x2480, 0x2b83
+        ))
 
     @inline(__always)
     subscript(index: Int) -> Int64 {
         get {
             switch index {
-            case 0: v.0; case 1: v.1; case 2: v.2; case 3: v.3
-            case 4: v.4; case 5: v.5; case 6: v.6; case 7: v.7
-            case 8: v.8; case 9: v.9; case 10: v.10; case 11: v.11
-            case 12: v.12; case 13: v.13; case 14: v.14; case 15: v.15
+            case 0: v.0
+            case 1: v.1
+            case 2: v.2
+            case 3: v.3
+            case 4: v.4
+            case 5: v.5
+            case 6: v.6
+            case 7: v.7
+            case 8: v.8
+            case 9: v.9
+            case 10: v.10
+            case 11: v.11
+            case 12: v.12
+            case 13: v.13
+            case 14: v.14
+            case 15: v.15
             default: 0
             }
         }
         set {
             switch index {
-            case 0: v.0 = newValue; case 1: v.1 = newValue; case 2: v.2 = newValue; case 3: v.3 = newValue
-            case 4: v.4 = newValue; case 5: v.5 = newValue; case 6: v.6 = newValue; case 7: v.7 = newValue
-            case 8: v.8 = newValue; case 9: v.9 = newValue; case 10: v.10 = newValue; case 11: v.11 = newValue
-            case 12: v.12 = newValue; case 13: v.13 = newValue; case 14: v.14 = newValue; case 15: v.15 = newValue
+            case 0: v.0 = newValue
+            case 1: v.1 = newValue
+            case 2: v.2 = newValue
+            case 3: v.3 = newValue
+            case 4: v.4 = newValue
+            case 5: v.5 = newValue
+            case 6: v.6 = newValue
+            case 7: v.7 = newValue
+            case 8: v.8 = newValue
+            case 9: v.9 = newValue
+            case 10: v.10 = newValue
+            case 11: v.11 = newValue
+            case 12: v.12 = newValue
+            case 13: v.13 = newValue
+            case 14: v.14 = newValue
+            case 15: v.15 = newValue
             default: break
             }
         }
@@ -344,7 +378,7 @@ private enum Scalar25519 {
             if s[i] < l[i] { return true }
             if s[i] > l[i] { return false }
         }
-        return false // equal to L is non-canonical
+        return false  // equal to L is non-canonical
     }
 
     static func fromCanonical32(_ bytes: [UInt8]) -> [UInt8] {
@@ -402,14 +436,16 @@ private struct ExtendedPoint {
 
     // Base point B (RFC 8032 Section 5.1)
     static let base: ExtendedPoint = {
-        let bx = FieldElement(v: (
-            0xd51a, 0x8f25, 0x2d60, 0xc956, 0xa7b2, 0x9525, 0xc760, 0x692c,
-            0xdc5c, 0xfdd6, 0xe231, 0xc0a4, 0x53fe, 0xcd6e, 0x36d3, 0x2169
-        ))
-        let by = FieldElement(v: (
-            0x6658, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666,
-            0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666
-        ))
+        let bx = FieldElement(
+            v: (
+                0xd51a, 0x8f25, 0x2d60, 0xc956, 0xa7b2, 0x9525, 0xc760, 0x692c,
+                0xdc5c, 0xfdd6, 0xe231, 0xc0a4, 0x53fe, 0xcd6e, 0x36d3, 0x2169
+            ))
+        let by = FieldElement(
+            v: (
+                0x6658, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666,
+                0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666, 0x6666
+            ))
         return ExtendedPoint(x: bx, y: by, z: .one, t: FieldElement.mul(bx, by))
     }()
 
@@ -429,15 +465,18 @@ private struct ExtendedPoint {
         ]
         var isLessThanP = false
         for i in stride(from: 31, through: 0, by: -1) {
-            if yBytes[i] < pBytes[i] { isLessThanP = true; break }
+            if yBytes[i] < pBytes[i] {
+                isLessThanP = true
+                break
+            }
             if yBytes[i] > pBytes[i] { return nil }
         }
         guard isLessThanP else { return nil }
 
         let y = FieldElement.unpack(bytes)
         let y2 = FieldElement.sqr(y)
-        let num = FieldElement.sub(y2, .one)                         // u = y^2 - 1
-        let den = FieldElement.add(FieldElement.mul(y2, .d), .one)   // v = d*y^2 + 1
+        let num = FieldElement.sub(y2, .one)  // u = y^2 - 1
+        let den = FieldElement.add(FieldElement.mul(y2, .d), .one)  // v = d*y^2 + 1
 
         // x = u * v^3 * (u * v^7)^((p-5)/8)
         let v3 = FieldElement.mul(FieldElement.sqr(den), den)

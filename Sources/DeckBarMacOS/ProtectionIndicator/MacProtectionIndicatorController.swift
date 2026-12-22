@@ -22,7 +22,8 @@ private final class OnlyTargetPanelDelegate: NSObject, NSOpenSavePanelDelegate {
         if candidate == targetPath { return true }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: candidate, isDirectory: &isDirectory),
-              isDirectory.boolValue else {
+            isDirectory.boolValue
+        else {
             return false
         }
         return targetPath.hasPrefix(candidate.hasSuffix("/") ? candidate : candidate + "/")
@@ -163,15 +164,17 @@ private final class PreferencesFileWatcher: @unchecked Sendable {
                 | kFSEventStreamCreateFlagNoDefer
                 | kFSEventStreamCreateFlagUseCFTypes
         )
-        guard let stream = FSEventStreamCreate(
-            kCFAllocatorDefault,
-            callback,
-            &context,
-            [preferencesDirectory] as CFArray,
-            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
-            0.05,
-            flags
-        ) else {
+        guard
+            let stream = FSEventStreamCreate(
+                kCFAllocatorDefault,
+                callback,
+                &context,
+                [preferencesDirectory] as CFArray,
+                FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+                0.05,
+                flags
+            )
+        else {
             return
         }
         FSEventStreamSetDispatchQueue(stream, .main)
@@ -241,16 +244,20 @@ private final class ProtectionIndicatorSystemBridge: @unchecked Sendable {
 
     init(defaults: UserDefaults?) {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        controlCenterDirURL = home
+        controlCenterDirURL =
+            home
             .appendingPathComponent(ProtectionIndicatorConstants.controlCenterRelativePreferencesDir, isDirectory: true)
             .standardizedFileURL
-        controlCenterDomainPath = controlCenterDirURL
+        controlCenterDomainPath =
+            controlCenterDirURL
             .appendingPathComponent(ProtectionIndicatorConstants.controlCenterDomainName)
             .path
-        controlCenterPlistPath = controlCenterDirURL
+        controlCenterPlistPath =
+            controlCenterDirURL
             .appendingPathComponent(ProtectionIndicatorConstants.controlCenterPlistFileName)
             .path
-        universalAccessPlistURL = home
+        universalAccessPlistURL =
+            home
             .appendingPathComponent(ProtectionIndicatorConstants.universalAccessRelativePlistPath, isDirectory: false)
             .standardizedFileURL
         controlCenterGrant = ScopedBookmarkGrant(
@@ -303,13 +310,18 @@ private final class ProtectionIndicatorSystemBridge: @unchecked Sendable {
         if let cached = probeCache.withLock({ $0 }), Date().timeIntervalSince(cached.checkedAt) < maxAge {
             return cached.writable
         }
-        let writable = runCommand("/usr/bin/defaults", arguments: [
-            "write", ProtectionIndicatorConstants.universalAccessDomainName, Self.probeKey, "-bool", "true"
-        ]) != nil
+        let writable =
+            runCommand(
+                "/usr/bin/defaults",
+                arguments: [
+                    "write", ProtectionIndicatorConstants.universalAccessDomainName, Self.probeKey, "-bool", "true"
+                ]) != nil
         if writable {
-            _ = runCommand("/usr/bin/defaults", arguments: [
-                "delete", ProtectionIndicatorConstants.universalAccessDomainName, Self.probeKey
-            ])
+            _ = runCommand(
+                "/usr/bin/defaults",
+                arguments: [
+                    "delete", ProtectionIndicatorConstants.universalAccessDomainName, Self.probeKey
+                ])
         }
         probeCache.withLock { $0 = (writable, Date()) }
         return writable
@@ -324,12 +336,14 @@ private final class ProtectionIndicatorSystemBridge: @unchecked Sendable {
         }
         let domain = controlCenterDomainPath as CFString
         CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
-        guard let raw = CFPreferencesCopyValue(
-            ProtectionIndicatorConstants.trackedApplicationsKey as CFString,
-            domain,
-            kCFPreferencesCurrentUser,
-            kCFPreferencesAnyHost
-        ) as? Data else {
+        guard
+            let raw = CFPreferencesCopyValue(
+                ProtectionIndicatorConstants.trackedApplicationsKey as CFString,
+                domain,
+                kCFPreferencesCurrentUser,
+                kCFPreferencesAnyHost
+            ) as? Data
+        else {
             throw ProtectionIndicatorError.controlCenterReadFailed
         }
         return try TrackedApplicationsTable(data: raw)
@@ -354,12 +368,14 @@ private final class ProtectionIndicatorSystemBridge: @unchecked Sendable {
         guard CFPreferencesSynchronize(agentDomain, kCFPreferencesCurrentUser, scope.cfHost) else {
             throw ProtectionIndicatorError.controlCenterReadFailed
         }
-        guard let value = CFPreferencesCopyValue(
-            ProtectionIndicatorConstants.statusItemVisibilityKey as CFString,
-            agentDomain,
-            kCFPreferencesCurrentUser,
-            scope.cfHost
-        ) else {
+        guard
+            let value = CFPreferencesCopyValue(
+                ProtectionIndicatorConstants.statusItemVisibilityKey as CFString,
+                agentDomain,
+                kCFPreferencesCurrentUser,
+                scope.cfHost
+            )
+        else {
             return nil
         }
         guard let flag = TrackedApplicationsTable.strictBool(value) else {
@@ -385,16 +401,23 @@ private final class ProtectionIndicatorSystemBridge: @unchecked Sendable {
     /// Reads `com.apple.universalaccess` via a fresh `defaults export` process so we observe
     /// cfprefsd's actually persisted state rather than this process's stale cache.
     func readUniversalAccessDomain() throws -> [String: Any] {
-        guard let data = runCommand("/usr/bin/defaults", arguments: [
-            "export", ProtectionIndicatorConstants.universalAccessDomainName, "-"
-        ]) else {
+        guard
+            let data = runCommand(
+                "/usr/bin/defaults",
+                arguments: [
+                    "export", ProtectionIndicatorConstants.universalAccessDomainName, "-"
+                ])
+        else {
             throw ProtectionIndicatorError.universalAccessReadFailed
         }
-        guard let dict = (try? PropertyListSerialization.propertyList(
-            from: data,
-            options: [],
-            format: nil
-        )) as? [String: Any] else {
+        guard
+            let dict =
+                (try? PropertyListSerialization.propertyList(
+                    from: data,
+                    options: [],
+                    format: nil
+                )) as? [String: Any]
+        else {
             throw ProtectionIndicatorError.malformedLiveActivityFormat
         }
         return dict
@@ -465,7 +488,8 @@ private final class ProtectionIndicatorSystemBridge: @unchecked Sendable {
                 try writeTrackedApplications(try latest.settingAllowed(false))
             } catch {
                 if let latest = try? readTrackedApplications(),
-                   let off = try? latest.settingAllowed(false) {
+                    let off = try? latest.settingAllowed(false)
+                {
                     try? writeTrackedApplications(off)
                 }
                 throw error
@@ -527,13 +551,16 @@ private final class ProtectionIndicatorSystemBridge: @unchecked Sendable {
     }
 
     static func isLockScreenVisible() -> Bool {
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
-            as? [[String: Any]] else {
+        guard
+            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
+                as? [[String: Any]]
+        else {
             return false
         }
         for window in list {
             guard let layer = window[kCGWindowLayer as String] as? Int, layer >= 1000,
-                  let owner = window[kCGWindowOwnerName as String] as? String else {
+                let owner = window[kCGWindowOwnerName as String] as? String
+            else {
                 continue
             }
             if owner == "loginwindow" || owner == "ScreenSaverEngine" || owner == "LockScreen" {
@@ -768,7 +795,8 @@ final class MacProtectionIndicatorController {
         }
         if config.isEnabled {
             status = .active
-            statusDetail = bridge.isPrivateAPIAvailable
+            statusDetail =
+                bridge.isPrivateAPIAvailable
                 ? "已隐藏实时活动药丸与常驻图标，系统唤醒后自动保持。"
                 : "已隐藏常驻图标（当前系统无实时活动私有接口）。"
         } else if justRestored {
@@ -836,7 +864,8 @@ final class MacProtectionIndicatorController {
                 if bridge.isPrivateAPIAvailable {
                     let uaDict = try bridge.readUniversalAccessDomain()
                     let detected = try LiveActivityClientsCodec.extractClientIDs(fromUniversalAccessDict: uaDict)
-                    let currentlyHidden = try LiveActivityClientsCodec.extractHiddenClients(fromUniversalAccessDict: uaDict)
+                    let currentlyHidden = try LiveActivityClientsCodec.extractHiddenClients(
+                        fromUniversalAccessDict: uaDict)
                     let plan = LiveActivityClientsCodec.planHide(
                         detectedClients: detected,
                         currentlyHidden: currentlyHidden,
@@ -849,9 +878,10 @@ final class MacProtectionIndicatorController {
                             try bridge.applyLiveActivityChanges(plan.clientsToChange, hidden: true)
                         } catch {
                             if let latestDict = try? bridge.readUniversalAccessDomain(),
-                               let persisted = try? LiveActivityClientsCodec.extractHiddenClients(
-                                   fromUniversalAccessDict: latestDict
-                               ) {
+                                let persisted = try? LiveActivityClientsCodec.extractHiddenClients(
+                                    fromUniversalAccessDict: latestDict
+                                )
+                            {
                                 workingConfig.managedLiveActivityClientIDs =
                                     LiveActivityClientsCodec.reconcileManagedClients(
                                         intendedManaged: Set(plan.updatedManagedClients),
@@ -909,7 +939,8 @@ final class MacProtectionIndicatorController {
             do {
                 if !workingConfig.managedLiveActivityClientIDs.isEmpty && bridge.isPrivateAPIAvailable {
                     let uaDict = try bridge.readUniversalAccessDomain()
-                    let currentlyHidden = try LiveActivityClientsCodec.extractHiddenClients(fromUniversalAccessDict: uaDict)
+                    let currentlyHidden = try LiveActivityClientsCodec.extractHiddenClients(
+                        fromUniversalAccessDict: uaDict)
                     let plan = LiveActivityClientsCodec.planRestore(
                         currentlyHidden: currentlyHidden,
                         previouslyManaged: Set(workingConfig.managedLiveActivityClientIDs)
@@ -966,9 +997,11 @@ final class MacProtectionIndicatorController {
         observe(distributed, Notification.Name("com.apple.screenIsLocked")) { $0.handleLock() }
         observe(distributed, Notification.Name("com.apple.screenIsUnlocked")) { $0.handleUnlock() }
 
-        runningAppsObservation = NSWorkspace.shared.observe(\.runningApplications, options: .new) { [weak self] _, change in
+        runningAppsObservation = NSWorkspace.shared.observe(\.runningApplications, options: .new) {
+            [weak self] _, change in
             guard change.kind == .insertion,
-                  let bundleIDs = change.newValue?.compactMap(\.bundleIdentifier) else {
+                let bundleIDs = change.newValue?.compactMap(\.bundleIdentifier)
+            else {
                 return
             }
             let matchedReason: ProtectionIndicatorHideReason?
@@ -1004,7 +1037,9 @@ final class MacProtectionIndicatorController {
     }
 
     private func stopWatchers() {
-        workspaceObservers.forEach { $0.0.removeObserver($0.1) }
+        for (center, observer) in workspaceObservers {
+            center.removeObserver(observer)
+        }
         workspaceObservers.removeAll()
         runningAppsObservation = nil
         fileWatcher?.stop()
@@ -1129,8 +1164,9 @@ final class MacProtectionIndicatorController {
 
     private static func loadConfig(from defaults: UserDefaults?) -> ProtectionIndicatorConfig {
         guard let defaults,
-              let data = defaults.data(forKey: configDefaultsKey),
-              let decoded = try? JSONDecoder().decode(ProtectionIndicatorConfig.self, from: data) else {
+            let data = defaults.data(forKey: configDefaultsKey),
+            let decoded = try? JSONDecoder().decode(ProtectionIndicatorConfig.self, from: data)
+        else {
             return ProtectionIndicatorConfig()
         }
         return decoded

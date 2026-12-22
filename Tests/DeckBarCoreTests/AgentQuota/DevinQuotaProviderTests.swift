@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import DeckBarCore
 
 final class DevinQuotaProviderTests: XCTestCase {
@@ -33,11 +34,11 @@ final class DevinQuotaProviderTests: XCTestCase {
 
     func testExplicitlyFreeSWEModelWithoutNumericQuotaIsHonestUnlimitedStyleOK() async {
         let json = """
-        {
-          "plan": "Pro",
-          "model": {"name":"SWE-2.1", "free": true}
-        }
-        """
+            {
+              "plan": "Pro",
+              "model": {"name":"SWE-2.1", "free": true}
+            }
+            """
         let fs = cacheFileSystem(json: json)
         let snapshot = await DevinQuotaProvider(fileSystem: fs, now: { TestClock.now }).fetchQuota()
 
@@ -49,12 +50,12 @@ final class DevinQuotaProviderTests: XCTestCase {
 
     func testFreeModelAnnotationAndPaidACUCanCoexist() async {
         let json = """
-        {
-          "plan": "Pro",
-          "model": {"name":"SWE-2.1", "free": true},
-          "acu": {"used": 80, "limit": 200, "resets_at":"\(iso8601String(TestClock.date(secondsFromNow: 86400)))"}
-        }
-        """
+            {
+              "plan": "Pro",
+              "model": {"name":"SWE-2.1", "free": true},
+              "acu": {"used": 80, "limit": 200, "resets_at":"\(iso8601String(TestClock.date(secondsFromNow: 86400)))"}
+            }
+            """
         let fs = cacheFileSystem(json: json)
         let snapshot = await DevinQuotaProvider(fileSystem: fs, now: { TestClock.now }).fetchQuota()
 
@@ -66,8 +67,8 @@ final class DevinQuotaProviderTests: XCTestCase {
 
     func testSWE21WithoutExplicitFreeUntilGetsNoPromotionNote() async {
         let json = """
-        {"plan":"Pro","selected_model":"SWE-2.1","free_until":"\(iso8601String(TestClock.date(secondsFromNow: 86400)))"}
-        """
+            {"plan":"Pro","selected_model":"SWE-2.1","free_until":"\(iso8601String(TestClock.date(secondsFromNow: 86400)))"}
+            """
         let fs = cacheFileSystem(json: json)
         let snapshot = await DevinQuotaProvider(fileSystem: fs, now: { TestClock.now }).fetchQuota()
 
@@ -77,12 +78,15 @@ final class DevinQuotaProviderTests: XCTestCase {
 
     func testCorruptCacheDoesNotBlockLiveQuery() async {
         var files = [cachePath: "{ broken"]
-        files[authPath] = "{\"access_token\":\"\(token)\",\"expires_at\":\(Int(TestClock.date(secondsFromNow: 3600).timeIntervalSince1970))}"
+        files[authPath] =
+            "{\"access_token\":\"\(token)\",\"expires_at\":\(Int(TestClock.date(secondsFromNow: 3600).timeIntervalSince1970))}"
         let fs = FakeQuotaFileSystem(files: files)
-        let http = MockQuotaHTTPClient(result: .success(QuotaHTTPResponse(
-            statusCode: 200,
-            data: jsonData(["addOnCreditsAvailable": 8000, "addOnCreditsUsed": 2000])
-        )))
+        let http = MockQuotaHTTPClient(
+            result: .success(
+                QuotaHTTPResponse(
+                    statusCode: 200,
+                    data: jsonData(["addOnCreditsAvailable": 8000, "addOnCreditsUsed": 2000])
+                )))
         let snapshot = await DevinQuotaProvider(
             fileSystem: fs,
             httpClient: http,
@@ -117,14 +121,14 @@ final class DevinQuotaProviderTests: XCTestCase {
 
     func testDocumentedCreditBalanceShapeProducesRemainingPercent() async {
         let json = """
-        {
-          "promptCreditsPerSeat": 500,
-          "numSeats": 2,
-          "addOnCreditsAvailable": 6500,
-          "addOnCreditsUsed": 3500,
-          "billingCycleEnd": "\(iso8601String(TestClock.date(secondsFromNow: 86400)))"
-        }
-        """
+            {
+              "promptCreditsPerSeat": 500,
+              "numSeats": 2,
+              "addOnCreditsAvailable": 6500,
+              "addOnCreditsUsed": 3500,
+              "billingCycleEnd": "\(iso8601String(TestClock.date(secondsFromNow: 86400)))"
+            }
+            """
         let fs = cacheFileSystem(json: json)
         let snapshot = await DevinQuotaProvider(fileSystem: fs, now: { TestClock.now }).fetchQuota()
 
@@ -228,14 +232,15 @@ final class DevinQuotaProviderTests: XCTestCase {
 
     private func authFileSystem() -> FakeQuotaFileSystem {
         FakeQuotaFileSystem(files: [
-            authPath: "{\"access_token\":\"\(token)\",\"expires_at\":\(Int(TestClock.date(secondsFromNow: 3600).timeIntervalSince1970))}"
+            authPath:
+                "{\"access_token\":\"\(token)\",\"expires_at\":\(Int(TestClock.date(secondsFromNow: 3600).timeIntervalSince1970))}"
         ])
     }
 
     private func acuJSON(used: Double, limit: Double, plan: String? = nil) -> String {
         let planPart = plan.map { "\"plan\":\"\($0)\"," } ?? ""
         return """
-        {\(planPart)"acu":{"used":\(used),"limit":\(limit),"resets_at":"\(iso8601String(TestClock.date(secondsFromNow: 86400)))"}}
-        """
+            {\(planPart)"acu":{"used":\(used),"limit":\(limit),"resets_at":"\(iso8601String(TestClock.date(secondsFromNow: 86400)))"}}
+            """
     }
 }

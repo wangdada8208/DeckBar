@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import DeckBarCore
 
 final class CodexQuotaProviderTests: XCTestCase, @unchecked Sendable {
@@ -15,9 +16,11 @@ final class CodexQuotaProviderTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(snapshot.usageSummary.contains("周额度"))
         XCTAssertEqual(snapshot.windows.map(\.label), ["5 小时额度", "周额度"])
         XCTAssertEqual(snapshot.windows.map(\.remainingPercent), [80, 19])
-        XCTAssertEqual(snapshot.windows.map(\.resetsAt), [
-            TestClock.date(secondsFromNow: 3600), TestClock.date(secondsFromNow: 7 * 24 * 3600)
-        ])
+        XCTAssertEqual(
+            snapshot.windows.map(\.resetsAt),
+            [
+                TestClock.date(secondsFromNow: 3600), TestClock.date(secondsFromNow: 7 * 24 * 3600)
+            ])
     }
 
     func testLimitReachedWithoutPercentagesMapsToExhausted() async {
@@ -100,9 +103,11 @@ final class CodexQuotaProviderTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(snapshot.updatedAt, observedAt)
         XCTAssertEqual(snapshot.windows.map(\.label), ["5 小时额度", "周额度"])
         XCTAssertEqual(snapshot.windows.map(\.remainingPercent), [12, 90])
-        XCTAssertEqual(snapshot.windows.map(\.resetsAt), [
-            TestClock.date(secondsFromNow: 2 * 3600), observedAt.addingTimeInterval(4 * 24 * 3600)
-        ])
+        XCTAssertEqual(
+            snapshot.windows.map(\.resetsAt),
+            [
+                TestClock.date(secondsFromNow: 2 * 3600), observedAt.addingTimeInterval(4 * 24 * 3600)
+            ])
     }
 
     func testStaleLocalSnapshotBeyond24HoursIsIgnored() async {
@@ -118,8 +123,10 @@ final class CodexQuotaProviderTests: XCTestCase, @unchecked Sendable {
     }
 
     func testRelativeResetAlignsToFiveMinuteGrid() {
-        let lineA = "{\"timestamp\":\"\(iso8601String(TestClock.now))\",\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":99,\"window_minutes\":300,\"reset_after_seconds\":3600}}}}"
-        let lineB = "{\"timestamp\":\"\(iso8601String(TestClock.date(secondsFromNow: 300)))\",\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":99,\"window_minutes\":300,\"reset_after_seconds\":3300}}}}"
+        let lineA =
+            "{\"timestamp\":\"\(iso8601String(TestClock.now))\",\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":99,\"window_minutes\":300,\"reset_after_seconds\":3600}}}}"
+        let lineB =
+            "{\"timestamp\":\"\(iso8601String(TestClock.date(secondsFromNow: 300)))\",\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":99,\"window_minutes\":300,\"reset_after_seconds\":3300}}}}"
         let a = CodexQuotaProvider.parseSessionEvent(lineA, now: TestClock.now)
         let b = CodexQuotaProvider.parseSessionEvent(lineB, now: TestClock.date(secondsFromNow: 300))
         XCTAssertEqual(a?.windows.first?.resetsAt, TestClock.date(secondsFromNow: 3600))
@@ -163,20 +170,26 @@ final class CodexQuotaProviderTests: XCTestCase, @unchecked Sendable {
     // v0.6.0 cefb0e1: a provider must preserve both usage windows and their separate reset times.
     @MainActor
     func testIndependentQuotaWindowsThroughProviderProperty() async {
-        await assertAsyncProperty(generator: { ($0.int(-20...120), $0.int(-20...120)) }, shrink: { input in
-            PropertyShrink.int(input.0).map { ($0, input.1) }
-                + PropertyShrink.int(input.1).map { (input.0, $0) }
-        }) { [self] primary, secondary in
-            let response = quotaResponse(primaryUsed: Double(primary), secondaryUsed: Double(secondary))
-            let provider = makeProvider(http: MockQuotaHTTPClient(result: .success(response)))
-            let snapshot = await provider.fetchQuota()
-            let remaining = [primary, secondary].map { Double(min(100, max(0, 100 - $0))) }
-            return snapshot.windows.map(\.label) == ["5 小时额度", "周额度"]
-                && snapshot.windows.map(\.remainingPercent) == remaining
-                && snapshot.windows.map(\.resetsAt) == [TestClock.date(secondsFromNow: 3600),
-                                                       TestClock.date(secondsFromNow: 604800)]
-                && snapshot.remainingPercent == remaining.min()
-        }
+        await assertAsyncProperty(
+            generator: { ($0.int(-20...120), $0.int(-20...120)) },
+            shrink: { input in
+                PropertyShrink.int(input.0).map { ($0, input.1) }
+                    + PropertyShrink.int(input.1).map { (input.0, $0) }
+            },
+            check: { [self] primary, secondary in
+                let response = quotaResponse(primaryUsed: Double(primary), secondaryUsed: Double(secondary))
+                let provider = makeProvider(http: MockQuotaHTTPClient(result: .success(response)))
+                let snapshot = await provider.fetchQuota()
+                let remaining = [primary, secondary].map { Double(min(100, max(0, 100 - $0))) }
+                return snapshot.windows.map(\.label) == ["5 小时额度", "周额度"]
+                    && snapshot.windows.map(\.remainingPercent) == remaining
+                    && snapshot.windows.map(\.resetsAt) == [
+                        TestClock.date(secondsFromNow: 3600),
+                        TestClock.date(secondsFromNow: 604800)
+                    ]
+                    && snapshot.remainingPercent == remaining.min()
+            }
+        )
     }
 
     private func makeProvider(http: MockQuotaHTTPClient) -> CodexQuotaProvider {
@@ -228,7 +241,7 @@ final class CodexQuotaProviderTests: XCTestCase, @unchecked Sendable {
     private func sessionLine(used: Double, observedAt: Date = TestClock.now) -> String {
         let reset = Int(TestClock.date(secondsFromNow: 2 * 3600).timeIntervalSince1970)
         return """
-        {"timestamp":"\(iso8601String(observedAt))","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":\(used),"window_minutes":300,"resets_at":\(reset)},"seven_day":{"remaining_percent":90,"window_minutes":10080,"reset_after_seconds":345600}}}}
-        """
+            {"timestamp":"\(iso8601String(observedAt))","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":\(used),"window_minutes":300,"resets_at":\(reset)},"seven_day":{"remaining_percent":90,"window_minutes":10080,"reset_after_seconds":345600}}}}
+            """
     }
 }

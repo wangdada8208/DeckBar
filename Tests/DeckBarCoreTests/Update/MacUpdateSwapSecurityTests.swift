@@ -9,53 +9,61 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
     // MARK: swap shape gate (pure)
 
     func testSwapShapeAcceptsPlannerPaths() {
-        XCTAssertTrue(MacUpdateInstallerBackend.swapShapeIsValid(
-            incomingPath: "/Applications/.DeckBar.app.incoming.4242",
-            targetPath: "/Applications/DeckBar.app"
-        ))
+        XCTAssertTrue(
+            MacUpdateInstallerBackend.swapShapeIsValid(
+                incomingPath: "/Applications/.DeckBar.app.incoming.4242",
+                targetPath: "/Applications/DeckBar.app"
+            ))
     }
 
     func testSwapShapeRejectsNonDeckBarTarget() {
-        XCTAssertFalse(MacUpdateInstallerBackend.swapShapeIsValid(
-            incomingPath: "/Applications/.DeckBar.app.incoming.4242",
-            targetPath: "/Applications/Evil.app"
-        ))
+        XCTAssertFalse(
+            MacUpdateInstallerBackend.swapShapeIsValid(
+                incomingPath: "/Applications/.DeckBar.app.incoming.4242",
+                targetPath: "/Applications/Evil.app"
+            ))
     }
 
     func testSwapShapeRejectsForeignIncomingName() {
-        XCTAssertFalse(MacUpdateInstallerBackend.swapShapeIsValid(
-            incomingPath: "/Applications/.evil.app",
-            targetPath: "/Applications/DeckBar.app"
-        ))
-        XCTAssertFalse(MacUpdateInstallerBackend.swapShapeIsValid(
-            incomingPath: "/Applications/DeckBar.app",
-            targetPath: "/Applications/DeckBar.app"
-        ))
+        XCTAssertFalse(
+            MacUpdateInstallerBackend.swapShapeIsValid(
+                incomingPath: "/Applications/.evil.app",
+                targetPath: "/Applications/DeckBar.app"
+            ))
+        XCTAssertFalse(
+            MacUpdateInstallerBackend.swapShapeIsValid(
+                incomingPath: "/Applications/DeckBar.app",
+                targetPath: "/Applications/DeckBar.app"
+            ))
     }
 
     func testSwapShapeRejectsDifferentParents() {
-        XCTAssertFalse(MacUpdateInstallerBackend.swapShapeIsValid(
-            incomingPath: "/tmp/.DeckBar.app.incoming.4242",
-            targetPath: "/Applications/DeckBar.app"
-        ))
+        XCTAssertFalse(
+            MacUpdateInstallerBackend.swapShapeIsValid(
+                incomingPath: "/tmp/.DeckBar.app.incoming.4242",
+                targetPath: "/Applications/DeckBar.app"
+            ))
     }
 
     // MARK: bundle plist gate
 
     func testHasValidDeckBarPlist() throws {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("DeckBarSwapTest-\(UUID().uuidString)", isDirectory: true)
-        try fm.createDirectory(at: root.appendingPathComponent("DeckBar.app/Contents", isDirectory: true), withIntermediateDirectories: true)
+        let root = fm.temporaryDirectory.appendingPathComponent(
+            "DeckBarSwapTest-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(
+            at: root.appendingPathComponent("DeckBar.app/Contents", isDirectory: true),
+            withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
         let appURL = root.appendingPathComponent("DeckBar.app", isDirectory: true)
         let plist = """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-        <plist version="1.0"><dict>
-          <key>CFBundleIdentifier</key><string>com.wangdada8208.deckbar</string>
-          <key>CFBundleExecutable</key><string>DeckBar</string>
-        </dict></plist>
-        """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0"><dict>
+              <key>CFBundleIdentifier</key><string>com.wangdada8208.deckbar</string>
+              <key>CFBundleExecutable</key><string>DeckBar</string>
+            </dict></plist>
+            """
         try plist.write(to: appURL.appendingPathComponent("Contents/Info.plist"), atomically: true, encoding: .utf8)
         XCTAssertTrue(MacUpdateInstallerBackend.hasValidDeckBarPlist(at: appURL))
 
@@ -66,8 +74,10 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
 
     func testSwapCommandRejectsBadShapesWithoutRename() {
         // Malformed / foreign shapes return 1 before any rename attempt.
-        XCTAssertEqual(MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app", "/tmp/.evil.app", "/tmp/DeckBar.app"]), 1)
-        XCTAssertEqual(MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app", "relative", "/tmp/DeckBar.app"]), 1)
+        XCTAssertEqual(
+            MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app", "/tmp/.evil.app", "/tmp/DeckBar.app"]), 1)
+        XCTAssertEqual(
+            MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app", "relative", "/tmp/DeckBar.app"]), 1)
         XCTAssertEqual(MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app"]), 1)
         XCTAssertNil(MacUpdateInstallerBackend.runSwapCommand(["--not-the-swap-command"]))
     }
@@ -76,7 +86,8 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
 
     func testTokenFileRoundTripAndPermissions() throws {
         let fm = FileManager.default
-        let dir = fm.temporaryDirectory.appendingPathComponent("DeckBarTokenTest-\(UUID().uuidString)", isDirectory: true)
+        let dir = fm.temporaryDirectory.appendingPathComponent(
+            "DeckBarTokenTest-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: dir) }
         let tokenURL = dir.appendingPathComponent("github-token")
@@ -109,7 +120,8 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
 
     func testFileTokenTakesPrecedenceOverEnvironment() async throws {
         let fm = FileManager.default
-        let dir = fm.temporaryDirectory.appendingPathComponent("DeckBarTokenTest-\(UUID().uuidString)", isDirectory: true)
+        let dir = fm.temporaryDirectory.appendingPathComponent(
+            "DeckBarTokenTest-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: dir) }
         let tokenURL = dir.appendingPathComponent("github-token")

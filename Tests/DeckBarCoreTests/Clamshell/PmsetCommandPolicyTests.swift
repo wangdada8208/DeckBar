@@ -1,13 +1,18 @@
 import XCTest
+
 @testable import DeckBarCore
 
 final class PmsetCommandPolicyTests: XCTestCase {
     func testArmCommandIsExactlyWhitelisted() {
-        XCTAssertEqual(PmsetCommandPolicy.command(enabled: true), PmsetCommand(executablePath: "/usr/bin/pmset", arguments: ["-a", "disablesleep", "1"]))
+        XCTAssertEqual(
+            PmsetCommandPolicy.command(enabled: true),
+            PmsetCommand(executablePath: "/usr/bin/pmset", arguments: ["-a", "disablesleep", "1"]))
     }
 
     func testDisarmCommandIsExactlyWhitelisted() {
-        XCTAssertEqual(PmsetCommandPolicy.command(enabled: false), PmsetCommand(executablePath: "/usr/bin/pmset", arguments: ["-a", "disablesleep", "0"]))
+        XCTAssertEqual(
+            PmsetCommandPolicy.command(enabled: false),
+            PmsetCommand(executablePath: "/usr/bin/pmset", arguments: ["-a", "disablesleep", "0"]))
     }
 
     func testArmAndDisarmCoverAllPowerProfilesNotOnlyBattery() {
@@ -18,55 +23,75 @@ final class PmsetCommandPolicyTests: XCTestCase {
     }
 
     func testReadCommandIsExactlyWhitelisted() {
-        XCTAssertEqual(PmsetCommandPolicy.readCommand(), PmsetCommand(executablePath: "/usr/bin/pmset", arguments: ["-g"]))
+        XCTAssertEqual(
+            PmsetCommandPolicy.readCommand(), PmsetCommand(executablePath: "/usr/bin/pmset", arguments: ["-g"]))
         XCTAssertTrue(PmsetCommandPolicy.isAllowed(executablePath: "/usr/bin/pmset", arguments: ["-g"]))
         XCTAssertNoThrow(try PmsetCommandPolicy.validatedCommand(executablePath: "/usr/bin/pmset", arguments: ["-g"]))
     }
 
     func testWhitelistedCommandsPassValidation() throws {
-        XCTAssertTrue(PmsetCommandPolicy.isAllowed(executablePath: "/usr/bin/pmset", arguments: ["-a", "disablesleep", "1"]))
-        XCTAssertTrue(PmsetCommandPolicy.isAllowed(executablePath: "/usr/bin/pmset", arguments: ["-a", "disablesleep", "0"]))
-        XCTAssertNoThrow(try PmsetCommandPolicy.validatedCommand(executablePath: "/usr/bin/pmset", arguments: ["-a", "disablesleep", "0"]))
+        XCTAssertTrue(
+            PmsetCommandPolicy.isAllowed(executablePath: "/usr/bin/pmset", arguments: ["-a", "disablesleep", "1"]))
+        XCTAssertTrue(
+            PmsetCommandPolicy.isAllowed(executablePath: "/usr/bin/pmset", arguments: ["-a", "disablesleep", "0"]))
+        XCTAssertNoThrow(
+            try PmsetCommandPolicy.validatedCommand(
+                executablePath: "/usr/bin/pmset", arguments: ["-a", "disablesleep", "0"]))
     }
 
     func testBatteryOnlyProfileIsNoLongerWhitelisted() {
-        XCTAssertFalse(PmsetCommandPolicy.isAllowed(executablePath: "/usr/bin/pmset", arguments: ["-b", "disablesleep", "1"]))
-        XCTAssertFalse(PmsetCommandPolicy.isAllowed(executablePath: "/usr/bin/pmset", arguments: ["-c", "disablesleep", "1"]))
+        XCTAssertFalse(
+            PmsetCommandPolicy.isAllowed(executablePath: "/usr/bin/pmset", arguments: ["-b", "disablesleep", "1"]))
+        XCTAssertFalse(
+            PmsetCommandPolicy.isAllowed(executablePath: "/usr/bin/pmset", arguments: ["-c", "disablesleep", "1"]))
     }
 
     func testRejectsNonAbsolutePmsetPath() {
         XCTAssertFalse(PmsetCommandPolicy.isAllowed(executablePath: "pmset", arguments: ["-a", "disablesleep", "1"]))
-        XCTAssertThrowsError(try PmsetCommandPolicy.validatedCommand(executablePath: "pmset", arguments: ["-a", "disablesleep", "1"])) { error in
+        XCTAssertThrowsError(
+            try PmsetCommandPolicy.validatedCommand(executablePath: "pmset", arguments: ["-a", "disablesleep", "1"])
+        ) { error in
             XCTAssertEqual(error as? PmsetCommandPolicyError, .disallowedExecutable("pmset"))
         }
     }
 
     func testRejectsDifferentPmsetLikeExecutable() {
-        XCTAssertFalse(PmsetCommandPolicy.isAllowed(executablePath: "/tmp/pmset", arguments: ["-a", "disablesleep", "1"]))
+        XCTAssertFalse(
+            PmsetCommandPolicy.isAllowed(executablePath: "/tmp/pmset", arguments: ["-a", "disablesleep", "1"]))
     }
 
     func testRejectsShellInjectionInArguments() {
         let arguments = ["-a", "disablesleep", "1; rm -rf /"]
         XCTAssertFalse(PmsetCommandPolicy.isAllowed(executablePath: "/usr/bin/pmset", arguments: arguments))
-        XCTAssertThrowsError(try PmsetCommandPolicy.validatedCommand(executablePath: "/usr/bin/pmset", arguments: arguments)) { error in
+        XCTAssertThrowsError(
+            try PmsetCommandPolicy.validatedCommand(executablePath: "/usr/bin/pmset", arguments: arguments)
+        ) { error in
             XCTAssertEqual(error as? PmsetCommandPolicyError, .disallowedArguments(arguments))
         }
     }
 
     func testRejectsAdditionalArguments() {
-        XCTAssertFalse(PmsetCommandPolicy.isAllowed(executablePath: "/usr/bin/pmset", arguments: ["-a", "disablesleep", "1", "-b"]))
+        XCTAssertFalse(
+            PmsetCommandPolicy.isAllowed(
+                executablePath: "/usr/bin/pmset", arguments: ["-a", "disablesleep", "1", "-b"]))
     }
 
     func testRejectsReorderedArguments() {
-        XCTAssertFalse(PmsetCommandPolicy.isAllowed(executablePath: "/usr/bin/pmset", arguments: ["disablesleep", "-a", "1"]))
+        XCTAssertFalse(
+            PmsetCommandPolicy.isAllowed(executablePath: "/usr/bin/pmset", arguments: ["disablesleep", "-a", "1"]))
     }
 
     func testRejectsShellInterpreterEvenWithPmsetText() {
-        XCTAssertFalse(PmsetCommandPolicy.isAllowed(executablePath: "/bin/sh", arguments: ["-c", "/usr/bin/pmset -a disablesleep 1"]))
+        XCTAssertFalse(
+            PmsetCommandPolicy.isAllowed(
+                executablePath: "/bin/sh", arguments: ["-c", "/usr/bin/pmset -a disablesleep 1"]))
     }
 
     func testDisableSleepValueParsesPmsetOutput() {
-        XCTAssertEqual(PmsetCommandPolicy.disableSleepValue(fromPmsetOutput: "System-wide power settings:\n standby              1\ndisablesleep             1\n"), true)
+        XCTAssertEqual(
+            PmsetCommandPolicy.disableSleepValue(
+                fromPmsetOutput: "System-wide power settings:\n standby              1\ndisablesleep             1\n"),
+            true)
         XCTAssertEqual(PmsetCommandPolicy.disableSleepValue(fromPmsetOutput: "disablesleep\t0\n"), false)
     }
 

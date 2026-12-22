@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import DeckBarCore
 
 final class InvocationCounter: @unchecked Sendable {
@@ -70,7 +71,9 @@ final class AgentQuotaHubTests: XCTestCase {
             AgentQuotaWindow(label: "5 小时额度", remainingPercent: 84, resetsAt: TestClock.date(secondsFromNow: 7200)),
             AgentQuotaWindow(label: "周额度", remainingPercent: 40, resetsAt: TestClock.date(secondsFromNow: 345600))
         ]
-        let hub = AgentQuotaHub(providers: [StubQuotaProvider(providerID: "codex", remainingPercent: 40, windows: windows)])
+        let hub = AgentQuotaHub(providers: [
+            StubQuotaProvider(providerID: "codex", remainingPercent: 40, windows: windows)
+        ])
         let fetched = await hub.refresh()
         let cached = await hub.cachedSnapshotList()
         let summary = await hub.menuBarSummary()
@@ -158,7 +161,8 @@ final class AgentQuotaHubTests: XCTestCase {
     func testRefreshThrottlesWithinCacheInterval() async {
         let counter = InvocationCounter()
         let clock = QuotaMutableClock(TestClock.now)
-        let provider = CountingQuotaProvider(providerID: "counted", displayName: "Counted", counter: counter, installed: true)
+        let provider = CountingQuotaProvider(
+            providerID: "counted", displayName: "Counted", counter: counter, installed: true)
         let hub = AgentQuotaHub(providers: [provider], refreshInterval: 60, now: { clock.now() })
 
         _ = await hub.refresh()
@@ -172,7 +176,8 @@ final class AgentQuotaHubTests: XCTestCase {
 
     func testManualForceRefreshBypassesThrottle() async {
         let counter = InvocationCounter()
-        let provider = CountingQuotaProvider(providerID: "counted", displayName: "Counted", counter: counter, installed: true)
+        let provider = CountingQuotaProvider(
+            providerID: "counted", displayName: "Counted", counter: counter, installed: true)
         let hub = AgentQuotaHub(providers: [provider], refreshInterval: 300, now: { TestClock.now })
 
         _ = await hub.refresh()
@@ -182,7 +187,8 @@ final class AgentQuotaHubTests: XCTestCase {
 
     func testChangingShowUninstalledInvalidatesCache() async {
         let counter = InvocationCounter()
-        let provider = CountingQuotaProvider(providerID: "counted", displayName: "Counted", counter: counter, installed: true)
+        let provider = CountingQuotaProvider(
+            providerID: "counted", displayName: "Counted", counter: counter, installed: true)
         let hub = AgentQuotaHub(providers: [provider], refreshInterval: 300, now: { TestClock.now })
 
         _ = await hub.refresh()
@@ -245,6 +251,7 @@ final class AgentQuotaHubTests: XCTestCase {
         let encoded = try JSONEncoder().encode(snapshot)
         let decoded = try JSONDecoder().decode(AgentQuotaSnapshot.self, from: encoded)
         XCTAssertEqual(decoded, snapshot)
-        XCTAssertEqual(QuotaStatus.exhausted, try JSONDecoder().decode(QuotaStatus.self, from: Data("\"exhausted\"".utf8)))
+        XCTAssertEqual(
+            QuotaStatus.exhausted, try JSONDecoder().decode(QuotaStatus.self, from: Data("\"exhausted\"".utf8)))
     }
 }

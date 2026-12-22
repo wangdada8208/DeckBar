@@ -136,14 +136,17 @@ public actor DeckBarCoordinator {
         try await applyBuiltInPanelPolicy()
     }
 
-    public func refreshTelemetry(demand: TelemetryDemand? = nil, presentation: TelemetryPresentationContext? = nil) async {
+    public func refreshTelemetry(demand: TelemetryDemand? = nil, presentation: TelemetryPresentationContext? = nil)
+        async
+    {
         guard !Task.isCancelled else { return }
         if let presentation { updateTelemetryPresentation(presentation) }
         telemetryCaptureGeneration += 1
         let generation = telemetryCaptureGeneration
         do {
             let profile = state.telemetryProfile
-            let needsSafetyTemperature = state.clamshellRequested || state.clamshellArmed || state.powerKeep.preventIdleSleep != .off
+            let needsSafetyTemperature =
+                state.clamshellRequested || state.clamshellArmed || state.powerKeep.preventIdleSleep != .off
             let captureProfile: TelemetryRateProfile
             if needsSafetyTemperature && !profile.includesTemperature {
                 captureProfile = profile == .menuBarVisible ? .menuBarTemperature : .backgroundTemperature
@@ -174,7 +177,6 @@ public actor DeckBarCoordinator {
     public func invalidateRateBaselines(for demand: TelemetryDemand) async {
         await telemetryBackend.invalidateRateBaselines(for: demand)
     }
-
 
     /// Single-flight refresh: a caller arriving while a refresh is running
     /// awaits it, then runs its own pass (never returns the cached result).
@@ -217,7 +219,8 @@ public actor DeckBarCoordinator {
     @discardableResult
     public func ejectExternalVolume(id: String) async -> VolumeEjectResult? {
         guard let externalVolumeBackend,
-              let index = state.externalVolumes.firstIndex(where: { $0.id == id }) else {
+            let index = state.externalVolumes.firstIndex(where: { $0.id == id })
+        else {
             return nil
         }
         let target = state.externalVolumes[index]
@@ -267,10 +270,13 @@ public actor DeckBarCoordinator {
     }
 
     @discardableResult
-    public func refreshBluetoothPeripherals(allowAudioFallback: Bool = true, force: Bool = false) async -> [BluetoothPeripheralBattery] {
+    public func refreshBluetoothPeripherals(allowAudioFallback: Bool = true, force: Bool = false) async
+        -> [BluetoothPeripheralBattery]
+    {
         guard let bluetoothBatteryBackend else { return state.bluetoothPeripherals }
         await runSingleFlightRefresh(key: "bluetooth") { [bluetoothBatteryBackend] in
-            self.state.bluetoothPeripherals = await bluetoothBatteryBackend.collectConnectedBatteries(allowAudioFallback: allowAudioFallback, force: force)
+            self.state.bluetoothPeripherals = await bluetoothBatteryBackend.collectConnectedBatteries(
+                allowAudioFallback: allowAudioFallback, force: force)
         }
         return state.bluetoothPeripherals
     }
@@ -279,12 +285,14 @@ public actor DeckBarCoordinator {
         clamshellRequestGeneration += 1
         let generation = clamshellRequestGeneration
         var temperature = state.telemetry?.cpuTempCelsius
-        let hasFreshTemperature = state.telemetry.map {
-            $0.cpuTempCelsius != nil && clock.now().timeIntervalSince($0.timestamp) < 15
-        } ?? false
+        let hasFreshTemperature =
+            state.telemetry.map {
+                $0.cpuTempCelsius != nil && clock.now().timeIntervalSince($0.timestamp) < 15
+            } ?? false
         if enabled, !hasFreshTemperature {
             // Idle sampling omits sensors. Check the temperature before requesting arming.
-            let sample = try? await telemetryBackend.captureSnapshot(using: .backgroundTemperature, demand: .temperature)
+            let sample = try? await telemetryBackend.captureSnapshot(
+                using: .backgroundTemperature, demand: .temperature)
             guard generation == clamshellRequestGeneration else { return }
             temperature = sample?.cpuTempCelsius ?? temperature
             if let sample, state.telemetry.map({ $0.timestamp <= sample.timestamp }) ?? true {
@@ -311,7 +319,9 @@ public actor DeckBarCoordinator {
         await evaluateClamshellSafety(temperature: nil, isAppTerminating: isAppTerminating)
     }
 
-    private func evaluateClamshellSafety(temperature: Double?, isAppTerminating: Bool = false) async -> ClamshellSafetyDecision? {
+    private func evaluateClamshellSafety(temperature: Double?, isAppTerminating: Bool = false) async
+        -> ClamshellSafetyDecision?
+    {
         clamshellTerminating = clamshellTerminating || isAppTerminating
         if let task = clamshellSafetyTask {
             return await task.value
@@ -323,7 +333,8 @@ public actor DeckBarCoordinator {
             repeat {
                 generation = clamshellRequestGeneration
                 terminating = clamshellTerminating
-                decision = await applyClamshellSafety(temperature: temperature, terminating: terminating, generation: generation)
+                decision = await applyClamshellSafety(
+                    temperature: temperature, terminating: terminating, generation: generation)
             } while generation != clamshellRequestGeneration || terminating != clamshellTerminating
             clamshellSafetyTask = nil
             return decision
@@ -332,7 +343,9 @@ public actor DeckBarCoordinator {
         return await task.value
     }
 
-    private func applyClamshellSafety(temperature: Double?, terminating: Bool, generation: Int) async -> ClamshellSafetyDecision? {
+    private func applyClamshellSafety(temperature: Double?, terminating: Bool, generation: Int) async
+        -> ClamshellSafetyDecision?
+    {
         guard let clamshellBackend else {
             state.clamshellError = "Clamshell backend is not configured"
             return nil
@@ -364,7 +377,8 @@ public actor DeckBarCoordinator {
             // (30s) would otherwise expire and disarm on its own. Renew it;
             // if renewal fails, fall through to the safety loop next pass.
             if state.clamshellArmed, state.clamshellRequested, !terminating,
-               await clamshellBackend.heartbeatClamshellLease(leaseSeconds: 30) {
+                await clamshellBackend.heartbeatClamshellLease(leaseSeconds: 30)
+            {
                 state.clamshellError = nil
             }
         case .arm:
@@ -407,11 +421,13 @@ public actor DeckBarCoordinator {
         guard mode == .off || PowerPolicy.isModeActive(mode, now: now) else {
             throw DeckBarError.invalidPowerMode
         }
-        guard let action = PowerPolicy.transitionAction(
-            from: state.powerKeep.preventIdleSleep,
-            to: mode,
-            now: now
-        ) else {
+        guard
+            let action = PowerPolicy.transitionAction(
+                from: state.powerKeep.preventIdleSleep,
+                to: mode,
+                now: now
+            )
+        else {
             return
         }
 
@@ -469,7 +485,8 @@ public actor DeckBarCoordinator {
     @discardableResult
     public func heartbeatClamshellLease() async -> Bool {
         guard state.clamshellArmed, state.clamshellRequested, !clamshellTerminating,
-              let clamshellBackend else { return false }
+            let clamshellBackend
+        else { return false }
         return await clamshellBackend.heartbeatClamshellLease(leaseSeconds: 30)
     }
 

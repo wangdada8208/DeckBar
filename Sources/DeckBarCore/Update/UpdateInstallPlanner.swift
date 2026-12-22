@@ -88,7 +88,8 @@ public enum UpdateInstallPlanner {
 
     public static func bundleFacts(infoPlistData: Data, mainExecutableExists: Bool) -> UpdateBundleFacts? {
         guard let plist = try? PropertyListSerialization.propertyList(from: infoPlistData, options: [], format: nil),
-              let dictionary = plist as? [String: Any] else {
+            let dictionary = plist as? [String: Any]
+        else {
             return nil
         }
         return UpdateBundleFacts(
@@ -103,7 +104,8 @@ public enum UpdateInstallPlanner {
         expectedBundleIdentifier: String = expectedBundleIdentifier
     ) throws {
         guard facts.bundleIdentifier == expectedBundleIdentifier else {
-            throw UpdateFailure.invalidBundleIdentifier(expected: expectedBundleIdentifier, actual: facts.bundleIdentifier)
+            throw UpdateFailure.invalidBundleIdentifier(
+                expected: expectedBundleIdentifier, actual: facts.bundleIdentifier)
         }
         guard let executableName = facts.executableName, !executableName.isEmpty, facts.mainExecutableExists else {
             throw UpdateFailure.missingMainExecutable

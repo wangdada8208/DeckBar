@@ -101,16 +101,17 @@ public enum Base64URL {
         for scalar in input.unicodeScalars {
             let v = scalar.value
             let isValid =
-                (v >= 65 && v <= 90) ||  // A-Z
-                (v >= 97 && v <= 122) || // a-z
-                (v >= 48 && v <= 57) ||  // 0-9
-                v == 45 ||               // -
-                v == 95                  // _
+                (v >= 65 && v <= 90)  // A-Z
+                || (v >= 97 && v <= 122)  // a-z
+                || (v >= 48 && v <= 57)  // 0-9
+                || v == 45  // -
+                || v == 95  // _
             if !isValid {
                 return nil
             }
         }
-        var base64 = input
+        var base64 =
+            input
             .replacingOccurrences(of: "-", with: "+")
             .replacingOccurrences(of: "_", with: "/")
         let remainder = base64.count % 4

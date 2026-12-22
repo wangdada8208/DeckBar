@@ -13,6 +13,33 @@ on:
         default: none
 
 jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.0.3"
+      - name: Check source hygiene
+        run: scripts/check-source-hygiene.sh
+      - name: Lint Swift sources
+        run: swift format lint --recursive --strict --parallel Package.swift Sources Tests
+      - name: Verify Swift formatting
+        run: |
+          swift format format --in-place --recursive --parallel Package.swift Sources Tests
+          git diff --exit-code -- Package.swift Sources Tests
+      - name: Lint shell scripts
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y shellcheck
+          fi
+          shellcheck --severity=style \
+            scripts/build-app.sh \
+            scripts/build-dmg.sh \
+            scripts/check-source-hygiene.sh \
+            scripts/setup-local-signing.sh \
+            verification/run-tlc.sh
+
   linux-core-tests:
     runs-on: ubuntu-24.04
     steps:

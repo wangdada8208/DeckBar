@@ -35,7 +35,8 @@ final class ProcessActivityTests: XCTestCase {
                 isCurrentUserOwned: true
             )
         }
-        entries.append(ProcessUsageEntry(pid: 999, name: "IdleApp", cpuPercent: 0, memoryBytes: 0, isCurrentUserOwned: true))
+        entries.append(
+            ProcessUsageEntry(pid: 999, name: "IdleApp", cpuPercent: 0, memoryBytes: 0, isCurrentUserOwned: true))
         entries.append(ProcessUsageEntry(pid: 50, name: "beta", cpuPercent: 48.0, isCurrentUserOwned: true))
         entries.append(ProcessUsageEntry(pid: 40, name: "Alpha", cpuPercent: 48.0, isCurrentUserOwned: true))
         entries.append(ProcessUsageEntry(pid: 30, name: "Alpha", cpuPercent: 48.0, isCurrentUserOwned: true))
@@ -277,17 +278,17 @@ final class ProcessActivityTests: XCTestCase {
 
     func testNettopParserAndNetworkRateDiffIncludingDaemonFallback() {
         let nettopOutput = """
-        time,,bytes_in,bytes_out,
-        14:00:00.123456,Safari.512,1000,500,
-        14:00:00.123456,com.apple.WebKi.513,2000,1000,
-        14:00:00.123456,Foo, Bar.514,400,100,
-        14:00:00.123456,   192.168.1.1:443<->10.0.0.2:55555,999,999,
-        time,,bytes_in,bytes_out,
-        14:00:02.123456,Safari.512,1225000,24500,
-        14:00:02.123456,com.apple.WebKi.513,1000,2000,
-        14:00:02.123456,Foo, Bar.514,1400,500,
-        14:00:02.123456,nsurlsessiond.777,409600,20480,
-        """
+            time,,bytes_in,bytes_out,
+            14:00:00.123456,Safari.512,1000,500,
+            14:00:00.123456,com.apple.WebKi.513,2000,1000,
+            14:00:00.123456,Foo, Bar.514,400,100,
+            14:00:00.123456,   192.168.1.1:443<->10.0.0.2:55555,999,999,
+            time,,bytes_in,bytes_out,
+            14:00:02.123456,Safari.512,1225000,24500,
+            14:00:02.123456,com.apple.WebKi.513,1000,2000,
+            14:00:02.123456,Foo, Bar.514,1400,500,
+            14:00:02.123456,nsurlsessiond.777,409600,20480,
+            """
 
         let snapshots = NettopOutputParser.parseSnapshots(from: nettopOutput)
         XCTAssertEqual(snapshots.count, 2)
@@ -340,11 +341,11 @@ final class ProcessActivityTests: XCTestCase {
 
     func testNettopParserHandlesNoTimeHeaderAndUnitSuffixes() {
         let text = """
-        ,bytes_in,bytes_out
-        Dropbox.900,10 KiB,2 MB
-        BrokenLine
-        Bad.notapid,100,200
-        """
+            ,bytes_in,bytes_out
+            Dropbox.900,10 KiB,2 MB
+            BrokenLine
+            Bad.notapid,100,200
+            """
         let latest = NettopOutputParser.parseLatestSnapshot(from: text)
         XCTAssertEqual(latest.count, 1)
         XCTAssertEqual(latest[900]?.bytesIn, 10_240)
@@ -456,21 +457,24 @@ final class ProcessActivityTests: XCTestCase {
             bundleIdentifier: nil,
             isCurrentUserOwned: true
         )
-        XCTAssertFalse(ProcessSafetyPolicy.canTerminate(
-            systemLibraryAgent,
-            executablePath: "/System/Library/PrivateFrameworks/SomeAgent.framework/SomeAgent",
-            selfPID: selfPID
-        ))
-        XCTAssertTrue(ProcessSafetyPolicy.canTerminate(
-            systemLibraryAgent,
-            executablePath: "/Applications/SomeAgent.app/Contents/MacOS/SomeAgent",
-            selfPID: selfPID
-        ))
-        XCTAssertTrue(ProcessSafetyPolicy.canTerminate(
-            systemLibraryAgent,
-            executablePath: nil,
-            selfPID: selfPID
-        ))
+        XCTAssertFalse(
+            ProcessSafetyPolicy.canTerminate(
+                systemLibraryAgent,
+                executablePath: "/System/Library/PrivateFrameworks/SomeAgent.framework/SomeAgent",
+                selfPID: selfPID
+            ))
+        XCTAssertTrue(
+            ProcessSafetyPolicy.canTerminate(
+                systemLibraryAgent,
+                executablePath: "/Applications/SomeAgent.app/Contents/MacOS/SomeAgent",
+                selfPID: selfPID
+            ))
+        XCTAssertTrue(
+            ProcessSafetyPolicy.canTerminate(
+                systemLibraryAgent,
+                executablePath: nil,
+                selfPID: selfPID
+            ))
 
         // The allowlist keeps genuinely user-quittable system apps viable.
         let safari = ProcessUsageEntry(
@@ -479,30 +483,34 @@ final class ProcessActivityTests: XCTestCase {
             bundleIdentifier: "com.apple.Safari",
             isCurrentUserOwned: true
         )
-        XCTAssertTrue(ProcessSafetyPolicy.canTerminate(
-            safari,
-            executablePath: "/System/Library/Frameworks/WebKit.framework/.../Safari",
-            selfPID: selfPID
-        ))
+        XCTAssertTrue(
+            ProcessSafetyPolicy.canTerminate(
+                safari,
+                executablePath: "/System/Library/Frameworks/WebKit.framework/.../Safari",
+                selfPID: selfPID
+            ))
 
         // P2-6: ordinary system applications and app-bundle binaries are
         // user-quittable even on system volumes; firmlink aliases of
         // /System/Library agents stay refused.
-        XCTAssertTrue(ProcessSafetyPolicy.canTerminate(
-            systemLibraryAgent,
-            executablePath: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
-            selfPID: selfPID
-        ))
-        XCTAssertTrue(ProcessSafetyPolicy.canTerminate(
-            systemLibraryAgent,
-            executablePath: "/System/Library/CoreServices/SomeUserApp.app/Contents/MacOS/SomeUserApp",
-            selfPID: selfPID
-        ))
-        XCTAssertFalse(ProcessSafetyPolicy.canTerminate(
-            systemLibraryAgent,
-            executablePath: "/System/Volumes/Data/System/Library/PrivateFrameworks/SomeAgent.framework/SomeAgent",
-            selfPID: selfPID
-        ))
+        XCTAssertTrue(
+            ProcessSafetyPolicy.canTerminate(
+                systemLibraryAgent,
+                executablePath: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+                selfPID: selfPID
+            ))
+        XCTAssertTrue(
+            ProcessSafetyPolicy.canTerminate(
+                systemLibraryAgent,
+                executablePath: "/System/Library/CoreServices/SomeUserApp.app/Contents/MacOS/SomeUserApp",
+                selfPID: selfPID
+            ))
+        XCTAssertFalse(
+            ProcessSafetyPolicy.canTerminate(
+                systemLibraryAgent,
+                executablePath: "/System/Volumes/Data/System/Library/PrivateFrameworks/SomeAgent.framework/SomeAgent",
+                selfPID: selfPID
+            ))
     }
 
     func testPropertyInvariantsAcrossRandomizedSamples() {
@@ -512,7 +520,7 @@ final class ProcessActivityTests: XCTestCase {
         for _ in 0..<200 {
             let count = Int(rng.nextUInt64() % 24)
             let logicalCores = Int((rng.nextUInt64() % 16) + 1)
-            let dt = (Double(rng.nextUInt64() % 5000) / 1000.0) - 0.5 // includes <= 0
+            let dt = (Double(rng.nextUInt64() % 5000) / 1000.0) - 0.5  // includes <= 0
 
             var previous: [RawProcessSample] = []
             var current: [RawProcessSample] = []
@@ -566,7 +574,8 @@ final class ProcessActivityTests: XCTestCase {
                 _ = idx
             }
 
-            let netRates = ProcessMetricsCalculator.calculateNetworkRates(previous: prevNet, current: currNet, elapsedSeconds: dt)
+            let netRates = ProcessMetricsCalculator.calculateNetworkRates(
+                previous: prevNet, current: currNet, elapsedSeconds: dt)
             let entries = ProcessMetricsCalculator.calculateUsageEntries(
                 previous: previous,
                 current: current,
@@ -585,7 +594,8 @@ final class ProcessActivityTests: XCTestCase {
                 XCTAssertTrue(entry.networkUpBytesPerSec.isFinite && entry.networkUpBytesPerSec >= 0)
 
                 if entry.pid <= 1 || entry.pid == selfPID || !entry.isCurrentUserOwned
-                    || ProcessSafetyPolicy.protectedProcessNames.contains(entry.name.lowercased()) {
+                    || ProcessSafetyPolicy.protectedProcessNames.contains(entry.name.lowercased())
+                {
                     XCTAssertFalse(ProcessSafetyPolicy.canTerminate(entry, selfPID: selfPID))
                 }
             }
@@ -598,7 +608,8 @@ final class ProcessActivityTests: XCTestCase {
                 }
                 let maxValue = ProcessMetricsCalculator.maxPrimaryValue(in: ranked, category: category)
                 for item in ranked {
-                    let fraction = ProcessMetricsCalculator.relativeBarFraction(for: item, maxValue: maxValue, category: category)
+                    let fraction = ProcessMetricsCalculator.relativeBarFraction(
+                        for: item, maxValue: maxValue, category: category)
                     XCTAssertTrue(fraction.isFinite && fraction >= 0 && fraction <= 1)
                 }
             }

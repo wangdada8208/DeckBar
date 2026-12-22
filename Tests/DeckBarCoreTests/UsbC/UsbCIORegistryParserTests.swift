@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DeckBarCore
 
 final class UsbCIORegistryParserTests: XCTestCase {
@@ -74,18 +75,18 @@ final class UsbCIORegistryParserTests: XCTestCase {
 
     func testParsesWirelessFlagWhenPresent() throws {
         let plist = """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <plist version="1.0"><array><dict>
-          <key>IOServiceClass</key><string>AppleARMPMUCharger</string>
-          <key>AdapterDetails</key><dict>
-            <key>Watts</key><integer>15</integer>
-            <key>Voltage</key><integer>9000</integer>
-            <key>Current</key><integer>1670</integer>
-            <key>Description</key><string>Wireless Charger</string>
-            <key>IsWireless</key><true/>
-          </dict>
-        </dict></array></plist>
-        """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <plist version="1.0"><array><dict>
+              <key>IOServiceClass</key><string>AppleARMPMUCharger</string>
+              <key>AdapterDetails</key><dict>
+                <key>Watts</key><integer>15</integer>
+                <key>Voltage</key><integer>9000</integer>
+                <key>Current</key><integer>1670</integer>
+                <key>Description</key><string>Wireless Charger</string>
+                <key>IsWireless</key><true/>
+              </dict>
+            </dict></array></plist>
+            """
         let input = try UsbCIORegistryParser.parsePropertyList(data: Data(plist.utf8))
         let adapter = try XCTUnwrap(input.powerAdapters.first)
         XCTAssertTrue(adapter.isWireless)
@@ -95,52 +96,52 @@ final class UsbCIORegistryParserTests: XCTestCase {
 
     private func parseIORegistryFixture() throws -> UsbCInspectionInput {
         let plist = """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-        <plist version="1.0">
-        <array>
-          <dict>
-            <key>IOServiceClass</key><string>AppleARMPMUCharger</string>
-            <key>PortNumber</key><integer>1</integer>
-            <key>AdapterDetails</key>
-            <dict>
-              <key>Watts</key><integer>100</integer>
-              <key>Voltage</key><integer>20000</integer>
-              <key>Current</key><integer>5000</integer>
-              <key>Description</key><string>100W USB-C Power Adapter</string>
-              <key>IsWireless</key><false/>
-            </dict>
-          </dict>
-          <dict>
-            <key>IOServiceClass</key><string>IOUSBHostDevice</string>
-            <key>USB Product Name</key><string>Samsung Portable SSD T7</string>
-            <key>Device Speed</key><integer>4</integer>
-            <key>locationID</key><integer>34603008</integer>
-            <key>idVendor</key><string>0x04e8</string>
-            <key>idProduct</key><string>0x61f5</string>
-          </dict>
-          <dict>
-            <key>IOServiceClass</key><string>AppleT8112TypeCPhy</string>
-            <key>IORegistryEntryName</key><string>USB-C Port 1</string>
-            <key>PortNumber</key><integer>1</integer>
-            <key>SupportedProtocols</key><string>USB4, Thunderbolt 4</string>
-            <key>PowerRole</key><string>Source</string>
-          </dict>
-          <dict>
-            <key>IOServiceClass</key><string>IOThunderboltPort</string>
-            <key>receptacle_id</key><string>2</string>
-            <key>current_speed_key</key><string>80Gb/s</string>
-            <key>link_status</key><string>connected</string>
-            <key>device_name</key><string>Thunderbolt 5 SSD</string>
-            <key>ThunderboltVersion</key><string>Thunderbolt 5</string>
-          </dict>
-          <dict>
-            <key>IOServiceClass</key><string>IOPlatformExpertDevice</string>
-            <key>IORegistryEntryName</key><string>Root</string>
-          </dict>
-        </array>
-        </plist>
-        """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <array>
+              <dict>
+                <key>IOServiceClass</key><string>AppleARMPMUCharger</string>
+                <key>PortNumber</key><integer>1</integer>
+                <key>AdapterDetails</key>
+                <dict>
+                  <key>Watts</key><integer>100</integer>
+                  <key>Voltage</key><integer>20000</integer>
+                  <key>Current</key><integer>5000</integer>
+                  <key>Description</key><string>100W USB-C Power Adapter</string>
+                  <key>IsWireless</key><false/>
+                </dict>
+              </dict>
+              <dict>
+                <key>IOServiceClass</key><string>IOUSBHostDevice</string>
+                <key>USB Product Name</key><string>Samsung Portable SSD T7</string>
+                <key>Device Speed</key><integer>4</integer>
+                <key>locationID</key><integer>34603008</integer>
+                <key>idVendor</key><string>0x04e8</string>
+                <key>idProduct</key><string>0x61f5</string>
+              </dict>
+              <dict>
+                <key>IOServiceClass</key><string>AppleT8112TypeCPhy</string>
+                <key>IORegistryEntryName</key><string>USB-C Port 1</string>
+                <key>PortNumber</key><integer>1</integer>
+                <key>SupportedProtocols</key><string>USB4, Thunderbolt 4</string>
+                <key>PowerRole</key><string>Source</string>
+              </dict>
+              <dict>
+                <key>IOServiceClass</key><string>IOThunderboltPort</string>
+                <key>receptacle_id</key><string>2</string>
+                <key>current_speed_key</key><string>80Gb/s</string>
+                <key>link_status</key><string>connected</string>
+                <key>device_name</key><string>Thunderbolt 5 SSD</string>
+                <key>ThunderboltVersion</key><string>Thunderbolt 5</string>
+              </dict>
+              <dict>
+                <key>IOServiceClass</key><string>IOPlatformExpertDevice</string>
+                <key>IORegistryEntryName</key><string>Root</string>
+              </dict>
+            </array>
+            </plist>
+            """
         return try UsbCIORegistryParser.parsePropertyList(data: Data(plist.utf8))
     }
 }

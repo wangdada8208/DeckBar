@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DeckBarCore
 
 final class ClamshellSafetyControllerTests: XCTestCase {
@@ -11,7 +12,9 @@ final class ClamshellSafetyControllerTests: XCTestCase {
 
     func testSafeBatteryPoweredRequestCanArm() {
         let decision = ClamshellSafetyController.decision(
-            for: input(requestedEnabled: true, currentlyArmed: false, isOnACPower: false, batteryPercent: 80, temperatureCelsius: 45)
+            for: input(
+                requestedEnabled: true, currentlyArmed: false, isOnACPower: false, batteryPercent: 80,
+                temperatureCelsius: 45)
         )
 
         XCTAssertEqual(decision.action, .arm)
@@ -20,7 +23,9 @@ final class ClamshellSafetyControllerTests: XCTestCase {
 
     func testLowBatteryOnBatteryDisarms() {
         let decision = ClamshellSafetyController.decision(
-            for: input(requestedEnabled: true, currentlyArmed: true, isOnACPower: false, batteryPercent: 20, temperatureCelsius: 45)
+            for: input(
+                requestedEnabled: true, currentlyArmed: true, isOnACPower: false, batteryPercent: 20,
+                temperatureCelsius: 45)
         )
 
         XCTAssertEqual(decision.action, .disarm(.lowBattery(20)))
@@ -29,7 +34,9 @@ final class ClamshellSafetyControllerTests: XCTestCase {
 
     func testLowBatteryOnACPowerDoesNotTriggerBatteryDisarm() {
         let decision = ClamshellSafetyController.decision(
-            for: input(requestedEnabled: true, currentlyArmed: true, isOnACPower: true, batteryPercent: 10, temperatureCelsius: 45)
+            for: input(
+                requestedEnabled: true, currentlyArmed: true, isOnACPower: true, batteryPercent: 10,
+                temperatureCelsius: 45)
         )
 
         XCTAssertEqual(decision.action, .none)
@@ -38,7 +45,9 @@ final class ClamshellSafetyControllerTests: XCTestCase {
 
     func testLowBatteryBlocksNewArmingOnBattery() {
         let decision = ClamshellSafetyController.decision(
-            for: input(requestedEnabled: true, currentlyArmed: false, isOnACPower: false, batteryPercent: 19, temperatureCelsius: 45)
+            for: input(
+                requestedEnabled: true, currentlyArmed: false, isOnACPower: false, batteryPercent: 19,
+                temperatureCelsius: 45)
         )
 
         XCTAssertEqual(decision.action, .none)
@@ -47,7 +56,9 @@ final class ClamshellSafetyControllerTests: XCTestCase {
 
     func testHighTemperatureDisarmsEvenOnACPower() {
         let decision = ClamshellSafetyController.decision(
-            for: input(requestedEnabled: true, currentlyArmed: true, isOnACPower: true, batteryPercent: 100, temperatureCelsius: 85)
+            for: input(
+                requestedEnabled: true, currentlyArmed: true, isOnACPower: true, batteryPercent: 100,
+                temperatureCelsius: 85)
         )
 
         XCTAssertEqual(decision.action, .disarm(.highTemperature(85)))
@@ -56,7 +67,9 @@ final class ClamshellSafetyControllerTests: XCTestCase {
 
     func testHighTemperatureDisarmsOnBattery() {
         let decision = ClamshellSafetyController.decision(
-            for: input(requestedEnabled: true, currentlyArmed: true, isOnACPower: false, batteryPercent: 90, temperatureCelsius: 91.5)
+            for: input(
+                requestedEnabled: true, currentlyArmed: true, isOnACPower: false, batteryPercent: 90,
+                temperatureCelsius: 91.5)
         )
 
         XCTAssertEqual(decision.action, .disarm(.highTemperature(91.5)))
@@ -64,7 +77,9 @@ final class ClamshellSafetyControllerTests: XCTestCase {
 
     func testHighTemperatureBlocksNewArming() {
         let decision = ClamshellSafetyController.decision(
-            for: input(requestedEnabled: true, currentlyArmed: false, isOnACPower: true, batteryPercent: 100, temperatureCelsius: 86)
+            for: input(
+                requestedEnabled: true, currentlyArmed: false, isOnACPower: true, batteryPercent: 100,
+                temperatureCelsius: 86)
         )
 
         XCTAssertEqual(decision.action, .none)
@@ -73,7 +88,9 @@ final class ClamshellSafetyControllerTests: XCTestCase {
 
     func testTemperatureJustBelowThresholdDoesNotDisarm() {
         let decision = ClamshellSafetyController.decision(
-            for: input(requestedEnabled: true, currentlyArmed: true, isOnACPower: true, batteryPercent: 100, temperatureCelsius: 84.9)
+            for: input(
+                requestedEnabled: true, currentlyArmed: true, isOnACPower: true, batteryPercent: 100,
+                temperatureCelsius: 84.9)
         )
 
         XCTAssertEqual(decision.action, .none)
@@ -82,7 +99,9 @@ final class ClamshellSafetyControllerTests: XCTestCase {
 
     func testManualDisableDisarmsWithManualReason() {
         let decision = ClamshellSafetyController.decision(
-            for: input(requestedEnabled: false, currentlyArmed: true, isOnACPower: true, batteryPercent: 100, temperatureCelsius: 40)
+            for: input(
+                requestedEnabled: false, currentlyArmed: true, isOnACPower: true, batteryPercent: 100,
+                temperatureCelsius: 40)
         )
 
         XCTAssertEqual(decision.action, .disarm(.manual))
@@ -90,7 +109,9 @@ final class ClamshellSafetyControllerTests: XCTestCase {
 
     func testApplicationTerminationDisarms() {
         let decision = ClamshellSafetyController.decision(
-            for: input(requestedEnabled: true, currentlyArmed: true, isOnACPower: true, batteryPercent: 100, temperatureCelsius: 40, isAppTerminating: true)
+            for: input(
+                requestedEnabled: true, currentlyArmed: true, isOnACPower: true, batteryPercent: 100,
+                temperatureCelsius: 40, isAppTerminating: true)
         )
 
         XCTAssertEqual(decision.action, .disarm(.appTerminating))
@@ -98,7 +119,9 @@ final class ClamshellSafetyControllerTests: XCTestCase {
 
     func testApplicationTerminationDoesNotDisarmWhenAutoRestoreDisabled() {
         let decision = ClamshellSafetyController.decision(
-            for: input(requestedEnabled: true, currentlyArmed: true, isOnACPower: true, batteryPercent: 100, temperatureCelsius: 40, isAppTerminating: true),
+            for: input(
+                requestedEnabled: true, currentlyArmed: true, isOnACPower: true, batteryPercent: 100,
+                temperatureCelsius: 40, isAppTerminating: true),
             config: ClamshellSafetyConfig(autoRestoreOnExit: false)
         )
 
@@ -107,7 +130,9 @@ final class ClamshellSafetyControllerTests: XCTestCase {
 
     func testExpiredWatchdogDisarms() {
         let decision = ClamshellSafetyController.decision(
-            for: input(requestedEnabled: true, currentlyArmed: true, isOnACPower: true, batteryPercent: 100, temperatureCelsius: 40, watchdogDidExpire: true)
+            for: input(
+                requestedEnabled: true, currentlyArmed: true, isOnACPower: true, batteryPercent: 100,
+                temperatureCelsius: 40, watchdogDidExpire: true)
         )
 
         XCTAssertEqual(decision.action, .disarm(.watchdogExpired))
@@ -115,7 +140,9 @@ final class ClamshellSafetyControllerTests: XCTestCase {
 
     func testAlreadyArmedSafeStateNeedsNoRepeatedAction() {
         let decision = ClamshellSafetyController.decision(
-            for: input(requestedEnabled: true, currentlyArmed: true, isOnACPower: true, batteryPercent: 100, temperatureCelsius: 40)
+            for: input(
+                requestedEnabled: true, currentlyArmed: true, isOnACPower: true, batteryPercent: 100,
+                temperatureCelsius: 40)
         )
 
         XCTAssertEqual(decision.action, .none)

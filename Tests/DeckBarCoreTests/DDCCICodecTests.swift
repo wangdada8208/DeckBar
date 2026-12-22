@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DeckBarCore
 
 final class DDCCICodecTests: XCTestCase {
@@ -59,7 +60,9 @@ final class DDCCICodecTests: XCTestCase {
     }
 
     func testDecodeRejectsChecksumMismatch() {
-        XCTAssertThrowsError(try DDCCICodec.decodeGetVCPReply([0x6E, 0x88, 0x02, 0x00, 0x10, 0x00, 0x00, 0x64, 0x00, 0x32, 0x00])) { error in
+        XCTAssertThrowsError(
+            try DDCCICodec.decodeGetVCPReply([0x6E, 0x88, 0x02, 0x00, 0x10, 0x00, 0x00, 0x64, 0x00, 0x32, 0x00])
+        ) { error in
             XCTAssertEqual(error as? DDCCodecError, .checksumMismatch(expected: 0xF2, actual: 0x00))
         }
     }
@@ -79,7 +82,9 @@ final class DDCCICodecTests: XCTestCase {
     }
 
     func testDecodeRejectsLengthMismatch() {
-        XCTAssertThrowsError(try DDCCICodec.decodeGetVCPReply([0x6E, 0x88, 0x02, 0x00, 0x10, 0x00, 0x00, 0x64, 0x00, 0x32])) { error in
+        XCTAssertThrowsError(
+            try DDCCICodec.decodeGetVCPReply([0x6E, 0x88, 0x02, 0x00, 0x10, 0x00, 0x00, 0x64, 0x00, 0x32])
+        ) { error in
             XCTAssertEqual(error as? DDCCodecError, .unexpectedLength(expected: 11, actual: 10))
         }
     }

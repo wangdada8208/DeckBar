@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import DeckBarCore
 
 final class ClipboardHistoryTests: XCTestCase {
@@ -15,7 +16,8 @@ final class ClipboardHistoryTests: XCTestCase {
 
         for type in concealedTypes {
             XCTAssertTrue(
-                ClipboardPrivacyFilter.shouldIgnore(pasteboardTypes: ["public.utf8-plain-text", type], sourceBundleID: "com.apple.Notes"),
+                ClipboardPrivacyFilter.shouldIgnore(
+                    pasteboardTypes: ["public.utf8-plain-text", type], sourceBundleID: "com.apple.Notes"),
                 "Expected type \(type) to be ignored"
             )
         }
@@ -35,13 +37,15 @@ final class ClipboardHistoryTests: XCTestCase {
 
         for bundleID in sensitiveApps {
             XCTAssertTrue(
-                ClipboardPrivacyFilter.shouldIgnore(pasteboardTypes: ["public.utf8-plain-text"], sourceBundleID: bundleID),
+                ClipboardPrivacyFilter.shouldIgnore(
+                    pasteboardTypes: ["public.utf8-plain-text"], sourceBundleID: bundleID),
                 "Expected bundle \(bundleID) to be ignored"
             )
         }
 
         XCTAssertFalse(
-            ClipboardPrivacyFilter.shouldIgnore(pasteboardTypes: ["public.utf8-plain-text"], sourceBundleID: "com.apple.dt.Xcode")
+            ClipboardPrivacyFilter.shouldIgnore(
+                pasteboardTypes: ["public.utf8-plain-text"], sourceBundleID: "com.apple.dt.Xcode")
         )
     }
 
@@ -51,15 +55,18 @@ final class ClipboardHistoryTests: XCTestCase {
         let t2 = Date(timeIntervalSince1970: 3000)
 
         var store = ClipboardHistoryStore()
-        let first = store.ingest(ClipboardSnapshotInput(content: .text("hello world"), sourceAppName: "Notes", copiedAt: t0))
-        let second = store.ingest(ClipboardSnapshotInput(content: .text("swift 6"), sourceAppName: "Xcode", copiedAt: t1))
+        let first = store.ingest(
+            ClipboardSnapshotInput(content: .text("hello world"), sourceAppName: "Notes", copiedAt: t0))
+        let second = store.ingest(
+            ClipboardSnapshotInput(content: .text("swift 6"), sourceAppName: "Xcode", copiedAt: t1))
         XCTAssertTrue(first.didMutate)
         XCTAssertTrue(second.didMutate)
 
         let helloID = try XCTUnwrap(first.affectedEntry?.id)
         store.togglePin(id: helloID)
 
-        let deduped = store.ingest(ClipboardSnapshotInput(content: .text("hello world"), sourceAppName: "Terminal", copiedAt: t2))
+        let deduped = store.ingest(
+            ClipboardSnapshotInput(content: .text("hello world"), sourceAppName: "Terminal", copiedAt: t2))
         XCTAssertTrue(deduped.didMutate)
         XCTAssertEqual(store.entries.count, 2)
         XCTAssertEqual(store.entries.first?.id, helloID)
@@ -76,13 +83,15 @@ final class ClipboardHistoryTests: XCTestCase {
         let pinnedID = try XCTUnwrap(pinnedText.affectedEntry?.id)
         store.togglePin(id: pinnedID)
 
-        _ = store.ingest(ClipboardSnapshotInput(
-            content: .image(thumbnailPath: "/tmp/old-thumb.png", width: 100, height: 100, byteSize: 4096),
-            contentHash: "img-old",
-            copiedAt: base.addingTimeInterval(1)
-        ))
+        _ = store.ingest(
+            ClipboardSnapshotInput(
+                content: .image(thumbnailPath: "/tmp/old-thumb.png", width: 100, height: 100, byteSize: 4096),
+                contentHash: "img-old",
+                copiedAt: base.addingTimeInterval(1)
+            ))
         _ = store.ingest(ClipboardSnapshotInput(content: .text("entry-2"), copiedAt: base.addingTimeInterval(2)))
-        let overflow = store.ingest(ClipboardSnapshotInput(content: .text("entry-3"), copiedAt: base.addingTimeInterval(3)))
+        let overflow = store.ingest(
+            ClipboardSnapshotInput(content: .text("entry-3"), copiedAt: base.addingTimeInterval(3)))
 
         XCTAssertEqual(store.entries.count, 3)
         XCTAssertTrue(store.entries.contains { $0.id == pinnedID })
@@ -92,10 +101,11 @@ final class ClipboardHistoryTests: XCTestCase {
 
     func testPausePreventsIngestionAndReturnsStagedThumbnailForCleanup() {
         var store = ClipboardHistoryStore(isRecordingPaused: true)
-        let result = store.ingest(ClipboardSnapshotInput(
-            content: .image(thumbnailPath: "/tmp/paused.png", width: 50, height: 50, byteSize: 512),
-            copiedAt: Date()
-        ))
+        let result = store.ingest(
+            ClipboardSnapshotInput(
+                content: .image(thumbnailPath: "/tmp/paused.png", width: 50, height: 50, byteSize: 512),
+                copiedAt: Date()
+            ))
 
         XCTAssertFalse(result.didMutate)
         XCTAssertTrue(store.entries.isEmpty)
@@ -106,18 +116,20 @@ final class ClipboardHistoryTests: XCTestCase {
         var store = ClipboardHistoryStore()
         let base = Date(timeIntervalSince1970: 5000)
 
-        let pinnedImg = store.ingest(ClipboardSnapshotInput(
-            content: .image(thumbnailPath: "/tmp/keep.png", width: 200, height: 100, byteSize: 8000),
-            contentHash: "keep",
-            copiedAt: base
-        ))
+        let pinnedImg = store.ingest(
+            ClipboardSnapshotInput(
+                content: .image(thumbnailPath: "/tmp/keep.png", width: 200, height: 100, byteSize: 8000),
+                contentHash: "keep",
+                copiedAt: base
+            ))
         store.togglePin(id: try XCTUnwrap(pinnedImg.affectedEntry?.id))
 
-        _ = store.ingest(ClipboardSnapshotInput(
-            content: .image(thumbnailPath: "/tmp/drop.png", width: 100, height: 100, byteSize: 4000),
-            contentHash: "drop",
-            copiedAt: base.addingTimeInterval(1)
-        ))
+        _ = store.ingest(
+            ClipboardSnapshotInput(
+                content: .image(thumbnailPath: "/tmp/drop.png", width: 100, height: 100, byteSize: 4000),
+                contentHash: "drop",
+                copiedAt: base.addingTimeInterval(1)
+            ))
         _ = store.ingest(ClipboardSnapshotInput(content: .text("drop text"), copiedAt: base.addingTimeInterval(2)))
 
         let cleared = store.clearUnpinned()
@@ -129,11 +141,12 @@ final class ClipboardHistoryTests: XCTestCase {
 
     func testDeleteRemovesEntryAndReturnsImageThumbnailPath() throws {
         var store = ClipboardHistoryStore()
-        let added = store.ingest(ClipboardSnapshotInput(
-            content: .image(thumbnailPath: "/tmp/single.png", width: 120, height: 80, byteSize: 2048),
-            contentHash: "single",
-            copiedAt: Date()
-        ))
+        let added = store.ingest(
+            ClipboardSnapshotInput(
+                content: .image(thumbnailPath: "/tmp/single.png", width: 120, height: 80, byteSize: 2048),
+                contentHash: "single",
+                copiedAt: Date()
+            ))
         let id = try XCTUnwrap(added.affectedEntry?.id)
 
         let deleted = store.delete(id: id)
@@ -145,8 +158,12 @@ final class ClipboardHistoryTests: XCTestCase {
     func testSearchFiltersByTextContentAndSourceAppNameCaseInsensitively() {
         var store = ClipboardHistoryStore()
         let base = Date(timeIntervalSince1970: 1000)
-        _ = store.ingest(ClipboardSnapshotInput(content: .text("swift test --filter Clipboard"), sourceAppName: "Terminal", copiedAt: base))
-        _ = store.ingest(ClipboardSnapshotInput(content: .text("Meeting notes"), sourceAppName: "Notion", copiedAt: base.addingTimeInterval(1)))
+        _ = store.ingest(
+            ClipboardSnapshotInput(
+                content: .text("swift test --filter Clipboard"), sourceAppName: "Terminal", copiedAt: base))
+        _ = store.ingest(
+            ClipboardSnapshotInput(
+                content: .text("Meeting notes"), sourceAppName: "Notion", copiedAt: base.addingTimeInterval(1)))
 
         XCTAssertEqual(store.filtered(query: "").count, 2)
         XCTAssertEqual(store.filtered(query: "clipboard").count, 1)
@@ -204,11 +221,12 @@ final class ClipboardHistoryTests: XCTestCase {
         let whitespace = store.ingest(ClipboardSnapshotInput(content: .text("   \n\t  "), copiedAt: Date()))
         XCTAssertFalse(whitespace.didMutate)
 
-        let secret = store.ingest(ClipboardSnapshotInput(
-            content: .text("super-secret-password"),
-            pasteboardTypes: ["org.nspasteboard.ConcealedType"],
-            copiedAt: Date()
-        ))
+        let secret = store.ingest(
+            ClipboardSnapshotInput(
+                content: .text("super-secret-password"),
+                pasteboardTypes: ["org.nspasteboard.ConcealedType"],
+                copiedAt: Date()
+            ))
         XCTAssertFalse(secret.didMutate)
         XCTAssertTrue(store.entries.isEmpty)
     }

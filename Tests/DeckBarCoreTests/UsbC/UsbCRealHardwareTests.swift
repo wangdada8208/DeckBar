@@ -1,45 +1,46 @@
 import XCTest
+
 @testable import DeckBarCore
 
 final class UsbCRealHardwareTests: XCTestCase {
     func testMacBookAirM1ChargingProducesExactlyTwoPortsWithActivePDChargerOnPort1() throws {
         let systemProfilerJSON = """
-        {
-          "SPPowerDataType": [
             {
-              "_name": "sppower_ac_charger_information",
-              "sppower_ac_charger_family": "0xe000400a",
-              "sppower_ac_charger_ID": "0x0000",
-              "sppower_ac_charger_watts": "30",
-              "sppower_battery_charger_connected": "TRUE",
-              "sppower_battery_is_charging": "TRUE"
+              "SPPowerDataType": [
+                {
+                  "_name": "sppower_ac_charger_information",
+                  "sppower_ac_charger_family": "0xe000400a",
+                  "sppower_ac_charger_ID": "0x0000",
+                  "sppower_ac_charger_watts": "30",
+                  "sppower_battery_charger_connected": "TRUE",
+                  "sppower_battery_is_charging": "TRUE"
+                }
+              ],
+              "SPThunderboltDataType": [
+                {
+                  "_name": "thunderboltusb4_bus_1",
+                  "device_name_key": "MacBook Air",
+                  "receptacle_1_tag": {
+                    "current_speed_key": "Up to 40 Gb/s",
+                    "link_status_key": "0x100",
+                    "receptacle_id_key": "2",
+                    "receptacle_status_key": "receptacle_no_devices_connected"
+                  }
+                },
+                {
+                  "_name": "thunderboltusb4_bus_0",
+                  "device_name_key": "MacBook Air",
+                  "receptacle_1_tag": {
+                    "current_speed_key": "Up to 40 Gb/s",
+                    "link_status_key": "0x100",
+                    "receptacle_id_key": "1",
+                    "receptacle_status_key": "receptacle_no_devices_connected"
+                  }
+                }
+              ],
+              "SPUSBDataType": []
             }
-          ],
-          "SPThunderboltDataType": [
-            {
-              "_name": "thunderboltusb4_bus_1",
-              "device_name_key": "MacBook Air",
-              "receptacle_1_tag": {
-                "current_speed_key": "Up to 40 Gb/s",
-                "link_status_key": "0x100",
-                "receptacle_id_key": "2",
-                "receptacle_status_key": "receptacle_no_devices_connected"
-              }
-            },
-            {
-              "_name": "thunderboltusb4_bus_0",
-              "device_name_key": "MacBook Air",
-              "receptacle_1_tag": {
-                "current_speed_key": "Up to 40 Gb/s",
-                "link_status_key": "0x100",
-                "receptacle_id_key": "1",
-                "receptacle_status_key": "receptacle_no_devices_connected"
-              }
-            }
-          ],
-          "SPUSBDataType": []
-        }
-        """
+            """
 
         // Sanitized real IORegistry structure from MacBookAir10,1 (Apple M1, macOS 27.3).
         // No serial numbers, UUIDs, UDIDs, or personal identifiers.
@@ -136,14 +137,14 @@ final class UsbCRealHardwareTests: XCTestCase {
                 "IORegistryEntryName": "IOThunderboltPort@3",
                 "Description": "PCIe Adapter",
                 "Port Number": 3,
-                "Adapter Type": 1048833
+                "Adapter Type": 1_048_833
             ],
             [
                 "IOServiceClass": "IOThunderboltPort",
                 "IORegistryEntryName": "IOThunderboltPort@4",
                 "Description": "USB Adapter",
                 "Port Number": 4,
-                "Adapter Type": 2097409
+                "Adapter Type": 2_097_409
             ],
             [
                 "IOServiceClass": "IOThunderboltPort",
@@ -189,14 +190,14 @@ final class UsbCRealHardwareTests: XCTestCase {
                 "IORegistryEntryName": "IOThunderboltPort@3",
                 "Description": "PCIe Adapter",
                 "Port Number": 3,
-                "Adapter Type": 1048833
+                "Adapter Type": 1_048_833
             ],
             [
                 "IOServiceClass": "IOThunderboltPort",
                 "IORegistryEntryName": "IOThunderboltPort@4",
                 "Description": "USB Adapter",
                 "Port Number": 4,
-                "Adapter Type": 2097409
+                "Adapter Type": 2_097_409
             ],
             [
                 "IOServiceClass": "IOThunderboltPort",
@@ -309,17 +310,17 @@ final class UsbCRealHardwareTests: XCTestCase {
 
     func testDisconnectedChargerDoesNotReportChargingOnBattery() throws {
         let json = """
-        {
-          "SPPowerDataType": [
             {
-              "_name": "sppower_ac_charger_information",
-              "sppower_ac_charger_watts": "30",
-              "sppower_battery_charger_connected": "FALSE",
-              "sppower_battery_is_charging": "FALSE"
+              "SPPowerDataType": [
+                {
+                  "_name": "sppower_ac_charger_information",
+                  "sppower_ac_charger_watts": "30",
+                  "sppower_battery_charger_connected": "FALSE",
+                  "sppower_battery_is_charging": "FALSE"
+                }
+              ]
             }
-          ]
-        }
-        """
+            """
         let spInput = try UsbCSystemProfilerParser.parse(data: Data(json.utf8))
         XCTAssertTrue(spInput.powerAdapters.isEmpty)
 

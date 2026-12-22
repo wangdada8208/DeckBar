@@ -26,9 +26,10 @@ public enum SmartBatteryTelemetryParser {
 
         let amperage = int64Value(smartBattery["InstantAmperage"]) ?? int64Value(smartBattery["Amperage"])
         let voltage = int64Value(smartBattery["Voltage"])
-        let batteryPowerWatts = amperage.flatMap { current in
-            voltage.flatMap { BatteryTelemetry.watts(signedMilliamps: current, millivoltsSigned: $0) }
-        } ?? fallbackBatteryPowerWatts(from: smartBattery)
+        let batteryPowerWatts =
+            amperage.flatMap { current in
+                voltage.flatMap { BatteryTelemetry.watts(signedMilliamps: current, millivoltsSigned: $0) }
+            } ?? fallbackBatteryPowerWatts(from: smartBattery)
 
         let rawCapacity = clampedUnsigned(smartBattery["AppleRawMaxCapacity"])
         let designCapacity = clampedUnsigned(smartBattery["DesignCapacity"])
@@ -65,7 +66,8 @@ public enum SmartBatteryTelemetryParser {
     /// Reads whole-system load in watts from unprivileged `AppleSmartBattery.PowerTelemetryData.SystemLoad`.
     public static func systemLoadWatts(from smartBattery: [String: Any]?) -> Double? {
         guard let telemetry = smartBattery?["PowerTelemetryData"] as? [String: Any],
-              let milliwatts = positiveFinite(telemetry["SystemLoad"], max: 500_000) else {
+            let milliwatts = positiveFinite(telemetry["SystemLoad"], max: 500_000)
+        else {
             return nil
         }
         return milliwatts / 1_000
@@ -75,11 +77,13 @@ public enum SmartBatteryTelemetryParser {
     /// falling back to `PowerDistribution.IPDInputPower`.
     public static func inputPowerWatts(from smartBattery: [String: Any]?) -> Double? {
         if let telemetry = smartBattery?["PowerTelemetryData"] as? [String: Any],
-           let milliwatts = positiveFinite(telemetry["SystemPowerIn"], max: 500_000) {
+            let milliwatts = positiveFinite(telemetry["SystemPowerIn"], max: 500_000)
+        {
             return milliwatts / 1_000
         }
         if let distribution = smartBattery?["PowerDistribution"] as? [String: Any],
-           let milliwatts = positiveFinite(distribution["IPDInputPower"], max: 500_000) {
+            let milliwatts = positiveFinite(distribution["IPDInputPower"], max: 500_000)
+        {
             return milliwatts / 1_000
         }
         return nil
@@ -134,16 +138,17 @@ public enum SmartBatteryTelemetryParser {
             let nPDOs = controller.flatMap { intValue($0["PortControllerNPDOs"]) } ?? 0
             let pdVendorID = fed.flatMap { intValue($0["FedVendorID"]) }.flatMap { $0 > 0 ? $0 : nil }
 
-            let hasActiveAttachment = maxPowerWatts != nil && (
-                pdState > 0 || nPDOs > 0 || fetStatus > 0 || pdVendorID != nil || attachCount > detachCount
-            )
+            let hasActiveAttachment =
+                maxPowerWatts != nil
+                && (pdState > 0 || nPDOs > 0 || fetStatus > 0 || pdVendorID != nil || attachCount > detachCount)
 
-            evidence.append(PortControllerEvidence(
-                zeroBasedIndex: index,
-                maxPowerWatts: maxPowerWatts,
-                isActiveCharging: hasActiveAttachment,
-                pdVendorID: pdVendorID
-            ))
+            evidence.append(
+                PortControllerEvidence(
+                    zeroBasedIndex: index,
+                    maxPowerWatts: maxPowerWatts,
+                    isActiveCharging: hasActiveAttachment,
+                    pdVendorID: pdVendorID
+                ))
         }
         return evidence
     }

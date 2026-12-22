@@ -8,8 +8,9 @@ public enum MacAppVersionInfo {
     private static func bundleValue(_ key: String) -> String? {
         let bundle = Bundle.main
         guard bundle.bundleIdentifier == bundleIdentifier,
-              let value = bundle.object(forInfoDictionaryKey: key) as? String,
-              !value.isEmpty else { return nil }
+            let value = bundle.object(forInfoDictionaryKey: key) as? String,
+            !value.isEmpty
+        else { return nil }
         return value
     }
 

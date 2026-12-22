@@ -1,5 +1,5 @@
-import Foundation
 import DeckBarCore
+import Foundation
 
 public protocol QuotaAlertSending: Sendable {
     func send(_ alert: QuotaAlert) async -> Bool

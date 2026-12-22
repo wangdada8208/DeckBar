@@ -37,13 +37,13 @@ public protocol DisplayBackend: Sendable {
     func restoreSafetyState() async
 }
 
-public extension DisplayBackend {
-    func suppressBuiltInPanel(whileRequested isStillRequested: @Sendable () -> Bool) async throws {
+extension DisplayBackend {
+    public func suppressBuiltInPanel(whileRequested isStillRequested: @Sendable () -> Bool) async throws {
         guard isStillRequested() else { throw CancellationError() }
         try await setBuiltInPanelSuppressed(true)
     }
 
-    func restoreSafetyState() async {}
+    public func restoreSafetyState() async {}
 }
 
 public protocol TelemetryBackend: Sendable {
@@ -52,12 +52,14 @@ public protocol TelemetryBackend: Sendable {
     func invalidateRateBaselines(for demand: TelemetryDemand) async
 }
 
-public extension TelemetryBackend {
-    func captureSnapshot(using profile: TelemetryRateProfile, demand: TelemetryDemand) async throws -> SystemSnapshot {
+extension TelemetryBackend {
+    public func captureSnapshot(using profile: TelemetryRateProfile, demand: TelemetryDemand) async throws
+        -> SystemSnapshot
+    {
         try await captureSnapshot(using: profile)
     }
 
-    func invalidateRateBaselines(for demand: TelemetryDemand) async {}
+    public func invalidateRateBaselines(for demand: TelemetryDemand) async {}
 }
 
 public protocol PowerBackend: Sendable {

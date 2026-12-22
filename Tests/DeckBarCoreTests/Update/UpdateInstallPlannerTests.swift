@@ -1,12 +1,15 @@
 import XCTest
+
 @testable import DeckBarCore
 
 final class UpdateInstallPlannerTests: XCTestCase {
     func testRejectsAppRunningFromReadOnlyDMGVolume() {
-        XCTAssertThrowsError(try UpdateInstallPlanner.makeReplacementPlan(
-            currentAppPath: "/Volumes/DeckBar/DeckBar.app",
-            processID: 123
-        )) { error in
+        XCTAssertThrowsError(
+            try UpdateInstallPlanner.makeReplacementPlan(
+                currentAppPath: "/Volumes/DeckBar/DeckBar.app",
+                processID: 123
+            )
+        ) { error in
             XCTAssertEqual(error as? UpdateFailure, .runningFromReadOnlyVolume)
             XCTAssertTrue(String(describing: error).contains("拖入“应用程序”文件夹"))
         }
@@ -22,12 +25,14 @@ final class UpdateInstallPlannerTests: XCTestCase {
         XCTAssertEqual(plan.incomingAppPath, "/Applications/.DeckBar.app.incoming.456")
         XCTAssertEqual(plan.backupAppPath, "/Applications/.DeckBar.app.backup.456")
         XCTAssertEqual(plan.processID, 456)
-        XCTAssertEqual(plan.steps, [
-            .copyNewVersionBesideCurrentApp,
-            .exchangeCurrentAndIncomingApps,
-            .removeTemporaryFiles,
-            .relaunchApp
-        ])
+        XCTAssertEqual(
+            plan.steps,
+            [
+                .copyNewVersionBesideCurrentApp,
+                .exchangeCurrentAndIncomingApps,
+                .removeTemporaryFiles,
+                .relaunchApp
+            ])
     }
 
     func testIncomingAndBackupNamePatterns() {
@@ -53,10 +58,12 @@ final class UpdateInstallPlannerTests: XCTestCase {
     }
 
     func testRejectsNonAppInstallPath() {
-        XCTAssertThrowsError(try UpdateInstallPlanner.makeReplacementPlan(
-            currentAppPath: "/Applications/DeckBar",
-            processID: 1
-        )) { error in
+        XCTAssertThrowsError(
+            try UpdateInstallPlanner.makeReplacementPlan(
+                currentAppPath: "/Applications/DeckBar",
+                processID: 1
+            )
+        ) { error in
             XCTAssertEqual(error as? UpdateFailure, .invalidInstallPath)
         }
     }
@@ -92,7 +99,8 @@ final class UpdateInstallPlannerTests: XCTestCase {
         XCTAssertThrowsError(try UpdateInstallPlanner.validateBundleFacts(facts)) { error in
             XCTAssertEqual(
                 error as? UpdateFailure,
-                .invalidBundleIdentifier(expected: UpdateInstallPlanner.expectedBundleIdentifier, actual: "com.example.fake")
+                .invalidBundleIdentifier(
+                    expected: UpdateInstallPlanner.expectedBundleIdentifier, actual: "com.example.fake")
             )
         }
     }

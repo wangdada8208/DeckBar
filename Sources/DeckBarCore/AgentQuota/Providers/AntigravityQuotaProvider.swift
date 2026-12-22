@@ -41,28 +41,34 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
             Self.parseUsageWindows(from: $0)
         }
         if let windows = cache.windows,
-           let cached = QuotaProviderSupport.snapshot(
-               for: self,
-               windows: windows,
-               now: now(),
-               prefix: "本地缓存",
-               updatedAt: cache.observedAt ?? now()
-           ) {
+            let cached = QuotaProviderSupport.snapshot(
+                for: self,
+                windows: windows,
+                now: now(),
+                prefix: "本地缓存",
+                updatedAt: cache.observedAt ?? now()
+            )
+        {
             return cached
         }
         let cacheDiagnostic = cache.windows == nil && cache.sawUnreadable ? "，且本地额度缓存损坏" : ""
 
         let loaded = loadCredentials()
         if loaded?.isExpired(now: currentTime) == true, loaded?.refreshTokenPresent == true {
-            return snapshot(status: .unavailable, summary: "Antigravity / Gemini 访问令牌已过期，等待客户端自行刷新", updatedAt: currentTime)
+            return snapshot(
+                status: .unavailable, summary: "Antigravity / Gemini 访问令牌已过期，等待客户端自行刷新", updatedAt: currentTime)
         }
-        if let blocked = QuotaProviderSupport.guardSnapshot(for: self, credentials: loaded, now: currentTime) { return blocked }
+        if let blocked = QuotaProviderSupport.guardSnapshot(for: self, credentials: loaded, now: currentTime) {
+            return blocked
+        }
         let credentials = loaded!
         guard let httpClient else {
-            return snapshot(status: .unavailable, summary: "当前未配置只读网络查询，且本地没有可用额度缓存" + cacheDiagnostic, updatedAt: currentTime)
+            return snapshot(
+                status: .unavailable, summary: "当前未配置只读网络查询，且本地没有可用额度缓存" + cacheDiagnostic, updatedAt: currentTime)
         }
 
-        let body = loadProjectID().flatMap { try? JSONSerialization.data(withJSONObject: ["project": $0]) } ?? Data("{}".utf8)
+        let body =
+            loadProjectID().flatMap { try? JSONSerialization.data(withJSONObject: ["project": $0]) } ?? Data("{}".utf8)
         let request = QuotaHTTPRequest(
             url: usageEndpoint,
             method: .post,
@@ -89,11 +95,16 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
     static func parseUsageWindows(from data: Data) -> [AgentQuotaWindow] {
         guard let root = QuotaJSON.object(from: data) else { return [] }
         var windows: [AgentQuotaWindow] = []
-        QuotaProviderSupport.walkObjects(in: root, maximumDepth: 8, childContext: { $0 || ($1.map(isQuotaContainerKey) ?? false) }) { object, _, _, context in
-            if let window = window(from: object, quotaContext: context) {
-                windows.append(window)
+        QuotaProviderSupport.walkObjects(
+            in: root,
+            maximumDepth: 8,
+            childContext: { $0 || ($1.map(isQuotaContainerKey) ?? false) },
+            body: { object, _, _, context in
+                if let window = window(from: object, quotaContext: context) {
+                    windows.append(window)
+                }
             }
-        }
+        )
         return QuotaProviderSupport.deduplicated(windows)
     }
 
@@ -111,24 +122,29 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
             fractionKeys: ["remainingFraction", "remaining_fraction"],
             usedPercentKeys: [], labelKeys: []
         )
-        let inner = quotaContext ? QuotaProviderSupport.percentageWindow(
-            from: object, fallbackLabel: label(for: object),
-            directKeys: ["remaining_percent", "remainingPercent", "percentRemaining", "remainingPercentRemaining"],
-            fractionKeys: [], usedPercentKeys: ["percentUsed", "used_percent", "usedPercent", "utilization"],
-            labelKeys: []
-        ) : nil
+        let inner =
+            quotaContext
+            ? QuotaProviderSupport.percentageWindow(
+                from: object, fallbackLabel: label(for: object),
+                directKeys: ["remaining_percent", "remainingPercent", "percentRemaining", "remainingPercentRemaining"],
+                fractionKeys: [], usedPercentKeys: ["percentUsed", "used_percent", "usedPercent", "utilization"],
+                labelKeys: []
+            ) : nil
         return outer ?? inner
     }
 
     private static func label(for object: [String: Any]) -> String {
-        if let explicit = QuotaJSON.firstString(in: object, keys: ["label", "title", "displayName"]) { return explicit }
+        if let explicit = QuotaJSON.firstString(in: object, keys: ["label", "title", "displayName"]) {
+            return explicit
+        }
         let subject = QuotaJSON.firstString(in: object, keys: ["group", "model", "modelId", "model_id", "tier"])
         let kind = QuotaJSON.firstString(in: object, keys: ["type", "cycle", "window", "limitType"])
-        let localized: String? = switch kind?.lowercased() {
-        case "five_hour", "fivehour", "session", "5h": "5 小时窗口"
-        case "weekly", "week", "7d": "周窗口"
-        default: kind
-        }
+        let localized: String? =
+            switch kind?.lowercased() {
+            case "five_hour", "fivehour", "session", "5h": "5 小时窗口"
+            case "weekly", "week", "7d": "周窗口"
+            default: kind
+            }
         let joined = [subject, localized].compactMap { $0 }.joined(separator: " ")
         return joined.isEmpty ? "模型组窗口" : joined
     }
@@ -147,9 +163,11 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
     }
 
     private var credentialCandidatePaths: [String] {
-        QuotaProviderSupport.paths(root: geminiDirectoryPath, components: [
-            "oauth_creds.json", "auth.json", "antigravity-cli/oauth_creds.json", "antigravity-cli/auth.json"
-        ]) + [joinPath(fileSystem.homeDirectoryPath, ".config/antigravity/auth.json")]
+        QuotaProviderSupport.paths(
+            root: geminiDirectoryPath,
+            components: [
+                "oauth_creds.json", "auth.json", "antigravity-cli/oauth_creds.json", "antigravity-cli/auth.json"
+            ]) + [joinPath(fileSystem.homeDirectoryPath, ".config/antigravity/auth.json")]
     }
 
     private var cacheCandidatePaths: [String] {
@@ -173,14 +191,21 @@ public struct AntigravityQuotaProvider: AgentQuotaProvider {
     }
 
     private func loadProjectID() -> String? {
-        let settingsPaths = QuotaProviderSupport.paths(root: geminiDirectoryPath, components: [
-            "settings.json", "antigravity-cli/settings.json"
-        ]) + [joinPath(fileSystem.homeDirectoryPath, ".config/antigravity/settings.json")]
-        let keys = ["project", "projectId", "project_id", "googleCloudProject", "google_cloud_project", "cloudaicompanionProject"]
+        let settingsPaths =
+            QuotaProviderSupport.paths(
+                root: geminiDirectoryPath,
+                components: [
+                    "settings.json", "antigravity-cli/settings.json"
+                ]) + [joinPath(fileSystem.homeDirectoryPath, ".config/antigravity/settings.json")]
+        let keys = [
+            "project", "projectId", "project_id", "googleCloudProject", "google_cloud_project",
+            "cloudaicompanionProject"
+        ]
         for path in settingsPaths {
             guard let text = fileSystem.readText(atPath: path, maxBytes: 128 * 1024),
-                  let root = QuotaJSON.object(from: text),
-                  let projectID = QuotaProviderSupport.findFirstString(in: root, keys: keys) else { continue }
+                let root = QuotaJSON.object(from: text),
+                let projectID = QuotaProviderSupport.findFirstString(in: root, keys: keys)
+            else { continue }
             return projectID
         }
         return nil

@@ -15,8 +15,10 @@ final class MacPollingScheduler {
         let action: @MainActor () async -> Void
         var task: Task<Void, Never>?
 
-        init(interval: Duration, tolerance: Duration, deadline: ContinuousClock.Instant, wakeTolerance: Duration,
-             action: @escaping @MainActor () async -> Void) {
+        init(
+            interval: Duration, tolerance: Duration, deadline: ContinuousClock.Instant, wakeTolerance: Duration,
+            action: @escaping @MainActor () async -> Void
+        ) {
             self.interval = interval
             self.tolerance = tolerance
             self.deadline = deadline
@@ -29,16 +31,19 @@ final class MacPollingScheduler {
     private var entries: [Job: Entry] = [:]
     private var wake: Task<Void, Never>?
 
-    func schedule(_ job: Job, every interval: Duration, tolerance: Duration, firstDelay: Duration = .zero,
-                  replacing: Bool = false, action: @escaping @MainActor () async -> Void) {
+    func schedule(
+        _ job: Job, every interval: Duration, tolerance: Duration, firstDelay: Duration = .zero,
+        replacing: Bool = false, action: @escaping @MainActor () async -> Void
+    ) {
         // Always adopt the newest parameters. The legacy non-replacing
         // mode silently discarded updates (e.g. the updates job moving
         // its next check after a manual check); `replacing` is retained
         // for call-site compatibility and no longer changes behavior.
         _ = replacing
         entries[job]?.task?.cancel()
-        entries[job] = Entry(interval: interval, tolerance: tolerance, deadline: clock.now + firstDelay,
-                             wakeTolerance: min(tolerance, firstDelay * 0.25), action: action)
+        entries[job] = Entry(
+            interval: interval, tolerance: tolerance, deadline: clock.now + firstDelay,
+            wakeTolerance: min(tolerance, firstDelay * 0.25), action: action)
         arm()
     }
 

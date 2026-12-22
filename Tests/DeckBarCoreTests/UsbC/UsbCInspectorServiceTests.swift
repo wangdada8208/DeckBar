@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DeckBarCore
 
 final class UsbCInspectorServiceTests: XCTestCase {
@@ -21,10 +22,13 @@ final class UsbCInspectorServiceTests: XCTestCase {
                 )
             ],
             typeCPhys: [
-                UsbCTypeCPhyRecord(name: "USB-C Port 2", physicalPortKey: "port-2", capabilityMbps: 40_000, thunderboltGeneration: 4)
+                UsbCTypeCPhyRecord(
+                    name: "USB-C Port 2", physicalPortKey: "port-2", capabilityMbps: 40_000, thunderboltGeneration: 4)
             ],
             powerAdapters: [
-                UsbCPowerAdapterInfo(watts: 100, voltageVolts: 20, currentAmps: 5, description: "100W USB-C Power Adapter", physicalPortKey: "port-2", source: "ioreg")
+                UsbCPowerAdapterInfo(
+                    watts: 100, voltageVolts: 20, currentAmps: 5, description: "100W USB-C Power Adapter",
+                    physicalPortKey: "port-2", source: "ioreg")
             ]
         )
 
@@ -77,11 +81,14 @@ final class UsbCInspectorServiceTests: XCTestCase {
     func testUnkeyedPowerAdapterIsAssignedOnlyToSingleEvidenceBackedChargingPHY() {
         let input = UsbCInspectionInput(
             typeCPhys: [
-                UsbCTypeCPhyRecord(name: "USB-C Port 1", physicalPortKey: "port-1", capabilityMbps: 40_000, isChargingPort: true),
+                UsbCTypeCPhyRecord(
+                    name: "USB-C Port 1", physicalPortKey: "port-1", capabilityMbps: 40_000, isChargingPort: true),
                 UsbCTypeCPhyRecord(name: "USB-C Port 2", physicalPortKey: "port-2", capabilityMbps: 40_000)
             ],
             powerAdapters: [
-                UsbCPowerAdapterInfo(watts: 96, voltageVolts: 20, currentAmps: 4.8, description: "96W USB-C Power Adapter", source: "system_profiler")
+                UsbCPowerAdapterInfo(
+                    watts: 96, voltageVolts: 20, currentAmps: 4.8, description: "96W USB-C Power Adapter",
+                    source: "system_profiler")
             ]
         )
 
@@ -97,7 +104,9 @@ final class UsbCInspectorServiceTests: XCTestCase {
                 UsbCTypeCPhyRecord(name: "USB-C Port 2", physicalPortKey: "port-2", capabilityMbps: 40_000)
             ],
             powerAdapters: [
-                UsbCPowerAdapterInfo(watts: 96, voltageVolts: 20, currentAmps: 4.8, description: "96W USB-C Power Adapter", source: "system_profiler")
+                UsbCPowerAdapterInfo(
+                    watts: 96, voltageVolts: 20, currentAmps: 4.8, description: "96W USB-C Power Adapter",
+                    source: "system_profiler")
             ]
         )
 
@@ -170,8 +179,12 @@ private struct StaticUsbCBackend: UsbCBackend {
         // P1-4 回归：Hub 5Gbps 时下游 480Mbps SSD 必须以其速率触发警告，不能静音。
         let input = UsbCInspectionInput(
             usbDevices: [
-                UsbCUSBDeviceRecord(name: "USB3.0 Hub", locationID: "0x02100000", physicalPortKey: "port-1", depth: 0, speedMbps: 5_000, childDeviceNames: ["Samsung Portable SSD T7"], isHub: true),
-                UsbCUSBDeviceRecord(name: "Samsung Portable SSD T7", locationID: "0x02110000", physicalPortKey: "port-1", depth: 1, speedMbps: 480)
+                UsbCUSBDeviceRecord(
+                    name: "USB3.0 Hub", locationID: "0x02100000", physicalPortKey: "port-1", depth: 0, speedMbps: 5_000,
+                    childDeviceNames: ["Samsung Portable SSD T7"], isHub: true),
+                UsbCUSBDeviceRecord(
+                    name: "Samsung Portable SSD T7", locationID: "0x02110000", physicalPortKey: "port-1", depth: 1,
+                    speedMbps: 480)
             ],
             typeCPhys: [UsbCTypeCPhyRecord(name: "USB-C Port 1", physicalPortKey: "port-1", capabilityMbps: 40_000)]
         )
@@ -184,8 +197,10 @@ private struct StaticUsbCBackend: UsbCBackend {
     func testPowerAdapterTripleIsNotMixedAcrossSources() {
         // P1-8 回归：65W(20V/3.25A) 与 100W(20V/5A) 不得拼成 100W/20V/3.25A。
         let merged = UsbCInspectorService.richerPowerAdapter(
-            UsbCPowerAdapterInfo(watts: 65, voltageVolts: 20, currentAmps: 3.25, physicalPortKey: "port-1", source: "ioreg"),
-            UsbCPowerAdapterInfo(watts: 100, voltageVolts: 20, currentAmps: 5, physicalPortKey: "port-1", source: "system_profiler")
+            UsbCPowerAdapterInfo(
+                watts: 65, voltageVolts: 20, currentAmps: 3.25, physicalPortKey: "port-1", source: "ioreg"),
+            UsbCPowerAdapterInfo(
+                watts: 100, voltageVolts: 20, currentAmps: 5, physicalPortKey: "port-1", source: "system_profiler")
         )
         XCTAssertEqual(merged.watts, 65)
         XCTAssertEqual(merged.currentAmps, 3.25)
@@ -206,7 +221,10 @@ private struct StaticUsbCBackend: UsbCBackend {
         // P2-6 回归：TB 明确 disconnected 时孤立电源记录不单独证明已连接。
         let input = UsbCInspectionInput(
             thunderboltPorts: [UsbCThunderboltPortRecord(receptacleID: "1", linkStatus: "disconnected")],
-            powerAdapters: [UsbCPowerAdapterInfo(watts: 96, voltageVolts: 20, currentAmps: 4.8, physicalPortKey: "port-1", source: "system_profiler")]
+            powerAdapters: [
+                UsbCPowerAdapterInfo(
+                    watts: 96, voltageVolts: 20, currentAmps: 4.8, physicalPortKey: "port-1", source: "system_profiler")
+            ]
         )
         let status = UsbCInspectorService.makePortStatuses(from: input).first { $0.id == "port-1" }
         XCTAssertEqual(status?.linkProtocol, "未连接")

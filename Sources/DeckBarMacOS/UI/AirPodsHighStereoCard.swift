@@ -30,13 +30,18 @@ struct AirPodsHighStereoCard: View {
                         .help("在支持的耳机上启用高清开麦，输入调度独立生效。")
                 }
 
-                Picker("麦克风输入", selection: Binding(get: { controller.routingMode }, set: { mode in
-                    if isProUnlocked {
-                        controller.setRoutingMode(mode)
-                    } else {
-                        onUnlockPro?()
-                    }
-                })) {
+                Picker(
+                    "麦克风输入",
+                    selection: Binding(
+                        get: { controller.routingMode },
+                        set: { mode in
+                            if isProUnlocked {
+                                controller.setRoutingMode(mode)
+                            } else {
+                                onUnlockPro?()
+                            }
+                        })
+                ) {
                     Text("跟随系统").tag(MicrophoneInputRoutingMode.followSystem)
                     Text("始终电脑麦").tag(MicrophoneInputRoutingMode.preferBuiltIn)
                     Text("始终耳机麦").tag(MicrophoneInputRoutingMode.preferHeadset)
@@ -71,10 +76,13 @@ struct AirPodsHighStereoCard: View {
                 if let selected = snapshot.devices.first(where: { $0.id == snapshot.selectedUID }) {
                     HStack(spacing: 8) {
                         if snapshot.devices.count > 1 {
-                            Picker("耳机", selection: Binding(
-                                get: { snapshot.selectedUID },
-                                set: { controller.set(\.selectedHeadsetUID, to: $0) }
-                            )) {
+                            Picker(
+                                "耳机",
+                                selection: Binding(
+                                    get: { snapshot.selectedUID },
+                                    set: { controller.set(\.selectedHeadsetUID, to: $0) }
+                                )
+                            ) {
                                 ForEach(snapshot.devices) { device in
                                     Text(device.name).tag(Optional(device.id))
                                 }
@@ -143,7 +151,9 @@ struct AirPodsHighStereoCard: View {
         }
     }
 
-    private func binding<Value: Equatable>(_ keyPath: WritableKeyPath<AirPodsHighStereoPreferences, Value>) -> Binding<Value> {
+    private func binding<Value: Equatable>(_ keyPath: WritableKeyPath<AirPodsHighStereoPreferences, Value>) -> Binding<
+        Value
+    > {
         Binding(
             get: { controller.preferences[keyPath: keyPath] },
             set: { newValue in
@@ -178,8 +188,9 @@ struct AirPodsHighStereoCard: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(7)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background((amber ? DeckBarTheme.amber : Color.secondary).opacity(0.11),
-                        in: RoundedRectangle(cornerRadius: 7))
+            .background(
+                (amber ? DeckBarTheme.amber : Color.secondary).opacity(0.11),
+                in: RoundedRectangle(cornerRadius: 7))
     }
 }
 #endif

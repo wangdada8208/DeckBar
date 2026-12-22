@@ -49,7 +49,9 @@ public struct AirPodsHighStereoPreferences: Equatable, Sendable {
 
 public enum AirPodsHighStereoState: Equatable, Sendable {
     case off, unavailable, standardAudio, noHeadset, awaitingReconnect, waitingForPlayback, waitingForMic
-    case preparing, highStereo(micReady: Bool), lowStereo, mono, transitionFailed
+    case preparing
+    case highStereo(micReady: Bool)
+    case lowStereo, mono, transitionFailed
     case blockedByBluetoothHID([String])
     case pausedForIdle, pausedForSleep, pausedForLock
 
@@ -114,8 +116,10 @@ public enum AirPodsHighStereoPolicy {
         public var isInHandsFreeProfile: Bool
         public var sampleRate: Double
 
-        public init(formatAllowed: Bool, isPlaying: Bool, isInHandsFreeProfile: Bool, sampleRate: Double,
-                    supportsHighStereo: Bool = true) {
+        public init(
+            formatAllowed: Bool, isPlaying: Bool, isInHandsFreeProfile: Bool, sampleRate: Double,
+            supportsHighStereo: Bool = true
+        ) {
             self.supportsHighStereo = supportsHighStereo
             self.formatAllowed = formatAllowed
             self.isPlaying = isPlaying
@@ -161,7 +165,8 @@ public enum AirPodsHighStereoPolicy {
         }
         let idleMinutes = AirPodsHighStereoPreferences.normalizedIdleMinutes(preferences.idlePauseMinutes)
         if idleMinutes > 0, idleSeconds >= Double(idleMinutes * 60),
-           !preferences.keepActiveWhilePlaying || !headset.isPlaying {
+            !preferences.keepActiveWhilePlaying || !headset.isPlaying
+        {
             return Decision(state: .pausedForIdle, action: .release)
         }
         let handsFree = handsFreeState(headset, micReady: micReady)
@@ -191,9 +196,10 @@ public enum AirPodsHighStereoPolicy {
         var seen = Set<String>()
         return records.compactMap { record in
             guard record.transport?.localizedCaseInsensitiveContains("bluetooth") == true,
-                  record.usagePage == 0x0D || (record.usagePage == 0x01 && classicHIDUsages.contains(record.usage ?? 0)),
-                  let name = record.name?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !name.isEmpty, seen.insert(name).inserted else { return nil }
+                record.usagePage == 0x0D || (record.usagePage == 0x01 && classicHIDUsages.contains(record.usage ?? 0)),
+                let name = record.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                !name.isEmpty, seen.insert(name).inserted
+            else { return nil }
             return name
         }
     }

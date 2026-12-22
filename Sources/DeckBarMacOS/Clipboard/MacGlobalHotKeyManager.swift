@@ -33,7 +33,7 @@ final class MacGlobalHotKeyManager {
         }
     }
 
-    private static let hotKeySignature: OSType = 0x444B_4252 // 'DKBR'
+    private static let hotKeySignature: OSType = 0x444B_4252  // 'DKBR'
     private static let clipboardHotKeyID: UInt32 = 1
 
     private let onTrigger: @MainActor () -> Void

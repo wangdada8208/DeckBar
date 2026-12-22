@@ -35,12 +35,15 @@ final class MacClipboardMonitor {
         onHistoryChanged: @escaping @MainActor ([ClipboardEntry]) -> Void
     ) {
         let fm = FileManager.default
-        let resolvedCacheDir = cacheDirectory ?? fm.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let resolvedCacheDir =
+            cacheDirectory
+            ?? fm.urls(for: .cachesDirectory, in: .userDomainMask).first!
             .appendingPathComponent("DeckBar/Clipboard", isDirectory: true)
         let resolvedSupportDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             .appendingPathComponent("DeckBar", isDirectory: true)
         self.cacheDirectory = resolvedCacheDir
-        self.historyFileURL = historyFileURL ?? resolvedSupportDir.appendingPathComponent("clipboard-history.json", isDirectory: false)
+        self.historyFileURL =
+            historyFileURL ?? resolvedSupportDir.appendingPathComponent("clipboard-history.json", isDirectory: false)
         self.onHistoryChanged = onHistoryChanged
         self.lastObservedChangeCount = NSPasteboard.general.changeCount
 
@@ -121,7 +124,8 @@ final class MacClipboardMonitor {
         guard MacAccessibilityPermission.isTrusted() else { return false }
         let virtualKeyV: CGKeyCode = 0x09
         guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: virtualKeyV, keyDown: true),
-              let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: virtualKeyV, keyDown: false) else {
+            let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: virtualKeyV, keyDown: false)
+        else {
             return false
         }
         keyDown.flags = .maskCommand
@@ -177,10 +181,12 @@ final class MacClipboardMonitor {
         let sourceAppName = frontApp?.localizedName
         let sourceBundleID = frontApp?.bundleIdentifier
 
-        guard !ClipboardPrivacyFilter.shouldIgnore(
-            pasteboardTypes: typeStrings,
-            sourceBundleID: sourceBundleID
-        ) else {
+        guard
+            !ClipboardPrivacyFilter.shouldIgnore(
+                pasteboardTypes: typeStrings,
+                sourceBundleID: sourceBundleID
+            )
+        else {
             return
         }
 
@@ -188,11 +194,14 @@ final class MacClipboardMonitor {
         // before a full String is built on the main actor, and re-verify
         // changeCount so a concurrent rewrite cannot slip a different
         // (possibly concealed) payload past the privacy check above.
-        if let textData = pasteboard.data(forType: NSPasteboard.PasteboardType("public.utf8-plain-text")) ?? pasteboard.data(forType: .string) {
+        if let textData = pasteboard.data(forType: NSPasteboard.PasteboardType("public.utf8-plain-text"))
+            ?? pasteboard.data(forType: .string)
+        {
             guard pasteboard.changeCount == currentCount else { return }
             if textData.count <= ClipboardHistoryStore.maxTextByteCount,
-               let text = String(data: textData, encoding: .utf8),
-               ClipboardPrivacyFilter.isMeaningfulText(text) {
+                let text = String(data: textData, encoding: .utf8),
+                ClipboardPrivacyFilter.isMeaningfulText(text)
+            {
                 let input = ClipboardSnapshotInput(
                     content: .text(text),
                     pasteboardTypes: typeStrings,
@@ -218,9 +227,10 @@ final class MacClipboardMonitor {
             imageData = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff)
         }
         guard let imageData,
-              !imageData.isEmpty,
-              imageData.count <= Self.maxImageInputBytes,
-              pasteboard.changeCount == currentCount else {
+            !imageData.isEmpty,
+            imageData.count <= Self.maxImageInputBytes,
+            pasteboard.changeCount == currentCount
+        else {
             return
         }
 
@@ -334,7 +344,8 @@ final class MacClipboardMonitor {
         let file = historyFileURL
         historyQueue.async { [weak self] in
             do {
-                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.default.createDirectory(
+                    at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try JSONEncoder().encode(entries).write(to: file, options: .atomic)
             } catch {
                 NSLog("DeckBar could not save clipboard history: %@", error.localizedDescription)
@@ -376,12 +387,15 @@ final class MacClipboardMonitor {
 
     private func reconcileCache(pruneOrphans: Bool = false) {
         let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
-        guard let files = try? FileManager.default.contentsOfDirectory(
-            at: cacheDirectory, includingPropertiesForKeys: Array(keys)
-        ) else { return }
-        let references = Dictionary(grouping: store.entries.compactMap { entry in
-            entry.content.thumbnailPath.map { (path: $0, entry: entry) }
-        }, by: \.path)
+        guard
+            let files = try? FileManager.default.contentsOfDirectory(
+                at: cacheDirectory, includingPropertiesForKeys: Array(keys)
+            )
+        else { return }
+        let references = Dictionary(
+            grouping: store.entries.compactMap { entry in
+                entry.content.thumbnailPath.map { (path: $0, entry: entry) }
+            }, by: \.path)
 
         var total = 0
         var candidates: [(path: String, size: Int, modified: Date)] = []
@@ -433,12 +447,14 @@ final class MacClipboardMonitor {
 
         let fm = FileManager.default
         try? fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard let destination = CGImageDestinationCreateWithURL(
-            targetURL as CFURL,
-            "public.png" as CFString,
-            1,
-            nil
-        ) else {
+        guard
+            let destination = CGImageDestinationCreateWithURL(
+                targetURL as CFURL,
+                "public.png" as CFString,
+                1,
+                nil
+            )
+        else {
             return nil
         }
         CGImageDestinationAddImage(destination, cgImage, nil)

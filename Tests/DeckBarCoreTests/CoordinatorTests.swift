@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import DeckBarCore
 
 actor MockDisplayBackend: DisplayBackend {
@@ -165,7 +166,8 @@ final class CoordinatorTests: XCTestCase {
     private func makeCoordinator(
         displays: [DisplayItem],
         clock: MutableClock = MutableClock(Date(timeIntervalSince1970: 0)),
-        battery: BatteryStatus = BatteryStatus(percentage: BatteryPercentage(clamping: 80), isCharging: false, isOnACPower: false)
+        battery: BatteryStatus = BatteryStatus(
+            percentage: BatteryPercentage(clamping: 80), isCharging: false, isOnACPower: false)
     ) -> (DeckBarCoordinator, MockDisplayBackend, MockTelemetryBackend, MockPowerBackend) {
         let displayBackend = MockDisplayBackend(displays: displays)
         let telemetryBackend = MockTelemetryBackend(snapshot: snapshot())
@@ -237,7 +239,9 @@ final class CoordinatorTests: XCTestCase {
     }
 
     func testExternalOnlyModeSuppressesBuiltInPanelWhenExternalIsOnline() async throws {
-        let (coordinator, displayBackend, _, _) = makeCoordinator(displays: [display(id: 1, builtIn: true), display(id: 2)])
+        let (coordinator, displayBackend, _, _) = makeCoordinator(displays: [
+            display(id: 1, builtIn: true), display(id: 2)
+        ])
         _ = await coordinator.refreshDisplays()
         try await coordinator.setExternalOnlyMode(enabled: true)
         let state = await coordinator.state
@@ -297,7 +301,8 @@ final class CoordinatorTests: XCTestCase {
 
     func testTelemetryRefreshUsesCurrentAdaptiveProfileAndStoresSnapshot() async {
         let (coordinator, _, telemetryBackend, _) = makeCoordinator(displays: [])
-        await coordinator.updateTelemetryPresentation(TelemetryPresentationContext(isPopoverOpen: true, showsMenuBarSummary: true))
+        await coordinator.updateTelemetryPresentation(
+            TelemetryPresentationContext(isPopoverOpen: true, showsMenuBarSummary: true))
         await coordinator.refreshTelemetry()
         let state = await coordinator.state
         let profiles = await telemetryBackend.requestedProfiles

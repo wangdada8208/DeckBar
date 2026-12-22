@@ -165,7 +165,9 @@ private struct AgentQuotaCardView: View {
                 }
 
                 if snapshot.windows.isEmpty, let remainingPercent = snapshot.remainingPercent {
-                    quotaRow(AgentQuotaWindow(label: "剩余额度", remainingPercent: remainingPercent, resetsAt: snapshot.resetsAt))
+                    quotaRow(
+                        AgentQuotaWindow(label: "剩余额度", remainingPercent: remainingPercent, resetsAt: snapshot.resetsAt)
+                    )
                 } else {
                     ForEach(Array(snapshot.windows.enumerated()), id: \.offset) { _, window in
                         quotaRow(window)
@@ -188,7 +190,9 @@ private struct AgentQuotaCardView: View {
 
     private func quotaRow(_ window: AgentQuotaWindow) -> some View {
         let remaining = window.remainingPercent
-        let color = remaining <= QuotaStatusPolicy.criticalRemainingPercent ? DeckBarTheme.red
+        let color =
+            remaining <= QuotaStatusPolicy.criticalRemainingPercent
+            ? DeckBarTheme.red
             : remaining <= QuotaStatusPolicy.warningRemainingPercent ? DeckBarTheme.amber : DeckBarTheme.green
 
         return VStack(alignment: .leading, spacing: 4) {

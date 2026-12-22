@@ -166,7 +166,9 @@ final class SMCSensorReader: @unchecked Sendable {
             let bits = bytes[0...3].enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << UInt32($1.offset * 8) }
             #else
             // Intel SMC stores `flt ` big-endian.
-            let bits = bytes[0...3].enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << UInt32((3 - $1.offset) * 8) }
+            let bits = bytes[0...3].enumerated().reduce(UInt32(0)) {
+                $0 | UInt32($1.element) << UInt32((3 - $1.offset) * 8)
+            }
             #endif
             candidates.append(Double(Float(bitPattern: bits)))
         case "sp78" where bytes.count >= 2:

@@ -161,7 +161,8 @@ actor MacProcessInspector: ProcessInspecting {
             return .permissionDenied(processName: name)
         case .verified(let executablePath, let verifiedName):
             let policyEntry = entry.replacingMetadata(name: verifiedName, bundleIdentifier: entry.bundleIdentifier)
-            guard ProcessSafetyPolicy.canTerminate(policyEntry, executablePath: executablePath, selfPID: getpid()) else {
+            guard ProcessSafetyPolicy.canTerminate(policyEntry, executablePath: executablePath, selfPID: getpid())
+            else {
                 return .protected(processName: name)
             }
             return await terminateVerifiedProcess(pid: pid, name: name)
@@ -189,7 +190,8 @@ actor MacProcessInspector: ProcessInspecting {
             return .notFound
         }
         if let expectedStart = expected.startAbsTime,
-           expectedStart != usage.ri_proc_start_abstime {
+            expectedStart != usage.ri_proc_start_abstime
+        {
             return .identityChanged
         }
         guard let bsdInfo = Self.bsdInfo(pid: pid) else {
@@ -245,7 +247,8 @@ actor MacProcessInspector: ProcessInspecting {
                 return (false, false)
             }
             if let bundleID = app.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-               ProcessSafetyPolicy.protectedBundleIdentifiers.contains(bundleID) {
+                ProcessSafetyPolicy.protectedBundleIdentifiers.contains(bundleID)
+            {
                 return (true, false)
             }
             return (false, app.terminate())
@@ -335,7 +338,8 @@ actor MacProcessInspector: ProcessInspecting {
         return String(decoding: result.stdout, as: UTF8.self)
     }
 
-    private static func readAllProcesses(currentUID: uid_t) -> (samples: [RawProcessSample], permissionDeniedCount: Int) {
+    private static func readAllProcesses(currentUID: uid_t) -> (samples: [RawProcessSample], permissionDeniedCount: Int)
+    {
         // `proc_listallpids` returns a byte count. Convert explicitly so
         // the buffer is sized in PIDs, retry with growth while the list
         // keeps filling the buffer (bounded), and never treat pid 0
@@ -531,7 +535,8 @@ final class SystemProcessDrilldownController {
     func canTerminate(_ entry: ProcessUsageEntry) -> Bool {
         let selfPID = getpid()
         if let rawName = rawNamesByPID[entry.pid],
-           !ProcessSafetyPolicy.canTerminate(pid: entry.pid, name: rawName, selfPID: selfPID) {
+            !ProcessSafetyPolicy.canTerminate(pid: entry.pid, name: rawName, selfPID: selfPID)
+        {
             return false
         }
         return ProcessSafetyPolicy.canTerminate(entry, selfPID: selfPID)
@@ -630,7 +635,9 @@ final class SystemProcessDrilldownController {
         snapshot = enrichSnapshotWithRunningApplications(sampled)
     }
 
-    private func enrichSnapshotWithRunningApplications(_ rawSnapshot: ProcessResourceSnapshot) -> ProcessResourceSnapshot {
+    private func enrichSnapshotWithRunningApplications(_ rawSnapshot: ProcessResourceSnapshot)
+        -> ProcessResourceSnapshot
+    {
         var nextRawNames: [Int32: String] = [:]
         nextRawNames.reserveCapacity(rawSnapshot.entries.count)
         var activePIDs = Set<Int32>()

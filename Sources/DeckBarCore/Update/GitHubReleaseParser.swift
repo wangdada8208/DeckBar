@@ -11,9 +11,12 @@ public enum GitHubReleaseParser {
         #endif
     }
 
-    public static func parseLatestRelease(data: Data, architecture: String = currentArchitecture) throws -> AvailableUpdate {
+    public static func parseLatestRelease(data: Data, architecture: String = currentArchitecture) throws
+        -> AvailableUpdate
+    {
         guard let object = try? JSONSerialization.jsonObject(with: data),
-              let release = object as? [String: Any] else {
+            let release = object as? [String: Any]
+        else {
             throw UpdateFailure.invalidReleasePayload
         }
 
@@ -22,8 +25,9 @@ public enum GitHubReleaseParser {
         }
 
         guard let tagName = release["tag_name"] as? String,
-              let releaseURL = release["html_url"] as? String,
-              let assetObjects = release["assets"] as? [[String: Any]] else {
+            let releaseURL = release["html_url"] as? String,
+            let assetObjects = release["assets"] as? [[String: Any]]
+        else {
             throw UpdateFailure.invalidReleasePayload
         }
         guard let version = SemanticVersion(parsing: tagName) else {
@@ -32,10 +36,11 @@ public enum GitHubReleaseParser {
 
         let assets = try assetObjects.map { assetObject -> ReleaseAsset in
             guard let idNumber = assetObject["id"] as? NSNumber,
-                  let sizeNumber = assetObject["size"] as? NSNumber,
-                  let name = assetObject["name"] as? String,
-                  let apiURL = assetObject["url"] as? String,
-                  let browserDownloadURL = assetObject["browser_download_url"] as? String else {
+                let sizeNumber = assetObject["size"] as? NSNumber,
+                let name = assetObject["name"] as? String,
+                let apiURL = assetObject["url"] as? String,
+                let browserDownloadURL = assetObject["browser_download_url"] as? String
+            else {
                 throw UpdateFailure.invalidReleasePayload
             }
             return ReleaseAsset(
@@ -51,9 +56,12 @@ public enum GitHubReleaseParser {
         let zipAssets = assets.filter { asset in
             isCompatibleZipAsset(named: asset.name, architecture: architectureLowercase)
         }
-        guard let zipAsset = zipAssets.sorted(by: { lhs, rhs in
-            compatibilityScore(named: lhs.name, architecture: architectureLowercase) > compatibilityScore(named: rhs.name, architecture: architectureLowercase)
-        }).first else {
+        guard
+            let zipAsset = zipAssets.sorted(by: { lhs, rhs in
+                compatibilityScore(named: lhs.name, architecture: architectureLowercase)
+                    > compatibilityScore(named: rhs.name, architecture: architectureLowercase)
+            }).first
+        else {
             throw UpdateFailure.noCompatibleAsset(architecture: architecture)
         }
 
@@ -92,8 +100,9 @@ public enum GitHubReleaseParser {
             throw UpdateFailure.noCompatibleAsset(architecture: architecture)
         }
         guard let zipURL = URL(string: assetInfo.zipUrl),
-              let scheme = zipURL.scheme?.lowercased(),
-              scheme == "https" || scheme == "http" else {
+            let scheme = zipURL.scheme?.lowercased(),
+            scheme == "https" || scheme == "http"
+        else {
             throw UpdateFailure.invalidReleasePayload
         }
         guard assetInfo.size > 0 else {
@@ -105,7 +114,8 @@ public enum GitHubReleaseParser {
         }
 
         let tagName = "v\(version)"
-        let inferredName = zipURL.lastPathComponent.isEmpty
+        let inferredName =
+            zipURL.lastPathComponent.isEmpty
             ? "DeckBar-\(tagName)-\(architecture.lowercased()).zip"
             : zipURL.lastPathComponent
         let zipAsset = ReleaseAsset(

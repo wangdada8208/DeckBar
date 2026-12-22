@@ -18,7 +18,9 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         self.replacementExecutable = replacementExecutable
     }
 
-    public func verifyAndStage(update: AvailableUpdate, archiveURL: URL, expectedSHA256: String) async throws -> UpdateStagedInstallation {
+    public func verifyAndStage(update: AvailableUpdate, archiveURL: URL, expectedSHA256: String) async throws
+        -> UpdateStagedInstallation
+    {
         let fileManager = FileManager.default
         let stagingDirectoryURL = fileManager.temporaryDirectory
             .appendingPathComponent("DeckBarUpdateStage-\(UUID().uuidString)", isDirectory: true)
@@ -94,7 +96,9 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
             throw UpdateFailure.invalidInstallPath
         }
         guard let replacementExecutable,
-              try currentAppURL.resourceValues(forKeys: [.volumeSupportsSwapRenamingKey]).volumeSupportsSwapRenaming == true else {
+            try currentAppURL.resourceValues(forKeys: [.volumeSupportsSwapRenamingKey]).volumeSupportsSwapRenaming
+                == true
+        else {
             throw UpdateFailure.installFailed("安装位置不支持原子交换。请手动更新 DeckBar。")
         }
 
@@ -122,10 +126,13 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
             )
 
             let scriptURL = stagedInstallation.stagingDirectoryURL.appendingPathComponent("install-update.sh")
-            try Self.replacementShellScript(openCommand: openCommand).write(to: scriptURL, atomically: true, encoding: .utf8)
+            try Self.replacementShellScript(openCommand: openCommand).write(
+                to: scriptURL, atomically: true, encoding: .utf8)
             try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
 
-            try spawnReplacementHelper(scriptURL: scriptURL, executable: replacementExecutable, plan: plan, stagedInstallation: stagedInstallation)
+            try spawnReplacementHelper(
+                scriptURL: scriptURL, executable: replacementExecutable, plan: plan,
+                stagedInstallation: stagedInstallation)
         } catch {
             try? fileManager.removeItem(atPath: plan.incomingAppPath)
             removeIfInsideTemporaryDirectory(stagedInstallation.stagingDirectoryURL)
@@ -134,93 +141,95 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         }
     }
 
-    static func replacementShellScript(openCommand: String = "/usr/bin/open -n", simulateIncomingRemovalForRollbackTest: Bool = false) -> String {
+    static func replacementShellScript(
+        openCommand: String = "/usr/bin/open -n", simulateIncomingRemovalForRollbackTest: Bool = false
+    ) -> String {
         let removeIncoming = simulateIncomingRemovalForRollbackTest ? #"rm -rf "$incoming_app" || exit 1"# : ""
         // Args: $1 pid  $2 target  $3 incoming  $4 backup  $5 archive  $6 staging  $7 executable
         // Legacy 6-arg calls (tests written before backup arg) are tolerated:
         // backup empty/non-matching falls back to "no backup" behaviour.
         return """
-        #!/bin/sh
-        set -u
-        pid="$1"
-        target_app="$2"
-        incoming_app="$3"
-        log_file="$HOME/Library/Logs/DeckBar/updater.log"
-        mkdir -p "$HOME/Library/Logs/DeckBar" 2>/dev/null || true
-        if touch "$log_file" 2>/dev/null; then
-          exec >>"$log_file" 2>&1
-        fi
-        echo "[deckbar-updater] $(date '+%Y-%m-%d %H:%M:%S') start pid=$pid target=$target_app incoming=$incoming_app"
-        if [ "$#" -ge 7 ]; then
-          backup_app="$4"
-          archive_file="$5"
-          staging_root="$6"
-          replacement_executable="$7"
-        else
-          backup_app=""
-          archive_file="$4"
-          staging_root="$5"
-          replacement_executable="$6"
-        fi
-        cleanup_staging() {
-          if [ -n "$staging_root" ] && [ "$staging_root" != "/" ]; then
-            rm -rf "$staging_root" 2>/dev/null || true
-          fi
-          if [ -n "$archive_file" ] && [ "$archive_file" != "/" ]; then
-            rm -f "$archive_file" 2>/dev/null || true
-          fi
-        }
-        fail() {
-          echo "[deckbar-updater] $(date '+%Y-%m-%d %H:%M:%S') FAILED: $1"
-          if [ -n "$incoming_app" ] && [ -d "$incoming_app" ]; then
-            rm -rf "$incoming_app" 2>/dev/null || true
-          fi
-          cleanup_staging
-          exit 1
-        }
-        [ "$incoming_app" != "$target_app" ] && [ "$incoming_app" != "/" ] && [ "$target_app" != "/" ] || fail "invalid paths"
-        wait_count=0
-        while kill -0 "$pid" 2>/dev/null; do
-          wait_count=$((wait_count + 1))
-          [ "$wait_count" -le 25 ] || fail "timeout waiting for app pid $pid to exit"
-          sleep 1
-        done
-        [ -d "$target_app" ] && [ -d "$incoming_app" ] || fail "target or incoming missing"
-        \(removeIncoming)
-        # Backup strategy: RENAME_SWAP needs both paths to exist, so we cannot
-        # move target aside first. Instead swap first; the old app then lives
-        # at incoming_app and is kept there for a short settle window before
-        # cleanup. backup_app is recorded for rollback bookkeeping only.
-        have_backup=0
-        if ! "$replacement_executable" --swap-staged-app "$incoming_app" "$target_app"; then
-          echo "[deckbar-updater] swap failed"
-          fail "swap failed"
-        fi
-        if [ -n "$backup_app" ] && [ "$backup_app" != "/" ]; then
-          have_backup=1
-        fi
-        echo "[deckbar-updater] swap ok; old app now at $incoming_app (backup=$have_backup)"
-        \(openCommand) "$target_app" >/dev/null 2>&1 &
-        sleep 3
-        if [ "$have_backup" = "1" ]; then
-          # The old app is in incoming_app after swap (or backup_app if we took
-          # the move-aside path). Give the new instance a moment, then clean
-          # both leftovers; a surviving DeckBar process is the success signal.
-          sleep 2
-          if kill -0 "$pid" 2>/dev/null; then
-            echo "[deckbar-updater] old pid still alive unexpectedly; leaving backup for inspection"
-          else
-            rm -rf "$backup_app" "$incoming_app" 2>/dev/null || true
-            echo "[deckbar-updater] cleaned old app leftovers"
-          fi
-        else
-          rm -rf "$incoming_app" 2>/dev/null || true
-        fi
-        cleanup_staging
-        echo "[deckbar-updater] done"
-        exit 0
+            #!/bin/sh
+            set -u
+            pid="$1"
+            target_app="$2"
+            incoming_app="$3"
+            log_file="$HOME/Library/Logs/DeckBar/updater.log"
+            mkdir -p "$HOME/Library/Logs/DeckBar" 2>/dev/null || true
+            if touch "$log_file" 2>/dev/null; then
+              exec >>"$log_file" 2>&1
+            fi
+            echo "[deckbar-updater] $(date '+%Y-%m-%d %H:%M:%S') start pid=$pid target=$target_app incoming=$incoming_app"
+            if [ "$#" -ge 7 ]; then
+              backup_app="$4"
+              archive_file="$5"
+              staging_root="$6"
+              replacement_executable="$7"
+            else
+              backup_app=""
+              archive_file="$4"
+              staging_root="$5"
+              replacement_executable="$6"
+            fi
+            cleanup_staging() {
+              if [ -n "$staging_root" ] && [ "$staging_root" != "/" ]; then
+                rm -rf "$staging_root" 2>/dev/null || true
+              fi
+              if [ -n "$archive_file" ] && [ "$archive_file" != "/" ]; then
+                rm -f "$archive_file" 2>/dev/null || true
+              fi
+            }
+            fail() {
+              echo "[deckbar-updater] $(date '+%Y-%m-%d %H:%M:%S') FAILED: $1"
+              if [ -n "$incoming_app" ] && [ -d "$incoming_app" ]; then
+                rm -rf "$incoming_app" 2>/dev/null || true
+              fi
+              cleanup_staging
+              exit 1
+            }
+            [ "$incoming_app" != "$target_app" ] && [ "$incoming_app" != "/" ] && [ "$target_app" != "/" ] || fail "invalid paths"
+            wait_count=0
+            while kill -0 "$pid" 2>/dev/null; do
+              wait_count=$((wait_count + 1))
+              [ "$wait_count" -le 25 ] || fail "timeout waiting for app pid $pid to exit"
+              sleep 1
+            done
+            [ -d "$target_app" ] && [ -d "$incoming_app" ] || fail "target or incoming missing"
+            \(removeIncoming)
+            # Backup strategy: RENAME_SWAP needs both paths to exist, so we cannot
+            # move target aside first. Instead swap first; the old app then lives
+            # at incoming_app and is kept there for a short settle window before
+            # cleanup. backup_app is recorded for rollback bookkeeping only.
+            have_backup=0
+            if ! "$replacement_executable" --swap-staged-app "$incoming_app" "$target_app"; then
+              echo "[deckbar-updater] swap failed"
+              fail "swap failed"
+            fi
+            if [ -n "$backup_app" ] && [ "$backup_app" != "/" ]; then
+              have_backup=1
+            fi
+            echo "[deckbar-updater] swap ok; old app now at $incoming_app (backup=$have_backup)"
+            \(openCommand) "$target_app" >/dev/null 2>&1 &
+            sleep 3
+            if [ "$have_backup" = "1" ]; then
+              # The old app is in incoming_app after swap (or backup_app if we took
+              # the move-aside path). Give the new instance a moment, then clean
+              # both leftovers; a surviving DeckBar process is the success signal.
+              sleep 2
+              if kill -0 "$pid" 2>/dev/null; then
+                echo "[deckbar-updater] old pid still alive unexpectedly; leaving backup for inspection"
+              else
+                rm -rf "$backup_app" "$incoming_app" 2>/dev/null || true
+                echo "[deckbar-updater] cleaned old app leftovers"
+              fi
+            else
+              rm -rf "$incoming_app" 2>/dev/null || true
+            fi
+            cleanup_staging
+            echo "[deckbar-updater] done"
+            exit 0
 
-        """
+            """
     }
 
     public static func runSwapCommand(_ arguments: [String]) -> Int32? {
@@ -233,16 +242,21 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         let incoming = incomingRaw.resolvingSymlinksInPath()
         let target = targetRaw.resolvingSymlinksInPath()
         guard incoming != target,
-              incoming.deletingLastPathComponent() == target.deletingLastPathComponent() else { return 1 }
+            incoming.deletingLastPathComponent() == target.deletingLastPathComponent()
+        else { return 1 }
 
         // Path-shape gate (U-P1-01): target must be DeckBar.app, incoming must
         // match the planner staging pattern `.DeckBar.app.incoming.<pid>`.
         guard UpdateInstallPlanner.isDeckBarAppBundleName(target.lastPathComponent),
-              UpdateInstallPlanner.isIncomingAppName(incoming.lastPathComponent) else { return 1 }
+            UpdateInstallPlanner.isIncomingAppName(incoming.lastPathComponent)
+        else { return 1 }
 
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
-        guard let iVals = try? incoming.resourceValues(forKeys: keys), iVals.isDirectory == true, iVals.isSymbolicLink == false,
-              let tVals = try? target.resourceValues(forKeys: keys), tVals.isDirectory == true, tVals.isSymbolicLink == false else { return 1 }
+        guard let iVals = try? incoming.resourceValues(forKeys: keys), iVals.isDirectory == true,
+            iVals.isSymbolicLink == false,
+            let tVals = try? target.resourceValues(forKeys: keys), tVals.isDirectory == true,
+            tVals.isSymbolicLink == false
+        else { return 1 }
 
         // Both bundles must carry a valid Info.plist with our bundle id.
         guard Self.hasValidDeckBarPlist(at: incoming), Self.hasValidDeckBarPlist(at: target) else { return 1 }
@@ -261,7 +275,8 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
     static func hasValidDeckBarPlist(at appURL: URL) -> Bool {
         let plistURL = appURL.appendingPathComponent("Contents/Info.plist")
         guard let data = try? Data(contentsOf: plistURL),
-              let facts = UpdateInstallPlanner.bundleFacts(infoPlistData: data, mainExecutableExists: false) else {
+            let facts = UpdateInstallPlanner.bundleFacts(infoPlistData: data, mainExecutableExists: false)
+        else {
             return false
         }
         return facts.bundleIdentifier == UpdateInstallPlanner.expectedBundleIdentifier
@@ -300,9 +315,10 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         let incoming = URL(fileURLWithPath: incomingPath).standardizedFileURL.resolvingSymlinksInPath()
         let target = URL(fileURLWithPath: targetPath).standardizedFileURL.resolvingSymlinksInPath()
         guard incoming != target,
-              incoming.deletingLastPathComponent() == target.deletingLastPathComponent(),
-              UpdateInstallPlanner.isDeckBarAppBundleName(target.lastPathComponent),
-              UpdateInstallPlanner.isIncomingAppName(incoming.lastPathComponent) else {
+            incoming.deletingLastPathComponent() == target.deletingLastPathComponent(),
+            UpdateInstallPlanner.isDeckBarAppBundleName(target.lastPathComponent),
+            UpdateInstallPlanner.isIncomingAppName(incoming.lastPathComponent)
+        else {
             return false
         }
         return true
@@ -312,12 +328,15 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         let fileManager = FileManager.default
         let infoPlistURL = appURL.appendingPathComponent("Contents/Info.plist")
         guard fileManager.fileExists(atPath: appURL.path),
-              let infoPlistData = try? Data(contentsOf: infoPlistURL),
-              let preliminaryFacts = UpdateInstallPlanner.bundleFacts(infoPlistData: infoPlistData, mainExecutableExists: false) else {
+            let infoPlistData = try? Data(contentsOf: infoPlistURL),
+            let preliminaryFacts = UpdateInstallPlanner.bundleFacts(
+                infoPlistData: infoPlistData, mainExecutableExists: false)
+        else {
             throw UpdateFailure.installFailed("更新包信息文件损坏。为保护您的 Mac，已停止更新。")
         }
 
-        let executablePath = appURL
+        let executablePath =
+            appURL
             .appendingPathComponent("Contents/MacOS")
             .appendingPathComponent(preliminaryFacts.executableName ?? "")
             .path
@@ -351,11 +370,13 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         timeout: TimeInterval,
         failure: UpdateFailure
     ) async throws {
-        guard let result = try? await MacCommandRunner.run(
-            executablePath: executablePath,
-            arguments: arguments,
-            timeout: .seconds(timeout)
-        ), result.terminationStatus == 0 else {
+        guard
+            let result = try? await MacCommandRunner.run(
+                executablePath: executablePath,
+                arguments: arguments,
+                timeout: .seconds(timeout)
+            ), result.terminationStatus == 0
+        else {
             throw failure
         }
     }

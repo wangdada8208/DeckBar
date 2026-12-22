@@ -13,10 +13,12 @@ struct AirPodsInputKeeper {
         stop()
         var candidate: AudioDeviceIOProcID?
         guard AudioDeviceCreateIOProcIDWithBlock(&candidate, input, nil, { _, _, _, _, _ in }) == noErr,
-              let candidate else { return false }
+            let candidate
+        else { return false }
         guard Self.disableStreams(on: input, process: candidate, scope: kAudioDevicePropertyScopeInput),
-              Self.disableStreams(on: input, process: candidate, scope: kAudioDevicePropertyScopeOutput),
-              AudioDeviceStart(input, candidate) == noErr else {
+            Self.disableStreams(on: input, process: candidate, scope: kAudioDevicePropertyScopeOutput),
+            AudioDeviceStart(input, candidate) == noErr
+        else {
             AudioDeviceDestroyIOProcID(input, candidate)
             return false
         }
@@ -33,8 +35,10 @@ struct AirPodsInputKeeper {
         self.process = nil
     }
 
-    private static func disableStreams(on device: AudioDeviceID, process: AudioDeviceIOProcID,
-                                       scope: AudioObjectPropertyScope) -> Bool {
+    private static func disableStreams(
+        on device: AudioDeviceID, process: AudioDeviceIOProcID,
+        scope: AudioObjectPropertyScope
+    ) -> Bool {
         var streams = AirPodsAudioHardware.address(kAudioDevicePropertyStreams, scope: scope)
         guard AudioObjectHasProperty(device, &streams) else { return true }
         var bytes: UInt32 = 0
@@ -46,7 +50,8 @@ struct AirPodsInputKeeper {
         let pointerSize = MemoryLayout<AudioDeviceIOProcID>.size
         let flagSize = MemoryLayout<UInt32>.size
         let size = pointerSize + flagSize * (Int(count) + 1)
-        let buffer = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: MemoryLayout<AudioDeviceIOProcID>.alignment)
+        let buffer = UnsafeMutableRawPointer.allocate(
+            byteCount: size, alignment: MemoryLayout<AudioDeviceIOProcID>.alignment)
         defer { buffer.deallocate() }
         buffer.initializeMemory(as: UInt8.self, repeating: 0, count: size)
         buffer.storeBytes(of: process, as: AudioDeviceIOProcID.self)

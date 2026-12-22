@@ -44,7 +44,9 @@ public struct UsbCInspectorService: Sendable {
         self.backend = backend
     }
 
-    public func inspect(timeout: TimeInterval = defaultInspectionTimeout, force: Bool = false) async throws -> [UsbCPortStatus] {
+    public func inspect(timeout: TimeInterval = defaultInspectionTimeout, force: Bool = false) async throws
+        -> [UsbCPortStatus]
+    {
         let backend = self.backend
         let result: Result<UsbCInspectionInput, any Error> = await raceWithTimeout(
             timeout: timeout,
@@ -134,10 +136,12 @@ public struct UsbCInspectorService: Sendable {
                 isConnected = powerAdapter != nil
             }
             let effectivePowerAdapter = powerAdapter
-            let isChargingOnly = isConnected && !hasDataConnection && (effectivePowerAdapter != nil || isChargingVerified)
+            let isChargingOnly =
+                isConnected && !hasDataConnection && (effectivePowerAdapter != nil || isChargingVerified)
             let defaultChargerName = portKind == .magSafe ? "MagSafe 3 电源适配器" : "USB-C 电源适配器"
             let downstreamNames = usbDevice?.childDeviceNames ?? []
-            let primaryKind = isChargingOnly ? .charger : (usbDevice?.deviceKind ?? UsbCDeviceKind.infer(fromDeviceName: deviceName))
+            let primaryKind =
+                isChargingOnly ? .charger : (usbDevice?.deviceKind ?? UsbCDeviceKind.infer(fromDeviceName: deviceName))
             let capability = inferredPhysicalCapability(thunderbolt: thunderbolt, phy: phy)
             let hasUSB4Evidence = hasExplicitUSB4Evidence(thunderbolt: thunderbolt, phy: phy)
             let usesThunderboltLink = thunderbolt?.isConnected == true && thunderbolt?.deviceName != nil
@@ -214,11 +218,14 @@ public struct UsbCInspectorService: Sendable {
     static func hasExplicitUSB4Evidence(thunderbolt: UsbCThunderboltPortRecord?, phy: UsbCTypeCPhyRecord?) -> Bool {
         // 只认显式 USB4 证据：PHY 能力/代际或雷电记录本身，不再由设备自身速率反推。
         if phy?.capabilityMbps != nil { return (phy?.capabilityMbps ?? 0) >= 20_000 }
-        if let generation = phy?.thunderboltGeneration ?? thunderbolt?.thunderboltGeneration, generation >= 3 { return true }
+        if let generation = phy?.thunderboltGeneration ?? thunderbolt?.thunderboltGeneration, generation >= 3 {
+            return true
+        }
         return thunderbolt != nil
     }
 
-    static func mergedThunderboltRecords(_ records: [UsbCThunderboltPortRecord]) -> [String: UsbCThunderboltPortRecord] {
+    static func mergedThunderboltRecords(_ records: [UsbCThunderboltPortRecord]) -> [String: UsbCThunderboltPortRecord]
+    {
         var result: [String: UsbCThunderboltPortRecord] = [:]
         for record in records {
             if let existing = result[record.physicalPortKey] {
@@ -230,7 +237,9 @@ public struct UsbCInspectorService: Sendable {
         return result
     }
 
-    static func richerThunderboltRecord(_ lhs: UsbCThunderboltPortRecord, _ rhs: UsbCThunderboltPortRecord) -> UsbCThunderboltPortRecord {
+    static func richerThunderboltRecord(_ lhs: UsbCThunderboltPortRecord, _ rhs: UsbCThunderboltPortRecord)
+        -> UsbCThunderboltPortRecord
+    {
         var merged = lhs
         if merged.deviceName?.isEmpty != false { merged.deviceName = rhs.deviceName }
         if merged.portName?.isEmpty != false { merged.portName = rhs.portName }
@@ -265,10 +274,12 @@ public struct UsbCInspectorService: Sendable {
     }
 
     static func mergedUSBDeviceRecords(_ records: [UsbCUSBDeviceRecord]) -> [String: UsbCUSBDeviceRecord] {
-        let grouped = Dictionary(grouping: records.compactMap { record -> (String, UsbCUSBDeviceRecord)? in
-            guard let key = record.physicalPortKey else { return nil }
-            return (key, record)
-        }) { $0.0 }
+        let grouped = Dictionary(
+            grouping: records.compactMap { record -> (String, UsbCUSBDeviceRecord)? in
+                guard let key = record.physicalPortKey else { return nil }
+                return (key, record)
+            }
+        ) { $0.0 }
 
         var result: [String: UsbCUSBDeviceRecord] = [:]
         for (key, pairs) in grouped {
@@ -283,7 +294,9 @@ public struct UsbCInspectorService: Sendable {
         return result
     }
 
-    static func mergedPowerAdapters(_ adapters: [UsbCPowerAdapterInfo], typeCPhys: [UsbCTypeCPhyRecord]) -> (byPort: [String: UsbCPowerAdapterInfo], verifiedChargingPorts: Set<String>) {
+    static func mergedPowerAdapters(_ adapters: [UsbCPowerAdapterInfo], typeCPhys: [UsbCTypeCPhyRecord]) -> (
+        byPort: [String: UsbCPowerAdapterInfo], verifiedChargingPorts: Set<String>
+    ) {
         var result: [String: UsbCPowerAdapterInfo] = [:]
         var verifiedChargingPorts: Set<String> = []
         var unkeyed: [UsbCPowerAdapterInfo] = []
@@ -372,7 +385,8 @@ public struct UsbCInspectorService: Sendable {
     static func richerPowerAdapter(_ lhs: UsbCPowerAdapterInfo, _ rhs: UsbCPowerAdapterInfo) -> UsbCPowerAdapterInfo {
         // 禁止跨源拼凑 (V, I, W)：整条记录二选一，避免 100W × 3.25A 这类不自洽三元组。
         func completeness(_ adapter: UsbCPowerAdapterInfo) -> Int {
-            (adapter.watts != nil ? 1 : 0) + (adapter.voltageVolts != nil ? 1 : 0) + (adapter.currentAmps != nil ? 1 : 0)
+            (adapter.watts != nil ? 1 : 0) + (adapter.voltageVolts != nil ? 1 : 0)
+                + (adapter.currentAmps != nil ? 1 : 0)
         }
         func sourcePriority(_ adapter: UsbCPowerAdapterInfo) -> Int {
             adapter.source.hasPrefix("ioreg") ? 2 : 1

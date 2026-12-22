@@ -71,7 +71,9 @@ private struct DisplayControlCard: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(display.isBuiltIn ? DeckBarTheme.cyan : DeckBarTheme.accent)
                         .frame(width: 31, height: 31)
-                        .background((display.isBuiltIn ? DeckBarTheme.cyan : DeckBarTheme.accent).opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .background(
+                            (display.isBuiltIn ? DeckBarTheme.cyan : DeckBarTheme.accent).opacity(0.14),
+                            in: RoundedRectangle(cornerRadius: 9, style: .continuous))
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(display.name)
@@ -168,14 +170,18 @@ private struct ExternalOnlyCard: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DeckBarTheme.violet)
                     .frame(width: 31, height: 31)
-                    .background(DeckBarTheme.violet.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .background(
+                        DeckBarTheme.violet.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 5) {
                     HStack {
                         Text("内置屏一键黑屏")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
-                        DeckBarSwitch(isOn: Binding(get: { model.externalOnlyModeRequested }, set: { model.setExternalOnlyMode(enabled: $0) }))
+                        DeckBarSwitch(
+                            isOn: Binding(
+                                get: { model.externalOnlyModeRequested },
+                                set: { model.setExternalOnlyMode(enabled: $0) }))
                     }
                     Text("关闭内置屏背光，只使用外接屏。拔掉外接屏或退出 DeckBar 时会自动恢复。")
                         .deckBarSecondaryCaption()

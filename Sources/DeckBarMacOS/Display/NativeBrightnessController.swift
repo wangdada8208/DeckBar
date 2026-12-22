@@ -26,7 +26,8 @@ final class NativeBrightnessController: @unchecked Sendable {
         ])
         displayServicesGet = PrivateFramework.symbol("DisplayServicesGetBrightness", from: displayServicesHandle)
         displayServicesSet = PrivateFramework.symbol("DisplayServicesSetBrightness", from: displayServicesHandle)
-        displayServicesCanChange = PrivateFramework.symbol("DisplayServicesCanChangeBrightness", from: displayServicesHandle)
+        displayServicesCanChange = PrivateFramework.symbol(
+            "DisplayServicesCanChangeBrightness", from: displayServicesHandle)
         coreDisplayGet = PrivateFramework.symbol("CoreDisplay_Display_GetUserBrightness", from: coreDisplayHandle)
         coreDisplaySet = PrivateFramework.symbol("CoreDisplay_Display_SetUserBrightness", from: coreDisplayHandle)
     }

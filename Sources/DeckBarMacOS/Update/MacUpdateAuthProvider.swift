@@ -28,7 +28,8 @@ public struct MacUpdateAuthProvider: UpdateAuthProvider {
 
     static func defaultTokenFileURL() -> URL {
         let fm = FileManager.default
-        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        let base =
+            fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         return base.appendingPathComponent("DeckBar/github-token", isDirectory: false)
     }
@@ -93,7 +94,8 @@ public struct MacUpdateAuthProvider: UpdateAuthProvider {
 
     func readTokenFile() -> String? {
         guard let data = try? Data(contentsOf: tokenFileURL),
-              let raw = String(data: data, encoding: .utf8) else {
+            let raw = String(data: data, encoding: .utf8)
+        else {
             return nil
         }
         return Self.sanitizedToken(raw)
@@ -136,12 +138,14 @@ public struct MacUpdateAuthProvider: UpdateAuthProvider {
         // Verify the restrictive mode actually landed; never report success
         // for a world-readable credential file.
         if let attrs = try? fm.attributesOfItem(atPath: tokenFileURL.path),
-           let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue,
-           perms & 0o077 != 0 {
+            let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue,
+            perms & 0o077 != 0
+        {
             try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tokenFileURL.path)
             if let recheck = try? fm.attributesOfItem(atPath: tokenFileURL.path),
-               let mode = (recheck[.posixPermissions] as? NSNumber)?.intValue,
-               mode & 0o077 != 0 {
+                let mode = (recheck[.posixPermissions] as? NSNumber)?.intValue,
+                mode & 0o077 != 0
+            {
                 return false
             }
         }
@@ -172,8 +176,9 @@ public struct MacUpdateAuthProvider: UpdateAuthProvider {
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         guard status == errSecSuccess,
-              let data = item as? Data,
-              let token = String(data: data, encoding: .utf8) else {
+            let data = item as? Data,
+            let token = String(data: data, encoding: .utf8)
+        else {
             return nil
         }
         return Self.sanitizedToken(token)
@@ -203,16 +208,19 @@ public struct MacUpdateAuthProvider: UpdateAuthProvider {
             ghTokenCache.store(nil)
             return nil
         }
-        guard let result = try? await MacCommandRunner.run(
-            executablePath: executablePath,
-            arguments: ["auth", "token"],
-            timeout: .seconds(3)
-        ), result.terminationStatus == 0 else {
+        guard
+            let result = try? await MacCommandRunner.run(
+                executablePath: executablePath,
+                arguments: ["auth", "token"],
+                timeout: .seconds(3)
+            ), result.terminationStatus == 0
+        else {
             ghTokenCache.store(nil)
             return nil
         }
         guard let output = String(data: result.stdout, encoding: .utf8),
-              let token = Self.sanitizedToken(output) else {
+            let token = Self.sanitizedToken(output)
+        else {
             ghTokenCache.store(nil)
             return nil
         }

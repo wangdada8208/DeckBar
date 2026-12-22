@@ -1,4 +1,5 @@
 import Foundation
+
 #if canImport(CoreFoundation)
 import CoreFoundation
 #endif
@@ -6,7 +7,8 @@ import CoreFoundation
 enum QuotaJSON {
     static func object(from data: Data) -> [String: Any]? {
         guard let value = try? JSONSerialization.jsonObject(with: data),
-              let object = value as? [String: Any] else {
+            let object = value as? [String: Any]
+        else {
             return nil
         }
         return object
@@ -105,8 +107,9 @@ public enum QuotaDateParser {
     private static func parseISOBytes(_ bytes: UnsafeBufferPointer<UInt8>) -> Date? {
         // Common provider forms are UTC, with optional milliseconds.
         guard bytes.count == 20 || bytes.count == 24,
-              bytes[4] == 45, bytes[7] == 45, bytes[10] == 84,
-              bytes[13] == 58, bytes[16] == 58, bytes[bytes.count - 1] == 90 else { return nil }
+            bytes[4] == 45, bytes[7] == 45, bytes[10] == 84,
+            bytes[13] == 58, bytes[16] == 58, bytes[bytes.count - 1] == 90
+        else { return nil }
 
         func digits(at start: Int, count: Int) -> Int? {
             var number = 0
@@ -119,17 +122,19 @@ public enum QuotaDateParser {
         }
 
         guard let year = digits(at: 0, count: 4), year >= 1600,
-              let month = digits(at: 5, count: 2), (1...12).contains(month),
-              let day = digits(at: 8, count: 2), day > 0,
-              let hour = digits(at: 11, count: 2), hour < 24,
-              let minute = digits(at: 14, count: 2), minute < 60,
-              let second = digits(at: 17, count: 2), second < 60 else { return nil }
+            let month = digits(at: 5, count: 2), (1...12).contains(month),
+            let day = digits(at: 8, count: 2), day > 0,
+            let hour = digits(at: 11, count: 2), hour < 24,
+            let minute = digits(at: 14, count: 2), minute < 60,
+            let second = digits(at: 17, count: 2), second < 60
+        else { return nil }
         let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
-        let monthDays = switch month {
-        case 2: leap ? 29 : 28
-        case 4, 6, 9, 11: 30
-        default: 31
-        }
+        let monthDays =
+            switch month {
+            case 2: leap ? 29 : 28
+            case 4, 6, 9, 11: 30
+            default: 31
+            }
         guard day <= monthDays else { return nil }
 
         var milliseconds = 0

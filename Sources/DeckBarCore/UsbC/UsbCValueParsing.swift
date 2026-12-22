@@ -59,7 +59,8 @@ public enum UsbCSpeedParser {
         let hasMegaUnit = hasUnit(value, giga: false)
 
         if hasGigaUnit || hasMegaUnit, let number = speedNumberBeforeUnit(in: value, giga: hasGigaUnit) {
-            return clampedMbps(number * (hasGigaUnit ? 1_000 : 1) * Double(laneMultiplier(in: value, gigaUnit: hasGigaUnit)))
+            return clampedMbps(
+                number * (hasGigaUnit ? 1_000 : 1) * Double(laneMultiplier(in: value, gigaUnit: hasGigaUnit)))
         }
 
         if tokens.contains("superspeedplus") || containsWholePhrase(value, "super speed plus") {
@@ -117,7 +118,8 @@ public enum UsbCSpeedParser {
     }
 
     static func hasUnit(_ value: String, giga: Bool) -> Bool {
-        let units = giga
+        let units =
+            giga
             ? ["gb/s", "gbps", "gb/sec", "gbit/s", "gbitps", "gbit/sec", "gigabit"]
             : ["mb/s", "mbps", "mb/sec", "mbit/s", "mbitps", "mbit/sec"]
         if units.contains(where: { value.contains($0) }) { return true }
@@ -147,14 +149,17 @@ public enum UsbCSpeedParser {
     }
 
     private static func speedNumberBeforeUnit(in value: String, giga: Bool) -> Double? {
-        let unitNames = giga
+        let unitNames =
+            giga
             ? ["gb/s", "gbps", "gb/sec", "gbit/s", "gbitps", "gbit/sec", "gigabit", "gb", "gbit"]
             : ["mb/s", "mbps", "mb/sec", "mbit/s", "mbitps", "mbit/sec", "mb", "mbit"]
         var bestStart: String.Index?
         var bestUnit: String = ""
         for unit in unitNames {
             if let range = value.range(of: unit) {
-                if bestStart == nil || range.lowerBound < bestStart! || (range.lowerBound == bestStart && unit.count > bestUnit.count) {
+                if bestStart == nil || range.lowerBound < bestStart!
+                    || (range.lowerBound == bestStart && unit.count > bestUnit.count)
+                {
                     bestStart = range.lowerBound
                     bestUnit = unit
                 }
@@ -195,12 +200,16 @@ public enum UsbCSpeedParser {
         guard gigaUnit else { return 1 }
         let characters = Array(value)
         // 倍率 token 必须出现在速率数字之后（如 "10 Gb/s x2"），前缀 "x2 10Gb/s" 不是通道倍率。
-        guard let unitStart = value.range(of: "gb/s")?.lowerBound ?? value.range(of: "gbps")?.lowerBound ?? value.range(of: "gb")?.lowerBound else { return 1 }
+        guard
+            let unitStart = value.range(of: "gb/s")?.lowerBound ?? value.range(of: "gbps")?.lowerBound
+                ?? value.range(of: "gb")?.lowerBound
+        else { return 1 }
         var multiplier: Int?
         for index in characters.indices where characters[index] == "x" {
             guard value.index(value.startIndex, offsetBy: index) >= unitStart else { continue }
             let afterX = characters.index(after: index)
-            guard afterX < characters.endIndex, let lane = Int(String(characters[afterX])), [1, 2, 4].contains(lane) else { continue }
+            guard afterX < characters.endIndex, let lane = Int(String(characters[afterX])), [1, 2, 4].contains(lane)
+            else { continue }
             let beforeOK = index == characters.startIndex || characters[characters.index(before: index)].isWhitespace
             let afterLaneIndex = characters.index(after: afterX)
             let afterOK = afterLaneIndex == characters.endIndex || !characters[afterLaneIndex].isNumber
@@ -417,8 +426,16 @@ enum UsbCValueExtractor {
         }
         if let string = value as? String {
             let normalized = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if ["yes", "true", "1", "connected", "active", "enabled", "up", "link up", "linkup", "on"].contains(normalized) { return true }
-            if ["no", "false", "0", "disconnected", "inactive", "disabled", "off", "down", "link down", "linkdown"].contains(normalized) { return false }
+            if ["yes", "true", "1", "connected", "active", "enabled", "up", "link up", "linkup", "on"].contains(
+                normalized)
+            {
+                return true
+            }
+            if ["no", "false", "0", "disconnected", "inactive", "disabled", "off", "down", "link down", "linkdown"]
+                .contains(normalized)
+            {
+                return false
+            }
         }
         return nil
     }
@@ -463,13 +480,21 @@ enum UsbCValueExtractor {
             let tokens = raw.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
             for (index, token) in tokens.enumerated() {
                 var candidate: Int?
-                if ["thunderbolt", "tb", "tbt"].contains(token), index + 1 < tokens.count, let next = Int(tokens[index + 1]), [3, 4, 5].contains(next) {
+                if ["thunderbolt", "tb", "tbt"].contains(token), index + 1 < tokens.count,
+                    let next = Int(tokens[index + 1]), [3, 4, 5].contains(next)
+                {
                     candidate = next
-                } else if token.hasPrefix("thunderbolt"), let next = Int(token.dropFirst("thunderbolt".count)), [3, 4, 5].contains(next) {
+                } else if token.hasPrefix("thunderbolt"), let next = Int(token.dropFirst("thunderbolt".count)),
+                    [3, 4, 5].contains(next)
+                {
                     candidate = next
-                } else if token.hasPrefix("tbt"), token.count == 4, let next = Int(token.dropFirst(3)), [3, 4, 5].contains(next) {
+                } else if token.hasPrefix("tbt"), token.count == 4, let next = Int(token.dropFirst(3)),
+                    [3, 4, 5].contains(next)
+                {
                     candidate = next
-                } else if token.hasPrefix("tb"), token.count == 3, let next = Int(token.dropFirst(2)), [3, 4, 5].contains(next) {
+                } else if token.hasPrefix("tb"), token.count == 3, let next = Int(token.dropFirst(2)),
+                    [3, 4, 5].contains(next)
+                {
                     candidate = next
                 }
                 if let candidate { best = max(best ?? candidate, candidate) }

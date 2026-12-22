@@ -15,17 +15,20 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         try fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: rootURL) }
 
-        let backend = MacUpdateInstallerBackend(openCommandForTesting: "/usr/bin/true", replacementExecutable: replacementExecutable)
+        let backend = MacUpdateInstallerBackend(
+            openCommandForTesting: "/usr/bin/true", replacementExecutable: replacementExecutable)
         let sourceAppURL = rootURL.appendingPathComponent("source/DeckBar.app", isDirectory: true)
         try await makeFakeApp(at: sourceAppURL, marker: "new-version")
 
         let archiveName = "DeckBar-v9.9.9-arm64.zip"
         let archiveURL = rootURL.appendingPathComponent(archiveName)
-        try await runCommand("/usr/bin/ditto", [
-            "-c", "-k", "--sequesterRsrc", "--keepParent",
-            sourceAppURL.path,
-            archiveURL.path
-        ])
+        try await runCommand(
+            "/usr/bin/ditto",
+            [
+                "-c", "-k", "--sequesterRsrc", "--keepParent",
+                sourceAppURL.path,
+                archiveURL.path
+            ])
         let expectedSHA256 = try sha256Hex(forFileAt: archiveURL)
         let archiveAttributes = try fileManager.attributesOfItem(atPath: archiveURL.path)
         let archiveSizeBytes = (archiveAttributes[.size] as? NSNumber)?.int64Value ?? 0
@@ -78,7 +81,7 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
             installDirectoryURL.appendingPathComponent(".DeckBar.app.backup.999999").path,
             installDirectoryURL.appendingPathComponent(".DeckBar.app.incoming.999999").path,
             staged.stagingDirectoryURL.path,
-            archiveURL.path,
+            archiveURL.path
         ]
         var cleanedUp = false
         for _ in 0..<100 {
@@ -88,7 +91,10 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
             }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
-        XCTAssertTrue(cleanedUp, "replacement script should remove backup/incoming/staging/archive after its settle window: \(leftoverPaths)")
+        XCTAssertTrue(
+            cleanedUp,
+            "replacement script should remove backup/incoming/staging/archive after its settle window: \(leftoverPaths)"
+        )
         for leftoverPath in leftoverPaths where fileManager.fileExists(atPath: leftoverPath) {
             XCTFail("leftover not cleaned up: \(leftoverPath)")
         }
@@ -97,9 +103,11 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         try fileManager.createDirectory(at: rollbackDirectoryURL, withIntermediateDirectories: true)
         let rollbackTargetURL = rollbackDirectoryURL.appendingPathComponent("DeckBar.app", isDirectory: true)
         try await makeFakeApp(at: rollbackTargetURL, marker: "rollback-original")
-        let rollbackIncomingURL = rollbackDirectoryURL.appendingPathComponent(".DeckBar.app.incoming.999999", isDirectory: true)
+        let rollbackIncomingURL = rollbackDirectoryURL.appendingPathComponent(
+            ".DeckBar.app.incoming.999999", isDirectory: true)
         try fileManager.createDirectory(at: rollbackIncomingURL, withIntermediateDirectories: true)
-        let rollbackBackupURL = rollbackDirectoryURL.appendingPathComponent(".DeckBar.app.backup.999999", isDirectory: true)
+        let rollbackBackupURL = rollbackDirectoryURL.appendingPathComponent(
+            ".DeckBar.app.backup.999999", isDirectory: true)
         let rollbackScriptURL = rootURL.appendingPathComponent("rollback-test.sh")
         try MacUpdateInstallerBackend.replacementShellScript(
             openCommand: "/usr/bin/true",
@@ -135,31 +143,34 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         let resourcesDirectory = appURL.appendingPathComponent("Contents/Resources", isDirectory: true)
         try fileManager.createDirectory(at: macOSDirectory, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: resourcesDirectory, withIntermediateDirectories: true)
-        try marker.write(to: resourcesDirectory.appendingPathComponent("version-marker.txt"), atomically: true, encoding: .utf8)
+        try marker.write(
+            to: resourcesDirectory.appendingPathComponent("version-marker.txt"), atomically: true, encoding: .utf8)
 
         let plist = """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-        <plist version="1.0">
-        <dict>
-          <key>CFBundleIdentifier</key>
-          <string>com.wangdada8208.deckbar</string>
-          <key>CFBundleExecutable</key>
-          <string>DeckBar</string>
-          <key>CFBundlePackageType</key>
-          <string>APPL</string>
-        </dict>
-        </plist>
-        """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+              <key>CFBundleIdentifier</key>
+              <string>com.wangdada8208.deckbar</string>
+              <key>CFBundleExecutable</key>
+              <string>DeckBar</string>
+              <key>CFBundlePackageType</key>
+              <string>APPL</string>
+            </dict>
+            </plist>
+            """
         try plist.write(to: appURL.appendingPathComponent("Contents/Info.plist"), atomically: true, encoding: .utf8)
 
         let sourceURL = appURL.appendingPathComponent("Contents/Resources/main.c")
         try "int main() { return 0; }\n".write(to: sourceURL, atomically: true, encoding: .utf8)
         let executableURL = macOSDirectory.appendingPathComponent("DeckBar")
         try await runCommand("/usr/bin/clang", [sourceURL.path, "-o", executableURL.path])
-        try await runCommand("/usr/bin/codesign", [
-            "--force", "--deep", "--sign", "-", "--timestamp=none", appURL.path
-        ])
+        try await runCommand(
+            "/usr/bin/codesign",
+            [
+                "--force", "--deep", "--sign", "-", "--timestamp=none", appURL.path
+            ])
     }
 
     private func sha256Hex(forFileAt fileURL: URL) throws -> String {

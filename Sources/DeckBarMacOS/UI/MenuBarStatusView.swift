@@ -18,10 +18,13 @@ struct MenuBarVisualSnapshot: Equatable {
         cpu = metrics.contains(.cpu) ? Self.rounded(telemetry.map { $0.cpuTotal * 100 }) : nil
         upload = metrics.contains(.network) ? telemetry.map { .init($0.netUpBytesPerSec) } : nil
         download = metrics.contains(.network) ? telemetry.map { .init($0.netDownBytesPerSec) } : nil
-        memory = metrics.contains(.memory) ? Self.rounded(telemetry.flatMap { sample in
-            guard sample.memoryTotalBytes > 0 else { return nil }
-            return Double(sample.memoryUsedBytes) / Double(sample.memoryTotalBytes) * 100
-        }) : nil
+        memory =
+            metrics.contains(.memory)
+            ? Self.rounded(
+                telemetry.flatMap { sample in
+                    guard sample.memoryTotalBytes > 0 else { return nil }
+                    return Double(sample.memoryUsedBytes) / Double(sample.memoryTotalBytes) * 100
+                }) : nil
         temperature = metrics.contains(.temperature) ? Self.rounded(telemetry?.cpuTempCelsius, maximum: 999) : nil
         quota = metrics.contains(.quota) ? Self.rounded(quotaRemaining) : nil
     }
@@ -90,8 +93,10 @@ final class MenuBarStatusView: NSView {
                 return true
             }
             let centerX = moduleFrames.isEmpty ? bounds.midX : 11
-            symbol.draw(at: NSPoint(x: (centerX - icon.size.width / 2).rounded(),
-                                    y: (midY - icon.size.height / 2).rounded()), from: .zero, operation: .sourceOver, fraction: 1)
+            symbol.draw(
+                at: NSPoint(
+                    x: (centerX - icon.size.width / 2).rounded(),
+                    y: (midY - icon.size.height / 2).rounded()), from: .zero, operation: .sourceOver, fraction: 1)
         }
 
         for (metric, rect) in moduleFrames {
@@ -109,17 +114,21 @@ final class MenuBarStatusView: NSView {
                 func drawRate(_ arrow: String, _ rate: MenuBarSummaryFormatter.NetworkRate?, y: CGFloat) {
                     let color = rate?.isZero == false ? ink : muted
                     text(arrow, font: Self.networkFont, color: color, x: x + 1, y: y)
-                    text(rate?.description ?? "—", font: Self.networkFont, color: color, x: rect.maxX - 2, y: y, rightAligned: true)
+                    text(
+                        rate?.description ?? "—", font: Self.networkFont, color: color, x: rect.maxX - 2, y: y,
+                        rightAligned: true)
                 }
                 drawRate("↑", snapshot.upload, y: midY)
                 drawRate("↓", snapshot.download, y: midY - 9)
             case .temperature:
                 text("TMP", font: Self.labelFont, color: muted, x: x + 2, y: midY + 1)
-                text(snapshot.temperature.map { "\($0)°" } ?? "—", font: Self.valueFont,
-                     color: warningColor(snapshot.temperature, amber: 75, red: 88), x: x + 2, y: midY - 10)
+                text(
+                    snapshot.temperature.map { "\($0)°" } ?? "—", font: Self.valueFont,
+                    color: warningColor(snapshot.temperature, amber: 75, red: 88), x: x + 2, y: midY - 10)
             case .quota:
                 let percent = snapshot.quota
-                let color = percent.map { $0 <= 5 ? NSColor.systemRed : $0 <= 20 ? .systemOrange : .systemTeal } ?? muted
+                let color =
+                    percent.map { $0 <= 5 ? NSColor.systemRed : $0 <= 20 ? .systemOrange : .systemTeal } ?? muted
                 let center = NSPoint(x: x + 7.5, y: midY)
                 let track = NSBezierPath(ovalIn: NSRect(x: center.x - 6, y: midY - 6, width: 12, height: 12))
                 track.lineWidth = 1.5
@@ -127,8 +136,9 @@ final class MenuBarStatusView: NSView {
                 track.stroke()
                 if let percent, percent > 0 {
                     let arc = NSBezierPath()
-                    arc.appendArc(withCenter: center, radius: 6, startAngle: 90,
-                                  endAngle: 90 - 360 * CGFloat(percent) / 100, clockwise: true)
+                    arc.appendArc(
+                        withCenter: center, radius: 6, startAngle: 90,
+                        endAngle: 90 - 360 * CGFloat(percent) / 100, clockwise: true)
                     arc.lineWidth = 1.5
                     arc.lineCapStyle = .round
                     color.setStroke()
@@ -166,7 +176,8 @@ final class MenuBarStatusView: NSView {
         value.map { "\($0)%" } ?? "—"
     }
 
-    private func text(_ value: String, font: NSFont, color: NSColor, x: CGFloat, y: CGFloat, rightAligned: Bool = false) {
+    private func text(_ value: String, font: NSFont, color: NSColor, x: CGFloat, y: CGFloat, rightAligned: Bool = false)
+    {
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
         let left = rightAligned ? x - value.size(withAttributes: attributes).width : x
         value.draw(at: NSPoint(x: left, y: y), withAttributes: attributes)
@@ -179,7 +190,9 @@ final class MenuBarStatusView: NSView {
             parts.append("上传 \(snapshot.upload?.description ?? "—")，下载 \(snapshot.download?.description ?? "—")")
         }
         if snapshot.metrics.contains(.memory) { parts.append("内存 \(percentText(snapshot.memory))") }
-        if snapshot.metrics.contains(.temperature) { parts.append("温度 \(snapshot.temperature.map { "\($0)°" } ?? "—")") }
+        if snapshot.metrics.contains(.temperature) {
+            parts.append("温度 \(snapshot.temperature.map { "\($0)°" } ?? "—")")
+        }
         if snapshot.metrics.contains(.quota) { parts.append("AI 额度 \(percentText(snapshot.quota))") }
         return parts.joined(separator: "，")
     }

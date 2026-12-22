@@ -61,12 +61,13 @@ public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked S
             // fall back to path-only matching (legacy behaviour).
             if let expectedBSDName {
                 guard let currentBSDName = Self.currentBSDName(forMountPath: mountPath),
-                      ExternalVolumePolicy.ejectIdentityMatches(
-                          listedBSDName: expectedBSDName,
-                          listedVolumeUUID: nil,
-                          currentBSDName: currentBSDName,
-                          currentVolumeUUID: nil
-                      ) else {
+                    ExternalVolumePolicy.ejectIdentityMatches(
+                        listedBSDName: expectedBSDName,
+                        listedVolumeUUID: nil,
+                        currentBSDName: currentBSDName,
+                        currentVolumeUUID: nil
+                    )
+                else {
                     clearListedBSDName(forMountPath: mountPath)
                     return VolumeEjectResult(
                         volumeID: volumeID,
@@ -126,10 +127,12 @@ public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked S
             .volumeUUIDStringKey
         ]
 
-        guard let urls = FileManager.default.mountedVolumeURLs(
-            includingResourceValuesForKeys: keys,
-            options: [.skipHiddenVolumes]
-        ) else {
+        guard
+            let urls = FileManager.default.mountedVolumeURLs(
+                includingResourceValuesForKeys: keys,
+                options: [.skipHiddenVolumes]
+            )
+        else {
             return []
         }
 
@@ -140,13 +143,15 @@ public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked S
         for url in urls {
             let mountPath = url.path
             guard let values = try? url.resourceValues(forKeys: keySet) else { continue }
-            guard ExternalVolumePolicy.shouldIncludeVolume(
-                mountPath: mountPath,
-                isLocal: values.volumeIsLocal,
-                isInternal: values.volumeIsInternal,
-                isRemovable: values.volumeIsRemovable,
-                isEjectable: values.volumeIsEjectable
-            ) else {
+            guard
+                ExternalVolumePolicy.shouldIncludeVolume(
+                    mountPath: mountPath,
+                    isLocal: values.volumeIsLocal,
+                    isInternal: values.volumeIsInternal,
+                    isRemovable: values.volumeIsRemovable,
+                    isEjectable: values.volumeIsEjectable
+                )
+            else {
                 continue
             }
 
@@ -157,7 +162,8 @@ public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked S
             let name = values.volumeName ?? url.lastPathComponent
             let disk = session.flatMap { DADiskCreateFromVolumePath(kCFAllocatorDefault, $0, url as CFURL) }
             let description = disk.flatMap { DADiskCopyDescription($0) }.map { $0 as NSDictionary }
-            let bsdName = disk.flatMap { DADiskGetBSDName($0).map { String(cString: $0) } }
+            let bsdName =
+                disk.flatMap { DADiskGetBSDName($0).map { String(cString: $0) } }
                 ?? bsdName(forMountPath: mountPath)
             let describedAsImage = ExternalVolumePolicy.isDiskImage(
                 deviceProtocol: description?[kDADiskDescriptionDeviceProtocolKey] as? String,
@@ -168,7 +174,8 @@ public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked S
             if describedAsImage {
                 (kind, busKind, speedMbps) = (.diskImage, .unknown, nil)
             } else {
-                (kind, busKind, speedMbps) = bsdName.map { inspectDevice(forBSDName: $0) }
+                (kind, busKind, speedMbps) =
+                    bsdName.map { inspectDevice(forBSDName: $0) }
                     ?? (.externalDrive, .unknown, nil)
             }
             let mediaWritable = description?[kDADiskDescriptionMediaWritableKey] as? Bool
@@ -218,8 +225,9 @@ public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked S
     private static func currentBSDName(forMountPath mountPath: String) -> String? {
         let url = URL(fileURLWithPath: mountPath)
         if let session = DASessionCreate(kCFAllocatorDefault),
-           let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, url as CFURL),
-           let bsd = DADiskGetBSDName(disk) {
+            let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, url as CFURL),
+            let bsd = DADiskGetBSDName(disk)
+        {
             return String(cString: bsd)
         }
         return bsdName(forMountPath: mountPath)
@@ -275,7 +283,8 @@ public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked S
             }
 
             if IOObjectConformsTo(current, "IOUSBHostDevice") != 0
-                || IOObjectConformsTo(current, "IOUSBDevice") != 0 {
+                || IOObjectConformsTo(current, "IOUSBDevice") != 0
+            {
                 return (.externalDrive, .usb, readUSBSpeedMbps(from: current))
             }
 
@@ -307,7 +316,9 @@ public final class MacExternalVolumeBackend: ExternalVolumeBackend, @unchecked S
 
     private static func readUSBSpeedMbps(from entry: io_registry_entry_t) -> Int? {
         for key in ["Device Speed", "device_speed", "deviceSpeed", "speed"] {
-            if let value = IORegistryEntryCreateCFProperty(entry, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() {
+            if let value = IORegistryEntryCreateCFProperty(entry, key as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue()
+            {
                 if let parsed = UsbCIORegistryParser.parseUSBDeviceSpeed(value) {
                     return parsed
                 }

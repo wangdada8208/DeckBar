@@ -1,12 +1,26 @@
 import Foundation
 
 private enum CursorUsageKeys {
-    static let directRemaining = ["remaining_percent", "remainingPercent", "quota_remaining_percent", "quotaRemainingPercent"]
-    static let usedPercent = ["percentUsed", "used_percent", "usedPercent", "totalPercentUsed", "autoPercentUsed", "apiPercentUsed", "serverPercentUsed", "usagePercent", "utilization"]
-    static let usedAmount = ["numRequests", "requestsUsed", "used", "amountUsed", "usdUsed", "usedCredits", "usedCents", "includedSpend", "totalSpend", "planUsedCents"]
+    static let directRemaining = [
+        "remaining_percent", "remainingPercent", "quota_remaining_percent", "quotaRemainingPercent"
+    ]
+    static let usedPercent = [
+        "percentUsed", "used_percent", "usedPercent", "totalPercentUsed", "autoPercentUsed", "apiPercentUsed",
+        "serverPercentUsed", "usagePercent", "utilization"
+    ]
+    static let usedAmount = [
+        "numRequests", "requestsUsed", "used", "amountUsed", "usdUsed", "usedCredits", "usedCents", "includedSpend",
+        "totalSpend", "planUsedCents"
+    ]
     static let remainingAmount = ["remaining", "amountRemaining", "usdRemaining"]
-    static let limitAmount = ["maxRequestUsage", "requestLimit", "limit", "amountLimit", "usdLimit", "maxUsage", "creditLimit", "includedLimit", "limitCents", "totalLimitCents", "planLimitCents"]
-    static let reset = ["resets_at", "reset_at", "resetsAt", "resetAt", "endOfPeriod", "billingCycleEnd", "billingCycleEndsAt", "billing_cycle_end", "periodEndsAt"]
+    static let limitAmount = [
+        "maxRequestUsage", "requestLimit", "limit", "amountLimit", "usdLimit", "maxUsage", "creditLimit",
+        "includedLimit", "limitCents", "totalLimitCents", "planLimitCents"
+    ]
+    static let reset = [
+        "resets_at", "reset_at", "resetsAt", "resetAt", "endOfPeriod", "billingCycleEnd", "billingCycleEndsAt",
+        "billing_cycle_end", "periodEndsAt"
+    ]
 }
 
 public struct CursorQuotaProvider: AgentQuotaProvider {
@@ -68,7 +82,9 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
                 let online = QuotaProviderSupport.onlineProblem(result: result, providerName: displayName) {
                     Self.parseUsageWindows(from: $0)
                 }
-                if let live = QuotaProviderSupport.snapshot(for: self, windows: online.windows, now: now(), secrets: credentials.secrets, updatedAt: now()) {
+                if let live = QuotaProviderSupport.snapshot(
+                    for: self, windows: online.windows, now: now(), secrets: credentials.secrets, updatedAt: now())
+                {
                     return live
                 }
                 onlineProblem = online.problem
@@ -81,13 +97,14 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
             Self.parseUsageWindows(from: $0)
         }
         if let windows = cache.windows,
-           let cached = QuotaProviderSupport.snapshot(
-               for: self,
-               windows: windows,
-               now: now(),
-               prefix: "本地缓存",
-               updatedAt: cache.observedAt ?? now()
-           ) {
+            let cached = QuotaProviderSupport.snapshot(
+                for: self,
+                windows: windows,
+                now: now(),
+                prefix: "本地缓存",
+                updatedAt: cache.observedAt ?? now()
+            )
+        {
             return cached
         }
         if credentialProblem {
@@ -97,7 +114,8 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
             return snapshot(status: .signedOut, summary: "未找到 Cursor 登录凭证，请先登录", updatedAt: currentTime)
         }
 
-        let summary = (onlineProblem ?? "Cursor 暂时无法查询额度") + "，且本地没有可用额度快照"
+        let summary =
+            (onlineProblem ?? "Cursor 暂时无法查询额度") + "，且本地没有可用额度快照"
             + (cache.windows == nil && cache.sawUnreadable ? "，且本地额度缓存损坏" : "")
         return snapshot(status: .unavailable, summary: summary, updatedAt: now())
     }
@@ -105,7 +123,8 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
     static func parseUsageWindows(from data: Data) -> [AgentQuotaWindow] {
         guard let root = QuotaJSON.object(from: data) else { return [] }
         var windows: [AgentQuotaWindow] = []
-        QuotaProviderSupport.walkObjects(in: root, maximumDepth: 6, inheritedReset: resetDate(from: root)) { object, keyHint, inheritedReset, _ in
+        QuotaProviderSupport.walkObjects(in: root, maximumDepth: 6, inheritedReset: resetDate(from: root)) {
+            object, keyHint, inheritedReset, _ in
             if let window = window(from: object, keyHint: keyHint, inheritedReset: inheritedReset) {
                 windows.append(window)
             }
@@ -113,7 +132,8 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
         return QuotaProviderSupport.deduplicated(windows)
     }
 
-    private static func window(from object: [String: Any], keyHint: String?, inheritedReset: Date?) -> AgentQuotaWindow? {
+    private static func window(from object: [String: Any], keyHint: String?, inheritedReset: Date?) -> AgentQuotaWindow?
+    {
         var remainingPercent: Double?
         if let direct = QuotaJSON.firstNumber(in: object, keys: CursorUsageKeys.directRemaining) {
             remainingPercent = clampPercent(direct)
@@ -139,7 +159,10 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
         for key in CursorUsageKeys.reset {
             if let direct = QuotaDateParser.parse(object[key]) { return direct }
         }
-        guard let start = QuotaDateParser.parse(object["startOfMonth"] ?? object["start_of_month"] ?? object["billingCycleStartsAt"]) else {
+        guard
+            let start = QuotaDateParser.parse(
+                object["startOfMonth"] ?? object["start_of_month"] ?? object["billingCycleStartsAt"])
+        else {
             return nil
         }
         var calendar = Calendar(identifier: .gregorian)
@@ -176,13 +199,17 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
         QuotaProviderSupport.prefixedPaths(
             override: usageCachePath,
             roots: candidateRootDirectories,
-            components: ["usage.json", "quota.json", "usage-summary.json", "User/globalStorage/usage.json", "User/globalStorage/quota.json"]
+            components: [
+                "usage.json", "quota.json", "usage-summary.json", "User/globalStorage/usage.json",
+                "User/globalStorage/quota.json"
+            ]
         )
     }
 
     private var credentialCandidatePaths: [String] {
         candidateRootDirectories.flatMap {
-            QuotaProviderSupport.paths(root: $0, components: ["cursor-auth.json", "auth.json", "User/globalStorage/cursor-auth.json"])
+            QuotaProviderSupport.paths(
+                root: $0, components: ["cursor-auth.json", "auth.json", "User/globalStorage/cursor-auth.json"])
         }
     }
 

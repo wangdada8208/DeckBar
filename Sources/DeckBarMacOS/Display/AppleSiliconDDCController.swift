@@ -8,8 +8,12 @@ import IOKit
 
 typealias IOAVServiceRef = UnsafeMutableRawPointer
 private typealias IOAVServiceCreateWithServiceFn = @convention(c) (CFAllocator?, io_service_t) -> IOAVServiceRef?
-private typealias IOAVServiceWriteI2CFn = @convention(c) (IOAVServiceRef, UInt32, UInt32, UnsafeMutableRawPointer, UInt32) -> IOReturn
-private typealias IOAVServiceReadI2CFn = @convention(c) (IOAVServiceRef, UInt32, UInt32, UnsafeMutableRawPointer, UInt32) -> IOReturn
+private typealias IOAVServiceWriteI2CFn = @convention(c) (
+    IOAVServiceRef, UInt32, UInt32, UnsafeMutableRawPointer, UInt32
+) -> IOReturn
+private typealias IOAVServiceReadI2CFn = @convention(c) (
+    IOAVServiceRef, UInt32, UInt32, UnsafeMutableRawPointer, UInt32
+) -> IOReturn
 
 struct DDCDisplayIdentity: Equatable, Sendable {
     let vendor: UInt32
@@ -199,12 +203,14 @@ final class AppleSiliconDDCController: @unchecked Sendable {
         let root = IORegistryGetRootEntry(kIOMainPortDefault)
         guard root != IO_OBJECT_NULL else { return [:] }
         var iterator: io_iterator_t = 0
-        guard IORegistryEntryCreateIterator(
-            root,
-            kIOServicePlane,
-            IOOptionBits(kIORegistryIterateRecursively),
-            &iterator
-        ) == KERN_SUCCESS else {
+        guard
+            IORegistryEntryCreateIterator(
+                root,
+                kIOServicePlane,
+                IOOptionBits(kIORegistryIterateRecursively),
+                &iterator
+            ) == KERN_SUCCESS
+        else {
             IOObjectRelease(root)
             return [:]
         }
@@ -212,15 +218,20 @@ final class AppleSiliconDDCController: @unchecked Sendable {
         var entry = IOIteratorNext(iterator)
         while entry != IO_OBJECT_NULL {
             if Self.ioClassName(entry) == "DCPAVServiceProxy",
-               let createService,
-               let readI2C {
-                let location = IORegistryEntryCreateCFProperty(entry, "Location" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String
+                let createService,
+                let readI2C
+            {
+                let location =
+                    IORegistryEntryCreateCFProperty(entry, "Location" as CFString, kCFAllocatorDefault, 0)?
+                    .takeRetainedValue() as? String
                 if location == nil || location == "External",
-                   let service = createService(kCFAllocatorDefault, entry) {
+                    let service = createService(kCFAllocatorDefault, entry)
+                {
                     var probe = [UInt8](repeating: 0, count: 32)
                     let probeResult = probe.withUnsafeMutableBytes { buffer in
                         guard let baseAddress = buffer.baseAddress else { return kIOReturnBadArgument }
-                        return readI2C(service, Self.i2cSlaveAddress, Self.i2cDataAddress, baseAddress, UInt32(buffer.count))
+                        return readI2C(
+                            service, Self.i2cSlaveAddress, Self.i2cDataAddress, baseAddress, UInt32(buffer.count))
                     }
                     if probeResult == kIOReturnSuccess {
                         orderedServices.append(service)
@@ -313,14 +324,18 @@ final class AppleSiliconDDCController: @unchecked Sendable {
             if ownedEntry != IO_OBJECT_NULL { IOObjectRelease(ownedEntry) }
         }
         for _ in 0..<16 {
-            if let displayAttributes = IORegistryEntryCreateCFProperty(entryToCheck, "DisplayAttributes" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any],
-               let productAttributes = displayAttributes["ProductAttributes"] as? [String: Any],
-               let identity = identity(from: productAttributes) {
+            if let displayAttributes = IORegistryEntryCreateCFProperty(
+                entryToCheck, "DisplayAttributes" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+                as? [String: Any],
+                let productAttributes = displayAttributes["ProductAttributes"] as? [String: Any],
+                let identity = identity(from: productAttributes)
+            {
                 return identity
             }
             var parent: io_service_t = IO_OBJECT_NULL
             guard IORegistryEntryGetParentEntry(entryToCheck, kIOServicePlane, &parent) == KERN_SUCCESS,
-                  parent != IO_OBJECT_NULL else { return nil }
+                parent != IO_OBJECT_NULL
+            else { return nil }
             if ownedEntry != IO_OBJECT_NULL { IOObjectRelease(ownedEntry) }
             ownedEntry = parent
             entryToCheck = parent
@@ -336,7 +351,8 @@ final class AppleSiliconDDCController: @unchecked Sendable {
             return nil
         }
         guard let vendor = u32(productAttributes["LegacyManufacturerID"]),
-              let product = u32(productAttributes["ProductID"]) else { return nil }
+            let product = u32(productAttributes["ProductID"])
+        else { return nil }
         return DDCDisplayIdentity(
             vendor: vendor,
             product: product,

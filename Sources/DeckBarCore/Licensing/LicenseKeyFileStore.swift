@@ -13,15 +13,18 @@ public struct LicenseKeyFileStore: Sendable {
     public static func defaultMacOSStore(
         fileManager: FileManager = .default
     ) -> LicenseKeyFileStore {
-        let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+        let base =
+            fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent(
+                "Library/Application Support", isDirectory: true)
         let directory = base.appendingPathComponent("DeckBar", isDirectory: true)
         return LicenseKeyFileStore(fileURL: directory.appendingPathComponent("license.key", isDirectory: false))
     }
 
     public func loadKey() -> String? {
         guard let data = try? Data(contentsOf: fileURL),
-              let raw = String(data: data, encoding: .utf8) else {
+            let raw = String(data: data, encoding: .utf8)
+        else {
             return nil
         }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)

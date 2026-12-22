@@ -28,8 +28,10 @@ public enum BluetoothBatteryParser {
 
         for dict in dictionaries {
             let transport = UsbCValueExtractor.string(dict, keys: ["Transport", "transport"])
-            let address = UsbCValueExtractor.string(dict, keys: ["DeviceAddress", "BD_ADDR", "SerialNumber", "Address"])
-            let name = UsbCValueExtractor.string(dict, keys: ["Product", "DeviceName", "IORegistryEntryName", "Name"])
+            let address = UsbCValueExtractor.string(
+                dict, keys: ["DeviceAddress", "BD_ADDR", "SerialNumber", "Address"])
+            let name =
+                UsbCValueExtractor.string(dict, keys: ["Product", "DeviceName", "IORegistryEntryName", "Name"])
                 ?? "蓝牙外设"
             let usagePage = UsbCValueExtractor.int(dict, keys: ["PrimaryUsagePage", "DeviceUsagePage"])
             let usage = UsbCValueExtractor.int(dict, keys: ["PrimaryUsage", "DeviceUsage"])
@@ -39,7 +41,8 @@ public enum BluetoothBatteryParser {
                 hidUsagePage: usagePage,
                 hidUsage: usage
             )
-            let batteryPercent = UsbCValueExtractor.int(dict, keys: ["BatteryPercent", "BatteryLevel", "battery_percent"])
+            let batteryPercent = UsbCValueExtractor.int(
+                dict, keys: ["BatteryPercent", "BatteryLevel", "battery_percent"])
             let statusFlags = UsbCValueExtractor.int(dict, keys: ["BatteryStatusFlags", "battery_status_flags"])
             let explicitCharging = UsbCValueExtractor.bool(dict, keys: ["Charging", "IsCharging", "is_charging"])
             let isCharging = explicitCharging ?? (statusFlags.map { ($0 & 0x01) != 0 } ?? false)
@@ -47,9 +50,11 @@ public enum BluetoothBatteryParser {
             // Explicit USB wins over a serial number that resembles a Bluetooth address.
             let link = transport?.lowercased()
             guard link?.contains("usb") != true else { continue }
-            let explicitBluetooth = link?.contains("bluetooth") == true
+            let explicitBluetooth =
+                link?.contains("bluetooth") == true
                 || UsbCValueExtractor.bool(dict, keys: ["BluetoothDevice"]) == true
-            let inferredHID = link == nil && !name.lowercased().contains("usb")
+            let inferredHID =
+                link == nil && !name.lowercased().contains("usb")
                 && (isBluetoothAddress(address) || (batteryPercent != nil && category != .other))
             guard explicitBluetooth || inferredHID else { continue }
 
@@ -116,14 +121,18 @@ public enum BluetoothBatteryParser {
         return BluetoothPeripheralClassifier.sort(entries.map(\.device))
     }
 
-    public static func addingAudioDevices(_ names: [String], to devices: [BluetoothPeripheralBattery]) -> [BluetoothPeripheralBattery] {
+    public static func addingAudioDevices(_ names: [String], to devices: [BluetoothPeripheralBattery])
+        -> [BluetoothPeripheralBattery]
+    {
         var known = Set(devices.map { normalizeName($0.name) })
         var result = devices
         for name in names {
             let key = normalizeName(name)
             guard !key.isEmpty, known.insert(key).inserted else { continue }
-            result.append(.init(id: "audio-\(key)", name: name, category: .headphones,
-                                batteryPercent: nil, isConnected: true))
+            result.append(
+                .init(
+                    id: "audio-\(key)", name: name, category: .headphones,
+                    batteryPercent: nil, isConnected: true))
         }
         return BluetoothPeripheralClassifier.sort(result)
     }
@@ -163,10 +172,13 @@ public enum BluetoothBatteryParser {
 
     private static func parseProfilerDevice(name: String, attributes: [String: Any]) -> MergeEntry? {
         let address = UsbCValueExtractor.string(attributes, keys: ["device_address", "address"])
-        let minorClass = UsbCValueExtractor.string(attributes, keys: ["device_minorType", "device_minorClassOfDevice", "minor_type"])
+        let minorClass = UsbCValueExtractor.string(
+            attributes, keys: ["device_minorType", "device_minorClassOfDevice", "minor_type"])
         let category = BluetoothPeripheralClassifier.classify(name: name, minorClass: minorClass)
 
-        let mainPercent = parsePercent(UsbCValueExtractor.value(attributes, keys: ["device_batteryLevelMain", "device_batteryLevel", "battery_level"]))
+        let mainPercent = parsePercent(
+            UsbCValueExtractor.value(
+                attributes, keys: ["device_batteryLevelMain", "device_batteryLevel", "battery_level"]))
         let leftPercent = parsePercent(UsbCValueExtractor.value(attributes, keys: ["device_batteryLevelLeft"]))
         let rightPercent = parsePercent(UsbCValueExtractor.value(attributes, keys: ["device_batteryLevelRight"]))
         let casePercent = parsePercent(UsbCValueExtractor.value(attributes, keys: ["device_batteryLevelCase"]))
@@ -178,7 +190,8 @@ public enum BluetoothBatteryParser {
 
         let effectivePercent = mainPercent ?? [leftPercent, rightPercent].compactMap { $0 }.min()
         let chargingText = UsbCValueExtractor.string(attributes, keys: ["device_charging", "charging"])?.lowercased()
-        let isCharging = UsbCValueExtractor.bool(attributes, keys: ["device_charging", "charging"])
+        let isCharging =
+            UsbCValueExtractor.bool(attributes, keys: ["device_charging", "charging"])
             ?? (chargingText?.contains("yes") == true)
 
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
@@ -249,11 +262,14 @@ public enum BluetoothBatteryParser {
             // incoming percent falls back to the existing reading instead
             // of erasing it, and the address (when known) stays stable.
             let mergedAddress = existing.addressKey ?? incoming.addressKey
-            let mergedCategory = existing.device.category != .other ? existing.device.category : incoming.device.category
+            let mergedCategory =
+                existing.device.category != .other ? existing.device.category : incoming.device.category
             let mergedBattery = incoming.device.batteryPercent ?? existing.device.batteryPercent
-            let mergedSubs = incoming.device.subBatteries.isEmpty ? existing.device.subBatteries : incoming.device.subBatteries
+            let mergedSubs =
+                incoming.device.subBatteries.isEmpty ? existing.device.subBatteries : incoming.device.subBatteries
             let mergedCharging = incoming.device.isCharging
-            let mergedName = existing.device.name.count >= incoming.device.name.count ? existing.device.name : incoming.device.name
+            let mergedName =
+                existing.device.name.count >= incoming.device.name.count ? existing.device.name : incoming.device.name
             let mergedID = mergedAddress ?? existing.device.id
             let matchedByAddress = incoming.addressKey != nil && existing.addressKey == incoming.addressKey
 
@@ -299,7 +315,8 @@ public enum BluetoothBatteryParser {
 
     private static func findMatchIndex(for incoming: MergeEntry, in entries: [MergeEntry]) -> Int? {
         if let addressKey = incoming.addressKey,
-           let idx = entries.firstIndex(where: { $0.addressKey == addressKey }) {
+            let idx = entries.firstIndex(where: { $0.addressKey == addressKey })
+        {
             return idx
         }
         // B-02: name-based matching is only safe when the name identifies a
@@ -321,7 +338,8 @@ public enum BluetoothBatteryParser {
             // two registry classes in one snapshot) carry identical
             // readings. Different readings under the same name mean a
             // second, distinct device that must keep its own row.
-            let isDuplicateReport = existing.device.batteryPercent == incoming.device.batteryPercent
+            let isDuplicateReport =
+                existing.device.batteryPercent == incoming.device.batteryPercent
                 && existing.device.isCharging == incoming.device.isCharging
                 && existing.device.subBatteries == incoming.device.subBatteries
             return isDuplicateReport ? only.offset : nil

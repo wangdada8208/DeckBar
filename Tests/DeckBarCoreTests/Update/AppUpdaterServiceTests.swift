@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DeckBarCore
 
 final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
@@ -249,30 +250,36 @@ final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
     // v0.3.0 6b7d3d6: checksum, verification, or scheduling failure must stop subsequent install effects.
     @MainActor
     func testFailedUpdateDoesNotPerformLaterInstallStepsProperty() async {
-        await assertAsyncProperty(generator: { ($0.int(0...4), $0.string()) }, shrink: { input in
-            PropertyShrink.int(input.0).map { ($0, input.1) }
-                + PropertyShrink.string(input.1).map { (input.0, $0) }
-        }) { [self] stage, detail in
-            let finish = FinishRecorder()
-            let fixture = makeFixture(includeChecksumAsset: stage != 0,
-                                      checksumText: stage == 1 ? "deadbeef  DeckBar-v0.3.0-arm64.zip" : nil,
-                                      finishRecorder: finish)
-            if stage == 2 { await fixture.installer.setVerifyFailure(.installFailed("\(detail) \(testToken)")) }
-            if stage == 3 { await fixture.installer.setScheduleFailure(.installFailed("\(detail) \(testToken)")) }
-            guard await fixture.service.checkForUpdates(manual: true) else { return false }
-            let installed = await fixture.service.installAvailableUpdate()
-            let state = await fixture.service.state
-            let downloads = await fixture.network.zipDownloadCount
-            let verifications = await fixture.installer.verifyCallCount
-            let schedules = await fixture.installer.scheduleCallCount
-            let finishes = await finish.count
-            guard installed == (stage == 4), downloads == (stage >= 2 ? 1 : 0),
-                  verifications == (stage >= 2 ? 1 : 0), schedules == (stage >= 3 ? 1 : 0),
-                  finishes == (stage == 4 ? 1 : 0) else { return false }
-            if stage == 4 { return state == .installing(version: SemanticVersion(major: 0, minor: 3, patch: 0)) }
-            guard case .failed(let message) = state else { return false }
-            return !message.contains(testToken)
-        }
+        await assertAsyncProperty(
+            generator: { ($0.int(0...4), $0.string()) },
+            shrink: { input in
+                PropertyShrink.int(input.0).map { ($0, input.1) }
+                    + PropertyShrink.string(input.1).map { (input.0, $0) }
+            },
+            check: { [self] stage, detail in
+                let finish = FinishRecorder()
+                let fixture = makeFixture(
+                    includeChecksumAsset: stage != 0,
+                    checksumText: stage == 1 ? "deadbeef  DeckBar-v0.3.0-arm64.zip" : nil,
+                    finishRecorder: finish)
+                if stage == 2 { await fixture.installer.setVerifyFailure(.installFailed("\(detail) \(testToken)")) }
+                if stage == 3 { await fixture.installer.setScheduleFailure(.installFailed("\(detail) \(testToken)")) }
+                guard await fixture.service.checkForUpdates(manual: true) else { return false }
+                let installed = await fixture.service.installAvailableUpdate()
+                let state = await fixture.service.state
+                let downloads = await fixture.network.zipDownloadCount
+                let verifications = await fixture.installer.verifyCallCount
+                let schedules = await fixture.installer.scheduleCallCount
+                let finishes = await finish.count
+                guard installed == (stage == 4), downloads == (stage >= 2 ? 1 : 0),
+                    verifications == (stage >= 2 ? 1 : 0), schedules == (stage >= 3 ? 1 : 0),
+                    finishes == (stage == 4 ? 1 : 0)
+                else { return false }
+                if stage == 4 { return state == .installing(version: SemanticVersion(major: 0, minor: 3, patch: 0)) }
+                guard case .failed(let message) = state else { return false }
+                return !message.contains(testToken)
+            }
+        )
     }
 
     private func makeFixture(
@@ -300,7 +307,8 @@ final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
             stagedAppURL: stagedAppURL
         )
         let installer = FakeUpdateInstallerBackend(stagedInstallation: staged)
-        let auth = FakeUpdateAuthProvider(authentication: UpdateAuthentication(token: testToken, source: .keychainToken))
+        let auth = FakeUpdateAuthProvider(
+            authentication: UpdateAuthentication(token: testToken, source: .keychainToken))
         let service = AppUpdaterService(
             config: config,
             currentVersion: SemanticVersion(major: 0, minor: 2, patch: 0),
@@ -379,7 +387,9 @@ private actor FakeUpdateNetworkBackend: UpdateNetworkBackend {
         fetchDelayNanoseconds = nanoseconds
     }
 
-    func fetchLatestRelease(config: AppUpdateConfig, authentication: UpdateAuthentication) async throws -> UpdateHTTPResponse {
+    func fetchLatestRelease(config: AppUpdateConfig, authentication: UpdateAuthentication) async throws
+        -> UpdateHTTPResponse
+    {
         fetchCount += 1
         if fetchDelayNanoseconds > 0 {
             try? await Task.sleep(nanoseconds: fetchDelayNanoseconds)
@@ -432,7 +442,9 @@ private actor FakeUpdateInstallerBackend: UpdateInstallerBackend {
         scheduleDelayNanoseconds = nanoseconds
     }
 
-    func verifyAndStage(update: AvailableUpdate, archiveURL: URL, expectedSHA256: String) async throws -> UpdateStagedInstallation {
+    func verifyAndStage(update: AvailableUpdate, archiveURL: URL, expectedSHA256: String) async throws
+        -> UpdateStagedInstallation
+    {
         verifyCallCount += 1
         lastExpectedSHA256 = expectedSHA256
         if let verifyFailure { throw verifyFailure }

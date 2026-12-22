@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import DeckBarCore
 
 final class MicrophoneInputRoutingTests: XCTestCase {
@@ -8,8 +9,10 @@ final class MicrophoneInputRoutingTests: XCTestCase {
 
     func testFollowSystemNeverWrites() {
         for current in [nil, mac.id, sony.id] {
-            XCTAssertNil(MicrophoneInputRoutingMode.followSystem.target(currentDefaultInputID: current,
-                                                                        availableInputs: [mac, sony]))
+            XCTAssertNil(
+                MicrophoneInputRoutingMode.followSystem.target(
+                    currentDefaultInputID: current,
+                    availableInputs: [mac, sony]))
         }
     }
 
@@ -22,8 +25,10 @@ final class MicrophoneInputRoutingTests: XCTestCase {
 
     func testHeadsetFollowsActiveOutputThenKeepsCurrentHeadset() {
         let mode = MicrophoneInputRoutingMode.preferHeadset
-        XCTAssertEqual(mode.target(currentDefaultInputID: sony.id, availableInputs: [mac, sony, bose],
-                                   activeBluetoothOutput: "BOSE"), bose.id)
+        XCTAssertEqual(
+            mode.target(
+                currentDefaultInputID: sony.id, availableInputs: [mac, sony, bose],
+                activeBluetoothOutput: "BOSE"), bose.id)
         XCTAssertNil(mode.target(currentDefaultInputID: bose.id, availableInputs: [mac, sony, bose]))
         XCTAssertEqual(mode.target(currentDefaultInputID: mac.id, availableInputs: [mac, sony]), sony.id)
     }
@@ -38,22 +43,32 @@ final class MicrophoneInputRoutingTests: XCTestCase {
     func testHeadsetDetectionUsesTransportAndStreams() {
         for name in ["AirPods", "Sony", "Bose", "Sennheiser", "Beats", "通用蓝牙耳机", "X12"] {
             for input in [true, false] {
-                XCTAssertTrue(AirPodsHighStereoPolicy.isHeadset(name: name, isBluetooth: true, hasInput: input, hasOutput: !input))
+                XCTAssertTrue(
+                    AirPodsHighStereoPolicy.isHeadset(name: name, isBluetooth: true, hasInput: input, hasOutput: !input)
+                )
             }
         }
-        XCTAssertFalse(AirPodsHighStereoPolicy.isHeadset(name: "Speaker", isBluetooth: true, hasInput: false, hasOutput: true))
-        XCTAssertFalse(AirPodsHighStereoPolicy.isHeadset(name: "USB", isBluetooth: false, hasInput: true, hasOutput: true))
-        XCTAssertFalse(AirPodsHighStereoPolicy.isHeadset(name: "X12", isBluetooth: true, hasInput: false, hasOutput: false))
+        XCTAssertFalse(
+            AirPodsHighStereoPolicy.isHeadset(name: "Speaker", isBluetooth: true, hasInput: false, hasOutput: true))
+        XCTAssertFalse(
+            AirPodsHighStereoPolicy.isHeadset(name: "USB", isBluetooth: false, hasInput: true, hasOutput: true))
+        XCTAssertFalse(
+            AirPodsHighStereoPolicy.isHeadset(name: "X12", isBluetooth: true, hasInput: false, hasOutput: false))
     }
 
     func testStandardHeadsetReleasesNativeFormatWithoutOverridingInput() {
         var preferences = AirPodsHighStereoPreferences()
         preferences.isEnabled = true
-        let decision = AirPodsHighStereoPolicy.evaluate(preferences: preferences, headset: .init(
-            formatAllowed: false, isPlaying: true, isInHandsFreeProfile: true, sampleRate: 16000, supportsHighStereo: false
-        ))
+        let decision = AirPodsHighStereoPolicy.evaluate(
+            preferences: preferences,
+            headset: .init(
+                formatAllowed: false, isPlaying: true, isInHandsFreeProfile: true, sampleRate: 16000,
+                supportsHighStereo: false
+            ))
         XCTAssertEqual(decision.state, .standardAudio)
         XCTAssertEqual(decision.action, .release)
-        XCTAssertNil(MicrophoneInputRoutingMode.preferHeadset.target(currentDefaultInputID: sony.id, availableInputs: [mac, sony]))
+        XCTAssertNil(
+            MicrophoneInputRoutingMode.preferHeadset.target(
+                currentDefaultInputID: sony.id, availableInputs: [mac, sony]))
     }
 }

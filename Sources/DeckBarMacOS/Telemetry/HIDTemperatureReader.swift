@@ -15,8 +15,9 @@ final class HIDTemperatureReader: @unchecked Sendable {
 
     private lazy var client: UnsafeMutableRawPointer? = {
         guard let createClient: CreateClient = symbol("IOHIDEventSystemClientCreate"),
-              let setMatching: SetMatching = symbol("IOHIDEventSystemClientSetMatching"),
-              let client = createClient(kCFAllocatorDefault) else { return nil }
+            let setMatching: SetMatching = symbol("IOHIDEventSystemClientSetMatching"),
+            let client = createClient(kCFAllocatorDefault)
+        else { return nil }
         _ = setMatching(client, ["PrimaryUsagePage": 0xFF00, "PrimaryUsage": 5] as CFDictionary)
         return client
     }()
@@ -55,7 +56,8 @@ final class HIDTemperatureReader: @unchecked Sendable {
             allTemperatures.append(value)
             if name.hasPrefix("pACC MTR Temp Sensor")
                 || name.hasPrefix("PMGR SOC Die Temp")
-                || name.hasPrefix("PMU tdie") {
+                || name.hasPrefix("PMU tdie")
+            {
                 cpuLikeTemperatures.append(value)
             }
         }

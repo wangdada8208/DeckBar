@@ -11,7 +11,6 @@
 set -euo pipefail
 
 NAME="${1:-DeckBar Local Signing}"
-KEYCHAIN="${HOME}/Library/Keychains/login.keychain-db"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "error: setup-local-signing.sh must run on macOS" >&2
