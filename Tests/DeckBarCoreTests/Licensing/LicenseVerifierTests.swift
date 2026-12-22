@@ -179,6 +179,13 @@ final class LicenseVerifierTests: XCTestCase {
         #endif
     }
 
+    func testEveryFeatureHasDisplayNameAndBenefitDescription() {
+        for feature in DeckBarFeature.allCases {
+            XCTAssertFalse(feature.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            XCTAssertFalse(feature.benefitDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
     private func hexBytes(_ hex: String) -> Data {
         var bytes = [UInt8]()
         var index = hex.startIndex

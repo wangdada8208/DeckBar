@@ -132,6 +132,7 @@ final class DeckBarAppModel {
     let processDrilldown: SystemProcessDrilldownController
     let licenseController: MacLicenseController
     private(set) var openSettingsRequestID = 0
+    private(set) var promptedProFeature: DeckBarFeature?
 
     var featureGate: DeckBarFeatureGate { licenseController.featureGate }
     var isProUnlocked: Bool { featureGate.isProUnlocked }
@@ -140,10 +141,22 @@ final class DeckBarAppModel {
         featureGate.isUnlocked(feature)
     }
 
+    func presentProPrompt(for feature: DeckBarFeature) {
+        guard !isFeatureUnlocked(feature) else { return }
+        licenseController.clearActivationError()
+        promptedProFeature = feature
+    }
+
+    func dismissProPrompt() {
+        promptedProFeature = nil
+        licenseController.clearActivationError()
+    }
+
     @discardableResult
     func activateProLicense(_ key: String) -> Bool {
         let ok = licenseController.activate(key: key)
         if ok {
+            promptedProFeature = nil
             applyMouseScrollConfiguration()
             onMenuBarChange?()
             refreshSchedules()
@@ -508,7 +521,7 @@ final class DeckBarAppModel {
 
     func toggleClamshell(enabled: Bool) {
         if enabled && !isFeatureUnlocked(.clamshellKeepAwake) {
-            requestOpenSettings()
+            presentProPrompt(for: .clamshellKeepAwake)
             return
         }
         runCoordinatorAction { try await self.coordinator.setClamshellEnabled(enabled) }
@@ -609,7 +622,7 @@ final class DeckBarAppModel {
 
     func setSmoothMouseScrollEnabled(_ enabled: Bool) {
         if enabled && !isFeatureUnlocked(.smoothMouseScroll) {
-            requestOpenSettings()
+            presentProPrompt(for: .smoothMouseScroll)
             return
         }
         applyBool(enabled, isEnabled: { self.mouseScrollSettings.smoothMouseScrollEnabled }, set: { self.mouseScrollSettings.smoothMouseScrollEnabled = $0 }, key: "mouseScroll.smoothEnabled") { self.applyMouseScrollConfiguration() }
@@ -646,7 +659,7 @@ final class DeckBarAppModel {
 
     func setClipboardPasteOnSelectEnabled(_ enabled: Bool) {
         if enabled && !isFeatureUnlocked(.clipboardProFeatures) {
-            requestOpenSettings()
+            presentProPrompt(for: .clipboardProFeatures)
             return
         }
         applyBool(enabled, isEnabled: { self.clipboardSettings.pasteOnSelectEnabled }, set: { self.clipboardSettings.pasteOnSelectEnabled = $0 }, key: "clipboard.pasteOnSelectEnabled") {
@@ -671,7 +684,7 @@ final class DeckBarAppModel {
 
     func toggleClipboardPin(id: UUID) {
         guard isFeatureUnlocked(.clipboardProFeatures) else {
-            requestOpenSettings()
+            presentProPrompt(for: .clipboardProFeatures)
             return
         }
         clipboardMonitor?.togglePin(id: id)

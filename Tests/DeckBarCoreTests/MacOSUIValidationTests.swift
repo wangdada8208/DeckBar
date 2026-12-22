@@ -729,4 +729,96 @@ final class FreeTierQuotaGatingTests: XCTestCase {
         XCTAssertFalse(model.menuBarVisualSnapshot(for: model.enabledMenuBarMetrics, showsIcon: false).metrics.contains(.quota))
     }
 }
+
+final class ProPromptGatingTests: XCTestCase {
+    private let officialVectorKey =
+        "DECKBAR-PRO-eyJlbWFpbCI6InZlY3RvckBkZWNrYmFyLnRlc3QiLCJpZCI6InRlc3QtdmVjdG9yLTAwMSIsImlzc3VlZEF0IjoxNzY2MTMxMjAwLCJ0aWVyIjoicHJvIiwidiI6MX0.8TQVzL9ARZgYiJ6cEDrlNtLlel1fvEHzBgI-AspTe3Bqp4LjN9j_iAuFVVFP-qk-wMkW0bLFpselj8DalIFADg"
+
+    @MainActor
+    func testLockedProActionsOpenContextualPromptInsteadOfSettings() {
+        let model = makeUIModel(isGateEnforced: true)
+        let initialSettingsRequests = model.openSettingsRequestID
+
+        model.toggleClamshell(enabled: true)
+        XCTAssertEqual(model.promptedProFeature, .clamshellKeepAwake)
+        XCTAssertEqual(model.openSettingsRequestID, initialSettingsRequests)
+
+        model.dismissProPrompt()
+        XCTAssertNil(model.promptedProFeature)
+
+        model.setSmoothMouseScrollEnabled(true)
+        XCTAssertEqual(model.promptedProFeature, .smoothMouseScroll)
+        XCTAssertFalse(model.mouseScrollSettings.smoothMouseScrollEnabled)
+        XCTAssertEqual(model.openSettingsRequestID, initialSettingsRequests)
+
+        model.dismissProPrompt()
+        model.setClipboardPasteOnSelectEnabled(true)
+        XCTAssertEqual(model.promptedProFeature, .clipboardProFeatures)
+        XCTAssertFalse(model.clipboardSettings.pasteOnSelectEnabled)
+        XCTAssertEqual(model.openSettingsRequestID, initialSettingsRequests)
+
+        model.dismissProPrompt()
+        model.toggleClipboardPin(id: UUID())
+        XCTAssertEqual(model.promptedProFeature, .clipboardProFeatures)
+        XCTAssertEqual(model.openSettingsRequestID, initialSettingsRequests)
+    }
+
+    @MainActor
+    func testActivatingValidLicenseDismissesProPromptAndUnlocksFeatures() {
+        let model = makeUIModel(isGateEnforced: true)
+        model.presentProPrompt(for: .processDrilldown)
+        XCTAssertEqual(model.promptedProFeature, .processDrilldown)
+
+        XCTAssertTrue(model.activateProLicense(officialVectorKey))
+        XCTAssertNil(model.promptedProFeature)
+        XCTAssertTrue(model.isProUnlocked)
+        XCTAssertTrue(model.isFeatureUnlocked(.processDrilldown))
+        XCTAssertTrue(model.isFeatureUnlocked(.clamshellKeepAwake))
+
+        model.presentProPrompt(for: .clamshellKeepAwake)
+        XCTAssertNil(model.promptedProFeature)
+    }
+
+    @MainActor
+    func testPopoverWithContextualUnlockSheetFitsBoundsOnMainAndSettings() async throws {
+        _ = NSApplication.shared
+        let model = makeUIModel(isGateEnforced: true)
+        let cases: [(DeckBarPopoverSurfaceKind, DeckBarPopoverTabKind, DeckBarFeature, CGFloat)] = [
+            (.main, .system, .processDrilldown, DeckBarTheme.defaultWindowHeight),
+            (.settings, .display, .clipboardProFeatures, DeckBarTheme.maximumWindowHeight)
+        ]
+
+        for (surface, tab, feature, expectedHeight) in cases {
+            model.presentProPrompt(for: feature)
+            var preferredHeight: CGFloat = 0
+            let root = DeckBarPopoverView(model: model, initialSurface: surface, initialTab: tab) {
+                preferredHeight = $0
+            }
+            .environment(\.colorScheme, .dark)
+            let hosting = NSHostingView(rootView: root)
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: DeckBarTheme.windowWidth, height: expectedHeight),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.appearance = try XCTUnwrap(NSAppearance(named: .darkAqua))
+            window.contentView = hosting
+            defer { window.close() }
+
+            for _ in 0..<25 {
+                hosting.layoutSubtreeIfNeeded()
+                let size = hosting.fittingSize
+                if abs(size.height - expectedHeight) <= 0.5, abs(preferredHeight - expectedHeight) <= 0.5 { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+
+            let size = hosting.fittingSize
+            XCTAssertEqual(size.width, DeckBarTheme.windowWidth, accuracy: 0.5)
+            XCTAssertEqual(size.height, expectedHeight, accuracy: 0.5)
+            XCTAssertLessThanOrEqual(size.height, DeckBarTheme.maximumWindowHeight)
+        }
+    }
+}
 #endif
