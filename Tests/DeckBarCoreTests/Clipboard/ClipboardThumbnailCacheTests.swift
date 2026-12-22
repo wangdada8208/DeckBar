@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import CoreGraphics
+import Dispatch
 import Foundation
 import ImageIO
 import os
@@ -149,11 +150,12 @@ final class ClipboardThumbnailCacheTests: XCTestCase {
 
         let decodeCount = OSAllocatedUnfairLock(initialState: 0)
         let decodeStarted = AsyncStream<Void>.makeStream()
+        let decodeStartedContinuation = decodeStarted.continuation
         let releaseDecode = DispatchSemaphore(value: 0)
 
         let cache = ClipboardThumbnailCache(maxPixelSize: 108) { path, maxPixelSize in
             decodeCount.withLock { $0 += 1 }
-            decodeStarted.continuation.yield(())
+            decodeStartedContinuation.yield(())
             _ = releaseDecode.wait(timeout: .now() + .seconds(5))
             return ClipboardThumbnailCache.decodeThumbnailCGImage(atPath: path, maxPixelSize: maxPixelSize)
         }
@@ -202,9 +204,10 @@ final class ClipboardThumbnailCacheTests: XCTestCase {
 
         // Verify evicting an in-flight load prevents it from repopulating the cache.
         let decodeStarted = AsyncStream<Void>.makeStream()
+        let decodeStartedContinuation = decodeStarted.continuation
         let releaseDecode = DispatchSemaphore(value: 0)
         let gatedCache = ClipboardThumbnailCache(maxPixelSize: 108) { path, maxPixelSize in
-            decodeStarted.continuation.yield(())
+            decodeStartedContinuation.yield(())
             _ = releaseDecode.wait(timeout: .now() + .seconds(5))
             return ClipboardThumbnailCache.decodeThumbnailCGImage(atPath: path, maxPixelSize: maxPixelSize)
         }

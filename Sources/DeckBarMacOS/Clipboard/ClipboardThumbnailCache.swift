@@ -55,7 +55,7 @@ final class ClipboardThumbnailCache {
         countLimit: Int = 128,
         totalCostLimit: Int = 8 * 1024 * 1024,
         maxPixelSize: Int = ClipboardThumbnailCache.defaultMaxPixelSize,
-        decode: @escaping DecodeHandler = ClipboardThumbnailCache.decodeThumbnailCGImage
+        decode: @escaping DecodeHandler = { ClipboardThumbnailCache.decodeThumbnailCGImage(atPath: $0, maxPixelSize: $1) }
     ) {
         self.defaultMaxPixelSize = max(1, maxPixelSize)
         self.decode = decode
