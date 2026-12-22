@@ -16,7 +16,13 @@ struct AgentQuotaTabView: View {
                 header
 
                 if let error = model.agentQuotaError {
-                    InfoBanner(text: error, systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
+                    InfoBanner(
+                        text: error,
+                        systemImage: DeckBarSymbols.warningFill,
+                        color: DeckBarTheme.amber,
+                        onRetry: { refreshNow() },
+                        onDismiss: { model.clearAgentQuotaError() }
+                    )
                 }
 
                 if !model.isFeatureUnlocked(.agentQuota) {

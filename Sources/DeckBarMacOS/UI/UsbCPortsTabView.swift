@@ -18,7 +18,13 @@ struct UsbCPortsSectionView: View {
                 InfoBanner(text: "这里只展示设备当前已经协商成功的真实规格，不推测线材或接口没有启用时的理论上限。")
 
                 if let error = model.usbCError {
-                    InfoBanner(text: "接口信息暂时不可用：\(error)", systemImage: DeckBarSymbols.warning, color: DeckBarTheme.amber)
+                    InfoBanner(
+                        text: error,
+                        systemImage: DeckBarSymbols.warningFill,
+                        color: DeckBarTheme.amber,
+                        onRetry: { model.refreshUsbCPorts() },
+                        onDismiss: { model.clearUsbCError() }
+                    )
                 }
 
                 if model.isRefreshingUsbC && model.usbCPorts.isEmpty {

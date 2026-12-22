@@ -411,7 +411,7 @@ final class DeckBarAppModel {
             do {
                 try await action()
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = DeckBarErrorFormatter.message(for: error)
             }
             await publishState()
         }
@@ -420,6 +420,25 @@ final class DeckBarAppModel {
     func refreshDisplays() {
         spawn {
             await coordinator.handleDisplayConfigurationChanged()
+            await publishState()
+        }
+    }
+
+    func refreshTelemetry() {
+        spawn {
+            let context = TelemetryPresentationContext(
+                isPopoverOpen: isPopoverOpen && displayedTab == .system && !samplingSuspended,
+                showsMenuBarSummary: showsMenuBarSummary && !samplingSuspended && !enabledMenuBarMetrics.isEmpty,
+                needsTemperature: true
+            )
+            await coordinator.refreshTelemetry(demand: .system, presentation: context)
+            await publishState()
+        }
+    }
+
+    func refreshPowerSource() {
+        spawn {
+            await coordinator.refreshPowerSource()
             await publishState()
         }
     }
@@ -457,7 +476,7 @@ final class DeckBarAppModel {
             do {
                 try await coordinator.sleepDisplaysKeepingSystemAwake()
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = DeckBarErrorFormatter.message(for: error, domain: .power)
             }
             await publishState()
         }
@@ -736,6 +755,58 @@ final class DeckBarAppModel {
         errorMessage = nil
     }
 
+    func clearDisplayError() {
+        displayError = nil
+        spawn {
+            await coordinator.clearDisplayError()
+            await publishState()
+        }
+    }
+
+    func clearTelemetryError() {
+        if telemetry.error != nil {
+            var updated = telemetry
+            updated.error = nil
+            telemetry = updated
+        }
+        spawn {
+            await coordinator.clearTelemetryError()
+            await publishState()
+        }
+    }
+
+    func clearUsbCError() {
+        usbCError = nil
+        spawn {
+            await coordinator.clearUsbCError()
+            await publishState()
+        }
+    }
+
+    func clearAgentQuotaError() {
+        agentQuotaError = nil
+        spawn {
+            await coordinator.clearAgentQuotaError()
+            await publishState()
+        }
+    }
+
+    func clearPowerError() {
+        powerError = nil
+        spawn {
+            await coordinator.clearPowerError()
+            await publishState()
+        }
+    }
+
+    func clearClamshellError() {
+        clamshellError = nil
+        spawn {
+            await coordinator.clearClamshellError()
+            await publishState()
+        }
+    }
+
     func checkForUpdates(manual: Bool) {
         spawn { await performUpdateCheck(manual: manual) }
     }
@@ -902,7 +973,7 @@ final class DeckBarAppModel {
                 await publishState()
                 return true
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = DeckBarErrorFormatter.message(for: error, domain: .display)
                 await publishState()
                 return false
             }
