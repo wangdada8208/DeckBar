@@ -304,9 +304,11 @@ private struct ExternalVolumeCardView: View {
                             Text("可用 \(ExternalVolumePolicy.formatCapacity(volume.availableBytes)) / 共 \(ExternalVolumePolicy.formatCapacity(volume.totalBytes))")
                                 .deckBarSecondaryDigitCaption2()
                             Spacer()
-                            Text("空闲 \(Int((volume.availableFraction * 100).rounded()))%")
+                            let freePercent = Int((volume.availableFraction * 100).rounded())
+                            Text("空闲 \(freePercent)%")
                                 .font(.caption2.weight(.medium).monospacedDigit())
                                 .foregroundStyle(.secondary)
+                                .deckBarNumericTransition(value: freePercent)
                         }
                     }
                 }
@@ -355,6 +357,7 @@ private struct BluetoothBatteryRowView: View {
                     Text(percentText)
                         .font(.caption.weight(.bold).monospacedDigit())
                         .foregroundStyle(device.batteryPercent == nil ? .secondary : .primary)
+                        .deckBarNumericTransition(value: percentText)
                 }
             }
 
@@ -371,6 +374,7 @@ private struct BluetoothBatteryRowView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Color.primary.opacity(0.06), in: Capsule())
+                            .deckBarNumericTransition(value: sub.percent)
                     }
                     Spacer(minLength: 0)
                 }

@@ -199,15 +199,19 @@ private struct AgentQuotaCardView: View {
                 Spacer(minLength: 0)
                 if let resetsAt = window.resetsAt {
                     TimelineView(.periodic(from: .now, by: 60)) { context in
-                        Text(QuotaFormatting.resetCountdown(from: context.date, to: resetsAt))
+                        let countdown = QuotaFormatting.resetCountdown(from: context.date, to: resetsAt)
+                        Text(countdown)
                             .deckBarSecondaryDigitCaption2()
                             .lineLimit(1)
+                            .deckBarNumericTransition(value: countdown)
                     }
                 }
-                Text(QuotaFormatting.percentString(remaining))
+                let percentText = QuotaFormatting.percentString(remaining)
+                Text(percentText)
                     .font(.caption.weight(.bold).monospacedDigit())
                     .foregroundStyle(color)
                     .frame(minWidth: 43, alignment: .trailing)
+                    .deckBarNumericTransition(value: percentText)
             }
             DeckBarProgressBar(value: remaining / 100, color: color, height: 5)
             if let detail = window.detail {

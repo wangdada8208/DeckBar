@@ -259,6 +259,7 @@ struct SettingsView: View {
                         .frame(width: 18)
                     Text(updateStatusText)
                         .deckBarSecondaryCaption()
+                        .monospacedDigit()
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                 }
@@ -288,7 +289,7 @@ struct SettingsView: View {
                 if case .downloading(_, let progress) = model.updateState {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("正在下载 \(Int((progress * 100).rounded()))%")
-                            .font(.caption.weight(.semibold))
+                            .font(.caption.weight(.semibold).monospacedDigit())
                         ProgressView(value: min(1, max(0, progress)))
                             .progressViewStyle(.linear)
                             .tint(DeckBarTheme.accent)

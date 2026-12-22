@@ -323,6 +323,7 @@ private struct ProcessUsageRow: View {
     let onConfirmTerminate: () -> Void
 
     @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 8) {
@@ -358,15 +359,18 @@ private struct ProcessUsageRow: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.94)))
                     }
 
-                    Text(ProcessMetricFormatter.metricValue(for: entry, category: category))
+                    let metricText = ProcessMetricFormatter.metricValue(for: entry, category: category)
+                    Text(metricText)
                         .font(.caption2.weight(.semibold).monospacedDigit())
                         .foregroundStyle(.primary.opacity(0.88))
                         .lineLimit(1)
                         .layoutPriority(1)
+                        .deckBarNumericTransition(value: metricText)
                 }
 
+                let clampedFraction = min(1, max(0, fraction))
                 GeometryReader { geometry in
-                    let fillWidth = max(2, geometry.size.width * CGFloat(min(1, max(0, fraction))))
+                    let fillWidth = max(2, geometry.size.width * CGFloat(clampedFraction))
                     ZStack(alignment: .leading) {
                         Capsule()
                             .fill(Color.primary.opacity(0.08))
@@ -379,6 +383,7 @@ private struct ProcessUsageRow: View {
                                 )
                             )
                             .frame(width: fillWidth)
+                            .animation(DeckBarTheme.progressBarAnimation(reduceMotion: reduceMotion), value: clampedFraction)
                     }
                 }
                 .frame(height: 3)

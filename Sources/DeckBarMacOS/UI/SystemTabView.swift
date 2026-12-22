@@ -43,20 +43,26 @@ struct SystemTabView: View {
     }
 
     private func cpuCard(_ telemetry: SystemSnapshot) -> some View {
-        BentoMetricCard(
+        let totalText = TelemetryFormatting.percent(telemetry.cpuTotal)
+        let pCoreText = optionalPercent(telemetry.cpuPerformanceCores)
+        let eCoreText = optionalPercent(telemetry.cpuEfficiencyCores)
+        return BentoMetricCard(
             title: "CPU",
             systemImage: DeckBarSymbols.cpu,
             tint: DeckBarTheme.accent,
             action: categoryAction(.cpu)
         ) {
             HStack(alignment: .firstTextBaseline) {
-                Text(TelemetryFormatting.percent(telemetry.cpuTotal))
+                Text(totalText)
                     .font(.system(size: 25, weight: .bold, design: .rounded))
                     .monospacedDigit()
+                    .deckBarNumericTransition(value: totalText)
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text("P 核 \(optionalPercent(telemetry.cpuPerformanceCores))")
-                    Text("E 核 \(optionalPercent(telemetry.cpuEfficiencyCores))")
+                    Text("P 核 \(pCoreText)")
+                        .deckBarNumericTransition(value: pCoreText)
+                    Text("E 核 \(eCoreText)")
+                        .deckBarNumericTransition(value: eCoreText)
                 }
                 .deckBarSecondaryDigitCaption2()
             }
@@ -65,7 +71,9 @@ struct SystemTabView: View {
     }
 
     private func networkCard(_ telemetry: SystemSnapshot) -> some View {
-        BentoMetricCard(
+        let downText = TelemetryFormatting.bytesPerSecond(telemetry.netDownBytesPerSec)
+        let upText = TelemetryFormatting.bytesPerSecond(telemetry.netUpBytesPerSec)
+        return BentoMetricCard(
             title: "实时网速",
             systemImage: DeckBarSymbols.network,
             tint: DeckBarTheme.green,
@@ -73,21 +81,27 @@ struct SystemTabView: View {
         ) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Label(TelemetryFormatting.bytesPerSecond(telemetry.netDownBytesPerSec), systemImage: DeckBarSymbols.downloadArrow)
+                    Label(downText, systemImage: DeckBarSymbols.downloadArrow)
                         .foregroundStyle(DeckBarTheme.cyan)
+                        .deckBarNumericTransition(value: downText)
                 }
                 Spacer()
-                Label(TelemetryFormatting.bytesPerSecond(telemetry.netUpBytesPerSec), systemImage: DeckBarSymbols.uploadArrow)
+                Label(upText, systemImage: DeckBarSymbols.uploadArrow)
                     .foregroundStyle(DeckBarTheme.violet)
+                    .deckBarNumericTransition(value: upText)
             }
             .font(.caption.weight(.semibold).monospacedDigit())
             .labelStyle(.titleAndIcon)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
             LiveAreaChart(values: model.telemetry.networkDownHistory, color: DeckBarTheme.cyan, height: 36)
         }
     }
 
     private func memoryCard(_ telemetry: SystemSnapshot) -> some View {
         let ratio = memoryRatio(telemetry)
+        let ratioText = TelemetryFormatting.percent(ratio)
+        let usageText = "\(TelemetryFormatting.byteCount(telemetry.memoryUsedBytes)) / \(TelemetryFormatting.byteCount(telemetry.memoryTotalBytes))"
         return BentoMetricCard(
             title: "内存",
             systemImage: DeckBarSymbols.memory,
@@ -95,40 +109,48 @@ struct SystemTabView: View {
             action: categoryAction(.memory)
         ) {
             HStack(alignment: .firstTextBaseline) {
-                Text(TelemetryFormatting.percent(ratio))
+                Text(ratioText)
                     .font(.system(size: 23, weight: .bold, design: .rounded))
                     .monospacedDigit()
+                    .deckBarNumericTransition(value: ratioText)
                 Spacer()
                 DeckBarPill(text: memoryPressureLabel(telemetry.memoryPressure), color: memoryPressureColor(telemetry.memoryPressure))
             }
             DeckBarProgressBar(value: ratio, color: memoryPressureColor(telemetry.memoryPressure), height: 7)
-            Text("\(TelemetryFormatting.byteCount(telemetry.memoryUsedBytes)) / \(TelemetryFormatting.byteCount(telemetry.memoryTotalBytes))")
+            Text(usageText)
                 .help(memoryDetails(telemetry.memoryBreakdown))
                 .deckBarSecondaryDigitCaption2()
                 .lineLimit(1)
+                .deckBarNumericTransition(value: usageText)
         }
     }
 
     private func diskCard(_ telemetry: SystemSnapshot) -> some View {
-        BentoMetricCard(
+        let freeText = TelemetryFormatting.byteCount(telemetry.diskFreeBytes)
+        let readText = TelemetryFormatting.bytesPerSecond(telemetry.diskReadBytesPerSec)
+        let writeText = TelemetryFormatting.bytesPerSecond(telemetry.diskWriteBytesPerSec)
+        return BentoMetricCard(
             title: "磁盘",
             systemImage: DeckBarSymbols.disk,
             tint: DeckBarTheme.amber,
             action: categoryAction(.disk)
         ) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(TelemetryFormatting.byteCount(telemetry.diskFreeBytes))
+                Text(freeText)
                     .font(.system(size: 22, weight: .bold, design: .rounded))
                     .monospacedDigit()
+                    .deckBarNumericTransition(value: freeText)
                 Text("剩余可用")
                     .deckBarSecondaryCaption2()
                     .help(diskDetails(telemetry))
             }
             Spacer(minLength: 0)
             HStack {
-                Label("读 \(TelemetryFormatting.bytesPerSecond(telemetry.diskReadBytesPerSec))", systemImage: DeckBarSymbols.diskRead)
+                Label("读 \(readText)", systemImage: DeckBarSymbols.diskRead)
+                    .deckBarNumericTransition(value: readText)
                 Spacer()
-                Label("写 \(TelemetryFormatting.bytesPerSecond(telemetry.diskWriteBytesPerSec))", systemImage: DeckBarSymbols.diskWrite)
+                Label("写 \(writeText)", systemImage: DeckBarSymbols.diskWrite)
+                    .deckBarNumericTransition(value: writeText)
             }
             .deckBarSecondaryDigitCaption2()
             .lineLimit(1)
@@ -311,6 +333,7 @@ private struct SensorCapsule: View {
                 .font(.caption2.weight(.semibold).monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
+                .deckBarNumericTransition(value: value)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
@@ -338,6 +361,7 @@ private struct PowerSummaryCard: View {
                     Text("\(percent.value)%")
                         .font(.caption2.weight(.semibold).monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .deckBarNumericTransition(value: percent.value)
                 }
                 Spacer(minLength: 6)
                 if let estimate = BatteryFormatting.timeEstimateSummary(for: battery) {
@@ -380,6 +404,7 @@ private struct PowerSummaryCard: View {
             Text(value)
                 .font(.caption2.weight(.semibold).monospacedDigit())
                 .lineLimit(1)
+                .deckBarNumericTransition(value: value)
         }
     }
 

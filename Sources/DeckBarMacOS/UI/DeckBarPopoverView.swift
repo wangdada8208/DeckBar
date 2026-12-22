@@ -322,6 +322,7 @@ private struct BatteryCapsule: View {
                 Text("\(percentage.value)%")
                     .font(.caption2.weight(.semibold).monospacedDigit())
                     .foregroundStyle(.primary.opacity(0.86))
+                    .deckBarNumericTransition(value: percentage.value)
             }
         }
         .padding(.horizontal, 7)
@@ -435,7 +436,7 @@ private struct UpdateBannerView: View {
         bannerShell(tint: DeckBarTheme.green, systemImage: systemImage) {
             VStack(alignment: .leading, spacing: 5) {
                 Text(title)
-                    .font(.caption.weight(.bold))
+                    .font(.caption.weight(.bold).monospacedDigit())
                     .lineLimit(1)
                 if let progress {
                     ProgressView(value: min(1, max(0, progress)))

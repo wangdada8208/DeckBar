@@ -384,4 +384,106 @@ final class PopoverFittingSizeTests: XCTestCase {
         }
     }
 }
+
+final class DeckBarThemeMotionTests: XCTestCase {
+    func testNumericTransitionAnimationRespectsReduceMotion() {
+        XCTAssertNotNil(DeckBarTheme.numericTransitionAnimation(reduceMotion: false))
+        XCTAssertNil(DeckBarTheme.numericTransitionAnimation(reduceMotion: true))
+    }
+
+    func testProgressBarAnimationRespectsReduceMotion() {
+        XCTAssertNotNil(DeckBarTheme.progressBarAnimation(reduceMotion: false))
+        XCTAssertNil(DeckBarTheme.progressBarAnimation(reduceMotion: true))
+    }
+
+    @MainActor
+    func testProgressBarAndSliderFittingSizesAreValid() {
+        _ = NSApplication.shared
+        for value in [-0.2, 0.0, 0.5, 1.0, 1.4] {
+            let bar = DeckBarProgressBar(value: value, color: DeckBarTheme.accent, height: 7)
+                .frame(width: 160)
+            let size = NSHostingView(rootView: bar).fittingSize
+            XCTAssertEqual(size.width, 160, accuracy: 0.5)
+            XCTAssertEqual(size.height, 7, accuracy: 0.5)
+        }
+
+        let slider = ControlCenterSlider(
+            systemImage: DeckBarSymbols.brightness,
+            level: 0.65,
+            tint: DeckBarTheme.accent,
+            minimumLabel: "最低",
+            onLiveChange: { _ in },
+            onCommit: { _ in }
+        )
+        .frame(width: 280)
+        let sliderSize = NSHostingView(rootView: slider).fittingSize
+        XCTAssertEqual(sliderSize.width, 280, accuracy: 0.5)
+        XCTAssertGreaterThan(sliderSize.height, 28)
+    }
+
+    @MainActor
+    func testPopulatedSystemTabWithWideNetworkSpeedsFitsPopover() async throws {
+        _ = NSApplication.shared
+        let snapshot = SystemSnapshot(
+            timestamp: Date(),
+            cpuTotal: 0.68,
+            cpuPerformanceCores: 0.74,
+            cpuEfficiencyCores: 0.41,
+            memoryUsedBytes: 14_500_000_000,
+            memoryTotalBytes: 24_000_000_000,
+            memoryPressure: .warning,
+            diskFreeBytes: 256_000_000_000,
+            diskReadBytesPerSec: 128_500_000,
+            diskWriteBytesPerSec: 64_200_000,
+            cpuTempCelsius: 72,
+            fanRpm: [2150],
+            systemPowerWatts: 24.6,
+            netDownBytesPerSec: 128_500_000,
+            netUpBytesPerSec: 128_500_000
+        )
+        let quotaHub = AgentQuotaHub(providers: [])
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: MockTelemetryBackend(snapshot: snapshot),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: BatteryPercentage(clamping: 82), isCharging: true, isOnACPower: true)),
+            agentQuotaHub: quotaHub
+        )
+        await coordinator.refreshTelemetry()
+        let model = DeckBarAppModel(
+            coordinator: coordinator,
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier()
+        )
+        model.start()
+        defer { model.stop() }
+        await model.publishState()
+        XCTAssertNotNil(model.telemetry.snapshot)
+
+        var preferredHeight: CGFloat = 0
+        let root = DeckBarPopoverView(model: model, initialSurface: .main, initialTab: .system, initialQuickPanel: .none) {
+            preferredHeight = $0
+        }
+        let hosting = NSHostingView(rootView: root)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: DeckBarTheme.windowWidth, height: DeckBarTheme.defaultWindowHeight),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        defer { window.close() }
+
+        for _ in 0..<50 {
+            hosting.layoutSubtreeIfNeeded()
+            let size = hosting.fittingSize
+            if abs(size.height - DeckBarTheme.defaultWindowHeight) <= 0.5, abs(size.height - preferredHeight) <= 0.5 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        let size = hosting.fittingSize
+        XCTAssertEqual(size.width, DeckBarTheme.windowWidth, accuracy: 0.5)
+        XCTAssertEqual(size.height, DeckBarTheme.defaultWindowHeight, accuracy: 0.5)
+    }
+}
 #endif

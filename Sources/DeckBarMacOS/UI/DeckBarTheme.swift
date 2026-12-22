@@ -23,6 +23,16 @@ enum DeckBarTheme {
 
     static let spring = Animation.spring(response: 0.34, dampingFraction: 0.72)
     static let quickSpring = Animation.spring(response: 0.28, dampingFraction: 0.76)
+    static let numericTransition = Animation.easeOut(duration: 0.2)
+    static let progressBar = Animation.easeOut(duration: 0.25)
+
+    static func numericTransitionAnimation(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : numericTransition
+    }
+
+    static func progressBarAnimation(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : progressBar
+    }
 }
 
 struct VisualEffectBackground: NSViewRepresentable {
@@ -564,7 +574,7 @@ struct ControlCenterSlider: View {
             if let minimumLabel {
                 HStack {
                     Text("\(minimumLabel) 0%")
-                        .font(.caption2.weight(.medium))
+                        .font(.caption2.weight(.medium).monospacedDigit())
                         .foregroundStyle(.secondary)
                     Spacer()
                     Text("100%")
@@ -643,7 +653,10 @@ struct DeckBarProgressBar: View {
     let color: Color
     var height: CGFloat = 7
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
+        let clampedValue = min(1, max(0, value))
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
                 Capsule()
@@ -656,13 +669,14 @@ struct DeckBarProgressBar: View {
                             endPoint: .trailing
                         )
                     )
-                    .frame(width: geometry.size.width * CGFloat(min(1, max(0, value))))
+                    .frame(width: geometry.size.width * CGFloat(clampedValue))
                     .overlay(alignment: .top) {
                         Capsule()
                             .fill(.white.opacity(0.24))
                             .frame(height: max(1, height * 0.32))
                             .padding(.horizontal, 2)
                     }
+                    .animation(DeckBarTheme.progressBarAnimation(reduceMotion: reduceMotion), value: clampedValue)
             }
         }
         .frame(height: height)
@@ -728,7 +742,22 @@ struct EmptyStateCard: View {
     }
 }
 
+private struct DeckBarNumericTransitionModifier<V: Equatable>: ViewModifier {
+    let value: V
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .contentTransition(reduceMotion ? .identity : .numericText())
+            .animation(DeckBarTheme.numericTransitionAnimation(reduceMotion: reduceMotion), value: value)
+    }
+}
+
 extension View {
+    func deckBarNumericTransition<V: Equatable>(value: V) -> some View {
+        modifier(DeckBarNumericTransitionModifier(value: value))
+    }
+
     func deckBarSecondaryCaption() -> some View {
         font(.caption)
             .foregroundStyle(.secondary)
