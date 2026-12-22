@@ -9,6 +9,7 @@ struct SettingsView: View {
     let onShowOnboarding: () -> Void
     @State private var gitHubTokenInput = ""
     @State private var showsTokenEditor = false
+    @State private var isSavingToken = false
     @State private var licenseKeyInput = ""
 
     var body: some View {
@@ -237,7 +238,7 @@ struct SettingsView: View {
                         model.checkForUpdates(manual: true)
                     } label: {
                         HStack(spacing: 5) {
-                            if case .checking = model.updateState {
+                            if isUpdateBusy {
                                 ProgressView()
                                     .controlSize(.small)
                             } else {
@@ -249,7 +250,7 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(isCheckingForUpdates)
+                    .disabled(isUpdateBusy)
                 }
 
                 HStack(alignment: .top, spacing: 7) {
@@ -285,7 +286,9 @@ struct SettingsView: View {
                     }
                 }
 
-                if case .downloading(_, let progress) = model.updateState {
+                if case .preparing = model.updateState {
+                    inProgressRow(text: "正在准备更新…")
+                } else if case .downloading(_, let progress) = model.updateState {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("正在下载 \(Int((progress * 100).rounded()))%")
                             .font(.caption.weight(.semibold))
@@ -326,10 +329,10 @@ struct SettingsView: View {
                                 .font(.caption)
                                 .onSubmit(saveGitHubToken)
                             HStack(spacing: 8) {
-                                Button("保存到钥匙串", action: saveGitHubToken)
+                                Button("保存到本地文件", action: saveGitHubToken)
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
-                                .disabled(gitHubTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                .disabled(isSavingToken || gitHubTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                                 Button("清除已存令牌") {
                                     model.clearGitHubToken()
@@ -353,15 +356,20 @@ struct SettingsView: View {
 
     private func saveGitHubToken() {
         let token = gitHubTokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty else { return }
-        model.saveGitHubToken(token)
-        gitHubTokenInput = ""
-        showsTokenEditor = false
+        guard !token.isEmpty, !isSavingToken else { return }
+        isSavingToken = true
+        Task { @MainActor in
+            let saved = await model.saveGitHubToken(token)
+            isSavingToken = false
+            if saved {
+                gitHubTokenInput = ""
+                showsTokenEditor = false
+            }
+        }
     }
 
-    private var isCheckingForUpdates: Bool {
-        if case .checking = model.updateState { return true }
-        return false
+    private var isUpdateBusy: Bool {
+        model.updateState.isBusy
     }
 
     private func inProgressRow(text: String) -> some View {
@@ -380,6 +388,7 @@ struct SettingsView: View {
         case .checking: DeckBarSymbols.refresh
         case .upToDate: DeckBarSymbols.checkmarkCircle
         case .available: DeckBarSymbols.updateAvailable
+        case .preparing: DeckBarSymbols.updateInProgress
         case .downloading: DeckBarSymbols.download
         case .verifying: DeckBarSymbols.verified
         case .installing: DeckBarSymbols.updateInProgress
@@ -390,7 +399,7 @@ struct SettingsView: View {
     private var updateStatusColor: Color {
         switch model.updateState {
         case .upToDate: DeckBarTheme.green
-        case .available, .downloading, .verifying, .installing: DeckBarTheme.accent
+        case .available, .preparing, .downloading, .verifying, .installing: DeckBarTheme.accent
         case .failed: DeckBarTheme.amber
         case .idle, .checking: .secondary
         }
@@ -406,13 +415,15 @@ struct SettingsView: View {
             return "已是最新版本。上次检查 \(checkedAt.formatted(date: .omitted, time: .shortened))。"
         case .available(let update):
             return "发现新版本 v\(update.version)。"
+        case .preparing:
+            return "正在准备更新…"
         case .downloading(_, let progress):
             return "正在下载更新，已完成 \(Int((progress * 100).rounded()))%。"
         case .verifying:
             return "正在校验文件完整性。"
         case .installing:
             return "正在安装并准备重启。"
-        case .failed(let message):
+        case .failed(let message, _, _):
             return message
         }
     }

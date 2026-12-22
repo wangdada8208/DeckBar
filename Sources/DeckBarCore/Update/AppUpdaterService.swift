@@ -141,7 +141,11 @@ public actor AppUpdaterService {
             lastAutomaticCheckAt = clock.now()
             guard generation == operationGeneration else { return false }
             let secrets = authentication.token.map { [$0] } ?? []
-            transition(to: .failed(message: UpdateUserMessage.message(for: error, secrets: secrets)))
+            transition(to: .failed(
+                message: UpdateUserMessage.message(for: error, secrets: secrets),
+                retryableUpdate: nil,
+                requiresCredentials: Self.requiresCredentials(for: error)
+            ))
             return false
         }
     }
@@ -149,9 +153,24 @@ public actor AppUpdaterService {
     @discardableResult
     public func installAvailableUpdate() async -> Bool {
         guard !isInstalling, !isChecking, case .available(let update) = state else { return false }
+        return await performInstall(of: update)
+    }
+
+    @discardableResult
+    public func retryLastUpdate() async -> Bool {
+        guard !isInstalling, !isChecking else { return false }
+        guard case .failed(_, let retryableUpdate, _) = state else { return false }
+        if let update = retryableUpdate {
+            return await performInstall(of: update)
+        }
+        return await checkForUpdates(manual: true)
+    }
+
+    private func performInstall(of update: AvailableUpdate) async -> Bool {
         isInstalling = true
         operationGeneration &+= 1
         let generation = operationGeneration
+        transition(to: .preparing(version: update.version))
         var authentication = UpdateAuthentication.none
         // Hoisted so generation-invalidated / failed installs can clean up
         // the downloaded archive instead of leaking it in tmp (P2-7).
@@ -224,9 +243,17 @@ public actor AppUpdaterService {
             }
             guard generation == operationGeneration else { return false }
             let secrets = authentication.token.map { [$0] } ?? []
-            transition(to: .failed(message: UpdateUserMessage.message(for: error, secrets: secrets)))
+            transition(to: .failed(
+                message: UpdateUserMessage.message(for: error, secrets: secrets),
+                retryableUpdate: update,
+                requiresCredentials: Self.requiresCredentials(for: error)
+            ))
             return false
         }
+    }
+
+    private static func requiresCredentials(for error: Error) -> Bool {
+        (error as? UpdateFailure)?.requiresCredentials ?? false
     }
 
     private func updateDownloadProgress(version: SemanticVersion, progress: Double, generation: UInt64) {

@@ -366,6 +366,12 @@ private struct UpdateBannerView: View {
         Group {
             if case .available(let update) = model.updateState {
                 availableBanner(update)
+            } else if case .preparing = model.updateState {
+                progressBanner(
+                    title: "正在准备更新…",
+                    systemImage: DeckBarSymbols.updateInProgress,
+                    progress: nil
+                )
             } else if case .downloading(_, let progress) = model.updateState {
                 progressBanner(
                     title: "正在下载 \(Int((progress * 100).rounded()))%",
@@ -384,12 +390,19 @@ private struct UpdateBannerView: View {
                     systemImage: DeckBarSymbols.updateInProgress,
                     progress: nil
                 )
+            } else if case .failed(let message, _, let requiresCredentials) = model.updateState {
+                failedBanner(message: message, requiresCredentials: requiresCredentials)
             }
         }
     }
 
-    private func bannerShell(tint: Color, systemImage: String, @ViewBuilder content: () -> some View) -> some View {
-        HStack(spacing: 9) {
+    private func bannerShell(
+        tint: Color,
+        systemImage: String,
+        alignment: VerticalAlignment = .center,
+        @ViewBuilder content: () -> some View
+    ) -> some View {
+        HStack(alignment: alignment, spacing: 9) {
             Image(systemName: systemImage)
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(tint)
@@ -428,6 +441,52 @@ private struct UpdateBannerView: View {
             }
             .buttonStyle(.plain)
             .help("暂时隐藏此版本提示")
+        }
+    }
+
+    private func failedBanner(message: String, requiresCredentials: Bool) -> some View {
+        bannerShell(tint: DeckBarTheme.amber, systemImage: DeckBarSymbols.warningFill, alignment: .top) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text("更新失败")
+                        .font(.caption.weight(.bold))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button(action: { model.dismissUpdateBanner() }) {
+                        Image(systemName: DeckBarSymbols.close)
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 19, height: 19)
+                            .background(Color.primary.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("隐藏更新失败提示")
+                }
+
+                Text(message)
+                    .deckBarSecondaryCaption2()
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 6) {
+                    Button("重试") {
+                        model.retryLastUpdate()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .tint(DeckBarTheme.accent)
+
+                    if requiresCredentials {
+                        Button("设置") {
+                            model.requestOpenSettings()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
+                    Spacer(minLength: 0)
+                }
+            }
         }
     }
 

@@ -124,10 +124,33 @@ public enum UpdateState: Equatable, Sendable {
     case checking
     case upToDate(checkedAt: Date)
     case available(AvailableUpdate)
+    case preparing(version: SemanticVersion)
     case downloading(version: SemanticVersion, progress: Double)
     case verifying(version: SemanticVersion)
     case installing(version: SemanticVersion)
-    case failed(message: String)
+    case failed(message: String, retryableUpdate: AvailableUpdate?, requiresCredentials: Bool)
+
+    public var isBusy: Bool {
+        switch self {
+        case .checking, .preparing, .downloading, .verifying, .installing:
+            return true
+        case .idle, .upToDate, .available, .failed:
+            return false
+        }
+    }
+
+    public func shouldShowBanner(dismissedTagName: String?, isFailureDismissed: Bool) -> Bool {
+        switch self {
+        case .available(let update):
+            return update.tagName != dismissedTagName
+        case .preparing, .downloading, .verifying, .installing:
+            return true
+        case .failed:
+            return !isFailureDismissed
+        case .idle, .checking, .upToDate:
+            return false
+        }
+    }
 }
 
 public enum UpdateAuthSource: String, Equatable, Sendable, Codable {
@@ -211,6 +234,15 @@ public enum UpdateFailure: Error, Equatable, Sendable, CustomStringConvertible {
     case codeSignatureInvalid
     case extractionFailed
     case installFailed(String)
+
+    public var requiresCredentials: Bool {
+        switch self {
+        case .unauthorizedPrivateRepository, .releaseNotFound, .invalidToken:
+            return true
+        default:
+            return false
+        }
+    }
 
     public var description: String {
         switch self {

@@ -384,4 +384,193 @@ final class PopoverFittingSizeTests: XCTestCase {
         }
     }
 }
+
+private actor UITestUpdateNetworkBackend: UpdateNetworkBackend {
+    private(set) var downloadCount = 0
+    private let releaseData: Data
+    private let archiveURL: URL
+
+    init(version: String = "9.9.9") {
+        let sha = String(repeating: "a", count: 64)
+        self.archiveURL = FileManager.default.temporaryDirectory.appendingPathComponent("uitest-update.zip")
+        let payload: [String: Any] = [
+            "version": version,
+            "build": 99,
+            "publishedAt": "2026-12-19T00:00:00Z",
+            "releaseNotes": "Test update",
+            "arm64": [
+                "zipUrl": "https://example.com/DeckBar-v\(version)-arm64.zip",
+                "sha256": sha,
+                "size": 1024
+            ],
+            "x86_64": [
+                "zipUrl": "https://example.com/DeckBar-v\(version)-x86_64.zip",
+                "sha256": sha,
+                "size": 1024
+            ]
+        ]
+        self.releaseData = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
+    }
+
+    func fetchLatestRelease(config: AppUpdateConfig, authentication: UpdateAuthentication) async throws -> UpdateHTTPResponse {
+        UpdateHTTPResponse(statusCode: 200, data: releaseData)
+    }
+
+    func downloadAssetData(_ asset: ReleaseAsset, authentication: UpdateAuthentication) async throws -> Data {
+        Data()
+    }
+
+    func downloadAssetToFile(
+        _ asset: ReleaseAsset,
+        authentication: UpdateAuthentication,
+        progress: @escaping @Sendable (Double) async -> Void
+    ) async throws -> URL {
+        downloadCount += 1
+        throw UpdateFailure.downloadFailed
+    }
+}
+
+private actor UITestUpdateInstallerBackend: UpdateInstallerBackend {
+    func verifyAndStage(update: AvailableUpdate, archiveURL: URL, expectedSHA256: String) async throws -> UpdateStagedInstallation {
+        UpdateStagedInstallation(
+            version: update.version,
+            archiveURL: archiveURL,
+            stagingDirectoryURL: archiveURL.deletingLastPathComponent(),
+            stagedAppURL: archiveURL.deletingLastPathComponent().appendingPathComponent("DeckBar.app")
+        )
+    }
+
+    func scheduleInstallation(of stagedInstallation: UpdateStagedInstallation) async throws {}
+}
+
+private actor UITestUpdateAuthProvider: UpdateAuthProvider {
+    var shouldFailSave = false
+    private var auth = UpdateAuthentication.none
+
+    func setShouldFailSave(_ value: Bool) {
+        shouldFailSave = value
+    }
+
+    func authentication() async -> UpdateAuthentication { auth }
+
+    func saveToken(_ token: String) async throws {
+        if shouldFailSave {
+            throw UpdateFailure.tokenFileSaveFailed
+        }
+        auth = UpdateAuthentication(token: token, source: .fileToken)
+    }
+
+    func clearToken() async throws {
+        auth = .none
+    }
+}
+
+final class AppModelUpdateBannerTests: XCTestCase {
+    @MainActor
+    func testSaveGitHubTokenReturnsFalseOnFailureAndTrueOnSuccess() async {
+        let auth = UITestUpdateAuthProvider()
+        await auth.setShouldFailSave(true)
+        let service = AppUpdaterService(
+            currentVersion: SemanticVersion(major: 0, minor: 1, patch: 0),
+            architecture: "arm64",
+            networkBackend: UITestUpdateNetworkBackend(),
+            installerBackend: UITestUpdateInstallerBackend(),
+            authProvider: auth
+        )
+        let quotaHub = AgentQuotaHub(providers: [])
+        let model = DeckBarAppModel(
+            coordinator: DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                agentQuotaHub: quotaHub
+            ),
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier(),
+            updateService: service
+        )
+
+        let failedSave = await model.saveGitHubToken("ghp_secret_123")
+        XCTAssertFalse(failedSave)
+        XCTAssertNotNil(model.errorMessage)
+        XCTAssertFalse(model.errorMessage?.contains("ghp_secret_123") ?? false)
+
+        await auth.setShouldFailSave(false)
+        let succeededSave = await model.saveGitHubToken("ghp_secret_123")
+        XCTAssertTrue(succeededSave)
+        XCTAssertEqual(model.updateAuthSource, .fileToken)
+    }
+
+    @MainActor
+    func testFailedUpdateBannerStaysVisibleUntilDismissedAndCanRetry() async throws {
+        let network = UITestUpdateNetworkBackend()
+        let service = AppUpdaterService(
+            currentVersion: SemanticVersion(major: 0, minor: 1, patch: 0),
+            architecture: "arm64",
+            networkBackend: network,
+            installerBackend: UITestUpdateInstallerBackend(),
+            authProvider: UITestUpdateAuthProvider()
+        )
+        let quotaHub = AgentQuotaHub(providers: [])
+        let model = DeckBarAppModel(
+            coordinator: DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                agentQuotaHub: quotaHub
+            ),
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier(),
+            updateService: service
+        )
+        model.start()
+        defer { model.stop() }
+
+        model.checkForUpdates(manual: true)
+        for _ in 0..<40 {
+            if case .available = model.updateState { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        guard case .available = model.updateState else {
+            XCTFail("Expected available update state, got \(model.updateState)")
+            return
+        }
+
+        model.installAvailableUpdate()
+        if case .preparing = model.updateState {
+            XCTAssertTrue(model.shouldShowUpdateBanner)
+        } else {
+            XCTFail("Expected immediate .preparing state on installAvailableUpdate()")
+        }
+
+        for _ in 0..<40 {
+            if case .failed = model.updateState { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        guard case .failed = model.updateState else {
+            XCTFail("Expected failed update state, got \(model.updateState)")
+            return
+        }
+        XCTAssertTrue(model.shouldShowUpdateBanner)
+
+        model.dismissUpdateBanner()
+        XCTAssertFalse(model.shouldShowUpdateBanner)
+
+        model.retryLastUpdate()
+        XCTAssertTrue(model.shouldShowUpdateBanner)
+        if case .preparing = model.updateState {
+            // Immediate transition to .preparing verified
+        } else {
+            XCTFail("Expected immediate .preparing state on retryLastUpdate()")
+        }
+
+        for _ in 0..<40 {
+            if await network.downloadCount >= 2, case .failed = model.updateState { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let retries = await network.downloadCount
+        XCTAssertEqual(retries, 2)
+        XCTAssertTrue(model.shouldShowUpdateBanner)
+    }
+}
 #endif

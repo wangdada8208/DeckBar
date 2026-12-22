@@ -102,7 +102,7 @@ final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
         XCTAssertFalse(installed)
         let scheduleCallCount = await fixture.installer.scheduleCallCount
         XCTAssertEqual(scheduleCallCount, 0)
-        guard case .failed(let message) = await fixture.service.state else {
+        guard case .failed(let message, _, _) = await fixture.service.state else {
             XCTFail("Expected failed state")
             return
         }
@@ -120,7 +120,7 @@ final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
         XCTAssertFalse(installed)
         let zipDownloadCount = await fixture.network.zipDownloadCount
         XCTAssertEqual(zipDownloadCount, 0)
-        guard case .failed(let message) = await fixture.service.state else {
+        guard case .failed(let message, _, _) = await fixture.service.state else {
             XCTFail("Expected failed state")
             return
         }
@@ -137,7 +137,7 @@ final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
         XCTAssertFalse(installed)
         let zipDownloadCount = await fixture.network.zipDownloadCount
         XCTAssertEqual(zipDownloadCount, 0)
-        guard case .failed(let message) = await fixture.service.state else {
+        guard case .failed(let message, _, _) = await fixture.service.state else {
             XCTFail("Expected failed state")
             return
         }
@@ -156,7 +156,7 @@ final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
         XCTAssertFalse(installed)
         let finishCount = await finishRecorder.count
         XCTAssertEqual(finishCount, 0)
-        guard case .failed(let message) = await fixture.service.state else {
+        guard case .failed(let message, _, _) = await fixture.service.state else {
             XCTFail("Expected failed state")
             return
         }
@@ -170,10 +170,12 @@ final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
         let found = await fixture.service.checkForUpdates(manual: true)
 
         XCTAssertFalse(found)
-        guard case .failed(let message) = await fixture.service.state else {
+        guard case .failed(let message, let retryableUpdate, let requiresCredentials) = await fixture.service.state else {
             XCTFail("Expected failed state")
             return
         }
+        XCTAssertNil(retryableUpdate)
+        XCTAssertTrue(requiresCredentials)
         XCTAssertTrue(message.contains("gh auth login"))
         XCTAssertFalse(message.contains(testToken))
     }
@@ -270,9 +272,130 @@ final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
                   verifications == (stage >= 2 ? 1 : 0), schedules == (stage >= 3 ? 1 : 0),
                   finishes == (stage == 4 ? 1 : 0) else { return false }
             if stage == 4 { return state == .installing(version: SemanticVersion(major: 0, minor: 3, patch: 0)) }
-            guard case .failed(let message) = state else { return false }
+            guard case .failed(let message, _, _) = state else { return false }
             return !message.contains(testToken)
         }
+    }
+
+    func testInstallEmitsPreparingBeforeDownloading() async {
+        let fixture = makeFixture()
+        let recorder = StateRecorder()
+        await fixture.service.setStateObserver { recorder.record($0) }
+
+        let found = await fixture.service.checkForUpdates(manual: true)
+        XCTAssertTrue(found)
+
+        let installed = await fixture.service.installAvailableUpdate()
+        XCTAssertTrue(installed)
+
+        let version = SemanticVersion(major: 0, minor: 3, patch: 0)
+        let states = recorder.snapshot()
+        guard let preparingIndex = states.firstIndex(of: .preparing(version: version)),
+              let downloadingIndex = states.firstIndex(of: .downloading(version: version, progress: 0)) else {
+            XCTFail("Expected both .preparing and .downloading states, got: \(states)")
+            return
+        }
+        XCTAssertLessThan(preparingIndex, downloadingIndex)
+    }
+
+    func testInstallFailureRetainsRetryableUpdateAndRetryInstallsDirectly() async {
+        let fixture = makeFixture()
+        await fixture.installer.setVerifyFailure(.downloadFailed)
+
+        let found = await fixture.service.checkForUpdates(manual: true)
+        XCTAssertTrue(found)
+
+        let firstInstall = await fixture.service.installAvailableUpdate()
+        XCTAssertFalse(firstInstall)
+
+        let expectedVersion = SemanticVersion(major: 0, minor: 3, patch: 0)
+        guard case .failed(_, let retryableUpdate, let requiresCredentials) = await fixture.service.state else {
+            XCTFail("Expected failed state after install failure")
+            return
+        }
+        XCTAssertEqual(retryableUpdate?.version, expectedVersion)
+        XCTAssertFalse(requiresCredentials)
+
+        await fixture.installer.setVerifyFailure(nil)
+        let retried = await fixture.service.retryLastUpdate()
+        XCTAssertTrue(retried)
+
+        let fetchCount = await fixture.network.fetchCount
+        let zipDownloadCount = await fixture.network.zipDownloadCount
+        let finalState = await fixture.service.state
+        XCTAssertEqual(fetchCount, 1, "Retry with cached AvailableUpdate should install directly without re-checking releases")
+        XCTAssertEqual(zipDownloadCount, 2)
+        XCTAssertEqual(finalState, .installing(version: expectedVersion))
+    }
+
+    func testCheckFailureRetryTriggersManualCheck() async {
+        let fixture = makeFixture()
+        await fixture.network.setFetchFailure(.unauthorizedPrivateRepository)
+
+        let firstCheck = await fixture.service.checkForUpdates(manual: true)
+        XCTAssertFalse(firstCheck)
+        guard case .failed(_, let retryableUpdate, let requiresCredentials) = await fixture.service.state else {
+            XCTFail("Expected failed state")
+            return
+        }
+        XCTAssertNil(retryableUpdate)
+        XCTAssertTrue(requiresCredentials)
+
+        await fixture.network.setFetchFailure(nil)
+        let retried = await fixture.service.retryLastUpdate()
+        XCTAssertTrue(retried)
+
+        let fetchCount = await fixture.network.fetchCount
+        XCTAssertEqual(fetchCount, 2)
+        guard case .available(let update) = await fixture.service.state else {
+            XCTFail("Expected available state after retrying failed check")
+            return
+        }
+        XCTAssertEqual(update.version, SemanticVersion(major: 0, minor: 3, patch: 0))
+    }
+
+    func testUpdateStateBannerVisibilityAndBusyFlags() {
+        let version = SemanticVersion(major: 0, minor: 3, patch: 0)
+        let asset = ReleaseAsset(
+            id: 1,
+            name: "DeckBar-v0.3.0-arm64.zip",
+            apiURL: "https://example.com/asset",
+            browserDownloadURL: "https://example.com/asset.zip",
+            sizeBytes: 1024
+        )
+        let update = AvailableUpdate(
+            version: version,
+            tagName: "v0.3.0",
+            releaseURL: "https://example.com/release",
+            releaseNotes: "",
+            zipAsset: asset,
+            checksumAsset: nil,
+            publishedAt: nil
+        )
+
+        XCTAssertFalse(UpdateState.idle.shouldShowBanner(dismissedTagName: nil, isFailureDismissed: false))
+        XCTAssertFalse(UpdateState.checking.shouldShowBanner(dismissedTagName: nil, isFailureDismissed: false))
+        XCTAssertFalse(UpdateState.upToDate(checkedAt: Date()).shouldShowBanner(dismissedTagName: nil, isFailureDismissed: false))
+        XCTAssertTrue(UpdateState.available(update).shouldShowBanner(dismissedTagName: nil, isFailureDismissed: false))
+        XCTAssertFalse(UpdateState.available(update).shouldShowBanner(dismissedTagName: "v0.3.0", isFailureDismissed: false))
+        XCTAssertTrue(UpdateState.preparing(version: version).shouldShowBanner(dismissedTagName: "v0.3.0", isFailureDismissed: true))
+        XCTAssertTrue(UpdateState.downloading(version: version, progress: 0.4).shouldShowBanner(dismissedTagName: nil, isFailureDismissed: true))
+        XCTAssertTrue(UpdateState.verifying(version: version).shouldShowBanner(dismissedTagName: nil, isFailureDismissed: true))
+        XCTAssertTrue(UpdateState.installing(version: version).shouldShowBanner(dismissedTagName: nil, isFailureDismissed: true))
+
+        let failedState = UpdateState.failed(message: "更新包下载失败。", retryableUpdate: update, requiresCredentials: false)
+        XCTAssertTrue(failedState.shouldShowBanner(dismissedTagName: nil, isFailureDismissed: false))
+        XCTAssertFalse(failedState.shouldShowBanner(dismissedTagName: nil, isFailureDismissed: true))
+
+        XCTAssertFalse(UpdateState.idle.isBusy)
+        XCTAssertTrue(UpdateState.checking.isBusy)
+        XCTAssertFalse(UpdateState.upToDate(checkedAt: Date()).isBusy)
+        XCTAssertFalse(UpdateState.available(update).isBusy)
+        XCTAssertTrue(UpdateState.preparing(version: version).isBusy)
+        XCTAssertTrue(UpdateState.downloading(version: version, progress: 0.5).isBusy)
+        XCTAssertTrue(UpdateState.verifying(version: version).isBusy)
+        XCTAssertTrue(UpdateState.installing(version: version).isBusy)
+        XCTAssertFalse(failedState.isBusy)
     }
 
     private func makeFixture(
@@ -351,6 +474,23 @@ private actor FinishRecorder {
 
     func record() {
         count += 1
+    }
+}
+
+private final class StateRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var states: [UpdateState] = []
+
+    func record(_ state: UpdateState) {
+        lock.lock()
+        states.append(state)
+        lock.unlock()
+    }
+
+    func snapshot() -> [UpdateState] {
+        lock.lock()
+        defer { lock.unlock() }
+        return states
     }
 }
 

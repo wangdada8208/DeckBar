@@ -66,6 +66,7 @@ final class DeckBarAppModel {
     private(set) var updateAuthSource: UpdateAuthSource = .none
     private(set) var autoCheckUpdates: Bool
     private(set) var dismissedUpdateTagName: String?
+    private(set) var isFailureBannerDismissed = false
     var hasCompletedOnboarding: Bool {
         didSet {
             UserDefaults.standard.set(hasCompletedOnboarding, forKey: "app.hasCompletedOnboarding")
@@ -736,8 +737,31 @@ final class DeckBarAppModel {
     }
 
     func installAvailableUpdate() {
+        guard case .available(let update) = updateState else { return }
+        isFailureBannerDismissed = false
+        updateState = .preparing(version: update.version)
         spawn {
-            _ = await updateService.installAvailableUpdate()
+            let succeeded = await updateService.installAvailableUpdate()
+            if !succeeded {
+                applyUpdateState(await updateService.state)
+            }
+            updateAuthSource = await updateService.authenticationSource
+        }
+    }
+
+    func retryLastUpdate() {
+        guard case .failed(_, let retryableUpdate, _) = updateState else { return }
+        isFailureBannerDismissed = false
+        if let retryableUpdate {
+            updateState = .preparing(version: retryableUpdate.version)
+        } else {
+            updateState = .checking
+        }
+        spawn {
+            let succeeded = await updateService.retryLastUpdate()
+            if !succeeded {
+                applyUpdateState(await updateService.state)
+            }
             updateAuthSource = await updateService.authenticationSource
         }
     }
@@ -756,15 +780,16 @@ final class DeckBarAppModel {
         }
     }
 
-    func saveGitHubToken(_ token: String) {
-        spawn {
-            do {
-                try await updateService.saveToken(token)
-                // saveToken persists into the stable file store (W6).
-                updateAuthSource = .fileToken
-            } catch {
-                errorMessage = UpdateUserMessage.message(for: error)
-            }
+    @discardableResult
+    func saveGitHubToken(_ token: String) async -> Bool {
+        do {
+            try await updateService.saveToken(token)
+            // saveToken persists into the stable file store (W6).
+            updateAuthSource = await updateService.authenticationSource
+            return true
+        } catch {
+            errorMessage = UpdateUserMessage.message(for: error, secrets: [token])
+            return false
         }
     }
 
@@ -780,20 +805,22 @@ final class DeckBarAppModel {
     }
 
     func dismissUpdateBanner() {
-        guard case .available(let update) = updateState else { return }
-        dismissedUpdateTagName = update.tagName
-        UserDefaults.standard.set(update.tagName, forKey: "updates.dismissedTagName")
+        switch updateState {
+        case .available(let update):
+            dismissedUpdateTagName = update.tagName
+            UserDefaults.standard.set(update.tagName, forKey: "updates.dismissedTagName")
+        case .failed:
+            isFailureBannerDismissed = true
+        default:
+            break
+        }
     }
 
     var shouldShowUpdateBanner: Bool {
-        switch updateState {
-        case .available(let update):
-            return update.tagName != dismissedUpdateTagName
-        case .downloading, .verifying, .installing:
-            return true
-        case .idle, .checking, .upToDate, .failed:
-            return false
-        }
+        updateState.shouldShowBanner(
+            dismissedTagName: dismissedUpdateTagName,
+            isFailureDismissed: isFailureBannerDismissed
+        )
     }
 
     var currentVersionDisplay: String {
@@ -856,7 +883,7 @@ final class DeckBarAppModel {
         await updateService.setStateObserver { [weak self] newState in
             Task { @MainActor in
                 guard let self, self.isRunning else { return }
-                self.updateState = newState
+                self.applyUpdateState(newState)
             }
         }
         await updateService.setFinishInstallationHandler { [weak self] in
@@ -874,7 +901,15 @@ final class DeckBarAppModel {
 
     private func performUpdateCheck(manual: Bool) async {
         _ = await updateService.checkForUpdates(manual: manual)
+        applyUpdateState(await updateService.state)
         updateAuthSource = await updateService.authenticationSource
+    }
+
+    private func applyUpdateState(_ newState: UpdateState) {
+        if newState != updateState {
+            isFailureBannerDismissed = false
+            updateState = newState
+        }
     }
 
     private func setSleepMode(_ mode: SleepKeepMode) {
