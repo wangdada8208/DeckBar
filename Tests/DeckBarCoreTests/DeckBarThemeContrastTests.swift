@@ -132,18 +132,23 @@ final class DeckBarThemeMacOSContrastTests: XCTestCase {
     }
 
     @MainActor
-    func testSwiftUIColorTokensResolveForLightAndDarkEnvironments() {
-        let schemes: [(ColorScheme, [DeckBarSRGBColor])] = [
-            (.light, [.pureWhite, .lightCardSurface]),
-            (.dark, [.darkCardSurface])
+    func testSwiftUIColorTokensResolveForLightAndDarkEnvironments() throws {
+        let cases: [(NSAppearance.Name, ColorScheme, DeckBarColorAppearance, [DeckBarSRGBColor])] = [
+            (.aqua, .light, .light, [.pureWhite, .lightCardSurface]),
+            (.darkAqua, .dark, .dark, [.darkCardSurface])
         ]
 
-        for (scheme, surfaces) in schemes {
+        for (appearanceName, scheme, expectedVariant, surfaces) in cases {
+            let appearance = try XCTUnwrap(NSAppearance(named: appearanceName))
             var environment = EnvironmentValues()
             environment.colorScheme = scheme
 
             for token in DeckBarSemanticColorToken.allCases {
-                let resolved = DeckBarTheme.color(for: token).resolve(in: environment)
+                var resolvedValue: Color.Resolved?
+                appearance.performAsCurrentDrawingAppearance {
+                    resolvedValue = DeckBarTheme.color(for: token).resolve(in: environment)
+                }
+                let resolved = try XCTUnwrap(resolvedValue)
                 XCTAssertEqual(
                     Double(resolved.opacity),
                     1.0,
@@ -156,6 +161,11 @@ final class DeckBarThemeMacOSContrastTests: XCTestCase {
                     green: Double(resolved.green),
                     blue: Double(resolved.blue)
                 )
+                let expected = token.srgbColor(for: expectedVariant)
+                XCTAssertEqual(srgb.red, expected.red, accuracy: 0.01, "SwiftUI \(token.rawValue) \(scheme) red")
+                XCTAssertEqual(srgb.green, expected.green, accuracy: 0.01, "SwiftUI \(token.rawValue) \(scheme) green")
+                XCTAssertEqual(srgb.blue, expected.blue, accuracy: 0.01, "SwiftUI \(token.rawValue) \(scheme) blue")
+
                 for surface in surfaces {
                     let ratio = srgb.contrastRatio(against: surface)
                     XCTAssertGreaterThanOrEqual(

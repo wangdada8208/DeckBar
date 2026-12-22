@@ -30,25 +30,40 @@ enum DeckBarTheme {
         }
     }
 
+    static func colorAppearance(for appearance: NSAppearance) -> DeckBarColorAppearance {
+        switch appearance.name {
+        case .accessibilityHighContrastDarkAqua, .accessibilityHighContrastVibrantDark:
+            return .highContrastDark
+        case .accessibilityHighContrastAqua, .accessibilityHighContrastVibrantLight:
+            return .highContrastLight
+        case .darkAqua, .vibrantDark:
+            return .dark
+        case .aqua, .vibrantLight:
+            return .light
+        default:
+            break
+        }
+
+        switch appearance.bestMatch(from: [
+            .accessibilityHighContrastDarkAqua,
+            .accessibilityHighContrastAqua,
+            .darkAqua,
+            .aqua
+        ]) {
+        case .accessibilityHighContrastDarkAqua:
+            return .highContrastDark
+        case .accessibilityHighContrastAqua:
+            return .highContrastLight
+        case .darkAqua:
+            return .dark
+        default:
+            return .light
+        }
+    }
+
     static func adaptiveNSColor(for token: DeckBarSemanticColorToken) -> NSColor {
         NSColor(name: "DeckBarTheme.\(token.rawValue)") { appearance in
-            let match = appearance.bestMatch(from: [
-                .accessibilityHighContrastDarkAqua,
-                .accessibilityHighContrastAqua,
-                .darkAqua,
-                .aqua
-            ])
-            let variant: DeckBarColorAppearance
-            switch match {
-            case .accessibilityHighContrastDarkAqua:
-                variant = .highContrastDark
-            case .accessibilityHighContrastAqua:
-                variant = .highContrastLight
-            case .darkAqua:
-                variant = .dark
-            default:
-                variant = .light
-            }
+            let variant = colorAppearance(for: appearance)
             let srgb = token.srgbColor(for: variant)
             return NSColor(
                 srgbRed: CGFloat(srgb.red),
