@@ -17,7 +17,14 @@ public enum UsbCIORegistryParser {
         for dictionary in UsbCValueExtractor.recursiveDictionaries(in: object) {
             let identities = identityStrings(for: dictionary)
             let normalizedKeys = Set(dictionary.keys.map(UsbCValueExtractor.normalizedKey))
-            if isChargerDictionary(dictionary, normalizedKeys: normalizedKeys, identities: identities), let adapter = parseCharger(dictionary) {
+            if isIOPortDictionary(dictionary, normalizedKeys: normalizedKeys, identities: identities), let port = parseIOPort(dictionary) {
+                input.typeCPhys.append(port)
+            }
+            if isSmartBatteryDictionary(dictionary, normalizedKeys: normalizedKeys, identities: identities) {
+                let parsed = parseSmartBattery(dictionary)
+                input.powerAdapters.append(contentsOf: parsed.adapters)
+                input.typeCPhys.append(contentsOf: parsed.portEvidence)
+            } else if isChargerDictionary(dictionary, normalizedKeys: normalizedKeys, identities: identities), let adapter = parseCharger(dictionary) {
                 input.powerAdapters.append(adapter)
             }
             if isUSBHostDeviceDictionary(dictionary, normalizedKeys: normalizedKeys, identities: identities), let device = parseUSBHostDevice(dictionary) {
@@ -39,6 +46,139 @@ public enum UsbCIORegistryParser {
             UsbCValueExtractor.string(dictionary, keys: ["IORegistryEntryName", "IOName", "name", "_name"]),
             UsbCValueExtractor.string(dictionary, keys: ["USB Product Name", "usb_product_name", "productName"])
         ].compactMap { $0?.lowercased() }
+    }
+
+    static func isSmartBatteryDictionary(_ dictionary: [String: Any], normalizedKeys: Set<String>, identities: [String]) -> Bool {
+        if identities.contains(where: { $0 == "applesmartbattery" }) { return true }
+        return normalizedKeys.contains("portcontrollerinfo") || normalizedKeys.contains("powertelemetrydata")
+    }
+
+    static func parseSmartBattery(_ dictionary: [String: Any]) -> (adapters: [UsbCPowerAdapterInfo], portEvidence: [UsbCTypeCPhyRecord]) {
+        let externalConnected = UsbCValueExtractor.bool(dictionary, keys: ["ExternalConnected", "AppleRawExternalConnected"])
+        guard externalConnected != false else { return ([], []) }
+
+        let controllerEvidence = SmartBatteryTelemetryParser.portControllerEvidence(from: dictionary)
+        let activeControllers = controllerEvidence.filter(\.isActiveCharging)
+        let inputWatts = SmartBatteryTelemetryParser.inputPowerWatts(from: dictionary)
+
+        let adapterObject = UsbCValueExtractor.value(dictionary, keys: ["AdapterDetails", "adapter_details", "adapterDetails"])
+        let details = adapterObject as? [String: Any]
+        let watts = details.flatMap { UsbCValueExtractor.double($0, keys: ["Watts", "watts", "AdapterWatts", "adapter_watts"]) }
+        let rawVoltage = details.flatMap { UsbCValueExtractor.double($0, keys: ["Voltage", "voltage", "AdapterVoltage", "adapter_voltage"]) }
+        let rawCurrent = details.flatMap { UsbCValueExtractor.double($0, keys: ["Current", "current", "Amperage", "amperage", "AdapterCurrent", "adapter_current"]) }
+        let description = details.flatMap { UsbCValueExtractor.string($0, keys: ["Description", "description", "Name", "name"]) }
+        let isWireless = details.flatMap { UsbCValueExtractor.bool($0, keys: ["IsWireless", "isWireless", "is_wireless"]) } ?? false
+
+        let hasAdapterMetrics = (watts ?? 0) > 0 || (rawVoltage ?? 0) > 0 || (rawCurrent ?? 0) > 0 || (inputWatts ?? 0) > 0
+        guard hasAdapterMetrics else { return ([], []) }
+
+        let singleActiveController = activeControllers.count == 1 ? activeControllers[0] : nil
+        // When `FedVendorID` is available, leave `physicalPortKey` nil so `UsbCInspectorService`
+        // can match by exact SOP Vendor ID against `IOPort` (safe even when MagSafe 3 shifts indices).
+        // Otherwise only emit the 1-based port key when `IOPort` doesn't contradict it.
+        let matchedVendorID = singleActiveController?.pdVendorID
+        let fallbackPortKey: String? = (matchedVendorID == nil) ? singleActiveController.map { "port-\($0.zeroBasedIndex + 1)" } : nil
+
+        let adapter = UsbCPowerAdapterInfo(
+            watts: watts ?? singleActiveController?.maxPowerWatts,
+            voltageVolts: UsbCValueExtractor.normalizeVoltageVolts(rawVoltage),
+            currentAmps: UsbCValueExtractor.normalizeCurrentAmps(rawCurrent),
+            inputWatts: inputWatts,
+            description: description,
+            isWireless: isWireless,
+            physicalPortKey: fallbackPortKey,
+            source: "ioreg-smartbattery",
+            matchedVendorID: matchedVendorID
+        )
+
+        let portEvidence: [UsbCTypeCPhyRecord] = activeControllers.compactMap { entry in
+            guard entry.pdVendorID == nil else { return nil }
+            let key = "port-\(entry.zeroBasedIndex + 1)"
+            return UsbCTypeCPhyRecord(
+                name: "USB-C Port \(entry.zeroBasedIndex + 1)",
+                physicalPortKey: key,
+                isChargingPort: true,
+                isChargingVerified: true,
+                portKind: .usbC
+            )
+        }
+        return ([adapter], portEvidence)
+    }
+
+    static func isIOPortDictionary(_ dictionary: [String: Any], normalizedKeys: Set<String>, identities: [String]) -> Bool {
+        guard normalizedKeys.contains("porttypedescription") || identities.contains(where: { $0.contains("appletccontroller") }) else {
+            return false
+        }
+        return normalizedKeys.contains("portnumber") || normalizedKeys.contains("connectionactive")
+    }
+
+    static func parseIOPort(_ dictionary: [String: Any]) -> UsbCTypeCPhyRecord? {
+        if let builtIn = UsbCValueExtractor.bool(dictionary, keys: ["BuiltIn", "built-in"]), !builtIn {
+            return nil
+        }
+        guard let portType = UsbCValueExtractor.string(dictionary, keys: ["PortTypeDescription", "portTypeDescription"])?.lowercased() else {
+            return nil
+        }
+        let portKind: UsbCPortKind
+        let keyPrefix: String
+        if portType.contains("magsafe") {
+            portKind = .magSafe
+            keyPrefix = "magsafe"
+        } else if portType.contains("usb-c") || portType.contains("usb c") || portType.contains("type-c") || portType.contains("thunderbolt") {
+            portKind = .usbC
+            keyPrefix = "port"
+        } else {
+            return nil
+        }
+
+        let name = UsbCValueExtractor.string(dictionary, keys: ["PortDescription", "Description", "IORegistryEntryName", "name"]) ?? "Port"
+        let portNumber = UsbCValueExtractor.int(dictionary, keys: ["PortNumber", "portNumber", "port_number"])
+        guard let resolvedNumber = portNumber, resolvedNumber > 0 else { return nil }
+
+        let connectionActive = UsbCValueExtractor.bool(dictionary, keys: ["ConnectionActive", "connectionActive"])
+        let featuresEnabled = (UsbCValueExtractor.value(dictionary, keys: ["FeaturesEnabled", "featuresEnabled"]) as? [Any] ?? [])
+            .compactMap { ($0 as? String)?.lowercased() }
+        let featuresSupported = (UsbCValueExtractor.value(dictionary, keys: ["FeaturesSupported", "featuresSupported"]) as? [Any] ?? [])
+            .compactMap { ($0 as? String)?.lowercased() }
+        let hasPowerInFeature = portKind == .magSafe
+            || featuresEnabled.contains(where: { $0.contains("power in") })
+            || featuresSupported.contains(where: { $0.contains("power in") })
+
+        let children = (UsbCValueExtractor.value(dictionary, keys: ["IORegistryEntryChildren", "children"]) as? [Any] ?? [])
+            .compactMap { $0 as? [String: Any] }
+        var ccActive = false
+        var pdVendorID: Int?
+        for child in children {
+            let childClass = UsbCValueExtractor.string(child, keys: ["IOServiceClass", "IOObjectClass", "IOClass", "IORegistryEntryName"])?.lowercased() ?? ""
+            let transportType = UsbCValueExtractor.string(child, keys: ["TransportTypeDescription"])?.lowercased() ?? ""
+            if childClass.contains("transportstatecc") || childClass == "cc" || transportType == "cc" {
+                if UsbCValueExtractor.bool(child, keys: ["Active"]) == true {
+                    ccActive = true
+                }
+                if let vendor = UsbCValueExtractor.int(child, keys: ["Vendor ID (SOP)", "VendorID"]), vendor > 0 {
+                    pdVendorID = vendor
+                } else if let metadata = child["Metadata"] as? [String: Any],
+                          let vendor = UsbCValueExtractor.int(metadata, keys: ["Vendor ID (SOP)", "VendorID"]), vendor > 0 {
+                    pdVendorID = vendor
+                }
+            }
+        }
+
+        let effectiveActive = connectionActive ?? ccActive
+        let isMagSafeCharging = portKind == .magSafe && effectiveActive
+
+        return UsbCTypeCPhyRecord(
+            name: name,
+            physicalPortKey: "\(keyPrefix)-\(resolvedNumber)",
+            capabilityMbps: nil,
+            thunderboltGeneration: nil,
+            isChargingPort: isMagSafeCharging,
+            isChargingVerified: isMagSafeCharging,
+            portKind: portKind,
+            isConnectionActive: effectiveActive,
+            hasPowerInFeature: hasPowerInFeature,
+            pdVendorID: pdVendorID
+        )
     }
 
     static func isChargerDictionary(_ dictionary: [String: Any], normalizedKeys: Set<String>, identities: [String]) -> Bool {
@@ -75,6 +215,9 @@ public enum UsbCIORegistryParser {
     }
 
     static func parseUSBHostDevice(_ dictionary: [String: Any]) -> UsbCUSBDeviceRecord? {
+        if let builtIn = UsbCValueExtractor.bool(dictionary, keys: ["BuiltIn", "built-in"]), builtIn {
+            return nil
+        }
         let name = UsbCValueExtractor.string(dictionary, keys: ["USB Product Name", "usb_product_name", "productName", "IORegistryEntryName", "name", "_name"]) ?? "Unknown USB Device"
         let speedValue = UsbCValueExtractor.value(dictionary, keys: ["Device Speed", "device_speed", "deviceSpeed", "speed", "link_speed"])
         let speedMbps = parseUSBDeviceSpeed(speedValue)
@@ -107,7 +250,12 @@ public enum UsbCIORegistryParser {
     static func parseTypeCPhy(_ dictionary: [String: Any]) -> UsbCTypeCPhyRecord? {
         let name = UsbCValueExtractor.string(dictionary, keys: ["IORegistryEntryName", "IOName", "name", "_name"]) ?? "USB-C PHY"
         let explicitKey = UsbCValueExtractor.string(dictionary, keys: ["physical_port", "physicalPort", "port", "port_number", "portNumber", "receptacle_id", "receptacleID"])
-        let physicalPortKey = UsbCPhysicalPortKey.normalize(rawValue: explicitKey) ?? typeCPhyPortKey(fromName: name)
+        let phyIndexKey: String? = UsbCValueExtractor.int(dictionary, keys: ["AppleTypeCPhyID", "appleTypeCPhyID"]).flatMap { $0 >= 0 ? "port-\($0 + 1)" : nil }
+        let rawNormalizedName = typeCPhyPortKey(fromName: name)
+        // Reject unindexed controller class names (e.g. "tb-applet8103typecphy") that occur when
+        // IORegistryEntryGetName omits the "@N" location suffix.
+        let safeNameKey = rawNormalizedName.flatMap { $0.hasPrefix("port-") ? $0 : nil }
+        let physicalPortKey = UsbCPhysicalPortKey.normalize(rawValue: explicitKey) ?? phyIndexKey ?? safeNameKey
         guard let physicalPortKey else { return nil }
 
         let strings = UsbCValueExtractor.recursiveStrings(in: dictionary)
@@ -149,11 +297,39 @@ public enum UsbCIORegistryParser {
 
     static func isThunderboltPortDictionary(_ dictionary: [String: Any], normalizedKeys: Set<String>, identities: [String]) -> Bool {
         if normalizedKeys.contains("receptacleid") || normalizedKeys.contains("receptacle") { return true }
-        return identities.contains { $0.contains("iothunderboltport") || ($0.contains("thunderbolt") && $0.contains("port")) }
+        let isThunderbolt = identities.contains { $0.contains("iothunderboltport") || ($0.contains("thunderbolt") && $0.contains("port")) }
+        guard isThunderbolt else { return false }
+
+        // Reject internal Thunderbolt router tunnel/host adapters (NHI = 2, DP/HDMI = 917761,
+        // PCIe = 1048833, USB = 2097409). Only Adapter Type 1 represents a physical Thunderbolt port.
+        if let adapterType = UsbCValueExtractor.int(dictionary, keys: ["Adapter Type", "adapter_type", "adapterType"]),
+           adapterType != 1 {
+            return false
+        }
+        if let description = UsbCValueExtractor.string(dictionary, keys: ["Description", "description"])?.lowercased() {
+            let internalMarkers = [
+                "native host interface",
+                "pcie adapter",
+                "usb adapter",
+                "dp or hdmi adapter",
+                "displayport adapter",
+                "hdmi adapter"
+            ]
+            if internalMarkers.contains(where: { description.contains($0) }) {
+                return false
+            }
+        }
+        return true
     }
 
     static func parseThunderboltPort(_ dictionary: [String: Any]) -> UsbCThunderboltPortRecord? {
-        let receptacle = UsbCValueExtractor.string(dictionary, keys: ["receptacle_id", "receptacleID", "receptacle", "port_number", "portNumber", "port"])
+        // Prefer physical socket/receptacle identity over lane-level `Port Number` so dual-link
+        // lanes (e.g., IOThunderboltPort@1 and @2 sharing Socket ID "1") collapse to one port.
+        let receptacle = UsbCValueExtractor.string(dictionary, keys: [
+            "receptacle_id", "receptacleID", "receptacle",
+            "Socket ID", "socket_id", "socketID",
+            "port_number", "portNumber", "port"
+        ])
         let name = UsbCValueExtractor.string(dictionary, keys: ["port_name", "portName", "IORegistryEntryName", "name", "_name"])
         let resolvedReceptacle = receptacle ?? name
         guard let resolvedReceptacle else { return nil }

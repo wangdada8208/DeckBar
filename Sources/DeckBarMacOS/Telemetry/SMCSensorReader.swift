@@ -159,12 +159,16 @@ final class SMCSensorReader: @unchecked Sendable {
 
         switch type {
         case "flt " where bytes.count >= 4:
-            // SMC stores `flt ` big-endian. Decoding little-endian first
-            // (the previous behaviour) turns e.g. 55.0°C into ~6e-8,
-            // which lies inside the 0...150 temperature range and was
-            // returned as a bogus ~0°C. Decode big-endian only.
-            let bigBits = bytes[0...3].enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << UInt32((3 - $1.offset) * 8) }
-            candidates.append(Double(Float(bitPattern: bigBits)))
+            #if arch(arm64)
+            // Apple Silicon SMC stores `flt ` as little-endian IEEE 754 float.
+            // Verified on MacBookAir10,1 (macOS 27.3): `PSTR` reads 11.235 W LE
+            // vs 0.000 W BE; `PDTR` reads 25.929 W LE matching PowerTelemetryData.SystemPowerIn.
+            let bits = bytes[0...3].enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << UInt32($1.offset * 8) }
+            #else
+            // Intel SMC stores `flt ` big-endian.
+            let bits = bytes[0...3].enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << UInt32((3 - $1.offset) * 8) }
+            #endif
+            candidates.append(Double(Float(bitPattern: bits)))
         case "sp78" where bytes.count >= 2:
             let raw = Int16(bitPattern: UInt16(bytes[0]) << 8 | UInt16(bytes[1]))
             candidates.append(Double(raw) / 256)

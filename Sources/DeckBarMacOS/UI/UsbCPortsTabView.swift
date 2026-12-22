@@ -90,21 +90,38 @@ struct UsbCPortCardView: View {
                 }
 
                 VStack(spacing: 7) {
-                    metricRow(title: "协商速率", value: UsbCSpeedParser.displaySpeed(port.negotiatedSpeedMbps) ?? "未报告", systemImage: DeckBarSymbols.speed)
+                    metricRow(title: "协商速率", value: speedText, systemImage: DeckBarSymbols.speed)
                     metricRow(title: "PD 供电", value: powerText, systemImage: DeckBarSymbols.bolt)
-                    HStack(spacing: 7) {
-                        Image(systemName: DeckBarSymbols.video)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 18)
-                        Text("视频通道")
-                            .deckBarSecondaryCaption()
-                        Spacer()
-                        DeckBarPill(
-                            text: port.dpAltModeActive ? "DP 已启用" : "未启用",
-                            systemImage: port.dpAltModeActive ? DeckBarSymbols.checkmark : nil,
-                            color: port.dpAltModeActive ? DeckBarTheme.green : .gray
-                        )
+                    if isChargingOnlyPort {
+                        HStack(spacing: 7) {
+                            Image(systemName: DeckBarSymbols.bolt)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 18)
+                            Text("供电状态")
+                                .deckBarSecondaryCaption()
+                            Spacer()
+                            DeckBarPill(
+                                text: "供电中",
+                                systemImage: DeckBarSymbols.checkmark,
+                                color: DeckBarTheme.green
+                            )
+                        }
+                    } else {
+                        HStack(spacing: 7) {
+                            Image(systemName: DeckBarSymbols.video)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 18)
+                            Text("视频通道")
+                                .deckBarSecondaryCaption()
+                            Spacer()
+                            DeckBarPill(
+                                text: port.dpAltModeActive ? "DP 已启用" : (port.connectedDeviceName == nil ? "未连接" : "未启用"),
+                                systemImage: port.dpAltModeActive ? DeckBarSymbols.checkmark : nil,
+                                color: port.dpAltModeActive ? DeckBarTheme.green : .gray
+                            )
+                        }
                     }
                 }
 
@@ -117,14 +134,31 @@ struct UsbCPortCardView: View {
         }
     }
 
+    private var isChargingOnlyPort: Bool {
+        port.isPowerDeliveryActive && port.negotiatedSpeedMbps == nil && !port.dpAltModeActive
+    }
+
+    private var speedText: String {
+        if let speed = UsbCSpeedParser.displaySpeed(port.negotiatedSpeedMbps) {
+            return speed
+        }
+        return isChargingOnlyPort ? "仅供电" : "未报告"
+    }
+
     private var portTitle: String {
+        if port.portKind == .magSafe || port.id.hasPrefix("magsafe-") {
+            return "MagSafe 3"
+        }
         if port.id.hasPrefix("port-"), let number = Int(port.id.dropFirst(5)) {
-            return "接口 \(number)"
+            return "USB-C 接口 \(number)"
         }
         return "接口 \(port.id)"
     }
 
     private var deviceIcon: String {
+        if port.portKind == .magSafe || isChargingOnlyPort {
+            return DeckBarSymbols.bolt
+        }
         guard let deviceName = port.connectedDeviceName?.lowercased() else {
             return DeckBarSymbols.ports
         }
@@ -137,7 +171,7 @@ struct UsbCPortCardView: View {
         if deviceName.contains("dock") || deviceName.contains("station") {
             return DeckBarSymbols.dock
         }
-        if deviceName.contains("charger") || deviceName.contains("power") {
+        if deviceName.contains("charger") || deviceName.contains("power") || deviceName.contains("电源") {
             return DeckBarSymbols.bolt
         }
         if deviceName.contains("ethernet") || deviceName.contains("network") {
@@ -148,13 +182,16 @@ struct UsbCPortCardView: View {
 
     private var protocolColor: Color {
         let value = port.linkProtocol.lowercased()
+        if value.contains("充电") || port.isPowerDeliveryActive && port.negotiatedSpeedMbps == nil {
+            return DeckBarTheme.green
+        }
         if value.contains("thunderbolt") || value.contains("雷雳") || value.contains("usb4") {
             return DeckBarTheme.violet
         }
         if value.contains("usb 3") || value.contains("usb3") || value.contains("superspeed") {
             return DeckBarTheme.cyan
         }
-        if value.contains("usb 2") || value.contains("usb2") || value.contains("480") {
+        if value.contains("usb 2") || value.contains("usb2") || value.contains("480") || value == "未连接" {
             return .gray
         }
         return DeckBarTheme.accent
@@ -186,6 +223,7 @@ struct UsbCPortCardView: View {
     }
 
     private var powerSummary: String? {
+        var segments: [String] = []
         var parts: [String] = []
         if let volts = port.pdVoltageVolts {
             parts.append("\(UsbCSpeedParser.formatNumber(volts)) V")
@@ -196,8 +234,13 @@ struct UsbCPortCardView: View {
         if let watts = port.pdPowerWatts {
             parts.append("\(UsbCSpeedParser.formatNumber(watts)) W")
         }
-        guard !parts.isEmpty else { return nil }
-        return "供电档位 " + parts.joined(separator: " × ")
+        if !parts.isEmpty {
+            segments.append("供电档位 " + parts.joined(separator: " × "))
+        }
+        if let realTimeWatts = port.realTimePowerWatts {
+            segments.append("实时输入 \(TelemetryFormatting.power(realTimeWatts))")
+        }
+        return segments.isEmpty ? nil : segments.joined(separator: " · ")
     }
 
     private func warningBanner(_ warning: String) -> some View {

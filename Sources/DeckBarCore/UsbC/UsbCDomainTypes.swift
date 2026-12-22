@@ -131,6 +131,7 @@ public struct UsbCThunderboltPortRecord: Equatable, Sendable, Codable {
             if ["disconnected", "not connected", "inactive", "disabled", "off", "down", "link down", "0", "false", "no"].contains(normalized)
                 || ["disconnected", "linkdown"].contains(compact)
                 || normalized.contains("not connected")
+                || normalized.contains("no devices connected")
                 || normalized.hasPrefix("disconnected") {
                 return false
             }
@@ -149,24 +150,83 @@ public struct UsbCThunderboltPortRecord: Equatable, Sendable, Codable {
     }
 }
 
+public enum UsbCPortKind: String, Codable, Equatable, Sendable {
+    case usbC
+    case magSafe
+}
+
 public struct UsbCTypeCPhyRecord: Equatable, Sendable, Codable {
     public var name: String
     public var physicalPortKey: String
     public var capabilityMbps: Int? = nil
     public var thunderboltGeneration: Int? = nil
     public var isChargingPort: Bool = false
+    /// True when port-level hardware evidence (IOPort / PortControllerInfo / FedDetails)
+    /// confirms active power delivery on this exact physical port.
+    public var isChargingVerified: Bool = false
+    public var portKind: UsbCPortKind = .usbC
+    public var isConnectionActive: Bool? = nil
+    public var hasPowerInFeature: Bool = false
+    public var pdVendorID: Int? = nil
 
+    public init(
+        name: String,
+        physicalPortKey: String,
+        capabilityMbps: Int? = nil,
+        thunderboltGeneration: Int? = nil,
+        isChargingPort: Bool = false,
+        isChargingVerified: Bool = false,
+        portKind: UsbCPortKind = .usbC,
+        isConnectionActive: Bool? = nil,
+        hasPowerInFeature: Bool = false,
+        pdVendorID: Int? = nil
+    ) {
+        self.name = name
+        self.physicalPortKey = physicalPortKey
+        self.capabilityMbps = capabilityMbps
+        self.thunderboltGeneration = thunderboltGeneration
+        self.isChargingPort = isChargingPort
+        self.isChargingVerified = isChargingVerified
+        self.portKind = portKind
+        self.isConnectionActive = isConnectionActive
+        self.hasPowerInFeature = hasPowerInFeature
+        self.pdVendorID = pdVendorID
+    }
 }
 
 public struct UsbCPowerAdapterInfo: Equatable, Sendable, Codable {
     public var watts: Double? = nil
     public var voltageVolts: Double? = nil
     public var currentAmps: Double? = nil
+    public var inputWatts: Double? = nil
     public var description: String? = nil
     public var isWireless: Bool = false
     public var physicalPortKey: String?
     public var source: String
+    /// When matched by USB-PD SOP Vendor ID from `FedDetails` / `IOPortTransportStateCC`.
+    public var matchedVendorID: Int? = nil
 
+    public init(
+        watts: Double? = nil,
+        voltageVolts: Double? = nil,
+        currentAmps: Double? = nil,
+        inputWatts: Double? = nil,
+        description: String? = nil,
+        isWireless: Bool = false,
+        physicalPortKey: String? = nil,
+        source: String,
+        matchedVendorID: Int? = nil
+    ) {
+        self.watts = watts
+        self.voltageVolts = voltageVolts
+        self.currentAmps = currentAmps
+        self.inputWatts = inputWatts
+        self.description = description
+        self.isWireless = isWireless
+        self.physicalPortKey = physicalPortKey
+        self.source = source
+        self.matchedVendorID = matchedVendorID
+    }
 }
 
 public struct UsbCInspectionInput: Equatable, Sendable, Codable {
