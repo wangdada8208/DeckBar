@@ -4,8 +4,6 @@ public struct AppUpdateConfig: Equatable, Sendable, Codable {
     public static let defaultWebsiteManifestURL = "https://deckbar.wangdada8208.xyz/api/updates/latest.json"
     public static let manifestURLEnvironmentKey = "DECKBAR_UPDATE_MANIFEST_URL"
 
-    public var owner: String = "wangdada8208"
-    public var repo: String = "DeckBar"
     public var autoCheckEnabled: Bool = true
     public var checkIntervalSeconds: TimeInterval = 21_600
     public var manifestURL: String? = AppUpdateConfig.defaultWebsiteManifestURL
@@ -221,7 +219,6 @@ public enum UpdateFailure: Error, Equatable, Sendable, CustomStringConvertible {
     case networkUnavailable
     case downloadFailed
     case invalidToken
-    case keychainSaveFailed
     case keychainClearFailed
     case tokenFileSaveFailed
     case runningFromReadOnlyVolume
@@ -262,8 +259,6 @@ public enum UpdateFailure: Error, Equatable, Sendable, CustomStringConvertible {
             "更新包下载失败。请检查网络后重试。"
         case .invalidToken:
             "个人访问令牌为空或格式无效。请重新输入。"
-        case .keychainSaveFailed:
-            "无法把令牌保存到钥匙串。请稍后再试。"
         case .keychainClearFailed:
             "无法从钥匙串清除令牌。请稍后再试。"
         case .tokenFileSaveFailed:

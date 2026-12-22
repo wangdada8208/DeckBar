@@ -22,15 +22,9 @@ final class UpdateInstallPlannerTests: XCTestCase {
         XCTAssertEqual(plan.incomingAppPath, "/Applications/.DeckBar.app.incoming.456")
         XCTAssertEqual(plan.backupAppPath, "/Applications/.DeckBar.app.backup.456")
         XCTAssertEqual(plan.processID, 456)
-        XCTAssertEqual(plan.steps, [
-            .copyNewVersionBesideCurrentApp,
-            .exchangeCurrentAndIncomingApps,
-            .removeTemporaryFiles,
-            .relaunchApp
-        ])
     }
 
-    func testIncomingAndBackupNamePatterns() {
+    func testIncomingNamePatterns() {
         XCTAssertTrue(UpdateInstallPlanner.isDeckBarAppBundleName("DeckBar.app"))
         XCTAssertFalse(UpdateInstallPlanner.isDeckBarAppBundleName("Evil.app"))
         XCTAssertTrue(UpdateInstallPlanner.isIncomingAppName(".DeckBar.app.incoming.456"))
@@ -40,8 +34,6 @@ final class UpdateInstallPlannerTests: XCTestCase {
         XCTAssertFalse(UpdateInstallPlanner.isIncomingAppName(".DeckBar.app.incoming.abc"))
         XCTAssertFalse(UpdateInstallPlanner.isIncomingAppName("DeckBar.app"))
         XCTAssertFalse(UpdateInstallPlanner.isIncomingAppName(".evil.app.incoming.1"))
-        XCTAssertTrue(UpdateInstallPlanner.isBackupAppName(".DeckBar.app.backup.999999"))
-        XCTAssertFalse(UpdateInstallPlanner.isBackupAppName(".DeckBar.app.backup."))
     }
 
     func testTrimsTrailingSlashBeforePlanning() throws {

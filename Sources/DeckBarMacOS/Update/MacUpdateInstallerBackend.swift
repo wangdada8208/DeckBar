@@ -295,19 +295,6 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         return process.terminationStatus == 0
     }
 
-    /// Testable swap preconditions (without codesign / rename side effects).
-    static func swapShapeIsValid(incomingPath: String, targetPath: String) -> Bool {
-        let incoming = URL(fileURLWithPath: incomingPath).standardizedFileURL.resolvingSymlinksInPath()
-        let target = URL(fileURLWithPath: targetPath).standardizedFileURL.resolvingSymlinksInPath()
-        guard incoming != target,
-              incoming.deletingLastPathComponent() == target.deletingLastPathComponent(),
-              UpdateInstallPlanner.isDeckBarAppBundleName(target.lastPathComponent),
-              UpdateInstallPlanner.isIncomingAppName(incoming.lastPathComponent) else {
-            return false
-        }
-        return true
-    }
-
     private func validateStagedApp(at appURL: URL) throws {
         let fileManager = FileManager.default
         let infoPlistURL = appURL.appendingPathComponent("Contents/Info.plist")

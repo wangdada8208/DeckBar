@@ -22,36 +22,23 @@ public final class MacUpdateNetworkBackend: UpdateNetworkBackend, @unchecked Sen
     }
 
     public func fetchLatestRelease(config: AppUpdateConfig, authentication: UpdateAuthentication) async throws -> UpdateHTTPResponse {
-        if let manifestURLString = config.resolvedManifestURL(),
-           let manifestURL = URL(string: manifestURLString) {
-            var request = URLRequest(url: manifestURL)
-            request.httpMethod = "GET"
-            request.setValue("application/json", forHTTPHeaderField: "Accept")
-            request.setValue("DeckBar-Updater", forHTTPHeaderField: "User-Agent")
-            // Website unified update feed never requires a GitHub token;
-            // only attach Authorization if explicitly pointed at api.github.com.
-            if Self.isGitHubAPIHost(manifestURL.host) {
-                applyAuthentication(authentication, to: &request)
-            }
-            let (data, response) = try await dataForRequest(request)
-            return UpdateHTTPResponse(statusCode: response.statusCode, data: data)
-        }
-
-        var components = URLComponents()
-        components.scheme = "https"
-        components.host = "api.github.com"
-        components.path = "/repos/\(config.owner)/\(config.repo)/releases/latest"
-        guard let url = components.url else {
+        guard let manifestURLString = config.resolvedManifestURL(),
+              let manifestURL = URL(string: manifestURLString),
+              let scheme = manifestURL.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              manifestURL.host != nil else {
             throw UpdateFailure.invalidReleasePayload
         }
 
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: manifestURL)
         request.httpMethod = "GET"
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("DeckBar-Updater", forHTTPHeaderField: "User-Agent")
-        applyAuthentication(authentication, to: &request)
-
+        // Website unified update feed never requires a GitHub token;
+        // only attach Authorization if explicitly pointed at api.github.com.
+        if Self.isGitHubAPIHost(manifestURL.host) {
+            applyAuthentication(authentication, to: &request)
+        }
         let (data, response) = try await dataForRequest(request)
         return UpdateHTTPResponse(statusCode: response.statusCode, data: data)
     }
