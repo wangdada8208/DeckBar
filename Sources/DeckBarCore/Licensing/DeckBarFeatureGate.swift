@@ -94,15 +94,20 @@ public struct DeckBarFeatureGate: Equatable, Sendable {
         isUnlocked(.clipboardProFeatures) ? Self.proClipboardMaxEntries : Self.freeClipboardMaxEntries
     }
 
-    /// Official builds enforce Pro gating by default. Source builders can opt
-    /// out explicitly with `DECKBAR_SOURCE_BUILD=1` unless the app is marked as
-    /// `DECKBAR_DISTRIBUTION=official`.
+    /// Official builds (compiled with `-DDECKBAR_OFFICIAL_DISTRIBUTION`) always
+    /// enforce Pro gating and compile out the source-build bypass. Source
+    /// builders can opt out explicitly with `DECKBAR_SOURCE_BUILD=1` unless
+    /// `DECKBAR_DISTRIBUTION=official` is set.
     public static func isSourceBuildBypassEnabled(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> Bool {
+        #if DECKBAR_OFFICIAL_DISTRIBUTION
+        return false
+        #else
         if environment["DECKBAR_DISTRIBUTION"]?.lowercased() == "official" {
             return false
         }
         return environment["DECKBAR_SOURCE_BUILD"] == "1"
+        #endif
     }
 }

@@ -24,6 +24,8 @@ jobs:
         run: scripts/check-source-hygiene.sh
       - name: Run DeckBarCore tests
         run: swift test
+      - name: Verify official distribution build disables source-build bypass
+        run: swift test -Xswiftc -DDECKBAR_OFFICIAL_DISTRIBUTION --filter testSourceBuildBypassEnvironmentPrecedence
 
   macos-build-and-test:
     strategy:
@@ -43,6 +45,8 @@ jobs:
         run: swift build
       - name: Run tests
         run: swift test
+      - name: Verify official distribution build disables source-build bypass
+        run: swift test -Xswiftc -DDECKBAR_OFFICIAL_DISTRIBUTION --filter testSourceBuildBypassEnvironmentPrecedence
       - name: Assemble DeckBar.app
         run: scripts/build-app.sh
       - name: Verify app bundle
