@@ -21,18 +21,15 @@ public enum SleepKeepMode: Equatable, Sendable, Codable {
 
 public struct PowerKeepState: Equatable, Sendable, Codable {
     public var preventIdleSleep: SleepKeepMode
-    public var allowClosedLidOnBattery: Bool
     public var autoDisableBatteryThreshold: BatteryPercentage
     public var autoDisableTempCelsius: Double
 
     public init(
         preventIdleSleep: SleepKeepMode = .off,
-        allowClosedLidOnBattery: Bool = false,
         autoDisableBatteryThreshold: BatteryPercentage = BatteryPercentage(clamping: 20),
         autoDisableTempCelsius: Double = 85
     ) {
         self.preventIdleSleep = preventIdleSleep
-        self.allowClosedLidOnBattery = allowClosedLidOnBattery
         self.autoDisableBatteryThreshold = autoDisableBatteryThreshold
         self.autoDisableTempCelsius = autoDisableTempCelsius
     }
@@ -96,16 +93,6 @@ public enum BatteryTelemetry {
         return watts
     }
 
-    /// Legacy unsigned entry point kept for existing callers/tests.
-    /// Values above the plausible voltage bound are wrapped/negative
-    /// encodings (e.g. a negative firmware voltage read as `UInt64`);
-    /// they clamp to 0 W rather than producing astronomical wattage.
-    /// New code should use the signed entry point above.
-    public static func watts(signedMilliamps: Int64, millivolts: UInt64) -> Double {
-        guard millivolts <= UInt64(maximumPlausibleMillivolts) else { return 0 }
-        return watts(signedMilliamps: signedMilliamps, millivoltsSigned: Int64(millivolts)) ?? 0
-    }
-
     public static func healthFraction(maximum: UInt64, design: UInt64) -> Double? {
         guard maximum > 0, design > 0 else { return nil }
         // Firmware can report raw capacity above design capacity; health
@@ -119,7 +106,6 @@ public enum PowerReleaseReason: String, Equatable, Sendable, Codable {
     case timerExpired
     case lowBattery
     case overTemperature
-    case applicationExit
 }
 
 public enum PowerAction: Equatable, Sendable {

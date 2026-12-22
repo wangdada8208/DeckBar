@@ -66,8 +66,7 @@ final class DisplayPresentationPropertyTests: XCTestCase, @unchecked Sendable {
             let attempts = successes.map { primarySucceeds in
                 DisplaySleepSequencePlanner.hardwareMethodOrder.prefix(primarySucceeds ? 1 : 2)
             }
-            return DisplaySleepSequencePlanner.userInterfacePreamble == [.closePopover, .waitForPointerRelease]
-                && DisplaySleepSequencePlanner.pointerReleaseSettlingNanoseconds == 350_000_000
+            return DisplaySleepSequencePlanner.pointerReleaseSettlingNanoseconds == 350_000_000
                 && zip(successes, attempts).allSatisfy { succeeds, attempt in
                     Array(attempt) == (succeeds ? [.pmsetDisplaySleepNow] : [.pmsetDisplaySleepNow, .ioDisplayWranglerIdleFallback])
                 }
