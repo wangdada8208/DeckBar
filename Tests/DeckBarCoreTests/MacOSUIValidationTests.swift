@@ -384,4 +384,61 @@ final class PopoverFittingSizeTests: XCTestCase {
         }
     }
 }
+
+final class ControlCenterSliderAccessibilityTests: XCTestCase {
+    @MainActor
+    func testSteppedLevelHandlesArrowPageAndBoundSteps() {
+        XCTAssertEqual(ControlCenterSlider.steppedLevel(from: 0.50, step: .increment), 0.55, accuracy: 0.000_001)
+        XCTAssertEqual(ControlCenterSlider.steppedLevel(from: 0.50, step: .decrement), 0.45, accuracy: 0.000_001)
+        XCTAssertEqual(ControlCenterSlider.steppedLevel(from: 0.50, step: .pageUp), 0.60, accuracy: 0.000_001)
+        XCTAssertEqual(ControlCenterSlider.steppedLevel(from: 0.50, step: .pageDown), 0.40, accuracy: 0.000_001)
+        XCTAssertEqual(ControlCenterSlider.steppedLevel(from: 0.50, step: .minimum), 0.0)
+        XCTAssertEqual(ControlCenterSlider.steppedLevel(from: 0.50, step: .maximum), 1.0)
+    }
+
+    @MainActor
+    func testSteppedLevelClampsAtEndpoints() {
+        XCTAssertEqual(ControlCenterSlider.steppedLevel(from: 0.98, step: .increment), 1.0)
+        XCTAssertEqual(ControlCenterSlider.steppedLevel(from: 1.0, step: .increment), 1.0)
+        XCTAssertEqual(ControlCenterSlider.steppedLevel(from: 0.95, step: .pageUp), 1.0)
+        XCTAssertEqual(ControlCenterSlider.steppedLevel(from: 0.02, step: .decrement), 0.0)
+        XCTAssertEqual(ControlCenterSlider.steppedLevel(from: 0.0, step: .decrement), 0.0)
+        XCTAssertEqual(ControlCenterSlider.steppedLevel(from: 0.05, step: .pageDown), 0.0)
+        XCTAssertEqual(ControlCenterSlider.steppedLevel(from: -0.2, step: .decrement), 0.0)
+        XCTAssertEqual(ControlCenterSlider.steppedLevel(from: 1.3, step: .increment), 1.0)
+    }
+
+    @MainActor
+    func testKeyEquivalentMapsExpectedSliderSteps() {
+        XCTAssertEqual(ControlCenterSlider.step(for: .rightArrow), .increment)
+        XCTAssertEqual(ControlCenterSlider.step(for: .upArrow), .increment)
+        XCTAssertEqual(ControlCenterSlider.step(for: .leftArrow), .decrement)
+        XCTAssertEqual(ControlCenterSlider.step(for: .downArrow), .decrement)
+        XCTAssertEqual(ControlCenterSlider.step(for: .pageUp), .pageUp)
+        XCTAssertEqual(ControlCenterSlider.step(for: .pageDown), .pageDown)
+        XCTAssertEqual(ControlCenterSlider.step(for: .home), .minimum)
+        XCTAssertEqual(ControlCenterSlider.step(for: .end), .maximum)
+        XCTAssertNil(ControlCenterSlider.step(for: .space))
+        XCTAssertNil(ControlCenterSlider.step(for: .return))
+    }
+
+    @MainActor
+    func testDisplaySliderLabelsIncludeDisplayName() {
+        let builtInName = "Built-in Retina Display"
+        let externalName = "Studio Display"
+
+        XCTAssertEqual(DisplayTabView.brightnessSliderLabel(for: builtInName), "Built-in Retina Display 亮度")
+        XCTAssertEqual(DisplayTabView.volumeSliderLabel(for: builtInName), "Built-in Retina Display 音量")
+        XCTAssertEqual(DisplayTabView.brightnessSliderLabel(for: externalName), "Studio Display 亮度")
+        XCTAssertEqual(DisplayTabView.volumeSliderLabel(for: externalName), "Studio Display 音量")
+        XCTAssertNotEqual(
+            DisplayTabView.brightnessSliderLabel(for: builtInName),
+            DisplayTabView.brightnessSliderLabel(for: externalName)
+        )
+        XCTAssertNotEqual(
+            DisplayTabView.volumeSliderLabel(for: builtInName),
+            DisplayTabView.volumeSliderLabel(for: externalName)
+        )
+    }
+}
 #endif

@@ -481,18 +481,82 @@ struct DeckBarSmallActionButton: View {
     }
 }
 
+enum ControlCenterSliderStep: Equatable, Sendable {
+    case increment
+    case decrement
+    case pageUp
+    case pageDown
+    case minimum
+    case maximum
+}
+
 struct ControlCenterSlider: View {
+    nonisolated static let stepDelta: Double = 0.05
+    nonisolated static let pageStepDelta: Double = 0.10
+
     let systemImage: String
+    let accessibilityLabel: String
     let level: Double
     var tint: Color = .white
     var minimumLabel: String? = nil
     let onLiveChange: (Double) -> Void
     let onCommit: (Double) -> Void
 
+    @Environment(\.isEnabled) private var isEnabled
+    @FocusState private var isFocused: Bool
     @State private var dragValue: Double?
 
     private var shownLevel: Double {
         min(1, max(0, dragValue ?? level))
+    }
+
+    nonisolated static func steppedLevel(from current: Double, step: ControlCenterSliderStep) -> Double {
+        let clampedCurrent = min(1, max(0, current))
+        let rawNext: Double
+        switch step {
+        case .increment:
+            rawNext = clampedCurrent + stepDelta
+        case .decrement:
+            rawNext = clampedCurrent - stepDelta
+        case .pageUp:
+            rawNext = clampedCurrent + pageStepDelta
+        case .pageDown:
+            rawNext = clampedCurrent - pageStepDelta
+        case .minimum:
+            rawNext = 0
+        case .maximum:
+            rawNext = 1
+        }
+        return min(1, max(0, rawNext))
+    }
+
+    static func step(for key: KeyEquivalent) -> ControlCenterSliderStep? {
+        switch key {
+        case .rightArrow, .upArrow:
+            return .increment
+        case .leftArrow, .downArrow:
+            return .decrement
+        case .pageUp:
+            return .pageUp
+        case .pageDown:
+            return .pageDown
+        case .home:
+            return .minimum
+        case .end:
+            return .maximum
+        default:
+            return nil
+        }
+    }
+
+    private func applyStep(_ step: ControlCenterSliderStep) {
+        guard isEnabled else { return }
+        let next = Self.steppedLevel(from: shownLevel, step: step)
+        guard next != shownLevel else { return }
+        dragValue = next
+        onLiveChange(next)
+        onCommit(next)
+        dragValue = nil
     }
 
     var body: some View {
@@ -543,15 +607,31 @@ struct ControlCenterSlider: View {
                     }
                 }
                 .frame(height: 28)
+                .overlay {
+                    if isFocused && isEnabled {
+                        Capsule()
+                            .strokeBorder(.white.opacity(0.9), lineWidth: 1)
+                            .padding(1.5)
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(Color.accentColor, lineWidth: 2)
+                            )
+                    }
+                }
                 .contentShape(Capsule())
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
+                            guard isEnabled else { return }
                             let nextLevel = min(1, max(0, Double(value.location.x / width)))
                             dragValue = nextLevel
                             onLiveChange(nextLevel)
                         }
                         .onEnded { value in
+                            guard isEnabled else {
+                                dragValue = nil
+                                return
+                            }
                             let nextLevel = min(1, max(0, Double(value.location.x / width)))
                             dragValue = nextLevel
                             onCommit(nextLevel)
@@ -574,16 +654,39 @@ struct ControlCenterSlider: View {
                 .padding(.horizontal, 3)
             }
         }
+        .focusable(isEnabled)
+        .focused($isFocused)
+        .focusEffectDisabled()
+        .onKeyPress(
+            keys: [
+                .leftArrow, .rightArrow, .upArrow, .downArrow,
+                .home, .end, .pageUp, .pageDown
+            ]
+        ) { keyPress in
+            guard isEnabled, let step = Self.step(for: keyPress.key) else {
+                return .ignored
+            }
+            applyStep(step)
+            return .handled
+        }
+        .onChange(of: isEnabled) { _, enabled in
+            if !enabled {
+                dragValue = nil
+                isFocused = false
+            }
+        }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(systemImage.contains("speaker") ? "音量" : "亮度")
+        .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(Text("\(Int((shownLevel * 100).rounded()))%"))
         .accessibilityAdjustableAction { direction in
-            let step = 0.05
-            let next = min(1, max(0, shownLevel + (direction == .increment ? step : -step)))
-            dragValue = next
-            onLiveChange(next)
-            onCommit(next)
-            dragValue = nil
+            switch direction {
+            case .increment:
+                applyStep(.increment)
+            case .decrement:
+                applyStep(.decrement)
+            @unknown default:
+                break
+            }
         }
     }
 }

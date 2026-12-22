@@ -5,6 +5,14 @@ import SwiftUI
 struct DisplayTabView: View {
     let model: DeckBarAppModel
 
+    nonisolated static func brightnessSliderLabel(for displayName: String) -> String {
+        "\(displayName) 亮度"
+    }
+
+    nonisolated static func volumeSliderLabel(for displayName: String) -> String {
+        "\(displayName) 音量"
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
@@ -88,6 +96,7 @@ private struct DisplayControlCard: View {
 
                 ControlCenterSlider(
                     systemImage: DeckBarSymbols.brightness,
+                    accessibilityLabel: DisplayTabView.brightnessSliderLabel(for: display.name),
                     level: display.brightness.value,
                     tint: Color(red: 1.0, green: 0.79, blue: 0.35),
                     minimumLabel: "黑屏",
@@ -100,12 +109,14 @@ private struct DisplayControlCard: View {
                         model.setBrightness(displayID: display.id, value: value)
                     }
                 )
+                .disabled(builtInPanelSuppressed)
                 .opacity(builtInPanelSuppressed ? 0.45 : 1)
 
                 if let volume = display.volume {
                     HStack(spacing: 7) {
                         ControlCenterSlider(
                             systemImage: DeckBarSymbols.speaker,
+                            accessibilityLabel: DisplayTabView.volumeSliderLabel(for: display.name),
                             level: volume.value,
                             tint: Color(red: 0.48, green: 0.69, blue: 1.0),
                             onLiveChange: { value in
@@ -131,6 +142,7 @@ private struct DisplayControlCard: View {
                     }
                 }
             }
+            .disabled(!display.isOnline)
             .opacity(display.isOnline ? 1 : 0.62)
         }
     }
