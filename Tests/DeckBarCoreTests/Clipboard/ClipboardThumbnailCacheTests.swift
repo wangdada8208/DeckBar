@@ -71,14 +71,16 @@ final class ClipboardThumbnailCacheTests: XCTestCase {
 
         let cache = ClipboardThumbnailCache(maxPixelSize: 108)
 
-        let squareImage = try XCTUnwrap(await cache.loadThumbnail(forPath: squareURL.path))
+        let loadedSquare = await cache.loadThumbnail(forPath: squareURL.path)
+        let squareImage = try XCTUnwrap(loadedSquare)
         let squareCG = try XCTUnwrap(squareImage.cgImage(forProposedRect: nil, context: nil, hints: nil))
         XCTAssertLessThanOrEqual(squareCG.width, 108)
         XCTAssertLessThanOrEqual(squareCG.height, 108)
         XCTAssertEqual(squareCG.width, 108)
         XCTAssertEqual(squareCG.height, 108)
 
-        let wideImage = try XCTUnwrap(await cache.loadThumbnail(forPath: wideURL.path))
+        let loadedWide = await cache.loadThumbnail(forPath: wideURL.path)
+        let wideImage = try XCTUnwrap(loadedWide)
         let wideCG = try XCTUnwrap(wideImage.cgImage(forProposedRect: nil, context: nil, hints: nil))
         XCTAssertEqual(wideCG.width, 108)
         XCTAssertEqual(wideCG.height, 54)
@@ -101,14 +103,16 @@ final class ClipboardThumbnailCacheTests: XCTestCase {
         }
 
         XCTAssertNil(cache.cachedImage(forPath: pngURL.path))
-        let first = try XCTUnwrap(await cache.loadThumbnail(forPath: pngURL.path))
+        let firstLoaded = await cache.loadThumbnail(forPath: pngURL.path)
+        let first = try XCTUnwrap(firstLoaded)
         XCTAssertEqual(decodeCount.withLock { $0 }, 1)
 
         // Delete the file from disk to prove subsequent cache hits do not touch disk.
         try FileManager.default.removeItem(at: pngURL)
 
         let syncHit = try XCTUnwrap(cache.cachedImage(forPath: pngURL.path))
-        let asyncHit = try XCTUnwrap(await cache.loadThumbnail(forPath: pngURL.path))
+        let asyncLoaded = await cache.loadThumbnail(forPath: pngURL.path)
+        let asyncHit = try XCTUnwrap(asyncLoaded)
         XCTAssertTrue(first === syncHit)
         XCTAssertTrue(first === asyncHit)
         XCTAssertEqual(decodeCount.withLock { $0 }, 1)
@@ -174,7 +178,8 @@ final class ClipboardThumbnailCacheTests: XCTestCase {
 
         var identifiers: [ObjectIdentifier] = []
         for task in tasks {
-            let identifier = try XCTUnwrap(await task.value)
+            let value = await task.value
+            let identifier = try XCTUnwrap(value)
             identifiers.append(identifier)
         }
 
@@ -195,8 +200,10 @@ final class ClipboardThumbnailCacheTests: XCTestCase {
         try writePNG(width: 480, height: 480, to: inFlightURL)
 
         let cache = ClipboardThumbnailCache(maxPixelSize: 108)
-        _ = try XCTUnwrap(await cache.loadThumbnail(forPath: firstURL.path))
-        _ = try XCTUnwrap(await cache.loadThumbnail(forPath: secondURL.path))
+        let firstLoaded = await cache.loadThumbnail(forPath: firstURL.path)
+        _ = try XCTUnwrap(firstLoaded)
+        let secondLoaded = await cache.loadThumbnail(forPath: secondURL.path)
+        _ = try XCTUnwrap(secondLoaded)
 
         cache.remove(paths: [firstURL.path])
         XCTAssertNil(cache.cachedImage(forPath: firstURL.path))
@@ -249,7 +256,8 @@ final class ClipboardThumbnailCacheTests: XCTestCase {
         XCTAssertEqual(syncDecodedPixels, 480 * iterations)
 
         let cache = ClipboardThumbnailCache(maxPixelSize: 108)
-        _ = try XCTUnwrap(await cache.loadThumbnail(forPath: pngURL.path))
+        let preloaded = await cache.loadThumbnail(forPath: pngURL.path)
+        _ = try XCTUnwrap(preloaded)
 
         let cacheStart = clock.now
         var cachedHits = 0
