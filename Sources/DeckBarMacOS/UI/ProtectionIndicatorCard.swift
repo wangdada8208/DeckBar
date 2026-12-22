@@ -48,15 +48,12 @@ struct ProtectionIndicatorCard: View {
                     Button("授权偏好文件…") {
                         controller.requestAuthorization()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.mini)
-                    .tint(DeckBarTheme.accent)
+                    .deckBarCompactActionTarget(prominent: true, tint: DeckBarTheme.accent)
                 } else if case .error = controller.status, controller.isEnabled {
                     Button("重试") {
                         controller.reapplyNow()
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    .deckBarCompactActionTarget()
                 }
             }
         }

@@ -86,8 +86,7 @@ struct SettingsView: View {
                                 model.deactivateProLicense()
                                 licenseKeyInput = ""
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .deckBarCompactActionTarget()
                             Spacer()
                         }
                     }
@@ -106,16 +105,13 @@ struct SettingsView: View {
 
                     HStack(spacing: 8) {
                         Button("激活", action: activateLicense)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .tint(DeckBarTheme.accent)
+                            .deckBarCompactActionTarget(prominent: true, tint: DeckBarTheme.accent)
                             .disabled(licenseKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                         Button("前往官网 ¥30 买断") {
                             model.openProPurchasePage()
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .deckBarCompactActionTarget()
                         Spacer()
                     }
                 }
@@ -218,8 +214,7 @@ struct SettingsView: View {
                             Button("前往授权") {
                                 model.openAccessibilitySettings()
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
+                            .deckBarCompactActionTarget()
                         }
                     }
                 }
@@ -247,8 +242,7 @@ struct SettingsView: View {
                             Text("检查更新")
                         }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .deckBarCompactActionTarget()
                     .disabled(isCheckingForUpdates)
                 }
 
@@ -274,9 +268,7 @@ struct SettingsView: View {
                             Button("一键更新") {
                                 model.installAvailableUpdate()
                             }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .tint(DeckBarTheme.accent)
+                            .deckBarCompactActionTarget(prominent: true, tint: DeckBarTheme.accent)
                         }
                         Text(update.releaseNotes.isEmpty ? "暂无更新说明。" : update.releaseNotes)
                             .deckBarSecondaryCaption()
@@ -327,16 +319,14 @@ struct SettingsView: View {
                                 .onSubmit(saveGitHubToken)
                             HStack(spacing: 8) {
                                 Button("保存到钥匙串", action: saveGitHubToken)
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
+                                .deckBarCompactActionTarget()
                                 .disabled(gitHubTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                                 Button("清除已存令牌") {
                                     model.clearGitHubToken()
                                     gitHubTokenInput = ""
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
+                                .deckBarCompactActionTarget()
                                 Spacer()
                             }
                         }
@@ -450,8 +440,7 @@ struct SettingsView: View {
                     model.resetOnboarding()
                     onShowOnboarding()
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .deckBarCompactActionTarget()
             }
         }
     }
@@ -475,8 +464,7 @@ struct SettingsView: View {
                     Button("退出 DeckBar") {
                         NSApp.terminate(nil)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .deckBarCompactActionTarget()
                 }
             }
         }

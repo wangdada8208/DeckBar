@@ -63,21 +63,13 @@ struct ClipboardTabView: View {
                     .font(.caption)
                     .focused($isSearchFocused)
                 if !searchText.isEmpty {
-                    Button {
+                    DeckBarDismissButton(badgeSize: 16, helpText: "清空搜索") {
                         searchText = ""
-                    } label: {
-                        Image(systemName: DeckBarSymbols.close)
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 16, height: 16)
-                            .background(Color.primary.opacity(0.08), in: Circle())
                     }
-                    .buttonStyle(.plain)
-                    .help("清空搜索")
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.vertical, 3)
             .frame(height: 30)
             .deckBarGlass(in: Capsule())
 
@@ -123,9 +115,7 @@ struct ClipboardTabView: View {
                 Button("恢复") {
                     model.setClipboardRecordingEnabled(true)
                 }
-                .font(.caption2.weight(.semibold))
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .deckBarCompactActionTarget()
             } else {
                 Text(model.clipboardSettings.hotKeyEnabled ? "⌘⇧V 快捷呼出 · 自动跳过密码应用" : "已自动跳过密码管理应用")
                     .deckBarSecondaryCaption2()
@@ -142,7 +132,7 @@ struct ClipboardTabView: View {
                     .deckBarSecondaryDigitCaption2()
             }
         }
-        .frame(height: 18)
+        .frame(height: DeckBarTheme.minimumHitTarget)
         .padding(.horizontal, 2)
     }
 

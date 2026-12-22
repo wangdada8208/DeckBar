@@ -55,8 +55,7 @@ struct AirPodsHighStereoCard: View {
                         Button("激活") {
                             onUnlockPro?()
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
+                        .deckBarCompactActionTarget()
                     }
                 }
 
@@ -100,8 +99,7 @@ struct AirPodsHighStereoCard: View {
                     VStack(alignment: .leading, spacing: 5) {
                         message("允许 DeckBar 使用麦克风后，即可预热耳机的麦克风链路。", amber: true)
                         Button("打开系统设置 · 麦克风", action: controller.openMicrophoneSettings)
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
+                            .deckBarCompactActionTarget()
                     }
                 } else if controller.microphonePermission == .requesting {
                     message("请在 macOS 弹窗中选择是否允许访问麦克风。", amber: false)

@@ -31,9 +31,7 @@ struct ProFeatureLockCard: View {
 
                 HStack {
                     Button("前往设置激活 Pro", action: onUnlock)
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .tint(DeckBarTheme.accent)
+                        .deckBarCompactActionTarget(prominent: true, tint: DeckBarTheme.accent)
                     Spacer()
                 }
             }

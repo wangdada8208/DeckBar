@@ -11,6 +11,7 @@ enum DeckBarTheme {
     static let cardSpacing: CGFloat = 10
     static let cardCornerRadius: CGFloat = 16
     static let tileCornerRadius: CGFloat = 17
+    static let minimumHitTarget: CGFloat = 24
 
     static let accent = Color(red: 0.36, green: 0.61, blue: 1.0)
     static let cyan = Color(red: 0.26, green: 0.78, blue: 0.88)
@@ -145,6 +146,94 @@ struct DeckBarPressButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.965 : 1)
             .opacity(configuration.isPressed ? 0.86 : 1)
             .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: configuration.isPressed)
+    }
+}
+
+struct DeckBarCompactButtonStyle: ButtonStyle {
+    enum Prominence {
+        case bordered
+        case prominent
+    }
+
+    var prominence: Prominence = .bordered
+    var tint: Color = DeckBarTheme.accent
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        configuration.label
+            .font(.caption.weight(.semibold))
+            .lineLimit(1)
+            .foregroundStyle(foregroundColor)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .deckBarMinHitTarget()
+            .background(backgroundView(in: shape, isPressed: configuration.isPressed))
+            .overlay(borderView(in: shape))
+            .contentShape(Rectangle())
+            .scaleEffect(configuration.isPressed && isEnabled ? 0.97 : 1)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.88 : 1) : 0.45)
+            .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: configuration.isPressed)
+    }
+
+    private var foregroundColor: Color {
+        switch prominence {
+        case .bordered:
+            return .primary
+        case .prominent:
+            return .white
+        }
+    }
+
+    @ViewBuilder
+    private func backgroundView(in shape: RoundedRectangle, isPressed: Bool) -> some View {
+        switch prominence {
+        case .bordered:
+            shape.fill(Color.primary.opacity(isPressed ? 0.14 : 0.08))
+        case .prominent:
+            shape.fill(tint.opacity(isPressed ? 0.85 : 1.0))
+        }
+    }
+
+    @ViewBuilder
+    private func borderView(in shape: RoundedRectangle) -> some View {
+        switch prominence {
+        case .bordered:
+            shape.strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.75)
+        case .prominent:
+            shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.75)
+        }
+    }
+}
+
+struct DeckBarDismissButton: View {
+    var iconSize: CGFloat = 8
+    var badgeSize: CGFloat = 18
+    var badgeFillOpacity: Double = 0.08
+    var helpText: String? = nil
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: DeckBarSymbols.close)
+                .font(.system(size: iconSize, weight: .bold))
+                .foregroundStyle(.secondary)
+                .frame(width: badgeSize, height: badgeSize)
+                .background(Color.primary.opacity(badgeFillOpacity), in: Circle())
+                .frame(width: DeckBarTheme.minimumHitTarget, height: DeckBarTheme.minimumHitTarget)
+                .background(
+                    Color.primary.opacity(isHovered ? 0.08 : 0),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .deckBarMinHitTarget()
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(helpText ?? "")
     }
 }
 
@@ -299,8 +388,9 @@ struct DeckBarGlassTextButton: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .contentShape(Capsule())
+            .deckBarMinHitTarget()
             .deckBarGlass(in: Capsule(), interactive: true)
+            .contentShape(Rectangle())
         }
         .buttonStyle(DeckBarPressButtonStyle())
         .disabled(disabled)
@@ -717,8 +807,7 @@ struct EmptyStateCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let buttonTitle, let buttonAction {
                     Button(buttonTitle, action: buttonAction)
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
+                        .deckBarCompactActionTarget(prominent: true, tint: DeckBarTheme.accent)
                         .padding(.top, 2)
                 }
             }
@@ -729,6 +818,26 @@ struct EmptyStateCard: View {
 }
 
 extension View {
+    func deckBarMinHitTarget(
+        minWidth: CGFloat = DeckBarTheme.minimumHitTarget,
+        minHeight: CGFloat = DeckBarTheme.minimumHitTarget
+    ) -> some View {
+        frame(minWidth: minWidth, minHeight: minHeight)
+            .contentShape(Rectangle())
+    }
+
+    func deckBarCompactActionTarget(
+        prominent: Bool = false,
+        tint: Color = DeckBarTheme.accent
+    ) -> some View {
+        buttonStyle(
+            DeckBarCompactButtonStyle(
+                prominence: prominent ? .prominent : .bordered,
+                tint: tint
+            )
+        )
+    }
+
     func deckBarSecondaryCaption() -> some View {
         font(.caption)
             .foregroundStyle(.secondary)

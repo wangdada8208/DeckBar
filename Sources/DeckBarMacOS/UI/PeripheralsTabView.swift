@@ -90,12 +90,7 @@ struct PeripheralsTabView: View {
                         .font(.caption)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
-                    Button(action: model.clearVolumeFeedback) {
-                        Image(systemName: DeckBarSymbols.close)
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
+                    DeckBarDismissButton(badgeSize: 16, action: model.clearVolumeFeedback)
                 }
                 .padding(9)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -234,12 +229,9 @@ struct PeripheralsTabView: View {
             }
             HStack(spacing: 7) {
                 Button("前往系统设置授权", action: model.openAccessibilitySettings)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.mini)
-                    .tint(DeckBarTheme.amber)
+                    .deckBarCompactActionTarget(prominent: true, tint: DeckBarTheme.amber)
                 Button("重新检测权限", action: model.refreshAccessibilityStatus)
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    .deckBarCompactActionTarget()
             }
         }
         .padding(9)
