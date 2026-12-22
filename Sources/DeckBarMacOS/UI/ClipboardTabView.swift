@@ -6,11 +6,18 @@ import SwiftUI
 struct ClipboardTabView: View {
     let model: DeckBarAppModel
 
-    @State private var searchText = ""
     @FocusState private var isSearchFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var searchTextBinding: Binding<String> {
+        Binding(
+            get: { model.clipboardSearchText },
+            set: { model.clipboardSearchText = $0 }
+        )
+    }
 
     private var filteredEntries: [ClipboardEntry] {
-        ClipboardHistoryStore(entries: model.visibleClipboardEntries).filtered(query: searchText)
+        model.filteredClipboardEntries
     }
 
     private var hasUnpinnedEntries: Bool {
@@ -25,30 +32,49 @@ struct ClipboardTabView: View {
             statusStrip
                 .fixedSize(horizontal: false, vertical: true)
 
-            ScrollView {
-                VStack(spacing: 8) {
-                    if filteredEntries.isEmpty {
-                        emptyState
-                    } else {
-                        LazyVStack(spacing: 8) {
-                            ForEach(filteredEntries) { entry in
-                                ClipboardEntryCardView(
-                                    entry: entry,
-                                    onCopy: { model.selectClipboardEntry(entry) },
-                                    onTogglePin: { model.toggleClipboardPin(id: entry.id) },
-                                    onDelete: { model.deleteClipboardEntry(id: entry.id) }
-                                )
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 8) {
+                        if filteredEntries.isEmpty {
+                            emptyState
+                        } else {
+                            LazyVStack(spacing: 8) {
+                                ForEach(Array(filteredEntries.enumerated()), id: \.element.id) { index, entry in
+                                    ClipboardEntryCardView(
+                                        entry: entry,
+                                        shortcutBadge: ClipboardSelectionLogic.shortcutBadge(forIndex: index),
+                                        isSelected: model.selectedClipboardEntryID == entry.id,
+                                        onCopy: { model.selectClipboardEntry(entry) },
+                                        onTogglePin: { model.toggleClipboardPin(id: entry.id) },
+                                        onDelete: { model.deleteClipboardEntry(id: entry.id) }
+                                    )
+                                    .id(entry.id)
+                                }
                             }
                         }
                     }
+                    .padding(.horizontal, 1)
+                    .padding(.vertical, 2)
                 }
-                .padding(.horizontal, 1)
-                .padding(.vertical, 2)
+                .scrollIndicators(.hidden)
+                .onChange(of: model.selectedClipboardEntryID) { _, selectedID in
+                    guard let selectedID else { return }
+                    if reduceMotion {
+                        proxy.scrollTo(selectedID, anchor: nil)
+                    } else {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            proxy.scrollTo(selectedID, anchor: nil)
+                        }
+                    }
+                }
             }
-            .scrollIndicators(.hidden)
+        }
+        .onAppear {
+            model.reconcileClipboardSelection()
         }
         .onChange(of: model.clipboardSearchFocusRequestID) { _, _ in
             isSearchFocused = true
+            model.resetClipboardSelectionToFirst()
         }
     }
 
@@ -58,13 +84,13 @@ struct ClipboardTabView: View {
                 Image(systemName: DeckBarSymbols.search)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
-                TextField("搜索剪贴板或来源应用…", text: $searchText)
+                TextField("搜索剪贴板或来源应用…", text: searchTextBinding)
                     .textFieldStyle(.plain)
                     .font(.caption)
                     .focused($isSearchFocused)
-                if !searchText.isEmpty {
+                if !model.clipboardSearchText.isEmpty {
                     Button {
-                        searchText = ""
+                        model.clipboardSearchText = ""
                     } label: {
                         Image(systemName: DeckBarSymbols.close)
                             .font(.system(size: 8, weight: .bold))
@@ -148,20 +174,22 @@ struct ClipboardTabView: View {
 
     private var emptyState: some View {
         EmptyStateCard(
-            title: searchText.isEmpty ? "剪贴板历史为空" : "没有找到匹配项",
-            message: searchText.isEmpty
+            title: model.clipboardSearchText.isEmpty ? "剪贴板历史为空" : "没有找到匹配项",
+            message: model.clipboardSearchText.isEmpty
                 ? "复制文字或图片后会自动记录在这里，密码类应用的敏感内容会自动跳过。"
                 : "换个关键词试试，或清空搜索查看全部历史。",
-            systemImage: searchText.isEmpty ? DeckBarSymbols.clipboard : DeckBarSymbols.search,
-            buttonTitle: searchText.isEmpty ? nil : "清空搜索"
+            systemImage: model.clipboardSearchText.isEmpty ? DeckBarSymbols.clipboard : DeckBarSymbols.search,
+            buttonTitle: model.clipboardSearchText.isEmpty ? nil : "清空搜索"
         ) {
-            searchText = ""
+            model.clipboardSearchText = ""
         }
     }
 }
 
 private struct ClipboardEntryCardView: View {
     let entry: ClipboardEntry
+    let shortcutBadge: String?
+    let isSelected: Bool
     let onCopy: () -> Void
     let onTogglePin: () -> Void
     let onDelete: () -> Void
@@ -181,6 +209,19 @@ private struct ClipboardEntryCardView: View {
                 .help("点按复制到剪贴板")
 
                 HStack(spacing: 4) {
+                    if let shortcutBadge {
+                        Text(shortcutBadge)
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(isSelected ? DeckBarTheme.accent : .secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(
+                                (isSelected ? DeckBarTheme.accent.opacity(0.16) : Color.primary.opacity(0.06)),
+                                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            )
+                            .fixedSize()
+                    }
+
                     Button(action: onTogglePin) {
                         Image(systemName: entry.isPinned ? DeckBarSymbols.pinFill : DeckBarSymbols.pin)
                             .font(.system(size: 10, weight: .semibold))
@@ -206,6 +247,17 @@ private struct ClipboardEntryCardView: View {
                 }
             }
         }
+        .background(
+            RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous)
+                .fill(isSelected ? DeckBarTheme.accent.opacity(0.11) : Color.clear)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous)
+                .strokeBorder(
+                    isSelected ? DeckBarTheme.accent.opacity(0.75) : Color.clear,
+                    lineWidth: 1.4
+                )
+        )
     }
 
     @ViewBuilder

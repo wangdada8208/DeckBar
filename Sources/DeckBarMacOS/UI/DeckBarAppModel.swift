@@ -44,7 +44,19 @@ final class DeckBarAppModel {
     private(set) var mouseScrollSettings: MouseScrollSettings
     private(set) var mouseScrollTapStatus: MouseScrollTapStatus = .disabled
     private(set) var isAccessibilityTrusted = false
-    private(set) var clipboardEntries: [ClipboardEntry] = []
+    private(set) var clipboardEntries: [ClipboardEntry] = [] {
+        didSet {
+            reconcileClipboardSelection()
+        }
+    }
+    var clipboardSearchText = "" {
+        didSet {
+            if clipboardSearchText != oldValue {
+                resetClipboardSelectionToFirst()
+            }
+        }
+    }
+    private(set) var selectedClipboardEntryID: UUID?
     private(set) var clipboardSettings: ClipboardSettings
     private(set) var clipboardCopiedFeedback: String?
     private(set) var requestedTab: DeckBarPopoverTabKind = .display
@@ -102,6 +114,7 @@ final class DeckBarAppModel {
     private var clipboardMonitor: MacClipboardMonitor?
     private var hotKeyManager: MacGlobalHotKeyManager?
     @ObservationIgnored private var isPopoverOpen = false
+    @ObservationIgnored private var isMainSurfaceVisible = true
     @ObservationIgnored private var displayedTab: DeckBarPopoverTabKind? = .display
     @ObservationIgnored private var volumesHaveLoaded = false
     @ObservationIgnored private var quotaLastUpdatedAt: Date?
@@ -143,6 +156,7 @@ final class DeckBarAppModel {
         if ok {
             applyMouseScrollConfiguration()
             refreshSchedules()
+            reconcileClipboardSelection()
         }
         return ok
     }
@@ -151,6 +165,7 @@ final class DeckBarAppModel {
         licenseController.deactivate()
         applyMouseScrollConfiguration()
         refreshSchedules()
+        reconcileClipboardSelection()
     }
 
     func openProPurchasePage() {
@@ -168,6 +183,14 @@ final class DeckBarAppModel {
             return clipboardEntries
         }
         return Array(clipboardEntries.prefix(maxCount))
+    }
+
+    var filteredClipboardEntries: [ClipboardEntry] {
+        ClipboardHistoryStore(entries: visibleClipboardEntries).filtered(query: clipboardSearchText)
+    }
+
+    var isClipboardKeyboardActive: Bool {
+        isPopoverOpen && isMainSurfaceVisible && displayedTab == .clipboard
     }
 
     private enum LiveControl: Hashable, Sendable {
@@ -360,6 +383,16 @@ final class DeckBarAppModel {
         processDrilldown.setPopoverVisible(visible && !samplingSuspended)
         refreshSchedules()
         refreshVisibleTab()
+        if visible && displayedTab == .clipboard {
+            reconcileClipboardSelection()
+        }
+    }
+
+    func setMainSurfaceVisible(_ visible: Bool) {
+        isMainSurfaceVisible = visible
+        if visible && displayedTab == .clipboard {
+            reconcileClipboardSelection()
+        }
     }
 
     func setProcessCategory(_ category: SystemMetricCategory?) {
@@ -370,6 +403,9 @@ final class DeckBarAppModel {
     func setDisplayedTab(_ tab: DeckBarPopoverTabKind?) {
         guard displayedTab != tab else { return }
         displayedTab = tab
+        if tab == .clipboard {
+            reconcileClipboardSelection()
+        }
         refreshSchedules()
         refreshVisibleTab()
     }
@@ -622,11 +658,13 @@ final class DeckBarAppModel {
         }
     }
 
-    func selectClipboardEntry(_ entry: ClipboardEntry) {
+    func selectClipboardEntry(_ entry: ClipboardEntry, forceDirectPaste: Bool = false) {
+        selectedClipboardEntryID = entry.id
         clipboardMonitor?.copyEntryToPasteboard(entry)
         showClipboardCopiedFeedback("已复制")
-        if isFeatureUnlocked(.clipboardProFeatures),
-           clipboardSettings.pasteOnSelectEnabled,
+        let shouldDirectPaste = forceDirectPaste || clipboardSettings.pasteOnSelectEnabled
+        if shouldDirectPaste,
+           isFeatureUnlocked(.clipboardProFeatures),
            enablesLiveHardwareMonitors,
            MacAccessibilityPermission.isTrusted() {
             onRequestClosePopover?()
@@ -646,11 +684,100 @@ final class DeckBarAppModel {
     }
 
     func deleteClipboardEntry(id: UUID) {
+        let currentIDs = filteredClipboardEntries.map(\.id)
+        selectedClipboardEntryID = ClipboardSelectionLogic.selectionAfterDeleting(
+            deletedID: id,
+            currentID: selectedClipboardEntryID,
+            in: currentIDs
+        )
         clipboardMonitor?.delete(id: id)
     }
 
     func clearUnpinnedClipboardEntries() {
         clipboardMonitor?.clearUnpinned()
+    }
+
+    func resetClipboardSelectionToFirst() {
+        selectedClipboardEntryID = ClipboardSelectionLogic.selectionAfterFilterChange(
+            in: filteredClipboardEntries.map(\.id)
+        )
+    }
+
+    func reconcileClipboardSelection() {
+        selectedClipboardEntryID = ClipboardSelectionLogic.reconciledSelection(
+            currentID: selectedClipboardEntryID,
+            in: filteredClipboardEntries.map(\.id)
+        )
+    }
+
+    func seedClipboardEntries(_ entries: [ClipboardEntry]) {
+        clipboardEntries = entries
+    }
+
+    @discardableResult
+    func handleClipboardKeyCommand(_ command: ClipboardKeyboardCommand) -> Bool {
+        guard isClipboardKeyboardActive else { return false }
+
+        let entries = filteredClipboardEntries
+        let entryIDs = entries.map(\.id)
+
+        switch command {
+        case .escape:
+            if !clipboardSearchText.isEmpty {
+                clipboardSearchText = ""
+            } else {
+                onRequestClosePopover?()
+            }
+            return true
+
+        case .move(let direction):
+            selectedClipboardEntryID = ClipboardSelectionLogic.movedSelection(
+                currentID: selectedClipboardEntryID,
+                in: entryIDs,
+                direction: direction
+            )
+            return true
+
+        case .copySelected:
+            if let entry = activeClipboardEntry(in: entries) {
+                selectClipboardEntry(entry)
+            }
+            return true
+
+        case .pasteSelected:
+            if let entry = activeClipboardEntry(in: entries) {
+                selectClipboardEntry(entry, forceDirectPaste: true)
+            }
+            return true
+
+        case .quickSelect(let index):
+            if let targetID = ClipboardSelectionLogic.entryID(atQuickSelectIndex: index, in: entryIDs),
+               let entry = entries.first(where: { $0.id == targetID }) {
+                selectClipboardEntry(entry)
+            }
+            return true
+
+        case .togglePinSelected:
+            if let entry = activeClipboardEntry(in: entries) {
+                toggleClipboardPin(id: entry.id)
+            }
+            return true
+
+        case .deleteSelected:
+            if let entry = activeClipboardEntry(in: entries) {
+                deleteClipboardEntry(id: entry.id)
+            }
+            return true
+        }
+    }
+
+    private func activeClipboardEntry(in entries: [ClipboardEntry]) -> ClipboardEntry? {
+        guard !entries.isEmpty else { return nil }
+        if let selectedID = selectedClipboardEntryID,
+           let match = entries.first(where: { $0.id == selectedID }) {
+            return match
+        }
+        return entries.first
     }
 
     func refreshAgentQuota() {
@@ -1023,6 +1150,7 @@ final class DeckBarAppModel {
         requestedTab = .clipboard
         navigationRequestID &+= 1
         clipboardSearchFocusRequestID &+= 1
+        resetClipboardSelectionToFirst()
         onRequestOpenPopover?()
     }
 

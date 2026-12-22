@@ -170,6 +170,7 @@ struct DeckBarPopoverView: View {
         .onChange(of: selectedTab) { _, tab in
             let showsSystemTab = surface == .main || surface.drilldownCategory != nil
             model.setDisplayedTab(showsSystemTab ? tab : nil)
+            model.setMainSurfaceVisible(surface == .main)
         }
         .onChange(of: surface) { _, surface in
             syncModelTabState()
@@ -278,6 +279,7 @@ struct DeckBarPopoverView: View {
     private func syncModelTabState() {
         let showsSystemTab = surface == .main || surface.drilldownCategory != nil
         model.setDisplayedTab(showsSystemTab ? selectedTab : nil)
+        model.setMainSurfaceVisible(surface == .main)
         model.setProcessCategory(surface.drilldownCategory)
     }
 }

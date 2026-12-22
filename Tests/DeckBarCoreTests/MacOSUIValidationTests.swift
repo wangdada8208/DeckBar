@@ -384,4 +384,97 @@ final class PopoverFittingSizeTests: XCTestCase {
         }
     }
 }
+
+final class ClipboardKeyboardNavigationUITests: XCTestCase {
+    @MainActor
+    func testKeyboardRoutingRequiresOpenPopoverMainSurfaceAndClipboardTab() {
+        let model = makeUIModel()
+        let base = Date(timeIntervalSince1970: 10_000)
+        let entries = [
+            ClipboardEntry(content: .text("first"), copiedAt: base.addingTimeInterval(2)),
+            ClipboardEntry(content: .text("second"), copiedAt: base.addingTimeInterval(1))
+        ]
+        model.seedClipboardEntries(entries)
+
+        // Popover closed -> inactive
+        XCTAssertFalse(model.handleClipboardKeyCommand(.move(.down)))
+
+        // Popover open on non-clipboard tab -> inactive
+        model.setPopoverVisible(true)
+        model.setMainSurfaceVisible(true)
+        model.setDisplayedTab(.display)
+        XCTAssertFalse(model.handleClipboardKeyCommand(.move(.down)))
+
+        // Clipboard tab active, but non-main surface (e.g. settings) -> inactive
+        model.setDisplayedTab(.clipboard)
+        model.setMainSurfaceVisible(false)
+        XCTAssertFalse(model.handleClipboardKeyCommand(.move(.down)))
+
+        // Main surface + clipboard tab + popover open -> active
+        model.setMainSurfaceVisible(true)
+        XCTAssertEqual(model.selectedClipboardEntryID, entries[0].id)
+        XCTAssertTrue(model.handleClipboardKeyCommand(.move(.down)))
+        XCTAssertEqual(model.selectedClipboardEntryID, entries[1].id)
+    }
+
+    @MainActor
+    func testFilterResetEscapeAndQuickSelectBehavior() {
+        let model = makeUIModel()
+        let base = Date(timeIntervalSince1970: 20_000)
+        let entries = [
+            ClipboardEntry(content: .text("alpha"), copiedAt: base.addingTimeInterval(3)),
+            ClipboardEntry(content: .text("beta"), copiedAt: base.addingTimeInterval(2)),
+            ClipboardEntry(content: .text("gamma"), copiedAt: base.addingTimeInterval(1))
+        ]
+        model.seedClipboardEntries(entries)
+        model.setPopoverVisible(true)
+        model.setMainSurfaceVisible(true)
+        model.setDisplayedTab(.clipboard)
+
+        var closeCount = 0
+        model.onRequestClosePopover = { closeCount += 1 }
+
+        // Quick-select index 2 (Cmd+3) selects gamma and triggers copy feedback
+        XCTAssertTrue(model.handleClipboardKeyCommand(.quickSelect(2)))
+        XCTAssertEqual(model.selectedClipboardEntryID, entries[2].id)
+        XCTAssertEqual(model.clipboardCopiedFeedback, "已复制")
+
+        // Filtering resets selection to the first matching entry
+        model.clipboardSearchText = "beta"
+        XCTAssertEqual(model.filteredClipboardEntries.map(\.id), [entries[1].id])
+        XCTAssertEqual(model.selectedClipboardEntryID, entries[1].id)
+
+        // First Escape clears search without closing popover
+        XCTAssertTrue(model.handleClipboardKeyCommand(.escape))
+        XCTAssertEqual(model.clipboardSearchText, "")
+        XCTAssertEqual(closeCount, 0)
+        XCTAssertEqual(model.selectedClipboardEntryID, entries[0].id)
+
+        // Second Escape closes popover when search is empty
+        XCTAssertTrue(model.handleClipboardKeyCommand(.escape))
+        XCTAssertEqual(closeCount, 1)
+    }
+
+    @MainActor
+    func testPinShortcutRespectsFeatureGateAndDeleteAdvancesSelection() {
+        let model = makeUIModel(isGateEnforced: true)
+        let base = Date(timeIntervalSince1970: 30_000)
+        let entries = [
+            ClipboardEntry(content: .text("one"), copiedAt: base.addingTimeInterval(2)),
+            ClipboardEntry(content: .text("two"), copiedAt: base.addingTimeInterval(1))
+        ]
+        model.seedClipboardEntries(entries)
+        model.setPopoverVisible(true)
+        model.setMainSurfaceVisible(true)
+        model.setDisplayedTab(.clipboard)
+
+        let settingsBefore = model.openSettingsRequestID
+        XCTAssertTrue(model.handleClipboardKeyCommand(.togglePinSelected))
+        XCTAssertEqual(model.openSettingsRequestID, settingsBefore + 1)
+
+        XCTAssertEqual(model.selectedClipboardEntryID, entries[0].id)
+        XCTAssertTrue(model.handleClipboardKeyCommand(.deleteSelected))
+        XCTAssertEqual(model.selectedClipboardEntryID, entries[1].id)
+    }
+}
 #endif

@@ -24,6 +24,7 @@ final class MenuBarController: NSObject {
     private let popover: NSPopover
     private let statusView = MenuBarStatusView(frame: .zero)
     private var pinnedModules: (metrics: Set<MenuBarMetric>, showsIcon: Bool)?
+    nonisolated(unsafe) private var keyDownMonitor: Any?
 
     init(model: DeckBarAppModel) {
         self.model = model
@@ -70,6 +71,9 @@ final class MenuBarController: NSObject {
     }
 
     deinit {
+        if let monitor = keyDownMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
         CGDisplayRemoveReconfigurationCallback(deckBarDisplayReconfigurationCallback, userInfo)
     }
@@ -147,15 +151,64 @@ final class MenuBarController: NSObject {
             NSApp.activate(ignoringOtherApps: true)
         }
     }
+    private func installKeyDownMonitor() {
+        guard keyDownMonitor == nil else { return }
+        keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self else { return event }
+                return self.handleLocalKeyDown(event) ? nil : event
+            }
+        }
+    }
+
+    private func removeKeyDownMonitor() {
+        guard let monitor = keyDownMonitor else { return }
+        NSEvent.removeMonitor(monitor)
+        keyDownMonitor = nil
+    }
+
+    func handleLocalKeyDown(_ event: NSEvent) -> Bool {
+        guard model.isClipboardKeyboardActive else { return false }
+
+        if let popoverWindow = popover.contentViewController?.view.window,
+           let eventWindow = event.window,
+           eventWindow !== popoverWindow {
+            return false
+        }
+
+        let targetWindow = event.window ?? popover.contentViewController?.view.window ?? NSApp.keyWindow
+        if let textView = targetWindow?.firstResponder as? NSTextView, textView.hasMarkedText() {
+            return false
+        }
+        if let textInputClient = targetWindow?.firstResponder as? NSTextInputClient, textInputClient.hasMarkedText() {
+            return false
+        }
+
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let input = ClipboardKeyInput(
+            keyCode: event.keyCode,
+            charactersIgnoringModifiers: event.charactersIgnoringModifiers ?? "",
+            hasCommand: flags.contains(.command),
+            hasControl: flags.contains(.control),
+            hasOption: flags.contains(.option),
+            hasShift: flags.contains(.shift)
+        )
+        guard let command = ClipboardKeyboardNavigation.command(for: input) else {
+            return false
+        }
+        return model.handleClipboardKeyCommand(command)
+    }
 }
 
 extension MenuBarController: NSPopoverDelegate {
     func popoverWillShow(_ notification: Notification) {
         pinnedModules = (configuredMetrics, model.menuBarShowsIcon)
         model.setPopoverVisible(true)
+        installKeyDownMonitor()
     }
 
     func popoverDidClose(_ notification: Notification) {
+        removeKeyDownMonitor()
         pinnedModules = nil
         model.setPopoverVisible(false)
         updateStatusItem()
