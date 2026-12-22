@@ -4,18 +4,42 @@ import Darwin
 import DeckBarCore
 import Foundation
 
+enum CodeSignaturePolicy: Equatable, Sendable {
+    /// Enforces a Developer ID Application designated requirement pinned to
+    /// DeckBar's bundle identifier and Team ID (resolved from the running
+    /// Developer ID-signed `Bundle.main` when `expectedTeamIdentifier` is nil).
+    /// Fails closed on ad-hoc or self-signed bundles.
+    case strictDeveloperID(expectedTeamIdentifier: String? = nil)
+    #if DEBUG
+    /// Debug/test-only seam allowing ad-hoc fixture bundles during XCTest on
+    /// machines without a Developer ID certificate. Compiled out in Release.
+    case allowAdHocForTesting
+    #endif
+}
+
 public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
+    #if DEBUG
+    static let allowAdHocSwapEnvironmentKey = "DECKBAR_ALLOW_ADHOC_SWAP_FOR_TESTS"
+    #endif
+
     private let openCommand: String
     private let replacementExecutable: URL?
+    private let signaturePolicy: CodeSignaturePolicy
 
     public init() {
         openCommand = "/usr/bin/open -n"
         replacementExecutable = Bundle.main.executableURL
+        signaturePolicy = .strictDeveloperID()
     }
 
-    init(openCommandForTesting: String, replacementExecutable: URL) {
+    init(
+        openCommandForTesting: String,
+        replacementExecutable: URL,
+        signaturePolicy: CodeSignaturePolicy = .strictDeveloperID()
+    ) {
         openCommand = openCommandForTesting
         self.replacementExecutable = replacementExecutable
+        self.signaturePolicy = signaturePolicy
     }
 
     public func verifyAndStage(update: AvailableUpdate, archiveURL: URL, expectedSHA256: String) async throws -> UpdateStagedInstallation {
@@ -44,17 +68,17 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
             let stagedAppURL = stagingDirectoryURL.appendingPathComponent("DeckBar.app", isDirectory: true)
             try validateStagedApp(at: stagedAppURL)
 
+            guard let codesignArguments = Self.codesignVerifyArguments(
+                for: stagedAppURL,
+                policy: signaturePolicy
+            ) else {
+                throw UpdateFailure.codeSignatureInvalid
+            }
             try await runCheckedCommand(
                 executablePath: "/usr/bin/codesign",
-                arguments: ["--verify", "--deep", "--strict", stagedAppURL.path],
+                arguments: codesignArguments,
                 timeout: 30,
                 failure: .codeSignatureInvalid
-            )
-            try await runCheckedCommand(
-                executablePath: "/usr/bin/xattr",
-                arguments: ["-cr", stagedAppURL.path],
-                timeout: 30,
-                failure: .installFailed("无法清理更新包的隔离标记。为保护您的 Mac，已停止更新。")
             )
 
             return UpdateStagedInstallation(
@@ -113,12 +137,6 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
                 arguments: [stagedInstallation.stagedAppURL.path, incomingURL.path],
                 timeout: 90,
                 failure: .installFailed("无法把新版本复制到安装目录。请检查“应用程序”文件夹的写入权限。")
-            )
-            try await runCheckedCommand(
-                executablePath: "/usr/bin/xattr",
-                arguments: ["-cr", incomingURL.path],
-                timeout: 30,
-                failure: .installFailed("无法清理更新包的隔离标记。为保护您的 Mac，已停止更新。")
             )
 
             let scriptURL = stagedInstallation.stagingDirectoryURL.appendingPathComponent("install-update.sh")
@@ -224,6 +242,14 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
     }
 
     public static func runSwapCommand(_ arguments: [String]) -> Int32? {
+        runSwapCommand(arguments, signaturePolicy: defaultSwapSignaturePolicy())
+    }
+
+    static func runSwapCommand(
+        _ arguments: [String],
+        signaturePolicy: CodeSignaturePolicy,
+        referenceBundleURL: URL = Bundle.main.bundleURL
+    ) -> Int32? {
         guard arguments.first == "--swap-staged-app" else { return nil }
         guard arguments.count == 3, arguments[1].hasPrefix("/"), arguments[2].hasPrefix("/") else { return 1 }
         // Standardised real paths: resolve symlinks so /Applications vs
@@ -248,7 +274,11 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         guard Self.hasValidDeckBarPlist(at: incoming), Self.hasValidDeckBarPlist(at: target) else { return 1 }
 
         // Incoming must pass strict code-signature verification.
-        guard Self.passesCodesignVerify(at: incoming) else { return 1 }
+        guard Self.passesCodesignVerify(
+            at: incoming,
+            policy: signaturePolicy,
+            referenceBundleURL: referenceBundleURL
+        ) else { return 1 }
 
         let status = renamex_np(incoming.path, target.path, UInt32(RENAME_SWAP))
         if status != 0 {
@@ -258,19 +288,140 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         return 0
     }
 
+    private static func defaultSwapSignaturePolicy() -> CodeSignaturePolicy {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment[allowAdHocSwapEnvironmentKey] == "1" {
+            return .allowAdHocForTesting
+        }
+        #endif
+        return .strictDeveloperID()
+    }
+
     static func hasValidDeckBarPlist(at appURL: URL) -> Bool {
         let plistURL = appURL.appendingPathComponent("Contents/Info.plist")
         guard let data = try? Data(contentsOf: plistURL),
-              let facts = UpdateInstallPlanner.bundleFacts(infoPlistData: data, mainExecutableExists: false) else {
+              let facts = UpdateInstallPlanner.bundleFacts(infoPlistData: data, mainExecutableExists: false),
+              facts.bundleIdentifier == UpdateInstallPlanner.expectedBundleIdentifier,
+              let executableName = facts.executableName,
+              UpdateInstallPlanner.isValidExecutableName(executableName) else {
             return false
         }
-        return facts.bundleIdentifier == UpdateInstallPlanner.expectedBundleIdentifier
+        return true
     }
 
-    static func passesCodesignVerify(at appURL: URL) -> Bool {
+    static func isValidTeamIdentifier(_ value: String) -> Bool {
+        guard value.count == 10 else { return false }
+        return value.unicodeScalars.allSatisfy { scalar in
+            (48...57).contains(scalar.value) || (65...90).contains(scalar.value)
+        }
+    }
+
+    static func parseDeveloperIDTeamIdentifier(fromCodesignOutput output: String) -> String? {
+        var isAdHoc = false
+        var hasDeveloperIDAuthority = false
+        var hasAppleRootAuthority = false
+        var teamIdentifier: String?
+
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line == "Signature=adhoc" || (line.hasPrefix("CodeDirectory ") && line.contains("(adhoc)")) {
+                isAdHoc = true
+            } else if line.hasPrefix("Authority=Developer ID Application:") {
+                hasDeveloperIDAuthority = true
+            } else if line == "Authority=Apple Root CA" {
+                hasAppleRootAuthority = true
+            } else if line.hasPrefix("TeamIdentifier=") {
+                teamIdentifier = String(line.dropFirst("TeamIdentifier=".count))
+                    .trimmingCharacters(in: .whitespaces)
+            }
+        }
+
+        guard !isAdHoc,
+              hasDeveloperIDAuthority,
+              hasAppleRootAuthority,
+              let teamIdentifier,
+              isValidTeamIdentifier(teamIdentifier) else {
+            return nil
+        }
+        return teamIdentifier
+    }
+
+    static func developerIDTeamIdentifier(at bundleURL: URL) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-        process.arguments = ["--verify", "--deep", "--strict", appURL.path]
+        process.arguments = ["-dv", "--verbose=4", bundleURL.path]
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+        try? stdoutPipe.fileHandleForWriting.close()
+        try? stderrPipe.fileHandleForWriting.close()
+        let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+        let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { return nil }
+        let combinedOutput = (String(data: stderrData, encoding: .utf8) ?? "")
+            + "\n"
+            + (String(data: stdoutData, encoding: .utf8) ?? "")
+        return parseDeveloperIDTeamIdentifier(fromCodesignOutput: combinedOutput)
+    }
+
+    static func designatedRequirement(
+        teamIdentifier: String,
+        bundleIdentifier: String = UpdateInstallPlanner.expectedBundleIdentifier
+    ) -> String? {
+        guard isValidTeamIdentifier(teamIdentifier),
+              !bundleIdentifier.isEmpty,
+              !bundleIdentifier.contains("\""),
+              !bundleIdentifier.contains("\\"),
+              !bundleIdentifier.contains("\n"),
+              !bundleIdentifier.contains("\r") else {
+            return nil
+        }
+        return "anchor apple generic and identifier \"\(bundleIdentifier)\" and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = \"\(teamIdentifier)\""
+    }
+
+    static func codesignVerifyArguments(
+        for appURL: URL,
+        policy: CodeSignaturePolicy,
+        referenceBundleURL: URL = Bundle.main.bundleURL
+    ) -> [String]? {
+        switch policy {
+        case .strictDeveloperID(let explicitTeamIdentifier):
+            let resolvedTeamIdentifier = explicitTeamIdentifier ?? developerIDTeamIdentifier(at: referenceBundleURL)
+            guard let teamIdentifier = resolvedTeamIdentifier,
+                  let requirement = designatedRequirement(teamIdentifier: teamIdentifier) else {
+                return nil
+            }
+            return ["--verify", "--deep", "--strict", "-R", requirement, appURL.path]
+        #if DEBUG
+        case .allowAdHocForTesting:
+            return ["--verify", "--deep", "--strict", appURL.path]
+        #endif
+        }
+    }
+
+    static func passesCodesignVerify(
+        at appURL: URL,
+        policy: CodeSignaturePolicy = .strictDeveloperID(),
+        referenceBundleURL: URL = Bundle.main.bundleURL
+    ) -> Bool {
+        guard let arguments = codesignVerifyArguments(
+            for: appURL,
+            policy: policy,
+            referenceBundleURL: referenceBundleURL
+        ) else {
+            return false
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        process.arguments = arguments
         let logDirectory = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/DeckBar", isDirectory: true)
         try? FileManager.default.createDirectory(at: logDirectory, withIntermediateDirectories: true)
@@ -317,14 +468,21 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
             throw UpdateFailure.installFailed("更新包信息文件损坏。为保护您的 Mac，已停止更新。")
         }
 
-        let executablePath = appURL
-            .appendingPathComponent("Contents/MacOS")
-            .appendingPathComponent(preliminaryFacts.executableName ?? "")
-            .path
+        let mainExecutableExists: Bool
+        if let executableName = preliminaryFacts.executableName,
+           UpdateInstallPlanner.isValidExecutableName(executableName) {
+            let executablePath = appURL
+                .appendingPathComponent("Contents/MacOS")
+                .appendingPathComponent(executableName)
+                .path
+            mainExecutableExists = fileManager.isExecutableFile(atPath: executablePath)
+        } else {
+            mainExecutableExists = false
+        }
         let facts = UpdateBundleFacts(
             bundleIdentifier: preliminaryFacts.bundleIdentifier,
             executableName: preliminaryFacts.executableName,
-            mainExecutableExists: fileManager.isExecutableFile(atPath: executablePath)
+            mainExecutableExists: mainExecutableExists
         )
         try UpdateInstallPlanner.validateBundleFacts(facts)
     }
@@ -379,6 +537,13 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
             stagedInstallation.stagingDirectoryURL.path,
             executable.path
         ]
+        #if DEBUG
+        if signaturePolicy == .allowAdHocForTesting {
+            var environment = ProcessInfo.processInfo.environment
+            environment[Self.allowAdHocSwapEnvironmentKey] = "1"
+            process.environment = environment
+        }
+        #endif
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice

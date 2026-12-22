@@ -98,6 +98,14 @@ public enum UpdateInstallPlanner {
         )
     }
 
+    public static func isValidExecutableName(_ name: String) -> Bool {
+        guard !name.isEmpty, name != ".", name != ".." else { return false }
+        if name.contains("/") || name.contains("\\") || name.contains("..") || name.contains("\0") {
+            return false
+        }
+        return true
+    }
+
     public static func validateBundleFacts(
         _ facts: UpdateBundleFacts,
         expectedBundleIdentifier: String = expectedBundleIdentifier
@@ -105,7 +113,9 @@ public enum UpdateInstallPlanner {
         guard facts.bundleIdentifier == expectedBundleIdentifier else {
             throw UpdateFailure.invalidBundleIdentifier(expected: expectedBundleIdentifier, actual: facts.bundleIdentifier)
         }
-        guard let executableName = facts.executableName, !executableName.isEmpty, facts.mainExecutableExists else {
+        guard let executableName = facts.executableName,
+              isValidExecutableName(executableName),
+              facts.mainExecutableExists else {
             throw UpdateFailure.missingMainExecutable
         }
     }

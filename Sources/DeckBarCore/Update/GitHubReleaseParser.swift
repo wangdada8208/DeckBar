@@ -93,7 +93,9 @@ public enum GitHubReleaseParser {
         }
         guard let zipURL = URL(string: assetInfo.zipUrl),
               let scheme = zipURL.scheme?.lowercased(),
-              scheme == "https" || scheme == "http" else {
+              scheme == "https",
+              let host = zipURL.host,
+              !host.isEmpty else {
             throw UpdateFailure.invalidReleasePayload
         }
         guard assetInfo.size > 0 else {
