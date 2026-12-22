@@ -384,4 +384,210 @@ final class PopoverFittingSizeTests: XCTestCase {
         }
     }
 }
+
+@MainActor
+private final class TabBodyTracker {
+    private(set) var counts: [DeckBarPopoverTabKind: Int] = [:]
+
+    func record(_ tab: DeckBarPopoverTabKind) {
+        counts[tab, default: 0] += 1
+    }
+
+    func count(for tab: DeckBarPopoverTabKind) -> Int {
+        counts[tab, default: 0]
+    }
+}
+
+private struct ObservedTabProbeView: View {
+    let tab: DeckBarPopoverTabKind
+    let model: DeckBarAppModel
+    let tracker: TabBodyTracker
+
+    var body: some View {
+        let _ = observeTabDependencies()
+        Color.clear
+    }
+
+    private func observeTabDependencies() {
+        tracker.record(tab)
+        switch tab {
+        case .display:
+            _ = model.displays.cards
+        case .peripherals:
+            _ = model.externalVolumes
+        case .clipboard:
+            _ = model.visibleClipboardEntries
+            _ = model.clipboardSearchText
+        case .system:
+            _ = model.telemetry.snapshot
+            _ = model.telemetry.cpuHistory
+            _ = model.telemetry.networkDownHistory
+        case .quota:
+            _ = model.agentQuotaSnapshots
+            _ = model.showUninstalledAgentQuotas
+        }
+    }
+}
+
+final class PopoverActiveTabMountingTests: XCTestCase {
+    @MainActor
+    func testHiddenPopoverTabsDoNotMountOrInvalidateWhileClosedAndInactive() async throws {
+        _ = NSApplication.shared
+        let quotaHub = AgentQuotaHub(providers: [])
+        let telemetryBackend = MockTelemetryBackend(snapshot: makeTelemetrySample(index: 1, cpu: 0.25, netDown: 100))
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: telemetryBackend,
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            agentQuotaHub: quotaHub
+        )
+        let model = DeckBarAppModel(
+            coordinator: coordinator,
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier()
+        )
+        model.showsMenuBarSummary = false
+        model.start()
+        defer { model.stop() }
+
+        let tracker = TabBodyTracker()
+        let root = DeckBarPopoverView(
+            model: model,
+            initialSurface: .main,
+            initialTab: .display,
+            tabContentBuilder: { tab in
+                AnyView(ObservedTabProbeView(tab: tab, model: model, tracker: tracker))
+            }
+        )
+        let hosting = NSHostingView(rootView: root)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: DeckBarTheme.windowWidth, height: DeckBarTheme.defaultWindowHeight),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        defer { window.close() }
+
+        func pumpLayout(until condition: () -> Bool = { false }) async throws {
+            for _ in 0..<20 {
+                hosting.layoutSubtreeIfNeeded()
+                if condition() { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+
+        // 1. Popover closed: telemetry updates accumulate history without mounting any tab views.
+        await coordinator.refreshTelemetry()
+        await model.publishState()
+        await telemetryBackend.setSnapshot(makeTelemetrySample(index: 2, cpu: 0.45, netDown: 200))
+        await coordinator.refreshTelemetry()
+        await model.publishState()
+        try await pumpLayout()
+
+        for tab in DeckBarPopoverTabKind.allCases {
+            XCTAssertEqual(tracker.count(for: tab), 0, "Tab \(tab) must not evaluate while popover is closed")
+        }
+        XCTAssertEqual(model.telemetry.cpuHistory.count, 2)
+        XCTAssertEqual(model.telemetry.networkDownHistory.count, 2)
+
+        // 2. Popover open on Display: only Display mounts; telemetry ticks do not evaluate System.
+        model.setPopoverVisible(true)
+        try await pumpLayout { tracker.count(for: .display) > 0 }
+        XCTAssertGreaterThan(tracker.count(for: .display), 0)
+        for tab in DeckBarPopoverTabKind.allCases where tab != .display {
+            XCTAssertEqual(tracker.count(for: tab), 0, "Inactive tab \(tab) must not evaluate while Display is selected")
+        }
+
+        await telemetryBackend.setSnapshot(makeTelemetrySample(index: 3, cpu: 0.65, netDown: 300))
+        await coordinator.refreshTelemetry()
+        await model.publishState()
+        try await pumpLayout()
+        XCTAssertEqual(tracker.count(for: .system), 0, "System tab must not evaluate while Display is active")
+        XCTAssertEqual(model.telemetry.cpuHistory.count, 3)
+
+        // 3. Hotkey switches to Clipboard: only Clipboard mounts next; other tabs remain unmounted.
+        model.handleClipboardHotKeyTriggered()
+        try await pumpLayout { tracker.count(for: .clipboard) > 0 }
+        XCTAssertGreaterThan(tracker.count(for: .clipboard), 0)
+        for tab in [DeckBarPopoverTabKind.peripherals, .system, .quota] {
+            XCTAssertEqual(tracker.count(for: tab), 0, "Unselected tab \(tab) must remain unmounted")
+        }
+
+        // 4. Popover closes again: active tab unmounts and subsequent telemetry causes zero evaluations.
+        model.setPopoverVisible(false)
+        try await pumpLayout()
+        let countsAfterClose = tracker.counts
+
+        await telemetryBackend.setSnapshot(makeTelemetrySample(index: 4, cpu: 0.85, netDown: 400))
+        await coordinator.refreshTelemetry()
+        await model.publishState()
+        try await pumpLayout()
+
+        for tab in DeckBarPopoverTabKind.allCases {
+            XCTAssertEqual(
+                tracker.count(for: tab),
+                countsAfterClose[tab, default: 0],
+                "Tab \(tab) must not evaluate after popover closes"
+            )
+        }
+        XCTAssertEqual(model.telemetry.cpuHistory.count, 4)
+    }
+
+    @MainActor
+    func testClipboardHotKeyFocusRequestIsConsumedOnce() {
+        let model = makeUIModel()
+        var didRequestOpen = false
+        model.onRequestOpenPopover = { didRequestOpen = true }
+
+        XCTAssertFalse(model.consumeClipboardSearchFocusRequest())
+
+        model.handleClipboardHotKeyTriggered()
+        XCTAssertTrue(didRequestOpen)
+        XCTAssertEqual(model.requestedTab, .clipboard)
+        XCTAssertTrue(model.consumeClipboardSearchFocusRequest())
+        XCTAssertFalse(model.consumeClipboardSearchFocusRequest())
+
+        model.handleClipboardHotKeyTriggered()
+        XCTAssertTrue(model.consumeClipboardSearchFocusRequest())
+        XCTAssertFalse(model.consumeClipboardSearchFocusRequest())
+    }
+
+    @MainActor
+    func testHoistedTabStatePersistsAcrossPopoverCloseAndReopen() {
+        let model = makeUIModel()
+        model.setPopoverVisible(true)
+        model.clipboardSearchText = "invoice"
+        model.showUninstalledAgentQuotas = true
+
+        model.setPopoverVisible(false)
+        XCTAssertFalse(model.isPopoverOpen)
+
+        model.setPopoverVisible(true)
+        XCTAssertTrue(model.isPopoverOpen)
+        XCTAssertEqual(model.clipboardSearchText, "invoice")
+        XCTAssertTrue(model.showUninstalledAgentQuotas)
+    }
+
+    private func makeTelemetrySample(index: Int, cpu: Double, netDown: UInt64) -> SystemSnapshot {
+        SystemSnapshot(
+            timestamp: Date(timeIntervalSince1970: Double(index)),
+            cpuTotal: cpu,
+            cpuPerformanceCores: nil,
+            cpuEfficiencyCores: nil,
+            memoryUsedBytes: 1,
+            memoryTotalBytes: 1,
+            memoryPressure: .normal,
+            diskFreeBytes: 0,
+            diskReadBytesPerSec: 0,
+            diskWriteBytesPerSec: 0,
+            cpuTempCelsius: 50,
+            fanRpm: [],
+            systemPowerWatts: nil,
+            netDownBytesPerSec: netDown,
+            netUpBytesPerSec: 0
+        )
+    }
+}
 #endif

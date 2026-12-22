@@ -68,6 +68,7 @@ extension View {
 struct DeckBarPopoverView: View {
     let model: DeckBarAppModel
     var onPreferredHeightChange: ((CGFloat) -> Void)?
+    private let tabContentBuilder: (@MainActor (DeckBarPopoverTabKind) -> AnyView)?
 
     @State private var selectedTab: DeckBarPopoverTabKind
     @State private var surface: DeckBarPopoverSurfaceKind
@@ -81,9 +82,11 @@ struct DeckBarPopoverView: View {
         initialSurface: DeckBarPopoverSurfaceKind? = nil,
         initialTab: DeckBarPopoverTabKind = .display,
         initialQuickPanel: DeckBarQuickPanelKind = .none,
+        tabContentBuilder: (@MainActor (DeckBarPopoverTabKind) -> AnyView)? = nil,
         onPreferredHeightChange: ((CGFloat) -> Void)? = nil
     ) {
         self.model = model
+        self.tabContentBuilder = tabContentBuilder
         self.onPreferredHeightChange = onPreferredHeightChange
         _surface = State(initialValue: initialSurface ?? (model.hasCompletedOnboarding ? .main : .onboarding))
         _selectedTab = State(initialValue: initialTab)
@@ -233,41 +236,48 @@ struct DeckBarPopoverView: View {
             .fixedSize(horizontal: false, vertical: true)
 
             ZStack {
-                ForEach(DeckBarPopoverTabKind.allCases, id: \.self) { tab in
-                    let index = DeckBarPopoverTabKind.allCases.firstIndex(of: tab) ?? 0
-                    let selected = selectedTab == tab
-                    let selectedIndex = DeckBarPopoverTabKind.allCases.firstIndex(of: selectedTab) ?? 0
-                    tabContent(tab)
+                if model.isPopoverOpen {
+                    tabContent(selectedTab)
+                        .id(selectedTab)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .offset(x: reduceMotion || selected ? 0 : (index < selectedIndex ? -18 : 18))
-                        .opacity(selected ? 1 : 0)
-                        .allowsHitTesting(selected)
-                        .accessibilityHidden(!selected)
+                        .transition(tabTransition)
+                } else {
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityHidden(true)
                 }
             }
             .clipped()
         }
     }
 
+    private var tabTransition: AnyTransition {
+        reduceMotion ? .identity : .opacity
+    }
+
     @ViewBuilder
     private func tabContent(_ tab: DeckBarPopoverTabKind) -> some View {
-        switch tab {
-        case .display: DisplayTabView(model: model)
-        case .peripherals: PeripheralsTabView(model: model)
-        case .clipboard: ClipboardTabView(model: model)
-        case .system:
-            SystemTabView(model: model) { category in
-                if model.isFeatureUnlocked(.processDrilldown) {
-                    animate {
-                        surface = .processDrilldown(category)
-                    }
-                } else {
-                    animate {
-                        surface = .settings
+        if let tabContentBuilder {
+            tabContentBuilder(tab)
+        } else {
+            switch tab {
+            case .display: DisplayTabView(model: model)
+            case .peripherals: PeripheralsTabView(model: model)
+            case .clipboard: ClipboardTabView(model: model)
+            case .system:
+                SystemTabView(model: model) { category in
+                    if model.isFeatureUnlocked(.processDrilldown) {
+                        animate {
+                            surface = .processDrilldown(category)
+                        }
+                    } else {
+                        animate {
+                            surface = .settings
+                        }
                     }
                 }
+            case .quota: AgentQuotaTabView(model: model)
             }
-        case .quota: AgentQuotaTabView(model: model)
         }
     }
 
