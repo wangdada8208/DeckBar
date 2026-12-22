@@ -127,16 +127,41 @@ final class DeckBarThemeMacOSContrastTests: XCTestCase {
                         "\(token.rawValue) under \(appearanceName.rawValue) had contrast \(ratio), expected >= \(minimumRatio)"
                     )
                 }
+            }
+        }
+    }
 
-                // Also verify the bridged SwiftUI Color token resolves cleanly under the same appearance.
-                let bridgedColor = NSColor(DeckBarTheme.color(for: token))
-                let bridgedSRGB = try resolveSRGB(bridgedColor, under: appearance)
+    @MainActor
+    func testSwiftUIColorTokensResolveForLightAndDarkEnvironments() {
+        let schemes: [(ColorScheme, [DeckBarSRGBColor])] = [
+            (.light, [.pureWhite, .lightCardSurface]),
+            (.dark, [.darkCardSurface])
+        ]
+
+        for (scheme, surfaces) in schemes {
+            var environment = EnvironmentValues()
+            environment.colorScheme = scheme
+
+            for token in DeckBarSemanticColorToken.allCases {
+                let resolved = DeckBarTheme.color(for: token).resolve(in: environment)
+                XCTAssertEqual(
+                    Double(resolved.opacity),
+                    1.0,
+                    accuracy: 0.005,
+                    "SwiftUI \(token.rawValue) under \(scheme) should be opaque"
+                )
+
+                let srgb = DeckBarSRGBColor(
+                    red: Double(resolved.red),
+                    green: Double(resolved.green),
+                    blue: Double(resolved.blue)
+                )
                 for surface in surfaces {
-                    let ratio = bridgedSRGB.contrastRatio(against: surface)
+                    let ratio = srgb.contrastRatio(against: surface)
                     XCTAssertGreaterThanOrEqual(
                         ratio,
-                        minimumRatio,
-                        "SwiftUI bridged \(token.rawValue) under \(appearanceName.rawValue) had contrast \(ratio), expected >= \(minimumRatio)"
+                        4.5,
+                        "SwiftUI \(token.rawValue) under \(scheme) had contrast \(ratio), expected >= 4.5"
                     )
                 }
             }
@@ -156,22 +181,25 @@ final class DeckBarThemeMacOSContrastTests: XCTestCase {
         for (appearanceName, scheme) in appearances {
             let root = ZStack {
                 VisualEffectBackground()
-                VStack(spacing: 8) {
-                    DeckBarCard {
-                        Text("DeckBar")
-                            .foregroundStyle(DeckBarTheme.accent)
+                DeckBarGlassEffectContainer(spacing: 8) {
+                    VStack(spacing: 8) {
+                        DeckBarCard {
+                            Text("DeckBar")
+                                .foregroundStyle(DeckBarTheme.accent)
+                        }
+                        Text("Action")
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .deckBarNativeGlass(in: Capsule(), tint: DeckBarTheme.amber, interactive: true)
                     }
-                    Text("Action")
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .deckBarNativeGlass(in: Capsule(), tint: DeckBarTheme.amber, interactive: true)
+                    .padding(12)
                 }
-                .padding(12)
             }
             .frame(width: 220, height: 140)
             .environment(\.colorScheme, scheme)
 
             let hosting = NSHostingView(rootView: root)
+            hosting.frame = NSRect(x: 0, y: 0, width: 220, height: 140)
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 220, height: 140),
                 styleMask: [.borderless],

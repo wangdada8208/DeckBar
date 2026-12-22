@@ -33,19 +33,19 @@ enum DeckBarTheme {
     static func adaptiveNSColor(for token: DeckBarSemanticColorToken) -> NSColor {
         NSColor(name: "DeckBarTheme.\(token.rawValue)") { appearance in
             let match = appearance.bestMatch(from: [
-                .aqua,
-                .darkAqua,
+                .accessibilityHighContrastDarkAqua,
                 .accessibilityHighContrastAqua,
-                .accessibilityHighContrastDarkAqua
+                .darkAqua,
+                .aqua
             ])
             let variant: DeckBarColorAppearance
             switch match {
             case .accessibilityHighContrastDarkAqua:
                 variant = .highContrastDark
-            case .darkAqua:
-                variant = .dark
             case .accessibilityHighContrastAqua:
                 variant = .highContrastLight
+            case .darkAqua:
+                variant = .dark
             default:
                 variant = .light
             }
