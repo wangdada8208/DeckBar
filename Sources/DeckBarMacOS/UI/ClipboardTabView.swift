@@ -17,6 +17,14 @@ struct ClipboardTabView: View {
         model.clipboardEntries.contains { !$0.isPinned }
     }
 
+    private var statusHintText: String {
+        if model.clipboardSettings.hotKeyEnabled,
+           case .registered(let hotKey) = model.clipboardHotKeyStatus {
+            return "\(hotKey.displayString) 快捷呼出 · 自动跳过密码应用"
+        }
+        return "已自动跳过密码管理应用"
+    }
+
     var body: some View {
         VStack(spacing: 8) {
             topBar
@@ -127,7 +135,7 @@ struct ClipboardTabView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
             } else {
-                Text(model.clipboardSettings.hotKeyEnabled ? "⌘⇧V 快捷呼出 · 自动跳过密码应用" : "已自动跳过密码管理应用")
+                Text(statusHintText)
                     .deckBarSecondaryCaption2()
                     .lineLimit(1)
             }

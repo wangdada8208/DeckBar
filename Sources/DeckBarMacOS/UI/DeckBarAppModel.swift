@@ -46,6 +46,7 @@ final class DeckBarAppModel {
     private(set) var isAccessibilityTrusted = false
     private(set) var clipboardEntries: [ClipboardEntry] = []
     private(set) var clipboardSettings: ClipboardSettings
+    private(set) var clipboardHotKeyStatus: ClipboardHotKeyRegistrationStatus = .disabled
     private(set) var clipboardCopiedFeedback: String?
     private(set) var requestedTab: DeckBarPopoverTabKind = .display
     private(set) var navigationRequestID = 0
@@ -101,6 +102,7 @@ final class DeckBarAppModel {
     private var mouseScrollController: MacMouseScrollController?
     private var clipboardMonitor: MacClipboardMonitor?
     private var hotKeyManager: MacGlobalHotKeyManager?
+    @ObservationIgnored private var isClipboardHotKeySuspended = false
     @ObservationIgnored private var isPopoverOpen = false
     @ObservationIgnored private var displayedTab: DeckBarPopoverTabKind? = .display
     @ObservationIgnored private var volumesHaveLoaded = false
@@ -245,11 +247,24 @@ final class DeckBarAppModel {
             smoothMouseScrollEnabled: Self.boolDefault(defaults, "mouseScroll.smoothEnabled", fallback: false),
             smoothScrollStrength: defaults.object(forKey: "mouseScroll.smoothStrength") as? Double ?? MouseScrollSettings.defaultStrength
         )
+        let savedHotKey: ClipboardHotKey
+        if let rawKeyCode = defaults.object(forKey: "clipboard.hotKey.keyCode") as? NSNumber,
+           let rawModifiers = defaults.object(forKey: "clipboard.hotKey.modifiers") as? NSNumber {
+            let candidate = ClipboardHotKey(
+                keyCode: rawKeyCode.uint32Value,
+                modifiers: rawModifiers.uint32Value
+            )
+            savedHotKey = candidate.isValid ? candidate : .default
+        } else {
+            savedHotKey = .default
+        }
         clipboardSettings = ClipboardSettings(
             isRecordingEnabled: Self.boolDefault(defaults, "clipboard.recordingEnabled", fallback: true),
             hotKeyEnabled: Self.boolDefault(defaults, "clipboard.hotKeyEnabled", fallback: true),
-            pasteOnSelectEnabled: Self.boolDefault(defaults, "clipboard.pasteOnSelectEnabled", fallback: false)
+            pasteOnSelectEnabled: Self.boolDefault(defaults, "clipboard.pasteOnSelectEnabled", fallback: false),
+            hotKey: savedHotKey
         )
+        clipboardHotKeyStatus = clipboardSettings.hotKeyEnabled ? .registered(clipboardSettings.hotKey) : .disabled
     }
 
     private static func boolDefault(_ defaults: UserDefaults, _ key: String, fallback: Bool) -> Bool {
@@ -338,6 +353,8 @@ final class DeckBarAppModel {
         mouseScrollController?.stop()
         clipboardMonitor?.stop()
         hotKeyManager?.stop()
+        isClipboardHotKeySuspended = false
+        clipboardHotKeyStatus = .disabled
     }
 
     @discardableResult
@@ -609,7 +626,37 @@ final class DeckBarAppModel {
     }
 
     func setClipboardHotKeyEnabled(_ enabled: Bool) {
-        applyBool(enabled, isEnabled: { self.clipboardSettings.hotKeyEnabled }, set: { self.clipboardSettings.hotKeyEnabled = $0 }, key: "clipboard.hotKeyEnabled") { self.hotKeyManager?.setEnabled(enabled) }
+        applyBool(enabled, isEnabled: { self.clipboardSettings.hotKeyEnabled }, set: { self.clipboardSettings.hotKeyEnabled = $0 }, key: "clipboard.hotKeyEnabled") {
+            if !enabled {
+                self.isClipboardHotKeySuspended = false
+            }
+            self.applyClipboardHotKeyConfiguration()
+        }
+    }
+
+    func setClipboardHotKey(_ hotKey: ClipboardHotKey) {
+        guard hotKey.isValid else { return }
+        isClipboardHotKeySuspended = false
+        if clipboardSettings.hotKey != hotKey {
+            clipboardSettings.hotKey = hotKey
+            UserDefaults.standard.set(Int(hotKey.keyCode), forKey: "clipboard.hotKey.keyCode")
+            UserDefaults.standard.set(Int(hotKey.modifiers), forKey: "clipboard.hotKey.modifiers")
+        }
+        applyClipboardHotKeyConfiguration()
+    }
+
+    func resetClipboardHotKeyToDefault() {
+        isClipboardHotKeySuspended = false
+        clipboardSettings.hotKey = .default
+        UserDefaults.standard.removeObject(forKey: "clipboard.hotKey.keyCode")
+        UserDefaults.standard.removeObject(forKey: "clipboard.hotKey.modifiers")
+        applyClipboardHotKeyConfiguration()
+    }
+
+    func setClipboardHotKeySuspended(_ suspended: Bool) {
+        guard isClipboardHotKeySuspended != suspended else { return }
+        isClipboardHotKeySuspended = suspended
+        applyClipboardHotKeyConfiguration()
     }
 
     func setClipboardPasteOnSelectEnabled(_ enabled: Bool) {
@@ -996,7 +1043,27 @@ final class DeckBarAppModel {
                 self?.handleClipboardHotKeyTriggered()
             }
         }
-        hotKeyManager?.setEnabled(clipboardSettings.hotKeyEnabled)
+        applyClipboardHotKeyConfiguration()
+    }
+
+    private func applyClipboardHotKeyConfiguration() {
+        guard clipboardSettings.hotKeyEnabled else {
+            hotKeyManager?.stop()
+            clipboardHotKeyStatus = .disabled
+            return
+        }
+        guard !isClipboardHotKeySuspended else {
+            hotKeyManager?.stop()
+            return
+        }
+        guard enablesLiveHardwareMonitors, let hotKeyManager else {
+            clipboardHotKeyStatus = .registered(clipboardSettings.hotKey)
+            return
+        }
+        clipboardHotKeyStatus = hotKeyManager.configure(
+            enabled: true,
+            hotKey: clipboardSettings.hotKey
+        )
     }
 
     private func applyMouseScrollConfiguration() {

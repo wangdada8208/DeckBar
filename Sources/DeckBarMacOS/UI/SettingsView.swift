@@ -194,11 +194,17 @@ struct SettingsView: View {
 
                 Divider().opacity(0.35)
 
-                DeckBarSettingToggle(
-                    title: "全局快捷键呼出剪贴板（⌘⇧V）",
-                    detail: "无需辅助功能权限即可打开剪贴板页。",
-                    isOn: Binding(get: { model.clipboardSettings.hotKeyEnabled }, set: { model.setClipboardHotKeyEnabled($0) })
-                )
+                VStack(alignment: .leading, spacing: 6) {
+                    DeckBarSettingToggle(
+                        title: "全局快捷键呼出剪贴板",
+                        detail: "无需辅助功能权限即可打开剪贴板页。",
+                        isOn: Binding(get: { model.clipboardSettings.hotKeyEnabled }, set: { model.setClipboardHotKeyEnabled($0) })
+                    )
+
+                    if model.clipboardSettings.hotKeyEnabled {
+                        ClipboardHotKeyRecorderRow(model: model)
+                    }
+                }
 
                 Divider().opacity(0.35)
 
@@ -500,6 +506,172 @@ private struct SettingsSection<Content: View>: View {
                 content
             }
         }
+    }
+}
+
+@MainActor
+private final class HotKeyRecorderMonitor {
+    private var token: Any?
+
+    func start(handler: @escaping @MainActor (UInt32, UInt32, Bool) -> Bool) {
+        stop()
+        token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let keyCode = UInt32(event.keyCode)
+            let modifiers = Self.carbonModifiers(from: event.modifierFlags)
+            let isRepeat = event.isARepeat
+            let consumed = MainActor.assumeIsolated {
+                handler(keyCode, modifiers, isRepeat)
+            }
+            return consumed ? nil : event
+        }
+    }
+
+    func stop() {
+        guard let token else { return }
+        NSEvent.removeMonitor(token)
+        self.token = nil
+    }
+
+    nonisolated private static func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
+        let relevant = flags.intersection(.deviceIndependentFlagsMask)
+        var mask: UInt32 = 0
+        if relevant.contains(.command) { mask |= ClipboardHotKey.commandModifier }
+        if relevant.contains(.shift) { mask |= ClipboardHotKey.shiftModifier }
+        if relevant.contains(.option) { mask |= ClipboardHotKey.optionModifier }
+        if relevant.contains(.control) { mask |= ClipboardHotKey.controlModifier }
+        return mask
+    }
+}
+
+private struct ClipboardHotKeyRecorderRow: View {
+    let model: DeckBarAppModel
+    @State private var isRecording = false
+    @State private var validationMessage: String?
+    @State private var monitor = HotKeyRecorderMonitor()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("快捷键")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+
+                Spacer(minLength: 4)
+
+                Button {
+                    if isRecording {
+                        cancelRecording()
+                    } else {
+                        beginRecording()
+                    }
+                } label: {
+                    Text(isRecording ? "按下新快捷键…" : model.clipboardSettings.hotKey.displayString)
+                        .font(.caption.weight(.semibold).monospaced())
+                        .foregroundStyle(isRecording ? DeckBarTheme.accent : .primary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            (isRecording ? DeckBarTheme.accent.opacity(0.14) : Color.primary.opacity(0.07)),
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(
+                                    isRecording ? DeckBarTheme.accent.opacity(0.65) : Color.primary.opacity(0.14),
+                                    lineWidth: 0.9
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(isRecording ? "按下新的快捷键组合，或按 Esc 取消" : "点击录制自定义快捷键")
+
+                Button("重置") {
+                    stopMonitorOnly()
+                    isRecording = false
+                    validationMessage = nil
+                    model.resetClipboardHotKeyToDefault()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(model.clipboardSettings.hotKey == .default && !isRecording)
+            }
+
+            if isRecording {
+                Text(validationMessage ?? "请按下组合键（需包含 ⌘ / ⌥ / ⌃），按 Esc 取消")
+                    .font(.caption2)
+                    .foregroundStyle(validationMessage == nil ? Color.secondary : DeckBarTheme.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if case .conflict(let hotKey, let statusCode) = model.clipboardHotKeyStatus {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: DeckBarSymbols.warningFill)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(DeckBarTheme.amber)
+                        .padding(.top, 1)
+                    Text("快捷键 \(hotKey.displayString) 已被系统或其他应用占用（错误码 \(statusCode)），请更换组合键")
+                        .font(.caption2)
+                        .foregroundStyle(DeckBarTheme.amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .onChange(of: model.clipboardSettings.hotKeyEnabled) { _, enabled in
+            if !enabled && isRecording {
+                stopMonitorOnly()
+                isRecording = false
+                validationMessage = nil
+            }
+        }
+        .onDisappear {
+            if isRecording {
+                cancelRecording()
+            } else {
+                stopMonitorOnly()
+            }
+        }
+    }
+
+    private func beginRecording() {
+        stopMonitorOnly()
+        isRecording = true
+        validationMessage = nil
+        model.setClipboardHotKeySuspended(true)
+        monitor.start { keyCode, modifiers, isRepeat in
+            handleRecordedKey(keyCode: keyCode, modifiers: modifiers, isRepeat: isRepeat)
+        }
+    }
+
+    private func cancelRecording() {
+        stopMonitorOnly()
+        isRecording = false
+        validationMessage = nil
+        model.setClipboardHotKeySuspended(false)
+    }
+
+    private func stopMonitorOnly() {
+        monitor.stop()
+    }
+
+    private func handleRecordedKey(keyCode: UInt32, modifiers: UInt32, isRepeat: Bool) -> Bool {
+        guard isRecording else { return false }
+        if isRepeat { return true }
+
+        if keyCode == ClipboardHotKey.escapeKeyCode {
+            cancelRecording()
+            return true
+        }
+
+        let candidate = ClipboardHotKey(keyCode: keyCode, modifiers: modifiers)
+        guard candidate.isValid else {
+            validationMessage = "快捷键需至少包含 ⌘、⌥ 或 ⌃ 修饰键，按 Esc 取消"
+            return true
+        }
+
+        stopMonitorOnly()
+        isRecording = false
+        validationMessage = nil
+        model.setClipboardHotKey(candidate)
+        return true
     }
 }
 #endif

@@ -212,4 +212,111 @@ final class ClipboardHistoryTests: XCTestCase {
         XCTAssertFalse(secret.didMutate)
         XCTAssertTrue(store.entries.isEmpty)
     }
+
+    func testClipboardHotKeyDefaultAndFormatting() {
+        let defaultKey = ClipboardHotKey.default
+        XCTAssertEqual(defaultKey.keyCode, 0x09)
+        XCTAssertEqual(defaultKey.modifiers, ClipboardHotKey.commandModifier | ClipboardHotKey.shiftModifier)
+        XCTAssertTrue(defaultKey.isValid)
+        XCTAssertEqual(defaultKey.displayString, "⌘⇧V")
+
+        let customAllMods = ClipboardHotKey(
+            keyCode: 0x08, // C
+            modifiers: ClipboardHotKey.controlModifier
+                | ClipboardHotKey.optionModifier
+                | ClipboardHotKey.commandModifier
+                | ClipboardHotKey.shiftModifier
+        )
+        XCTAssertTrue(customAllMods.isValid)
+        XCTAssertEqual(customAllMods.displayString, "⌃⌥⌘⇧C")
+
+        let spaceHotKey = ClipboardHotKey(keyCode: 0x31, modifiers: ClipboardHotKey.optionModifier)
+        XCTAssertTrue(spaceHotKey.isValid)
+        XCTAssertEqual(spaceHotKey.displayString, "⌥Space")
+
+        let f5HotKey = ClipboardHotKey(keyCode: 0x60, modifiers: ClipboardHotKey.controlModifier)
+        XCTAssertTrue(f5HotKey.isValid)
+        XCTAssertEqual(f5HotKey.displayString, "⌃F5")
+
+        let unknownKey = ClipboardHotKey(keyCode: 0xFE, modifiers: ClipboardHotKey.commandModifier)
+        XCTAssertTrue(unknownKey.isValid)
+        XCTAssertEqual(unknownKey.displayString, "⌘Key254")
+    }
+
+    func testClipboardHotKeyValidationRejectsBareShiftEscapeAndModifierKeys() {
+        // Bare key without modifiers
+        XCTAssertFalse(ClipboardHotKey(keyCode: 0x09, modifiers: 0).isValid)
+        // Shift-only key without Command/Option/Control
+        XCTAssertFalse(ClipboardHotKey(keyCode: 0x09, modifiers: ClipboardHotKey.shiftModifier).isValid)
+        // Escape is reserved to cancel recording
+        XCTAssertFalse(ClipboardHotKey(keyCode: ClipboardHotKey.escapeKeyCode, modifiers: ClipboardHotKey.commandModifier).isValid)
+        // Modifier-only key codes (Left Command, Left Shift, Caps Lock)
+        XCTAssertFalse(ClipboardHotKey(keyCode: 0x37, modifiers: ClipboardHotKey.commandModifier).isValid)
+        XCTAssertFalse(ClipboardHotKey(keyCode: 0x38, modifiers: ClipboardHotKey.optionModifier).isValid)
+        XCTAssertFalse(ClipboardHotKey(keyCode: 0x39, modifiers: ClipboardHotKey.controlModifier).isValid)
+
+        // Unsupported modifier bits (e.g. CapsLock 1 << 10) are stripped on init
+        let withCapsLock = ClipboardHotKey(
+            keyCode: 0x09,
+            modifiers: ClipboardHotKey.commandModifier | (1 << 10)
+        )
+        XCTAssertEqual(withCapsLock.modifiers, ClipboardHotKey.commandModifier)
+        XCTAssertTrue(withCapsLock.isValid)
+        XCTAssertEqual(withCapsLock.displayString, "⌘V")
+    }
+
+    func testClipboardSettingsBackwardCompatibleDecodingAndRoundTrip() throws {
+        // Legacy JSON stored before custom hotKey field existed
+        let legacyJSON = Data("""
+        {
+            "isRecordingEnabled": false,
+            "hotKeyEnabled": true,
+            "pasteOnSelectEnabled": true
+        }
+        """.utf8)
+        let decodedLegacy = try JSONDecoder().decode(ClipboardSettings.self, from: legacyJSON)
+        XCTAssertFalse(decodedLegacy.isRecordingEnabled)
+        XCTAssertTrue(decodedLegacy.hotKeyEnabled)
+        XCTAssertTrue(decodedLegacy.pasteOnSelectEnabled)
+        XCTAssertEqual(decodedLegacy.hotKey, .default)
+
+        // Round-trip with a custom shortcut
+        let customKey = ClipboardHotKey(keyCode: 0x08, modifiers: ClipboardHotKey.optionModifier | ClipboardHotKey.commandModifier)
+        let customSettings = ClipboardSettings(
+            isRecordingEnabled: true,
+            hotKeyEnabled: true,
+            pasteOnSelectEnabled: false,
+            hotKey: customKey
+        )
+        let encoded = try JSONEncoder().encode(customSettings)
+        let decodedCustom = try JSONDecoder().decode(ClipboardSettings.self, from: encoded)
+        XCTAssertEqual(decodedCustom, customSettings)
+        XCTAssertEqual(decodedCustom.hotKey.displayString, "⌥⌘C")
+
+        // Invalid persisted hotKey falls back to default
+        let invalidHotKeyJSON = Data("""
+        {
+            "isRecordingEnabled": true,
+            "hotKeyEnabled": true,
+            "pasteOnSelectEnabled": false,
+            "hotKey": { "keyCode": 9, "modifiers": 0 }
+        }
+        """.utf8)
+        let decodedFallback = try JSONDecoder().decode(ClipboardSettings.self, from: invalidHotKeyJSON)
+        XCTAssertEqual(decodedFallback.hotKey, .default)
+    }
+
+    func testClipboardHotKeyRegistrationStatusHelpers() {
+        let disabled = ClipboardHotKeyRegistrationStatus.disabled
+        XCTAssertFalse(disabled.isRegistered)
+        XCTAssertFalse(disabled.isConflict)
+
+        let registered = ClipboardHotKeyRegistrationStatus.registered(.default)
+        XCTAssertTrue(registered.isRegistered)
+        XCTAssertFalse(registered.isConflict)
+
+        let conflict = ClipboardHotKeyRegistrationStatus.conflict(.default, statusCode: -9878)
+        XCTAssertFalse(conflict.isRegistered)
+        XCTAssertTrue(conflict.isConflict)
+    }
 }

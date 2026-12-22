@@ -1,5 +1,6 @@
 #if os(macOS)
 import Carbon.HIToolbox
+import DeckBarCore
 import Foundation
 
 @MainActor
@@ -38,7 +39,6 @@ final class MacGlobalHotKeyManager {
 
     private let onTrigger: @MainActor () -> Void
     private let storage = RegistrationStorage()
-    private var isRegistered = false
 
     init(onTrigger: @escaping @MainActor () -> Void) {
         self.onTrigger = onTrigger
@@ -48,12 +48,13 @@ final class MacGlobalHotKeyManager {
         storage.unregisterAll()
     }
 
-    func setEnabled(_ enabled: Bool) {
-        if enabled {
-            registerIfNeeded()
-        } else {
-            unregister()
+    @discardableResult
+    func configure(enabled: Bool, hotKey: ClipboardHotKey) -> ClipboardHotKeyRegistrationStatus {
+        unregister()
+        guard enabled else {
+            return .disabled
         }
+        return register(hotKey)
     }
 
     func stop() {
@@ -64,8 +65,10 @@ final class MacGlobalHotKeyManager {
         onTrigger()
     }
 
-    private func registerIfNeeded() {
-        guard !isRegistered else { return }
+    private func register(_ hotKey: ClipboardHotKey) -> ClipboardHotKeyRegistrationStatus {
+        guard hotKey.isValid else {
+            return .conflict(hotKey, statusCode: Int32(paramErr))
+        }
 
         var eventType = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
@@ -82,14 +85,14 @@ final class MacGlobalHotKeyManager {
             &handlerRef
         )
         guard installStatus == noErr, let handlerRef else {
-            return
+            return .conflict(hotKey, statusCode: Int32(installStatus))
         }
 
         let hotKeyID = EventHotKeyID(signature: Self.hotKeySignature, id: Self.clipboardHotKeyID)
         var hotKeyRef: EventHotKeyRef?
         let registerStatus = RegisterEventHotKey(
-            UInt32(kVK_ANSI_V),
-            UInt32(cmdKey | shiftKey),
+            hotKey.keyCode,
+            hotKey.modifiers,
             hotKeyID,
             GetApplicationEventTarget(),
             0,
@@ -97,16 +100,15 @@ final class MacGlobalHotKeyManager {
         )
         guard registerStatus == noErr, let hotKeyRef else {
             RemoveEventHandler(handlerRef)
-            return
+            return .conflict(hotKey, statusCode: Int32(registerStatus))
         }
 
         storage.store(hotKeyRef: hotKeyRef, eventHandlerRef: handlerRef)
-        isRegistered = true
+        return .registered(hotKey)
     }
 
     private func unregister() {
         storage.unregisterAll()
-        isRegistered = false
     }
 }
 
