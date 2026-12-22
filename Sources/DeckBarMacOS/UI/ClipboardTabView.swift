@@ -6,8 +6,18 @@ import SwiftUI
 struct ClipboardTabView: View {
     let model: DeckBarAppModel
 
-    @State private var searchText = ""
     @FocusState private var isSearchFocused: Bool
+
+    private var searchText: String {
+        model.clipboardSearchText
+    }
+
+    private var searchTextBinding: Binding<String> {
+        Binding(
+            get: { model.clipboardSearchText },
+            set: { model.clipboardSearchText = $0 }
+        )
+    }
 
     private var filteredEntries: [ClipboardEntry] {
         ClipboardHistoryStore(entries: model.visibleClipboardEntries).filtered(query: searchText)
@@ -47,7 +57,16 @@ struct ClipboardTabView: View {
             }
             .scrollIndicators(.hidden)
         }
+        .onAppear {
+            consumePendingSearchFocus()
+        }
         .onChange(of: model.clipboardSearchFocusRequestID) { _, _ in
+            consumePendingSearchFocus()
+        }
+    }
+
+    private func consumePendingSearchFocus() {
+        if model.consumeClipboardSearchFocusRequest() {
             isSearchFocused = true
         }
     }
@@ -58,13 +77,13 @@ struct ClipboardTabView: View {
                 Image(systemName: DeckBarSymbols.search)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
-                TextField("搜索剪贴板或来源应用…", text: $searchText)
+                TextField("搜索剪贴板或来源应用…", text: searchTextBinding)
                     .textFieldStyle(.plain)
                     .font(.caption)
                     .focused($isSearchFocused)
                 if !searchText.isEmpty {
                     Button {
-                        searchText = ""
+                        model.clipboardSearchText = ""
                     } label: {
                         Image(systemName: DeckBarSymbols.close)
                             .font(.system(size: 8, weight: .bold))
@@ -155,7 +174,7 @@ struct ClipboardTabView: View {
             systemImage: searchText.isEmpty ? DeckBarSymbols.clipboard : DeckBarSymbols.search,
             buttonTitle: searchText.isEmpty ? nil : "清空搜索"
         ) {
-            searchText = ""
+            model.clipboardSearchText = ""
         }
     }
 }

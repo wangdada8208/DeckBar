@@ -50,6 +50,8 @@ final class DeckBarAppModel {
     private(set) var requestedTab: DeckBarPopoverTabKind = .display
     private(set) var navigationRequestID = 0
     private(set) var clipboardSearchFocusRequestID = 0
+    var clipboardSearchText = ""
+    var showUninstalledAgentQuotas = false
     private(set) var agentQuotaSnapshots: [AgentQuotaSnapshot] = []
     private(set) var agentQuotaError: String?
     @ObservationIgnored private var latestState = DeckBarState()
@@ -101,7 +103,8 @@ final class DeckBarAppModel {
     private var mouseScrollController: MacMouseScrollController?
     private var clipboardMonitor: MacClipboardMonitor?
     private var hotKeyManager: MacGlobalHotKeyManager?
-    @ObservationIgnored private var isPopoverOpen = false
+    private(set) var isPopoverOpen = false
+    @ObservationIgnored private var handledClipboardSearchFocusRequestID = 0
     @ObservationIgnored private var displayedTab: DeckBarPopoverTabKind? = .display
     @ObservationIgnored private var volumesHaveLoaded = false
     @ObservationIgnored private var quotaLastUpdatedAt: Date?
@@ -352,7 +355,9 @@ final class DeckBarAppModel {
     }
 
     func setPopoverVisible(_ visible: Bool) {
-        isPopoverOpen = visible
+        if isPopoverOpen != visible {
+            isPopoverOpen = visible
+        }
         // Opening the popover is user interaction with a running app, so the
         // system cannot still be asleep: reconcile a missed didWake instead
         // of leaving samplingSuspended stuck on.
@@ -1019,11 +1024,19 @@ final class DeckBarAppModel {
         }
     }
 
-    private func handleClipboardHotKeyTriggered() {
+    func handleClipboardHotKeyTriggered() {
         requestedTab = .clipboard
         navigationRequestID &+= 1
         clipboardSearchFocusRequestID &+= 1
         onRequestOpenPopover?()
+    }
+
+    func consumeClipboardSearchFocusRequest() -> Bool {
+        guard clipboardSearchFocusRequestID != handledClipboardSearchFocusRequestID else {
+            return false
+        }
+        handledClipboardSearchFocusRequestID = clipboardSearchFocusRequestID
+        return true
     }
 
     private enum FeedbackChannel: Hashable {

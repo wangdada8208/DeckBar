@@ -4,7 +4,6 @@ import SwiftUI
 
 struct AgentQuotaTabView: View {
     let model: DeckBarAppModel
-    @State private var showUninstalled = false
     @State private var isRefreshing = false
 
     private var snapshots: [AgentQuotaSnapshot] {
@@ -49,7 +48,9 @@ struct AgentQuotaTabView: View {
         .task {
             let initialValue = await model.agentQuotaHub.isShowingUninstalled()
             await MainActor.run {
-                showUninstalled = initialValue
+                if model.showUninstalledAgentQuotas != initialValue {
+                    model.showUninstalledAgentQuotas = initialValue
+                }
             }
         }
         .onChange(of: model.agentQuotaSnapshots) { _, _ in
@@ -66,8 +67,8 @@ struct AgentQuotaTabView: View {
                     .deckBarSecondaryDigitCaption2()
             }
             Spacer()
-            CompactCapsuleToggle(isOn: showUninstalled) {
-                updateShowUninstalled(!showUninstalled)
+            CompactCapsuleToggle(isOn: model.showUninstalledAgentQuotas) {
+                updateShowUninstalled(!model.showUninstalledAgentQuotas)
             }
             refreshButton
         }
@@ -107,7 +108,7 @@ struct AgentQuotaTabView: View {
     }
 
     private func updateShowUninstalled(_ newValue: Bool) {
-        showUninstalled = newValue
+        model.showUninstalledAgentQuotas = newValue
         Task { @MainActor in
             await model.agentQuotaHub.setShowUninstalled(newValue)
             refreshNow()
