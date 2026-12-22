@@ -202,7 +202,7 @@ final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
         await fixture.network.setFetchDelay(nanoseconds: 300_000_000)
         async let checkResult = fixture.service.checkForUpdates(manual: true)
         // Give the check a chance to enter its await window, then try install.
-        try? await Task.sleep(nanoseconds: 80_000_000)
+        try? await Task.sleep(for: .milliseconds(80))
         let installedDuringCheck = await fixture.service.installAvailableUpdate()
         let checked = await checkResult
 
@@ -221,7 +221,7 @@ final class AppUpdaterServiceTests: XCTestCase, @unchecked Sendable {
         async let installResult = fixture.service.installAvailableUpdate()
         // Give install a chance to enter its await window, then try a manual
         // check: it must be refused and must not clobber install progress.
-        try? await Task.sleep(nanoseconds: 80_000_000)
+        try? await Task.sleep(for: .milliseconds(80))
         let secondCheck = await fixture.service.checkForUpdates(manual: true)
         let installed = await installResult
 
@@ -382,7 +382,7 @@ private actor FakeUpdateNetworkBackend: UpdateNetworkBackend {
     func fetchLatestRelease(config: AppUpdateConfig, authentication: UpdateAuthentication) async throws -> UpdateHTTPResponse {
         fetchCount += 1
         if fetchDelayNanoseconds > 0 {
-            try? await Task.sleep(nanoseconds: fetchDelayNanoseconds)
+            try? await Task.sleep(for: .nanoseconds(fetchDelayNanoseconds))
         }
         if let fetchFailure { throw fetchFailure }
         return releaseResponse
@@ -442,7 +442,7 @@ private actor FakeUpdateInstallerBackend: UpdateInstallerBackend {
     func scheduleInstallation(of stagedInstallation: UpdateStagedInstallation) async throws {
         scheduleCallCount += 1
         if scheduleDelayNanoseconds > 0 {
-            try? await Task.sleep(nanoseconds: scheduleDelayNanoseconds)
+            try? await Task.sleep(for: .nanoseconds(scheduleDelayNanoseconds))
         }
         if let scheduleFailure { throw scheduleFailure }
     }

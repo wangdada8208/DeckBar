@@ -448,7 +448,7 @@ final class DeckBarAppModel {
     func sleepDisplaysKeepingSystemAwake() {
         onRequestClosePopover?()
         spawn {
-            try? await Task.sleep(nanoseconds: DisplaySleepSequencePlanner.pointerReleaseSettlingNanoseconds)
+            try? await Task.sleep(for: .nanoseconds(DisplaySleepSequencePlanner.pointerReleaseSettlingNanoseconds))
             do {
                 try await coordinator.sleepDisplaysKeepingSystemAwake()
             } catch {

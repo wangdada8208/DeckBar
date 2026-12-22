@@ -86,7 +86,7 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
                 cleanedUp = true
                 break
             }
-            try await Task.sleep(nanoseconds: 100_000_000)
+            try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertTrue(cleanedUp, "replacement script should remove backup/incoming/staging/archive after its settle window: \(leftoverPaths)")
         for leftoverPath in leftoverPaths where fileManager.fileExists(atPath: leftoverPath) {
@@ -173,7 +173,7 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
             if let marker = try? String(contentsOf: markerURL, encoding: .utf8), marker == expectedMarker {
                 return true
             }
-            try await Task.sleep(nanoseconds: 100_000_000)
+            try await Task.sleep(for: .milliseconds(100))
         }
         return false
     }

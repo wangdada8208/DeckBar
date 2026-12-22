@@ -192,7 +192,6 @@ func raceWithTimeout<Value: Sendable>(
     timeoutValue: @escaping @Sendable () -> Value
 ) async -> Value {
     let state = QuotaRaceState()
-    let nanoseconds = UInt64(max(0.05, timeout) * 1_000_000_000)
     return await withCheckedContinuation { continuation in
         let operationTask = Task {
             let value = await operation()
@@ -200,7 +199,7 @@ func raceWithTimeout<Value: Sendable>(
         }
         state.register(operationTask)
         let timeoutTask = Task {
-            try? await Task.sleep(nanoseconds: nanoseconds)
+            try? await Task.sleep(for: .seconds(max(0.05, timeout)))
             if state.claim() { continuation.resume(returning: timeoutValue()) }
         }
         state.register(timeoutTask)

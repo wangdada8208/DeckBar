@@ -101,7 +101,7 @@ struct AgentQuotaTabView: View {
         isRefreshing = true
         model.refreshAgentQuota()
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 9_000_000_000)
+            try? await Task.sleep(for: .seconds(9))
             isRefreshing = false
         }
     }
