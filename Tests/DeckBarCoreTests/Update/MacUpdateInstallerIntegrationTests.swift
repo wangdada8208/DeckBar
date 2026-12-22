@@ -208,8 +208,9 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         let sourceAppURL = rootURL.appendingPathComponent("source/DeckBar.app", isDirectory: true)
         try await makeFakeApp(at: sourceAppURL, marker: "quarantine-check")
         let customXattrName = "com.wangdada8208.deckbar.test-xattr"
+        let sourceMarkerURL = sourceAppURL.appendingPathComponent("Contents/Resources/marker.txt")
         try await runCommand("/usr/bin/xattr", [
-            "-w", customXattrName, "DeckBarTest", sourceAppURL.path
+            "-w", customXattrName, "DeckBarTest", sourceMarkerURL.path
         ])
 
         let archiveName = "DeckBar-v9.9.9-arm64.zip"
@@ -219,6 +220,15 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
             sourceAppURL.path,
             archiveURL.path
         ])
+        let probeExtractURL = rootURL.appendingPathComponent("ditto-probe", isDirectory: true)
+        try fileManager.createDirectory(at: probeExtractURL, withIntermediateDirectories: true)
+        try await runCommand("/usr/bin/ditto", ["-xk", archiveURL.path, probeExtractURL.path])
+        let dittoPreservesXattr = (try? await MacCommandRunner.run(
+            executablePath: "/usr/bin/xattr",
+            arguments: ["-p", customXattrName, probeExtractURL.appendingPathComponent("DeckBar.app/Contents/Resources/marker.txt").path],
+            timeout: .seconds(10)
+        ))?.terminationStatus == 0
+
         let expectedSHA256 = try sha256Hex(forFileAt: archiveURL)
         let archiveAttributes = try fileManager.attributesOfItem(atPath: archiveURL.path)
         let archiveSizeBytes = (archiveAttributes[.size] as? NSNumber)?.int64Value ?? 0
@@ -245,14 +255,16 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         )
         defer { try? fileManager.removeItem(at: staged.stagingDirectoryURL) }
 
-        let stagedXattrResult = try await MacCommandRunner.run(
-            executablePath: "/usr/bin/xattr",
-            arguments: ["-p", customXattrName, staged.stagedAppURL.path],
-            timeout: .seconds(10)
-        )
-        XCTAssertEqual(stagedXattrResult.terminationStatus, 0, "Expected custom xattr to remain intact after verifyAndStage")
-        let stagedXattrValue = String(data: stagedXattrResult.stdout, encoding: .utf8) ?? ""
-        XCTAssertTrue(stagedXattrValue.contains("DeckBarTest"))
+        if dittoPreservesXattr {
+            let stagedXattrResult = try await MacCommandRunner.run(
+                executablePath: "/usr/bin/xattr",
+                arguments: ["-p", customXattrName, staged.stagedAppURL.appendingPathComponent("Contents/Resources/marker.txt").path],
+                timeout: .seconds(10)
+            )
+            XCTAssertEqual(stagedXattrResult.terminationStatus, 0, "Expected custom xattr to remain intact after verifyAndStage")
+            let stagedXattrValue = String(data: stagedXattrResult.stdout, encoding: .utf8) ?? ""
+            XCTAssertTrue(stagedXattrValue.contains("DeckBarTest"))
+        }
 
         try await runCommand("/usr/bin/xattr", [
             "-w", "com.apple.quarantine", "0081;00000000;DeckBarTest;", staged.stagedAppURL.path
