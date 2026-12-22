@@ -79,10 +79,10 @@ public enum UsbCIORegistryParser {
         let matchedVendorID = singleActiveController?.pdVendorID
         let fallbackPortKey: String? = (matchedVendorID == nil) ? singleActiveController.map { "port-\($0.zeroBasedIndex + 1)" } : nil
 
-        let adapter = UsbCPowerAdapterInfo(
+        let adapter = UsbCValueExtractor.makePowerAdapter(
             watts: watts ?? singleActiveController?.maxPowerWatts,
-            voltageVolts: UsbCValueExtractor.normalizeVoltageVolts(rawVoltage),
-            currentAmps: UsbCValueExtractor.normalizeCurrentAmps(rawCurrent),
+            rawVoltage: rawVoltage,
+            rawCurrent: rawCurrent,
             inputWatts: inputWatts,
             description: description,
             isWireless: isWireless,
@@ -144,8 +144,7 @@ public enum UsbCIORegistryParser {
             || featuresEnabled.contains(where: { $0.contains("power in") })
             || featuresSupported.contains(where: { $0.contains("power in") })
 
-        let children = (UsbCValueExtractor.value(dictionary, keys: ["IORegistryEntryChildren", "children"]) as? [Any] ?? [])
-            .compactMap { $0 as? [String: Any] }
+        let children = UsbCValueExtractor.dictionaries(dictionary, keys: ["IORegistryEntryChildren", "children"])
         var ccActive = false
         var pdVendorID: Int?
         for child in children {
@@ -198,10 +197,10 @@ public enum UsbCIORegistryParser {
         let portKey = UsbCPhysicalPortKey.normalize(rawValue: UsbCValueExtractor.string(dictionary, keys: ["physical_port", "physicalPort", "port", "port_number", "portNumber", "receptacle_id", "receptacleID"]))
 
         guard watts != nil || rawVoltage != nil || rawCurrent != nil || description != nil else { return nil }
-        return UsbCPowerAdapterInfo(
+        return UsbCValueExtractor.makePowerAdapter(
             watts: watts,
-            voltageVolts: UsbCValueExtractor.normalizeVoltageVolts(rawVoltage),
-            currentAmps: UsbCValueExtractor.normalizeCurrentAmps(rawCurrent),
+            rawVoltage: rawVoltage,
+            rawCurrent: rawCurrent,
             description: description,
             isWireless: isWireless,
             physicalPortKey: portKey,
@@ -223,9 +222,9 @@ public enum UsbCIORegistryParser {
         let speedMbps = parseUSBDeviceSpeed(speedValue)
         let speedText = speedValue as? String
         let locationID = parseLocationID(UsbCValueExtractor.value(dictionary, keys: ["locationID", "location_id", "usb_location_id", "location"]))
-        let children = (UsbCValueExtractor.value(dictionary, keys: ["IORegistryEntryChildren", "children", "_items", "items"]) as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+        let children = UsbCValueExtractor.dictionaries(dictionary, keys: ["IORegistryEntryChildren", "children", "_items", "items"])
         let childNames = UsbCSystemProfilerParser.descendantNames(in: children)
-        let dpAltMode = UsbCValueExtractor.bool(dictionary, keys: ["dp_alt_mode_active", "displayport_alt_mode", "dpAltModeActive", "displayport_active"]) ?? false
+        let dpAltMode = UsbCValueExtractor.dpAltModeActive(in: dictionary) ?? false
 
         return UsbCUSBDeviceRecord(
             name: name,
@@ -336,11 +335,11 @@ public enum UsbCIORegistryParser {
 
         let speedValue = UsbCValueExtractor.value(dictionary, keys: ["current_speed_key", "currentSpeedKey", "current_speed", "currentSpeed", "link_speed", "speed"])
         let speedText = speedValue as? String
-        let speedMbps = UsbCSpeedParser.parseSpeedMbps(speedText) ?? parseNumericLinkSpeed(speedValue)
+        let speedMbps = parseUSBDeviceSpeed(speedValue)
         let linkStatus = UsbCValueExtractor.string(dictionary, keys: ["link_status", "linkStatus", "status"])
         let deviceName = UsbCValueExtractor.string(dictionary, keys: ["device_name", "deviceName", "connected_device", "connectedDeviceName"])
         let generation = UsbCValueExtractor.inferThunderboltGeneration(strings: UsbCValueExtractor.recursiveStrings(in: dictionary))
-        let dpAltMode = UsbCValueExtractor.bool(dictionary, keys: ["dp_alt_mode_active", "displayport_alt_mode", "dpAltModeActive", "displayport_active"]) ?? false
+        let dpAltMode = UsbCValueExtractor.dpAltModeActive(in: dictionary) ?? false
 
         return UsbCThunderboltPortRecord(
             receptacleID: resolvedReceptacle,
@@ -364,12 +363,10 @@ public enum UsbCIORegistryParser {
     ]
 
     public static func parseUSBDeviceSpeed(_ value: Any?) -> Int? {
-        if let string = value as? String {
-            if let parsed = UsbCSpeedParser.parseSpeedMbps(string) { return parsed }
-            // 纯数字字符串（如 "0" / "4800"）走数值码表，而不是静默丢弃。
-            guard let code = UsbCValueExtractor.int(from: string) else { return nil }
-            return speedFromCode(code)
+        if let string = value as? String, let parsed = UsbCSpeedParser.parseSpeedMbps(string) {
+            return parsed
         }
+        // 纯数字字符串（如 "0" / "4800"）走数值码表，而不是静默丢弃。
         guard let code = UsbCValueExtractor.int(from: value) else { return nil }
         return speedFromCode(code)
     }
@@ -379,12 +376,6 @@ public enum UsbCIORegistryParser {
         // 未知小码（如 6/99）不猜测；但落在合法 Mbps 域内的裸数值可直通。
         if code > 100, code <= UsbCSpeedParser.maximumPlausibleMbps { return code }
         return nil
-    }
-
-    static func parseNumericLinkSpeed(_ value: Any?) -> Int? {
-        if let string = value as? String, let parsed = UsbCSpeedParser.parseSpeedMbps(string) { return parsed }
-        guard let code = UsbCValueExtractor.int(from: value) else { return nil }
-        return speedFromCode(code)
     }
 
     static func parseLocationID(_ value: Any?) -> String? {

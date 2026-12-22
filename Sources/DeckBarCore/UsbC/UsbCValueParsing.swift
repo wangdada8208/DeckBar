@@ -376,9 +376,43 @@ enum UsbCValueExtractor {
         return double(from: value)
     }
 
+    private static let dpAltModeKeys = ["dp_alt_mode_active", "displayport_alt_mode", "dpAltModeActive", "displayport_active"]
+
     static func bool(_ dictionary: [String: Any], keys: [String]) -> Bool? {
         guard let value = value(dictionary, keys: keys) else { return nil }
         return bool(from: value)
+    }
+
+    static func dictionaries(_ dictionary: [String: Any], keys: [String]) -> [[String: Any]] {
+        (value(dictionary, keys: keys) as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+    }
+
+    static func dpAltModeActive(in dictionary: [String: Any]) -> Bool? {
+        bool(dictionary, keys: dpAltModeKeys)
+    }
+
+    static func makePowerAdapter(
+        watts: Double?,
+        rawVoltage: Double?,
+        rawCurrent: Double?,
+        inputWatts: Double? = nil,
+        description: String?,
+        isWireless: Bool,
+        physicalPortKey: String?,
+        source: String,
+        matchedVendorID: Int? = nil
+    ) -> UsbCPowerAdapterInfo {
+        UsbCPowerAdapterInfo(
+            watts: watts,
+            voltageVolts: normalizeVoltageVolts(rawVoltage),
+            currentAmps: normalizeCurrentAmps(rawCurrent),
+            inputWatts: inputWatts,
+            description: description,
+            isWireless: isWireless,
+            physicalPortKey: physicalPortKey,
+            source: source,
+            matchedVendorID: matchedVendorID
+        )
     }
 
     static func int(from value: Any?) -> Int? {

@@ -58,6 +58,36 @@ final class UsbCIORegistryParserTests: XCTestCase {
         XCTAssertTrue(port.isConnected)
     }
 
+    func testParsesThunderboltPortNumericLinkSpeed() throws {
+        let parsed = UsbCIORegistryParser.parseProperties([
+            [
+                "IOServiceClass": "IOThunderboltPort",
+                "receptacle_id": "1",
+                "link_speed": 40,
+                "link_status": "connected",
+                "device_name": "Thunderbolt Dock",
+                "dp_alt_mode_active": true
+            ],
+            [
+                "IOServiceClass": "IOThunderboltPort",
+                "receptacle_id": "2",
+                "link_speed": "20",
+                "link_status": "connected",
+                "device_name": "USB4 Enclosure"
+            ]
+        ])
+
+        let numericPort = try XCTUnwrap(parsed.thunderboltPorts.first { $0.receptacleID == "1" })
+        XCTAssertEqual(numericPort.currentSpeedMbps, 40_000)
+        XCTAssertNil(numericPort.currentSpeedText)
+        XCTAssertTrue(numericPort.dpAltModeActive)
+
+        let numericStringPort = try XCTUnwrap(parsed.thunderboltPorts.first { $0.receptacleID == "2" })
+        XCTAssertEqual(numericStringPort.currentSpeedMbps, 20_000)
+        XCTAssertEqual(numericStringPort.currentSpeedText, "20")
+        XCTAssertFalse(numericStringPort.dpAltModeActive)
+    }
+
     func testIgnoresUnrelatedIORegistryNodes() throws {
         let input = try parseIORegistryFixture()
         XCTAssertEqual(input.powerAdapters.count, 1)

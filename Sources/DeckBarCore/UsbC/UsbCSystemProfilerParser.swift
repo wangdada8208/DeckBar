@@ -1,6 +1,8 @@
 import Foundation
 
 public enum UsbCSystemProfilerParser {
+    private static let childDictionaryKeys = ["_items", "items", "devices"]
+
     public static func parse(data: Data) throws -> UsbCInspectionInput {
         let object: Any
         do {
@@ -34,11 +36,8 @@ public enum UsbCSystemProfilerParser {
         var records: [UsbCUSBDeviceRecord] = []
         for bus in buses {
             guard let busDictionary = bus as? [String: Any] else { continue }
-            let items = (UsbCValueExtractor.value(busDictionary, keys: ["_items", "items", "devices"]) as? [Any]) ?? []
-            for item in items {
-                if let itemDictionary = item as? [String: Any] {
-                    records.append(contentsOf: parseUSBDeviceTree(itemDictionary, depth: 0, inheritedPortKey: nil))
-                }
+            for itemDictionary in UsbCValueExtractor.dictionaries(busDictionary, keys: childDictionaryKeys) {
+                records.append(contentsOf: parseUSBDeviceTree(itemDictionary, depth: 0, inheritedPortKey: nil))
             }
         }
         return records
@@ -50,11 +49,11 @@ public enum UsbCSystemProfilerParser {
         let physicalPortKey = UsbCPhysicalPortKey.make(fromLocationID: locationID) ?? inheritedPortKey
         let speedText = UsbCValueExtractor.string(dictionary, keys: ["device_speed", "speed", "link_speed", "current_speed", "negotiated_speed"])
         let speedMbps = UsbCSpeedParser.parseSpeedMbps(speedText)
-        let childDictionaries = (UsbCValueExtractor.value(dictionary, keys: ["_items", "items", "devices"]) as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+        let childDictionaries = UsbCValueExtractor.dictionaries(dictionary, keys: childDictionaryKeys)
         let childNames = descendantNames(in: childDictionaries)
         let inferredKind = UsbCDeviceKind.infer(fromDeviceName: name)
         let isHub = !childDictionaries.isEmpty || inferredKind == .hub
-        let dpAltMode = UsbCValueExtractor.bool(dictionary, keys: ["dp_alt_mode_active", "displayport_alt_mode", "dpAltModeActive", "displayport_active"]) ?? false
+        let dpAltMode = UsbCValueExtractor.dpAltModeActive(in: dictionary) ?? false
 
         let record = UsbCUSBDeviceRecord(
             name: name,
@@ -84,7 +83,7 @@ public enum UsbCSystemProfilerParser {
             if let name = UsbCValueExtractor.string(dictionary, keys: ["_name", "name", "USB Product Name", "usb_product_name"]) {
                 names.append(name)
             }
-            let children = (UsbCValueExtractor.value(dictionary, keys: ["_items", "items", "devices"]) as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+            let children = UsbCValueExtractor.dictionaries(dictionary, keys: childDictionaryKeys)
             names.append(contentsOf: descendantNames(in: children))
         }
         return names
@@ -100,8 +99,7 @@ public enum UsbCSystemProfilerParser {
             }
             guard let receptacle = resolvedReceptacle, !receptacle.isEmpty else { return nil }
 
-            let childNames = (UsbCValueExtractor.value(dictionary, keys: ["_items", "items", "devices"]) as? [Any] ?? [])
-                .compactMap { $0 as? [String: Any] }
+            let childNames = UsbCValueExtractor.dictionaries(dictionary, keys: childDictionaryKeys)
                 .compactMap { UsbCValueExtractor.string($0, keys: ["device_name", "device_name_key", "deviceName", "_name", "name"]) }
             let explicitDeviceName = UsbCValueExtractor.string(dictionary, keys: ["device_name", "device_name_key", "deviceName", "connected_device", "connectedDeviceName"])
             let ownName = UsbCValueExtractor.string(dictionary, keys: ["_name", "name"])
@@ -112,7 +110,7 @@ public enum UsbCSystemProfilerParser {
             let speedMbps = UsbCSpeedParser.parseSpeedMbps(speedText)
             let linkStatus = UsbCValueExtractor.string(dictionary, keys: ["receptacle_status_key", "receptacle_status", "link_status", "link_status_key", "linkStatus", "status"])
             let generation = UsbCValueExtractor.inferThunderboltGeneration(strings: UsbCValueExtractor.recursiveStrings(in: dictionary))
-            let dpAltMode = UsbCValueExtractor.bool(dictionary, keys: ["dp_alt_mode_active", "displayport_alt_mode", "dpAltModeActive", "displayport_active"]) ?? childNames.contains { UsbCDeviceKind.infer(fromDeviceName: $0) == .display }
+            let dpAltMode = UsbCValueExtractor.dpAltModeActive(in: dictionary) ?? childNames.contains { UsbCDeviceKind.infer(fromDeviceName: $0) == .display }
 
             return UsbCThunderboltPortRecord(
                 receptacleID: receptacle,
@@ -142,10 +140,8 @@ public enum UsbCSystemProfilerParser {
     static func thunderboltChildDeviceName(in object: Any) -> String? {
         let dictionaries = UsbCValueExtractor.recursiveDictionaries(in: object)
         for dictionary in dictionaries {
-            guard let items = UsbCValueExtractor.value(dictionary, keys: ["_items", "items", "devices"]) as? [Any] else { continue }
             // 跳过 bus 级字典本身的 device_name（常是主机名）；只认其 _items 条目。
-            for item in items {
-                guard let itemDictionary = item as? [String: Any] else { continue }
+            for itemDictionary in UsbCValueExtractor.dictionaries(dictionary, keys: childDictionaryKeys) {
                 let itemOwnName = UsbCValueExtractor.string(itemDictionary, keys: ["_name", "name"])?.lowercased() ?? ""
                 if itemOwnName.contains("port") || itemOwnName.contains("bus") { continue }
                 if let name = UsbCValueExtractor.string(itemDictionary, keys: ["device_name_key", "device_name", "deviceName", "_name", "name"]),
@@ -186,10 +182,10 @@ public enum UsbCSystemProfilerParser {
 
             guard (watts ?? 0) > 0 || (rawVoltage ?? 0) > 0 || (rawCurrent ?? 0) > 0 else { continue }
             adapters.append(
-                UsbCPowerAdapterInfo(
+                UsbCValueExtractor.makePowerAdapter(
                     watts: watts,
-                    voltageVolts: UsbCValueExtractor.normalizeVoltageVolts(rawVoltage),
-                    currentAmps: UsbCValueExtractor.normalizeCurrentAmps(rawCurrent),
+                    rawVoltage: rawVoltage,
+                    rawCurrent: rawCurrent,
                     description: description,
                     isWireless: isWireless,
                     physicalPortKey: nil,
