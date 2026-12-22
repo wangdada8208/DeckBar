@@ -12,13 +12,21 @@ struct QuotaCredentials: Sendable {
     }
 }
 
-struct QuotaCacheScan {
-    var windows: [AgentQuotaWindow]?
+struct QuotaCacheScan<Payload> {
+    var payload: Payload?
     var observedAt: Date?
     var sawUnreadable = false
+    var corruptCacheDiagnostic: String { payload == nil && sawUnreadable ? QuotaProviderSupport.corruptCacheDiagnostic : "" }
 }
 
 enum QuotaProviderSupport {
+    static let localCachePrefix = "本地缓存"
+    static let corruptCacheDiagnostic = "，且本地额度缓存损坏"
+
+    static func isInstalled(fileSystem: any QuotaFileSystem, directories: [String], files: [String]) -> Bool {
+        directories.contains { fileSystem.directoryExists(atPath: $0) } || files.contains { fileSystem.fileExists(atPath: $0) }
+    }
+
     /// Shared fetch guards: not-installed / no-credentials / expired-credentials.
     static func guardSnapshot(
         for provider: any AgentQuotaProvider,
@@ -44,7 +52,8 @@ enum QuotaProviderSupport {
         containerKeys: [String] = [],
         accessTokenKeys: [String],
         refreshTokenKeys: [String] = ["refresh_token", "refreshToken"],
-        expiryKeys: [String] = ["expires_at", "expiresAt", "expiry", "expires"]
+        expiryKeys: [String] = ["expires_at", "expiresAt", "expiry", "expires"],
+        enrich: ((inout QuotaCredentials, [String: Any]) -> Void)? = nil
     ) -> QuotaCredentials? {
         for path in paths {
             guard let text = fileSystem.readText(atPath: path, maxBytes: 128 * 1024),
@@ -56,36 +65,32 @@ enum QuotaProviderSupport {
             if let refreshToken { secrets.append(refreshToken) }
             let expiry = expiryKeys.lazy.compactMap { QuotaDateParser.parse(container[$0]) }.first
                 ?? QuotaJWTParser.expirationDate(for: token)
-            return QuotaCredentials(
+            var credentials = QuotaCredentials(
                 accessToken: token,
                 expiresAt: expiry,
                 secrets: secrets,
                 refreshTokenPresent: refreshToken != nil
             )
+            enrich?(&credentials, container)
+            return credentials
         }
         return nil
     }
 
-    static func scanWindowCaches(
-        fileSystem: any QuotaFileSystem,
-        paths: [String],
-        parse: (Data) -> [AgentQuotaWindow]
-    ) -> QuotaCacheScan {
-        var scan = QuotaCacheScan()
+    static func scanCaches<Payload>(fileSystem: any QuotaFileSystem, paths: [String], parse: (Data) -> Payload?) -> QuotaCacheScan<Payload> {
+        var scan = QuotaCacheScan<Payload>()
         for path in paths where fileSystem.fileExists(atPath: path) {
-            guard let data = fileSystem.readFile(atPath: path, maxBytes: 512 * 1024) else {
+            guard let data = fileSystem.readFile(atPath: path, maxBytes: 512 * 1024), let payload = parse(data) else {
                 scan.sawUnreadable = true
                 continue
             }
-            let windows = parse(data)
-            if !windows.isEmpty {
-                scan.windows = windows
-                scan.observedAt = fileSystem.modificationDate(atPath: path)
-                return scan
-            }
-            scan.sawUnreadable = true
+            return QuotaCacheScan(payload: payload, observedAt: fileSystem.modificationDate(atPath: path), sawUnreadable: scan.sawUnreadable)
         }
         return scan
+    }
+
+    static func localCacheSnapshot(for provider: any AgentQuotaProvider, scan: QuotaCacheScan<[AgentQuotaWindow]>, now: Date) -> AgentQuotaSnapshot? {
+        scan.payload.flatMap { snapshot(for: provider, windows: $0, now: now, prefix: localCachePrefix, updatedAt: scan.observedAt ?? now) }
     }
 
     static func snapshot(
@@ -160,6 +165,19 @@ enum QuotaProviderSupport {
             }
             return provider.snapshot(status: .unavailable, summary: "\(provider.displayName) 用量接口返回格式无法识别" + suffix, updatedAt: now)
         }
+    }
+
+    static func fetchOnlineOrFallback(
+        for provider: any AgentQuotaProvider, httpClient: any QuotaHTTPClient, request: QuotaHTTPRequest,
+        secrets: [String], now: @Sendable () -> Date, parseWindows: @Sendable (Data) -> [AgentQuotaWindow]
+    ) async -> (snapshot: AgentQuotaSnapshot?, problem: String?) {
+        let result = await httpClient.send(request)
+        if case .success(let response) = result, response.statusCode == 401 {
+            return (provider.snapshot(status: .signedOut, summary: "\(provider.displayName) 登录状态已过期，请重新登录", updatedAt: now()), nil)
+        }
+        let online = onlineProblem(result: result, providerName: provider.displayName, parseWindows: parseWindows)
+        if let live = snapshot(for: provider, windows: online.windows, now: now(), secrets: secrets, updatedAt: now()) { return (live, nil) }
+        return (nil, online.problem)
     }
 
     /// Shared online-response handling for providers with a local fallback:

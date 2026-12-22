@@ -6,8 +6,18 @@ import SwiftUI
 struct ClipboardTabView: View {
     let model: DeckBarAppModel
 
-    @State private var searchText = ""
     @FocusState private var isSearchFocused: Bool
+
+    private var searchText: String {
+        model.clipboardSearchText
+    }
+
+    private var searchTextBinding: Binding<String> {
+        Binding(
+            get: { model.clipboardSearchText },
+            set: { model.clipboardSearchText = $0 }
+        )
+    }
 
     private var filteredEntries: [ClipboardEntry] {
         ClipboardHistoryStore(entries: model.visibleClipboardEntries).filtered(query: searchText)
@@ -42,6 +52,7 @@ struct ClipboardTabView: View {
                             ForEach(filteredEntries) { entry in
                                 ClipboardEntryCardView(
                                     entry: entry,
+                                    isPinLocked: !model.isFeatureUnlocked(.clipboardProFeatures),
                                     onCopy: { model.selectClipboardEntry(entry) },
                                     onTogglePin: { model.toggleClipboardPin(id: entry.id) },
                                     onDelete: { model.deleteClipboardEntry(id: entry.id) }
@@ -55,7 +66,16 @@ struct ClipboardTabView: View {
             }
             .scrollIndicators(.hidden)
         }
+        .onAppear {
+            consumePendingSearchFocus()
+        }
         .onChange(of: model.clipboardSearchFocusRequestID) { _, _ in
+            consumePendingSearchFocus()
+        }
+    }
+
+    private func consumePendingSearchFocus() {
+        if model.consumeClipboardSearchFocusRequest() {
             isSearchFocused = true
         }
     }
@@ -66,13 +86,13 @@ struct ClipboardTabView: View {
                 Image(systemName: DeckBarSymbols.search)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
-                TextField("搜索剪贴板或来源应用…", text: $searchText)
+                TextField("搜索剪贴板或来源应用…", text: searchTextBinding)
                     .textFieldStyle(.plain)
                     .font(.caption)
                     .focused($isSearchFocused)
                 if !searchText.isEmpty {
                     Button {
-                        searchText = ""
+                        model.clipboardSearchText = ""
                     } label: {
                         Image(systemName: DeckBarSymbols.close)
                             .font(.system(size: 8, weight: .bold))
@@ -163,13 +183,14 @@ struct ClipboardTabView: View {
             systemImage: searchText.isEmpty ? DeckBarSymbols.clipboard : DeckBarSymbols.search,
             buttonTitle: searchText.isEmpty ? nil : "清空搜索"
         ) {
-            searchText = ""
+            model.clipboardSearchText = ""
         }
     }
 }
 
 private struct ClipboardEntryCardView: View {
     let entry: ClipboardEntry
+    var isPinLocked: Bool = false
     let onCopy: () -> Void
     let onTogglePin: () -> Void
     let onDelete: () -> Void
@@ -189,18 +210,31 @@ private struct ClipboardEntryCardView: View {
                 .help("点按复制到剪贴板")
 
                 HStack(spacing: 4) {
-                    Button(action: onTogglePin) {
-                        Image(systemName: entry.isPinned ? DeckBarSymbols.pinFill : DeckBarSymbols.pin)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(entry.isPinned ? DeckBarTheme.accent : .secondary)
-                            .frame(width: 24, height: 24)
-                            .background(
-                                (entry.isPinned ? DeckBarTheme.accent.opacity(0.14) : Color.primary.opacity(0.06)),
-                                in: Circle()
+                    if isPinLocked {
+                        Button(action: onTogglePin) {
+                            DeckBarPill(
+                                text: "Pro",
+                                systemImage: DeckBarSymbols.pin,
+                                color: DeckBarTheme.amber,
+                                compact: true
                             )
+                        }
+                        .buttonStyle(DeckBarPressButtonStyle())
+                        .help("DeckBar Pro 能力：点击解锁剪贴板置顶、大图与自动粘贴")
+                    } else {
+                        Button(action: onTogglePin) {
+                            Image(systemName: entry.isPinned ? DeckBarSymbols.pinFill : DeckBarSymbols.pin)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(entry.isPinned ? DeckBarTheme.accent : .secondary)
+                                .frame(width: 24, height: 24)
+                                .background(
+                                    (entry.isPinned ? DeckBarTheme.accent.opacity(0.14) : Color.primary.opacity(0.06)),
+                                    in: Circle()
+                                )
+                        }
+                        .buttonStyle(DeckBarPressButtonStyle())
+                        .help(entry.isPinned ? "取消置顶" : "置顶")
                     }
-                    .buttonStyle(DeckBarPressButtonStyle())
-                    .help(entry.isPinned ? "取消置顶" : "置顶")
 
                     Button(action: onDelete) {
                         Image(systemName: DeckBarSymbols.trash)

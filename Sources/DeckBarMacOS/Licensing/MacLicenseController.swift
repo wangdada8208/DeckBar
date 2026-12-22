@@ -76,5 +76,9 @@ public final class MacLicenseController {
         currentLicense = nil
         activationError = nil
     }
+
+    public func clearActivationError() {
+        activationError = nil
+    }
 }
 #endif
