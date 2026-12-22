@@ -397,7 +397,7 @@ private actor QuotaFetchProbe {
     }
 }
 
-private struct CountingQuotaProvider: AgentQuotaProvider {
+private struct FreeTierCountingQuotaProvider: AgentQuotaProvider {
     let providerID = "counting-test"
     let displayName = "Counting Test"
     let probe: QuotaFetchProbe
@@ -488,7 +488,7 @@ final class FreeTierQuotaGatingTests: XCTestCase {
     func testFreeTierBlocksQuotaRefreshAlertsAndSyncsOnLicenseToggle() async throws {
         let probe = QuotaFetchProbe()
         let notifier = RecordingQuotaNotifier()
-        let quotaHub = AgentQuotaHub(providers: [CountingQuotaProvider(probe: probe)])
+        let quotaHub = AgentQuotaHub(providers: [FreeTierCountingQuotaProvider(probe: probe)])
         let tempStore = LicenseKeyFileStore(
             fileURL: FileManager.default.temporaryDirectory
                 .appendingPathComponent("DeckBarQuotaGateTest-\(UUID().uuidString)/license.key")
