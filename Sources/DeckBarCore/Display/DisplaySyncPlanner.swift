@@ -1,11 +1,12 @@
 public enum DisplaySyncPlanner {
     public static func synchronizedBrightnessPlan(
         displays: [DisplayItem],
-        target: NormalizedLevel
+        target: NormalizedLevel,
+        includeBuiltIn: Bool = true
     ) -> [DisplayID: NormalizedLevel] {
         Dictionary(
             displays
-                .filter { $0.isOnline }
+                .filter { $0.isOnline && (includeBuiltIn || !$0.isBuiltIn) }
                 .map { ($0.id, target) },
             uniquingKeysWith: { _, latest in latest }
         )

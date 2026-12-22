@@ -109,10 +109,22 @@ public actor DeckBarCoordinator {
     }
 
     @discardableResult
-    public func synchronizeBrightness(target requestedTarget: NormalizedLevel? = nil) async throws -> Int {
+    public func synchronizeBrightness(
+        target requestedTarget: NormalizedLevel? = nil,
+        includeBuiltIn: Bool = true
+    ) async throws -> Int {
         let target = requestedTarget ?? DisplaySyncPlanner.preferredSyncTarget(displays: state.displays)
         guard let target else { return 0 }
-        let plan = DisplaySyncPlanner.synchronizedBrightnessPlan(displays: state.displays, target: target)
+        if !includeBuiltIn {
+            for index in state.displays.indices where state.displays[index].isBuiltIn && state.displays[index].isOnline {
+                state.displays[index].brightness = target
+            }
+        }
+        let plan = DisplaySyncPlanner.synchronizedBrightnessPlan(
+            displays: state.displays,
+            target: target,
+            includeBuiltIn: includeBuiltIn
+        )
         var firstError: Error?
         var successfulCount = 0
 

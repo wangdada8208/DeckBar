@@ -4,7 +4,7 @@ import Foundation
 @MainActor
 final class MacPollingScheduler {
     enum Job: Hashable {
-        case telemetry, power, quota, bluetooth, updates
+        case telemetry, power, quota, bluetooth, updates, brightnessSync
     }
 
     private final class Entry {

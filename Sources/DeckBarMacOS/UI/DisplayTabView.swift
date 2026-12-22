@@ -38,13 +38,27 @@ struct DisplayTabView: View {
     }
 
     private var toolbar: some View {
-        HStack(spacing: 7) {
-            DeckBarSmallActionButton(title: "同步全部亮度", systemImage: DeckBarSymbols.update) {
-                model.synchronizeBrightness()
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 7) {
+                DeckBarSmallActionButton(title: "同步全部亮度", systemImage: DeckBarSymbols.update) {
+                    model.synchronizeBrightness()
+                }
+                Spacer()
+                DeckBarSmallActionButton(title: "重新识别", systemImage: DeckBarSymbols.display) {
+                    model.refreshDisplays()
+                }
             }
-            Spacer()
-            DeckBarSmallActionButton(title: "重新识别", systemImage: DeckBarSymbols.display) {
-                model.refreshDisplays()
+
+            DeckBarCard(padding: 10) {
+                DeckBarSettingToggle(
+                    title: "跟随内置屏自动同步亮度",
+                    detail: "内置屏或环境光亮度变化时自动同步外接屏",
+                    isOn: Binding(
+                        get: { model.displayControlSettings.continuousBrightnessSyncEnabled },
+                        set: { model.setContinuousBrightnessSyncEnabled($0) }
+                    ),
+                    compact: true
+                )
             }
         }
     }

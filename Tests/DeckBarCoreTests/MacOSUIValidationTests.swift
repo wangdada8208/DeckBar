@@ -384,4 +384,67 @@ final class PopoverFittingSizeTests: XCTestCase {
         }
     }
 }
+
+final class DisplayMediaKeyAndOSDUITests: XCTestCase {
+    @MainActor
+    func testOSDWindowIsBorderlessNonActivatingMouseIgnoringAndAllSpaces() {
+        _ = NSApplication.shared
+        let controller = DisplayOSDWindowController()
+        let frame = DisplayOSDWindowController.frame(
+            for: NSRect(x: 0, y: 0, width: 1920, height: 1080),
+            screenFrame: NSRect(x: 0, y: 0, width: 1920, height: 1080)
+        )
+        let window = controller.makeOSDWindow(for: frame)
+        XCTAssertEqual(window.styleMask, [.borderless])
+        XCTAssertFalse(window.canBecomeKey)
+        XCTAssertFalse(window.canBecomeMain)
+        XCTAssertTrue(window.ignoresMouseEvents)
+        XCTAssertFalse(window.isOpaque)
+        XCTAssertTrue(window.collectionBehavior.contains(.canJoinAllSpaces))
+        XCTAssertTrue(window.collectionBehavior.contains(.fullScreenAuxiliary))
+        XCTAssertEqual(frame.midX, 960, accuracy: 1.0)
+        XCTAssertEqual(frame.size, DisplayOSDWindowController.osdSize)
+    }
+
+    @MainActor
+    func testAppModelHandlesMediaKeyBrightnessVolumeAndMuteSteps() async {
+        let externalID = DisplayID(42)
+        let quotaHub = AgentQuotaHub(providers: [])
+        let backend = MockDisplayBackend(displays: [
+            DisplayItem(id: DisplayID(1), name: "Built-in", isBuiltIn: true, isOnline: true,
+                        controlMode: .appleNative, brightness: NormalizedLevel(0.5), volume: nil),
+            DisplayItem(id: externalID, name: "Studio Display", isBuiltIn: false, isOnline: true,
+                        controlMode: .ddcHardware, brightness: NormalizedLevel(0.5),
+                        volume: NormalizedLevel(0.4), isMuted: false)
+        ])
+        let coordinator = DeckBarCoordinator(
+            displayBackend: backend,
+            telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            agentQuotaHub: quotaHub
+        )
+        _ = await coordinator.refreshDisplays()
+        let model = DeckBarAppModel(
+            coordinator: coordinator,
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier()
+        )
+        model.start()
+        defer { model.stop() }
+        await model.publishState()
+
+        model.handleMediaKeyAction(.adjustBrightness(displayIDs: [externalID], deltaSteps: 1))
+        XCTAssertEqual(model.displays.cards.first(where: { $0.id == externalID })?.item.brightness.percent, 55)
+
+        model.handleMediaKeyAction(.adjustVolume(displayIDs: [externalID], deltaSteps: -1))
+        XCTAssertEqual(model.displays.cards.first(where: { $0.id == externalID })?.item.volume?.percent, 35)
+
+        model.handleMediaKeyAction(.toggleMute(displayIDs: [externalID]))
+        XCTAssertEqual(model.displays.cards.first(where: { $0.id == externalID })?.item.isMuted, true)
+
+        model.handleMediaKeyAction(.adjustVolume(displayIDs: [externalID], deltaSteps: 1))
+        XCTAssertEqual(model.displays.cards.first(where: { $0.id == externalID })?.item.volume?.percent, 40)
+        XCTAssertEqual(model.displays.cards.first(where: { $0.id == externalID })?.item.isMuted, false)
+    }
+}
 #endif

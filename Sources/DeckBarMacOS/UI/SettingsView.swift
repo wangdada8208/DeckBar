@@ -20,6 +20,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: DeckBarTheme.cardSpacing) {
                     proLicenseSection
                     startupSection
+                    displayControlSection
                     menuBarSection
                     protectionIndicatorSection
                     clipboardSection
@@ -34,6 +35,7 @@ struct SettingsView: View {
         }
         .onAppear {
             model.refreshUpdateAuthenticationStatus()
+            model.refreshAccessibilityStatus()
         }
     }
 
@@ -148,6 +150,116 @@ struct SettingsView: View {
                 detail: "登录这台 Mac 后自动打开 DeckBar。",
                 isOn: Binding(get: { model.launchAtLogin }, set: { model.toggleLaunchAtLogin($0) })
             )
+        }
+    }
+
+    private var displayControlSection: some View {
+        SettingsSection(title: "显示器控制", systemImage: DeckBarSymbols.display, color: DeckBarTheme.accent) {
+            VStack(alignment: .leading, spacing: 9) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        DeckBarTextPair(
+                            title: "媒体键控制外接显示器",
+                            detail: "使用键盘亮度键、音量键与静音键直接调节外接屏。",
+                            prominent: true
+                        )
+                        Spacer(minLength: 4)
+                        DeckBarSwitch(isOn: Binding(
+                            get: { model.displayControlSettings.mediaKeysEnabled },
+                            set: { model.setMediaKeysEnabled($0) }
+                        ))
+                    }
+
+                    if model.displayControlSettings.mediaKeysEnabled {
+                        HStack(spacing: 6) {
+                            DeckBarPill(
+                                text: mediaKeyStatusBadgeText,
+                                color: mediaKeyStatusBadgeColor
+                            )
+                            Spacer()
+                        }
+
+                        if model.mediaKeyTapStatus == .needsAccessibilityPermission || !model.isAccessibilityTrusted {
+                            HStack(spacing: 8) {
+                                Text("需要系统「辅助功能」权限以接管键盘媒体键")
+                                    .font(.caption2)
+                                    .foregroundStyle(DeckBarTheme.amber)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer()
+                                Button("打开系统设置") {
+                                    model.openAccessibilitySettings()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                        }
+                    }
+                }
+
+                Divider().opacity(0.35)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    DeckBarTextPair(
+                        title: "媒体键作用范围",
+                        detail: "指向内置屏时自动透传给系统原生处理。",
+                        prominent: true
+                    )
+                    Picker("", selection: Binding(
+                        get: { model.displayControlSettings.mediaKeyTargetMode },
+                        set: { model.setMediaKeyTargetMode($0) }
+                    )) {
+                        Text("指针所在屏").tag(DisplayMediaKeyTargetMode.displayUnderPointer)
+                        Text("全部外接屏").tag(DisplayMediaKeyTargetMode.allExternalDisplays)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                }
+
+                Divider().opacity(0.35)
+
+                DeckBarSettingToggle(
+                    title: "显示悬浮调节提示 (OSD)",
+                    detail: "键盘调节外接屏亮度或音量时，在对应屏幕显示浮动提示条。",
+                    isOn: Binding(
+                        get: { model.displayControlSettings.floatingOSDEnabled },
+                        set: { model.setFloatingOSDEnabled($0) }
+                    )
+                )
+
+                Divider().opacity(0.35)
+
+                DeckBarSettingToggle(
+                    title: "自动同步内置屏亮度",
+                    detail: "环境光或按键改变内置屏亮度时，自动同步所有外接屏；黑屏或休眠时自动暂停。",
+                    isOn: Binding(
+                        get: { model.displayControlSettings.continuousBrightnessSyncEnabled },
+                        set: { model.setContinuousBrightnessSyncEnabled($0) }
+                    )
+                )
+            }
+        }
+    }
+
+    private var mediaKeyStatusBadgeText: String {
+        switch model.mediaKeyTapStatus {
+        case .active:
+            return "媒体键已生效"
+        case .needsAccessibilityPermission:
+            return "需要辅助功能权限"
+        case .disabled:
+            return "已关闭"
+        }
+    }
+
+    private var mediaKeyStatusBadgeColor: Color {
+        switch model.mediaKeyTapStatus {
+        case .active:
+            return DeckBarTheme.green
+        case .needsAccessibilityPermission:
+            return DeckBarTheme.amber
+        case .disabled:
+            return .secondary
         }
     }
 

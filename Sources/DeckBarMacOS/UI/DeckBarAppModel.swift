@@ -43,6 +43,8 @@ final class DeckBarAppModel {
     private(set) var isRefreshingBluetooth = false
     private(set) var mouseScrollSettings: MouseScrollSettings
     private(set) var mouseScrollTapStatus: MouseScrollTapStatus = .disabled
+    private(set) var displayControlSettings: DisplayControlSettings
+    private(set) var mediaKeyTapStatus: MediaKeyTapStatus = .disabled
     private(set) var isAccessibilityTrusted = false
     private(set) var clipboardEntries: [ClipboardEntry] = []
     private(set) var clipboardSettings: ClipboardSettings
@@ -99,6 +101,9 @@ final class DeckBarAppModel {
     private var updateConfigurationTask: Task<Void, Never>?
     private var volumeMonitor: MacVolumeMountMonitor?
     private var mouseScrollController: MacMouseScrollController?
+    private var mediaKeyController: MacMediaKeyController?
+    private var osdWindowController: DisplayOSDWindowController?
+    private let nativeBrightnessReader: NativeBrightnessController?
     private var clipboardMonitor: MacClipboardMonitor?
     private var hotKeyManager: MacGlobalHotKeyManager?
     @ObservationIgnored private var isPopoverOpen = false
@@ -122,6 +127,8 @@ final class DeckBarAppModel {
         let interval: Duration
     }
     @ObservationIgnored private var optimisticLevels: [LiveControl: NormalizedLevel] = [:]
+    @ObservationIgnored private var optimisticMutes: [DisplayID: Bool] = [:]
+    @ObservationIgnored private var brightnessSyncEngine = ContinuousBrightnessSyncEngine()
     private let displayWriter = LatestValueWriter<LiveControl, NormalizedLevel>()
 
     let airPodsHighStereo: MacAirPodsHighStereoController
@@ -220,6 +227,7 @@ final class DeckBarAppModel {
         self.quotaNotifier = quotaNotifier
         self.updateService = updateService ?? Self.makeDefaultUpdateService()
         self.enablesLiveHardwareMonitors = enablesLiveHardwareMonitors
+        self.nativeBrightnessReader = enablesLiveHardwareMonitors ? NativeBrightnessController() : nil
         self.licenseController = licenseController ?? MacLicenseController()
         airPodsHighStereo = MacAirPodsHighStereoController(defaults: enablesLiveHardwareMonitors ? .standard : nil)
         protectionIndicator = MacProtectionIndicatorController(
@@ -244,6 +252,14 @@ final class DeckBarAppModel {
             reverseExternalMouseScroll: Self.boolDefault(defaults, "mouseScroll.reverseExternal", fallback: false),
             smoothMouseScrollEnabled: Self.boolDefault(defaults, "mouseScroll.smoothEnabled", fallback: false),
             smoothScrollStrength: defaults.object(forKey: "mouseScroll.smoothStrength") as? Double ?? MouseScrollSettings.defaultStrength
+        )
+        let savedTargetMode = defaults.string(forKey: "displayControl.mediaKeyTargetMode")
+            .flatMap(DisplayMediaKeyTargetMode.init(rawValue:)) ?? .displayUnderPointer
+        displayControlSettings = DisplayControlSettings(
+            mediaKeysEnabled: Self.boolDefault(defaults, "displayControl.mediaKeysEnabled", fallback: false),
+            mediaKeyTargetMode: savedTargetMode,
+            floatingOSDEnabled: Self.boolDefault(defaults, "displayControl.floatingOSDEnabled", fallback: true),
+            continuousBrightnessSyncEnabled: Self.boolDefault(defaults, "displayControl.continuousBrightnessSyncEnabled", fallback: false)
         )
         clipboardSettings = ClipboardSettings(
             isRecordingEnabled: Self.boolDefault(defaults, "clipboard.recordingEnabled", fallback: true),
@@ -336,6 +352,9 @@ final class DeckBarAppModel {
         publishPending = false
         volumeMonitor?.stop()
         mouseScrollController?.stop()
+        mediaKeyController?.stop()
+        osdWindowController?.hideAll()
+        brightnessSyncEngine.reset()
         clipboardMonitor?.stop()
         hotKeyManager?.stop()
     }
@@ -428,8 +447,22 @@ final class DeckBarAppModel {
     }
 
     func setMuted(displayID: DisplayID, muted: Bool) {
-        runCoordinatorAction {
-            try await self.coordinator.setMuted(muted, for: displayID)
+        optimisticMutes[displayID] = muted
+        if let card = displays.cards.first(where: { $0.id == displayID }) {
+            card.apply(withOptimisticLevels(card.item))
+        }
+        spawn {
+            do {
+                try await coordinator.setMuted(muted, for: displayID)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            optimisticMutes[displayID] = nil
+            await publishState()
+            if let item = latestState.displays.first(where: { $0.id == displayID }),
+               let card = displays.cards.first(where: { $0.id == displayID }) {
+                card.apply(withOptimisticLevels(item))
+            }
         }
     }
 
@@ -591,6 +624,51 @@ final class DeckBarAppModel {
         applyMouseScrollConfiguration()
     }
 
+    func setMediaKeysEnabled(_ enabled: Bool) {
+        applyBool(
+            enabled,
+            isEnabled: { self.displayControlSettings.mediaKeysEnabled },
+            set: { self.displayControlSettings.mediaKeysEnabled = $0 },
+            key: "displayControl.mediaKeysEnabled"
+        ) {
+            self.applyMediaKeyConfiguration()
+        }
+    }
+
+    func setMediaKeyTargetMode(_ mode: DisplayMediaKeyTargetMode) {
+        guard displayControlSettings.mediaKeyTargetMode != mode else { return }
+        displayControlSettings.mediaKeyTargetMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: "displayControl.mediaKeyTargetMode")
+        applyMediaKeyConfiguration()
+    }
+
+    func setFloatingOSDEnabled(_ enabled: Bool) {
+        applyBool(
+            enabled,
+            isEnabled: { self.displayControlSettings.floatingOSDEnabled },
+            set: { self.displayControlSettings.floatingOSDEnabled = $0 },
+            key: "displayControl.floatingOSDEnabled"
+        ) {
+            if !enabled {
+                self.osdWindowController?.hideAll()
+            }
+        }
+    }
+
+    func setContinuousBrightnessSyncEnabled(_ enabled: Bool) {
+        applyBool(
+            enabled,
+            isEnabled: { self.displayControlSettings.continuousBrightnessSyncEnabled },
+            set: { self.displayControlSettings.continuousBrightnessSyncEnabled = $0 },
+            key: "displayControl.continuousBrightnessSyncEnabled"
+        ) {
+            if !enabled {
+                self.brightnessSyncEngine.reset()
+            }
+            self.updateBrightnessSyncSchedule()
+        }
+    }
+
     func refreshAccessibilityStatus() {
         guard enablesLiveHardwareMonitors else { return }
         let trusted = MacAccessibilityPermission.isTrusted()
@@ -598,6 +676,7 @@ final class DeckBarAppModel {
             isAccessibilityTrusted = trusted
         }
         applyMouseScrollConfiguration()
+        applyMediaKeyConfiguration()
     }
 
     func openAccessibilitySettings() {
@@ -915,6 +994,7 @@ final class DeckBarAppModel {
         var item = item
         if let level = optimisticLevels[.brightness(item.id)] { item.brightness = level }
         if let level = optimisticLevels[.volume(item.id)], item.supportsVolume { item.volume = level }
+        if let muted = optimisticMutes[item.id], item.supportsVolume { item.isMuted = muted }
         return item
     }
 
@@ -980,8 +1060,17 @@ final class DeckBarAppModel {
         if mouseScrollController == nil {
             mouseScrollController = MacMouseScrollController()
         }
+        if mediaKeyController == nil {
+            mediaKeyController = MacMediaKeyController { [weak self] action, stepSize in
+                self?.handleMediaKeyAction(action, stepSize: stepSize)
+            }
+        }
+        if osdWindowController == nil {
+            osdWindowController = DisplayOSDWindowController()
+        }
         isAccessibilityTrusted = MacAccessibilityPermission.isTrusted()
         applyMouseScrollConfiguration()
+        applyMediaKeyConfiguration()
 
         if clipboardMonitor == nil {
             clipboardMonitor = MacClipboardMonitor { [weak self] entries in
@@ -1017,6 +1106,94 @@ final class DeckBarAppModel {
         if isAccessibilityTrusted != trusted {
             isAccessibilityTrusted = trusted
         }
+    }
+
+    private func applyMediaKeyConfiguration() {
+        guard enablesLiveHardwareMonitors, let mediaKeyController else {
+            let expected: MediaKeyTapStatus = displayControlSettings.mediaKeysEnabled
+                ? (isAccessibilityTrusted ? .active : .needsAccessibilityPermission)
+                : .disabled
+            if mediaKeyTapStatus != expected {
+                mediaKeyTapStatus = expected
+            }
+            return
+        }
+        let status = mediaKeyController.configure(
+            settings: displayControlSettings,
+            displays: latestState.displays
+        )
+        if mediaKeyTapStatus != status {
+            mediaKeyTapStatus = status
+        }
+        let trusted = MacAccessibilityPermission.isTrusted()
+        if isAccessibilityTrusted != trusted {
+            isAccessibilityTrusted = trusted
+        }
+    }
+
+    func handleMediaKeyAction(_ action: MediaKeyAction, stepSize: Double = 0.05) {
+        switch action {
+        case .adjustBrightness(let displayIDs, let deltaSteps):
+            for id in displayIDs {
+                guard let card = displays.cards.first(where: { $0.id == id }) else { continue }
+                let current = optimisticLevels[.brightness(id)] ?? card.item.brightness
+                let next = current.stepped(by: deltaSteps, stepSize: stepSize)
+                submitLevel(next.value, for: .brightness(id))
+                showOSDIfEnabled(DisplayOSDPayload(
+                    displayID: id,
+                    displayName: card.item.name,
+                    kind: .brightness,
+                    level: next,
+                    isMuted: false
+                ))
+            }
+
+        case .adjustVolume(let displayIDs, let deltaSteps):
+            for id in displayIDs {
+                guard let card = displays.cards.first(where: { $0.id == id }),
+                      let currentVolume = optimisticLevels[.volume(id)] ?? card.item.volume else {
+                    continue
+                }
+                let next = currentVolume.stepped(by: deltaSteps, stepSize: stepSize)
+                let wasMuted = optimisticMutes[id] ?? card.item.isMuted
+                let shouldUnmute = wasMuted && deltaSteps > 0
+                submitLevel(next.value, for: .volume(id))
+                if shouldUnmute {
+                    setMuted(displayID: id, muted: false)
+                }
+                showOSDIfEnabled(DisplayOSDPayload(
+                    displayID: id,
+                    displayName: card.item.name,
+                    kind: .volume,
+                    level: next,
+                    isMuted: shouldUnmute ? false : wasMuted
+                ))
+            }
+
+        case .toggleMute(let displayIDs):
+            for id in displayIDs {
+                guard let card = displays.cards.first(where: { $0.id == id }),
+                      card.item.supportsVolume else {
+                    continue
+                }
+                let currentMuted = optimisticMutes[id] ?? card.item.isMuted
+                let newMuted = !currentMuted
+                setMuted(displayID: id, muted: newMuted)
+                let volume = optimisticLevels[.volume(id)] ?? card.item.volume ?? .zero
+                showOSDIfEnabled(DisplayOSDPayload(
+                    displayID: id,
+                    displayName: card.item.name,
+                    kind: .volume,
+                    level: volume,
+                    isMuted: newMuted
+                ))
+            }
+        }
+    }
+
+    private func showOSDIfEnabled(_ payload: DisplayOSDPayload) {
+        guard displayControlSettings.floatingOSDEnabled, enablesLiveHardwareMonitors else { return }
+        osdWindowController?.show(payload: payload)
     }
 
     private func handleClipboardHotKeyTriggered() {
@@ -1067,6 +1244,48 @@ final class DeckBarAppModel {
         updateQuotaSchedule()
         updatePowerSchedule()
         updateBluetoothSchedule()
+        updateBrightnessSyncSchedule()
+    }
+
+    private func updateBrightnessSyncSchedule() {
+        let hasExternalDisplay = latestState.displays.contains { !$0.isBuiltIn && $0.isOnline }
+        let isBlackoutActive = externalOnlyModeRequested || latestState.builtInPanelSuppression != .none
+        guard isRunning,
+              enablesLiveHardwareMonitors,
+              displayControlSettings.continuousBrightnessSyncEnabled,
+              !samplingSuspended,
+              !isBlackoutActive,
+              hasExternalDisplay else {
+            polling.cancel(.brightnessSync)
+            return
+        }
+        polling.schedule(.brightnessSync, every: .seconds(1), tolerance: .milliseconds(250), firstDelay: .milliseconds(200)) { [weak self] in
+            await self?.pollContinuousBrightnessSync()
+        }
+    }
+
+    private func pollContinuousBrightnessSync() async {
+        let isBlackoutActive = externalOnlyModeRequested || latestState.builtInPanelSuppression != .none
+        let hasExternalDisplay = latestState.displays.contains { !$0.isBuiltIn && $0.isOnline }
+        let builtInID = latestState.displays.first(where: { $0.isBuiltIn && $0.isOnline })?.id
+        let builtInBrightness = builtInID.flatMap { id in
+            nativeBrightnessReader?.brightness(displayID: id.rawValue).map(NormalizedLevel.init)
+        }
+        guard let target = brightnessSyncEngine.evaluate(
+            builtInBrightness: builtInBrightness,
+            isEnabled: displayControlSettings.continuousBrightnessSyncEnabled,
+            isBlackoutActive: isBlackoutActive,
+            isSuspended: samplingSuspended,
+            hasOnlineExternalDisplay: hasExternalDisplay
+        ) else {
+            return
+        }
+        do {
+            _ = try await coordinator.synchronizeBrightness(target: target, includeBuiltIn: false)
+            await publishState()
+        } catch {
+            // Keep background sync silent on transient DDC errors; next change will retry.
+        }
     }
 
     private func updateBluetoothSchedule() {
@@ -1303,9 +1522,19 @@ final class DeckBarAppModel {
             let newState = snapshot.state
             let oldState = latestState
             latestState = newState
-            if oldState.displays != newState.displays { displays.apply(newState.displays.map(withOptimisticLevels)) }
+            if oldState.displays != newState.displays {
+                displays.apply(newState.displays.map(withOptimisticLevels))
+                mediaKeyController?.updateDisplays(newState.displays)
+                updateBrightnessSyncSchedule()
+            }
             if displayError != newState.displayError { displayError = newState.displayError }
-            if externalOnlyModeRequested != newState.externalOnlyModeRequested { externalOnlyModeRequested = newState.externalOnlyModeRequested }
+            if externalOnlyModeRequested != newState.externalOnlyModeRequested {
+                externalOnlyModeRequested = newState.externalOnlyModeRequested
+                updateBrightnessSyncSchedule()
+            }
+            if oldState.builtInPanelSuppression != newState.builtInPanelSuppression {
+                updateBrightnessSyncSchedule()
+            }
             if batteryStatus != newState.batteryStatus { batteryStatus = newState.batteryStatus }
             if powerKeep != newState.powerKeep { powerKeep = newState.powerKeep }
             if clamshellArmed != newState.clamshellArmed { clamshellArmed = newState.clamshellArmed }
