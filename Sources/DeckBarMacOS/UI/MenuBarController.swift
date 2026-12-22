@@ -134,7 +134,7 @@ final class MenuBarController: NSObject {
             pinModulesBeforeShow()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
     }
 
     @objc private func togglePopover(_ sender: Any?) {
@@ -144,7 +144,7 @@ final class MenuBarController: NSObject {
         } else {
             pinModulesBeforeShow()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            NSApp.activate(ignoringOtherApps: true)
+            NSApp.activate()
         }
     }
 }
