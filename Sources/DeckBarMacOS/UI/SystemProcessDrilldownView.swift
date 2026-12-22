@@ -103,7 +103,7 @@ struct SystemProcessDrilldownView: View {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 6)
                 .contentShape(Capsule())
-                .deckBarGlass(in: Capsule(), interactive: true)
+                .deckBarSurface(in: Capsule(), interactive: true, tier: .control)
             }
             .buttonStyle(DeckBarPressButtonStyle())
 
@@ -178,7 +178,7 @@ struct SystemProcessDrilldownView: View {
             }
             .scrollIndicators(.hidden)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .deckBarGlass(in: RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous))
+            .deckBarSurface(in: DeckBarTheme.roundedRect(DeckBarTheme.cardCornerRadius), tier: .card)
         } else if category == .network {
             switch controller.snapshot.networkStatus {
             case .unavailable(let reason):
@@ -274,7 +274,7 @@ private struct CategorySwitcherBar: View {
                                             lineWidth: 0.8
                                         )
                                 )
-                                .deckBarNativeGlass(in: Capsule(), tint: categoryTint(category).opacity(0.35))
+                                .deckBarSurface(in: Capsule(), tint: categoryTint(category).opacity(0.35), tier: .prominent)
                                 .matchedGeometryEffect(id: "selected-process-category", in: namespaceID)
                         }
                         HStack(spacing: 4) {
@@ -297,7 +297,7 @@ private struct CategorySwitcherBar: View {
             }
         }
         .padding(3)
-        .deckBarGlass(in: Capsule())
+        .deckBarSurface(in: Capsule(), tier: .card)
         .frame(height: 30)
     }
 
@@ -387,10 +387,10 @@ private struct ProcessUsageRow: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            DeckBarTheme.roundedRect(DeckBarTheme.innerCornerRadius)
                 .fill(isHovered ? Color.primary.opacity(0.06) : Color.clear)
         )
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(DeckBarTheme.roundedRect(DeckBarTheme.innerCornerRadius))
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.14)) {
                 isHovered = hovering
@@ -406,13 +406,13 @@ private struct ProcessUsageRow: View {
                 .interpolation(.high)
                 .aspectRatio(1, contentMode: .fit)
                 .frame(width: 20, height: 20)
-                .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                .clipShape(DeckBarTheme.roundedRect(DeckBarTheme.iconSlotCornerRadius))
         } else {
             Image(systemName: DeckBarSymbols.processFallback)
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .frame(width: 20, height: 20)
-                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .background(Color.primary.opacity(0.07), in: DeckBarTheme.roundedRect(DeckBarTheme.iconSlotCornerRadius))
         }
     }
 }
@@ -463,9 +463,9 @@ private struct ProcessFeedbackPill: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(color.opacity(0.12), in: DeckBarTheme.roundedRect(DeckBarTheme.innerCornerRadius))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            DeckBarTheme.roundedRect(DeckBarTheme.innerCornerRadius)
                 .strokeBorder(color.opacity(0.22), lineWidth: 0.7)
         )
     }

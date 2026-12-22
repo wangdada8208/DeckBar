@@ -45,7 +45,7 @@ struct PeripheralsTabView: View {
                 }
                 .frame(width: 28, height: 28)
                 .contentShape(Circle())
-                .deckBarGlass(in: Circle(), interactive: true)
+                .deckBarSurface(in: Circle(), interactive: true, tier: .control)
             }
             .buttonStyle(DeckBarPressButtonStyle())
             .disabled(isAnyRefreshing)
@@ -99,7 +99,7 @@ struct PeripheralsTabView: View {
                 }
                 .padding(9)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(color.opacity(0.11), in: DeckBarTheme.roundedRect(DeckBarTheme.innerCornerRadius))
             }
 
             if model.externalVolumes.isEmpty {
@@ -145,7 +145,7 @@ struct PeripheralsTabView: View {
                 DeckBarCard(padding: 10) {
                     VStack(spacing: 9) {
                         ForEach(Array(model.bluetoothPeripherals.enumerated()), id: \.element.id) { index, device in
-                            if index > 0 { Divider().opacity(0.32) }
+                            if index > 0 { DeckBarDivider() }
                             BluetoothBatteryRowView(device: device)
                         }
                     }
@@ -173,7 +173,7 @@ struct PeripheralsTabView: View {
                         ),
                         compact: true
                     )
-                    Divider().opacity(0.32)
+                    DeckBarDivider()
                     DeckBarSettingToggle(
                         title: "鼠标平滑滚动",
                         detail: "将离散滚轮刻度转为流畅的逐帧滚动",
@@ -244,9 +244,9 @@ struct PeripheralsTabView: View {
         }
         .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DeckBarTheme.amber.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(DeckBarTheme.amber.opacity(0.11), in: DeckBarTheme.roundedRect(DeckBarTheme.innerCornerRadius))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            DeckBarTheme.roundedRect(DeckBarTheme.innerCornerRadius)
                 .strokeBorder(DeckBarTheme.amber.opacity(0.22), lineWidth: 0.8)
         )
     }
@@ -321,7 +321,7 @@ private struct ExternalVolumeCardView: View {
                     }
                     .padding(7)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(DeckBarTheme.amber.opacity(0.11), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(DeckBarTheme.amber.opacity(0.11), in: DeckBarTheme.roundedRect(DeckBarTheme.compactCornerRadius))
                 }
             }
         }

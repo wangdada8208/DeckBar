@@ -70,7 +70,7 @@ struct UsbCPortCardView: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(protocolColor)
                         .frame(width: 32, height: 32)
-                        .background(protocolColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .background(protocolColor.opacity(0.14), in: DeckBarTheme.roundedRect(DeckBarTheme.innerCornerRadius))
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(portTitle)
@@ -256,7 +256,7 @@ struct UsbCPortCardView: View {
         .foregroundStyle(isCritical ? DeckBarTheme.red : DeckBarTheme.amber)
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background((isCritical ? DeckBarTheme.red : DeckBarTheme.amber).opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .background((isCritical ? DeckBarTheme.red : DeckBarTheme.amber).opacity(0.12), in: DeckBarTheme.roundedRect(DeckBarTheme.innerCornerRadius))
     }
 }
 #endif

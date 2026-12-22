@@ -9,8 +9,17 @@ enum DeckBarTheme {
     static let maximumWindowHeight: CGFloat = 520
     static let outerPadding: CGFloat = 14
     static let cardSpacing: CGFloat = 10
+    static let iconSlotCornerRadius: CGFloat = 5
+    static let compactCornerRadius: CGFloat = 7
+    static let innerCornerRadius: CGFloat = 10
+    static let overlayCornerRadius: CGFloat = 12
     static let cardCornerRadius: CGFloat = 16
     static let tileCornerRadius: CGFloat = 17
+    static let dividerOpacity: Double = 0.35
+
+    static func roundedRect(_ cornerRadius: CGFloat) -> RoundedRectangle {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    }
 
     static let accent = Color(red: 0.36, green: 0.61, blue: 1.0)
     static let cyan = Color(red: 0.26, green: 0.78, blue: 0.88)
@@ -18,6 +27,9 @@ enum DeckBarTheme {
     static let green = Color(red: 0.27, green: 0.82, blue: 0.48)
     static let amber = Color(red: 1.0, green: 0.68, blue: 0.24)
     static let red = Color(red: 1.0, green: 0.36, blue: 0.34)
+    static let brightnessSliderTint = Color(red: 1.0, green: 0.79, blue: 0.35)
+    static let volumeSliderTint = Color(red: 0.48, green: 0.69, blue: 1.0)
+    static let sliderIconTint = Color(red: 0.12, green: 0.18, blue: 0.28)
 
     static let cardFill = Color.primary.opacity(0.048)
 
@@ -78,7 +90,50 @@ private struct DeckBarGlassFill<ShapeType: InsettableShape>: View {
     }
 }
 
+enum DeckBarSurfaceTier: Equatable, Sendable {
+    /// Outer cards, list containers, and segmented tracks rendered with
+    /// `DeckBarGlassFill` so dense text and nested controls remain legible
+    /// without stacking nested macOS 26 `glassEffect` layers.
+    case card
+
+    /// Nested interactive controls inside native glass surfaces rendered with
+    /// `DeckBarGlassFill` to avoid nested `glassEffect` stacking.
+    case embedded
+
+    /// Interactive buttons and toolbar controls that adopt native macOS 26
+    /// `glassEffect` with automatic `DeckBarGlassFill` fallback on older OS.
+    case control
+
+    /// Prominent floating surfaces (quick action tiles, update/clamshell
+    /// banners, error toasts, active segmented pills) that adopt native
+    /// macOS 26 `glassEffect` with automatic `DeckBarGlassFill` fallback.
+    case prominent
+
+    var usesNativeGlass: Bool {
+        switch self {
+        case .card, .embedded:
+            return false
+        case .control, .prominent:
+            return true
+        }
+    }
+}
+
 extension View {
+    @ViewBuilder
+    func deckBarSurface<ShapeType: InsettableShape>(
+        in shape: ShapeType,
+        tint: Color? = nil,
+        interactive: Bool = false,
+        tier: DeckBarSurfaceTier = .card
+    ) -> some View {
+        if tier.usesNativeGlass {
+            self.deckBarNativeGlass(in: shape, tint: tint, interactive: interactive)
+        } else {
+            self.deckBarGlass(in: shape, tint: tint, interactive: interactive)
+        }
+    }
+
     func deckBarGlass<ShapeType: InsettableShape>(
         in shape: ShapeType,
         tint: Color? = nil,
@@ -148,6 +203,13 @@ struct DeckBarPressButtonStyle: ButtonStyle {
     }
 }
 
+struct DeckBarDivider: View {
+    var body: some View {
+        Divider()
+            .opacity(DeckBarTheme.dividerOpacity)
+    }
+}
+
 struct DeckBarCard<Content: View>: View {
     private let padding: CGFloat
     private let content: Content
@@ -161,7 +223,7 @@ struct DeckBarCard<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .deckBarGlass(in: RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous))
+            .deckBarSurface(in: DeckBarTheme.roundedRect(DeckBarTheme.cardCornerRadius), tier: .card)
     }
 }
 
@@ -300,7 +362,7 @@ struct DeckBarGlassTextButton: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .contentShape(Capsule())
-            .deckBarGlass(in: Capsule(), interactive: true)
+            .deckBarSurface(in: Capsule(), interactive: true, tier: .control)
         }
         .buttonStyle(DeckBarPressButtonStyle())
         .disabled(disabled)
@@ -443,16 +505,12 @@ struct DeckBarIconButton: View {
 
     var body: some View {
         Button(action: action) {
-            let icon = Image(systemName: systemImage)
+            Image(systemName: systemImage)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Color.primary.opacity(0.86))
                 .frame(width: 29, height: 29)
                 .contentShape(Circle())
-            if nativeGlass {
-                icon.deckBarNativeGlass(in: Circle(), interactive: true)
-            } else {
-                icon.deckBarGlass(in: Circle(), interactive: true)
-            }
+                .deckBarSurface(in: Circle(), interactive: true, tier: nativeGlass ? .control : .embedded)
         }
         .buttonStyle(DeckBarPressButtonStyle())
         .help(helpText)
@@ -475,7 +533,7 @@ struct DeckBarSmallActionButton: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .contentShape(Capsule())
-            .deckBarGlass(in: Capsule(), interactive: true)
+            .deckBarSurface(in: Capsule(), interactive: true, tier: .control)
         }
         .buttonStyle(DeckBarPressButtonStyle())
     }
@@ -524,7 +582,7 @@ struct ControlCenterSlider: View {
                     HStack {
                         Image(systemName: systemImage)
                             .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(Color(red: 0.12, green: 0.18, blue: 0.28))
+                            .foregroundStyle(DeckBarTheme.sliderIconTint)
                             .frame(width: 22, height: 22)
                             .background(.white.opacity(0.94), in: Circle())
                             .overlay(
@@ -634,7 +692,7 @@ struct LiveAreaChart: View {
             context.stroke(linePath, with: .color(color.opacity(0.95)), lineWidth: 1.7)
         }
         .frame(height: height)
-        .background(color.opacity(0.055), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .background(color.opacity(0.055), in: DeckBarTheme.roundedRect(DeckBarTheme.compactCornerRadius))
     }
 }
 
@@ -686,9 +744,9 @@ struct InfoBanner: View {
         }
         .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(color.opacity(0.11), in: DeckBarTheme.roundedRect(DeckBarTheme.innerCornerRadius))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            DeckBarTheme.roundedRect(DeckBarTheme.innerCornerRadius)
                 .strokeBorder(color.opacity(0.18), lineWidth: 0.8)
         )
     }

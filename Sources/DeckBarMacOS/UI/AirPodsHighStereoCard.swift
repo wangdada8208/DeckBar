@@ -179,7 +179,7 @@ struct AirPodsHighStereoCard: View {
             .padding(7)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background((amber ? DeckBarTheme.amber : Color.secondary).opacity(0.11),
-                        in: RoundedRectangle(cornerRadius: 7))
+                        in: DeckBarTheme.roundedRect(DeckBarTheme.compactCornerRadius))
     }
 }
 #endif

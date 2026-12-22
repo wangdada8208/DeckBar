@@ -218,7 +218,7 @@ private struct BentoMetricCard<Content: View>: View {
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(tint)
                     .frame(width: 20, height: 20)
-                    .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .background(tint.opacity(0.14), in: DeckBarTheme.roundedRect(DeckBarTheme.iconSlotCornerRadius))
                 Text(title)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
@@ -233,14 +233,15 @@ private struct BentoMetricCard<Content: View>: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
-        .contentShape(RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous))
-        .deckBarGlass(
-            in: RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous),
+        .contentShape(DeckBarTheme.roundedRect(DeckBarTheme.cardCornerRadius))
+        .deckBarSurface(
+            in: DeckBarTheme.roundedRect(DeckBarTheme.cardCornerRadius),
             tint: tint.opacity(isHovered ? 0.55 : 0.35),
-            interactive: action != nil && isHovered
+            interactive: action != nil && isHovered,
+            tier: .card
         )
         .overlay(
-            RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous)
+            DeckBarTheme.roundedRect(DeckBarTheme.cardCornerRadius)
                 .strokeBorder(tint.opacity(isHovered && action != nil ? 0.32 : 0), lineWidth: 1)
         )
         .onHover { hovering in
@@ -315,7 +316,7 @@ private struct SensorCapsule: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity)
-        .deckBarGlass(in: Capsule())
+        .deckBarSurface(in: Capsule(), tier: .card)
     }
 }
 
@@ -330,7 +331,7 @@ private struct PowerSummaryCard: View {
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(tint)
                     .frame(width: 20, height: 20)
-                    .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .background(tint.opacity(0.14), in: DeckBarTheme.roundedRect(DeckBarTheme.iconSlotCornerRadius))
                 Text(stateTitle)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.primary.opacity(0.9))
@@ -367,9 +368,10 @@ private struct PowerSummaryCard: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .deckBarGlass(
-            in: RoundedRectangle(cornerRadius: DeckBarTheme.cardCornerRadius, style: .continuous),
-            tint: tint.opacity(0.32)
+        .deckBarSurface(
+            in: DeckBarTheme.roundedRect(DeckBarTheme.cardCornerRadius),
+            tint: tint.opacity(0.32),
+            tier: .card
         )
     }
 

@@ -384,4 +384,63 @@ final class PopoverFittingSizeTests: XCTestCase {
         }
     }
 }
+
+final class DeckBarThemeTokenTests: XCTestCase {
+    func testCornerRadiusScaleIsMonotonicAndContinuous() {
+        let radii: [CGFloat] = [
+            DeckBarTheme.iconSlotCornerRadius,
+            DeckBarTheme.compactCornerRadius,
+            DeckBarTheme.innerCornerRadius,
+            DeckBarTheme.overlayCornerRadius,
+            DeckBarTheme.cardCornerRadius,
+            DeckBarTheme.tileCornerRadius
+        ]
+        XCTAssertEqual(radii, [5, 7, 10, 12, 16, 17])
+
+        for radius in radii {
+            let shape = DeckBarTheme.roundedRect(radius)
+            XCTAssertEqual(shape.style, .continuous)
+            XCTAssertEqual(shape.cornerSize, CGSize(width: radius, height: radius))
+        }
+    }
+
+    func testDividerOpacityAndSurfaceTierRouting() {
+        XCTAssertEqual(DeckBarTheme.dividerOpacity, 0.35, accuracy: 0.0001)
+        XCTAssertFalse(DeckBarSurfaceTier.card.usesNativeGlass)
+        XCTAssertFalse(DeckBarSurfaceTier.embedded.usesNativeGlass)
+        XCTAssertTrue(DeckBarSurfaceTier.control.usesNativeGlass)
+        XCTAssertTrue(DeckBarSurfaceTier.prominent.usesNativeGlass)
+    }
+
+    @MainActor
+    func testDividerAndSurfaceModifiersHostCleanly() {
+        let sample = VStack(spacing: 8) {
+            Text("Card")
+                .padding(8)
+                .deckBarSurface(in: DeckBarTheme.roundedRect(DeckBarTheme.cardCornerRadius), tier: .card)
+            DeckBarDivider()
+            Text("Control")
+                .padding(8)
+                .deckBarSurface(
+                    in: Capsule(),
+                    tint: DeckBarTheme.brightnessSliderTint,
+                    interactive: true,
+                    tier: .control
+                )
+            Text("Prominent")
+                .padding(8)
+                .deckBarSurface(
+                    in: DeckBarTheme.roundedRect(DeckBarTheme.tileCornerRadius),
+                    tint: DeckBarTheme.volumeSliderTint,
+                    tier: .prominent
+                )
+        }
+        .foregroundStyle(DeckBarTheme.sliderIconTint)
+        .fixedSize(horizontal: true, vertical: true)
+
+        let size = NSHostingView(rootView: sample).fittingSize
+        XCTAssertGreaterThan(size.width, 0)
+        XCTAssertGreaterThan(size.height, 0)
+    }
+}
 #endif

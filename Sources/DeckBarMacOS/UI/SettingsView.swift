@@ -49,7 +49,7 @@ struct SettingsView: View {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 6)
                 .contentShape(Capsule())
-                .deckBarGlass(in: Capsule(), interactive: true)
+                .deckBarSurface(in: Capsule(), interactive: true, tier: .control)
             }
             .buttonStyle(DeckBarPressButtonStyle())
 
@@ -160,8 +160,7 @@ struct SettingsView: View {
                     isOn: Binding(get: { model.showsMenuBarSummary }, set: { model.setShowsMenuBarSummary($0) })
                 )
 
-                Divider()
-                    .opacity(0.35)
+                DeckBarDivider()
 
                 Toggle("显示 DeckBar 图标", isOn: Binding(
                     get: { model.menuBarShowsIcon },
@@ -192,7 +191,7 @@ struct SettingsView: View {
                     isOn: Binding(get: { model.clipboardSettings.isRecordingEnabled }, set: { model.setClipboardRecordingEnabled($0) })
                 )
 
-                Divider().opacity(0.35)
+                DeckBarDivider()
 
                 DeckBarSettingToggle(
                     title: "全局快捷键呼出剪贴板（⌘⇧V）",
@@ -200,7 +199,7 @@ struct SettingsView: View {
                     isOn: Binding(get: { model.clipboardSettings.hotKeyEnabled }, set: { model.setClipboardHotKeyEnabled($0) })
                 )
 
-                Divider().opacity(0.35)
+                DeckBarDivider()
 
                 VStack(alignment: .leading, spacing: 6) {
                     DeckBarSettingToggle(
@@ -265,8 +264,7 @@ struct SettingsView: View {
 
                 if case .available(let update) = model.updateState {
                     VStack(alignment: .leading, spacing: 7) {
-                        Divider()
-                            .opacity(0.35)
+                        DeckBarDivider()
                         HStack {
                             Text("新版本 v\(update.version)")
                                 .font(.subheadline.weight(.bold))
@@ -299,8 +297,7 @@ struct SettingsView: View {
                     inProgressRow(text: "正在安装并重启…")
                 }
 
-                Divider()
-                    .opacity(0.35)
+                DeckBarDivider()
 
                 DeckBarSettingToggle(
                     title: "启动时自动检查更新",
@@ -308,8 +305,7 @@ struct SettingsView: View {
                     isOn: Binding(get: { model.autoCheckUpdates }, set: { model.setAutoCheckUpdates($0) })
                 )
 
-                Divider()
-                    .opacity(0.35)
+                DeckBarDivider()
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
@@ -465,8 +461,7 @@ struct SettingsView: View {
                     Spacer()
                 }
 
-                Divider()
-                    .opacity(0.35)
+                DeckBarDivider()
 
                 HStack {
                     Text("不再使用 DeckBar 时，可以在这里退出。")

@@ -71,7 +71,7 @@ private struct DisplayControlCard: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(display.isBuiltIn ? DeckBarTheme.cyan : DeckBarTheme.accent)
                         .frame(width: 31, height: 31)
-                        .background((display.isBuiltIn ? DeckBarTheme.cyan : DeckBarTheme.accent).opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .background((display.isBuiltIn ? DeckBarTheme.cyan : DeckBarTheme.accent).opacity(0.14), in: DeckBarTheme.roundedRect(DeckBarTheme.innerCornerRadius))
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(display.name)
@@ -89,7 +89,7 @@ private struct DisplayControlCard: View {
                 ControlCenterSlider(
                     systemImage: DeckBarSymbols.brightness,
                     level: display.brightness.value,
-                    tint: Color(red: 1.0, green: 0.79, blue: 0.35),
+                    tint: DeckBarTheme.brightnessSliderTint,
                     minimumLabel: "黑屏",
                     onLiveChange: { value in
                         guard !builtInPanelSuppressed else { return }
@@ -107,7 +107,7 @@ private struct DisplayControlCard: View {
                         ControlCenterSlider(
                             systemImage: DeckBarSymbols.speaker,
                             level: volume.value,
-                            tint: Color(red: 0.48, green: 0.69, blue: 1.0),
+                            tint: DeckBarTheme.volumeSliderTint,
                             onLiveChange: { value in
                                 model.setVolume(displayID: display.id, value: value)
                             },
@@ -124,7 +124,7 @@ private struct DisplayControlCard: View {
                                 .foregroundStyle(display.isMuted ? DeckBarTheme.red : .secondary)
                                 .frame(width: 28, height: 28)
                                 .contentShape(Circle())
-                                .deckBarGlass(in: Circle(), interactive: true)
+                                .deckBarSurface(in: Circle(), interactive: true, tier: .control)
                         }
                         .buttonStyle(DeckBarPressButtonStyle())
                         .help(display.isMuted ? "取消静音" : "静音")
@@ -168,7 +168,7 @@ private struct ExternalOnlyCard: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DeckBarTheme.violet)
                     .frame(width: 31, height: 31)
-                    .background(DeckBarTheme.violet.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .background(DeckBarTheme.violet.opacity(0.14), in: DeckBarTheme.roundedRect(DeckBarTheme.innerCornerRadius))
 
                 VStack(alignment: .leading, spacing: 5) {
                     HStack {

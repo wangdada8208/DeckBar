@@ -79,7 +79,7 @@ struct ClipboardTabView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .frame(height: 30)
-            .deckBarGlass(in: Capsule())
+            .deckBarSurface(in: Capsule(), tier: .card)
 
             Button {
                 model.setClipboardRecordingEnabled(!model.clipboardSettings.isRecordingEnabled)
@@ -89,7 +89,7 @@ struct ClipboardTabView: View {
                     .foregroundStyle(model.clipboardSettings.isRecordingEnabled ? Color.primary.opacity(0.86) : DeckBarTheme.amber)
                     .frame(width: 30, height: 30)
                     .contentShape(Circle())
-                    .deckBarGlass(in: Circle(), interactive: true)
+                    .deckBarSurface(in: Circle(), interactive: true, tier: .control)
             }
             .buttonStyle(DeckBarPressButtonStyle())
             .help(model.clipboardSettings.isRecordingEnabled ? "暂停记录剪贴板" : "恢复记录剪贴板")
@@ -102,7 +102,7 @@ struct ClipboardTabView: View {
                     .foregroundStyle(hasUnpinnedEntries ? Color.primary.opacity(0.86) : Color.secondary.opacity(0.45))
                     .frame(width: 30, height: 30)
                     .contentShape(Circle())
-                    .deckBarGlass(in: Circle(), interactive: true)
+                    .deckBarSurface(in: Circle(), interactive: true, tier: .control)
             }
             .buttonStyle(DeckBarPressButtonStyle())
             .disabled(!hasUnpinnedEntries)
@@ -276,9 +276,9 @@ private struct ClipboardThumbnailView: View {
         }
         .frame(width: 36, height: 36)
         .background(Color.primary.opacity(0.07))
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .clipShape(DeckBarTheme.roundedRect(DeckBarTheme.compactCornerRadius))
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            DeckBarTheme.roundedRect(DeckBarTheme.compactCornerRadius)
                 .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.7)
         )
     }

@@ -326,7 +326,7 @@ private struct BatteryCapsule: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
-        .deckBarGlass(in: Capsule())
+        .deckBarSurface(in: Capsule(), tier: .card)
         .help(details)
     }
 
@@ -399,7 +399,7 @@ private struct UpdateBannerView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .deckBarGlass(in: RoundedRectangle(cornerRadius: 17, style: .continuous), tint: tint)
+        .deckBarSurface(in: DeckBarTheme.roundedRect(DeckBarTheme.tileCornerRadius), tint: tint, tier: .prominent)
     }
 
     private func availableBanner(_ update: AvailableUpdate) -> some View {
@@ -639,11 +639,12 @@ private struct QuickActionTileContent: View {
         }
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(RoundedRectangle(cornerRadius: DeckBarTheme.tileCornerRadius, style: .continuous))
-        .deckBarNativeGlass(
-            in: RoundedRectangle(cornerRadius: DeckBarTheme.tileCornerRadius, style: .continuous),
+        .contentShape(DeckBarTheme.roundedRect(DeckBarTheme.tileCornerRadius))
+        .deckBarSurface(
+            in: DeckBarTheme.roundedRect(DeckBarTheme.tileCornerRadius),
             tint: isActive ? tint : nil,
-            interactive: true
+            interactive: true,
+            tier: .prominent
         )
     }
 }
@@ -677,13 +678,13 @@ private struct KeepAwakePresetBar: View {
                         .padding(.vertical, 7)
                         .frame(maxWidth: .infinity)
                         .contentShape(Capsule())
-                        .deckBarGlass(in: Capsule(), interactive: true)
+                        .deckBarSurface(in: Capsule(), interactive: true, tier: .control)
                 }
                 .buttonStyle(DeckBarPressButtonStyle())
             }
         }
         .padding(.horizontal, 4)
-        .deckBarGlass(in: Capsule())
+        .deckBarSurface(in: Capsule(), tier: .card)
     }
 }
 
@@ -721,7 +722,7 @@ private struct ClamshellHelpPanel: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .deckBarGlass(in: RoundedRectangle(cornerRadius: 17, style: .continuous), tint: DeckBarTheme.violet)
+        .deckBarSurface(in: DeckBarTheme.roundedRect(DeckBarTheme.tileCornerRadius), tint: DeckBarTheme.violet, tier: .prominent)
     }
 
     private var statusTitle: String {
@@ -748,7 +749,7 @@ private struct ClamshellHelpPanel: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 5)
             .contentShape(Capsule())
-            .deckBarGlass(in: Capsule(), interactive: true)
+            .deckBarSurface(in: Capsule(), interactive: true, tier: .embedded)
         }
         .buttonStyle(DeckBarPressButtonStyle())
     }
@@ -782,7 +783,7 @@ private struct SegmentedTabBar: View {
                                             lineWidth: 0.8
                                         )
                                 )
-                                .deckBarNativeGlass(in: Capsule())
+                                .deckBarSurface(in: Capsule(), tier: .prominent)
                                 .matchedGeometryEffect(id: "selected-tab", in: namespaceID)
                         }
                         HStack(spacing: 3) {
@@ -804,7 +805,7 @@ private struct SegmentedTabBar: View {
             }
         }
         .padding(3)
-        .deckBarGlass(in: Capsule())
+        .deckBarSurface(in: Capsule(), tier: .card)
         .frame(height: 32)
     }
 }
@@ -836,7 +837,7 @@ private struct ErrorToast: View {
             .help("关闭提示")
         }
         .padding(10)
-        .deckBarGlass(in: RoundedRectangle(cornerRadius: 13, style: .continuous), tint: DeckBarTheme.amber)
+        .deckBarSurface(in: DeckBarTheme.roundedRect(DeckBarTheme.overlayCornerRadius), tint: DeckBarTheme.amber, tier: .prominent)
     }
 }
 #endif

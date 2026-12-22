@@ -110,8 +110,7 @@ struct OnboardingView: View {
                             DeckBarSwitch(isOn: Binding(get: { model.showsMenuBarSummary }, set: { model.setShowsMenuBarSummary($0) }))
                         }
 
-                        Divider()
-                            .opacity(0.35)
+                        DeckBarDivider()
 
                         MenuBarMetricToggles(model: model)
 
@@ -163,7 +162,7 @@ struct OnboardingView: View {
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .frame(height: 35)
-                        .background(Color.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .background(Color.primary.opacity(0.09), in: DeckBarTheme.roundedRect(DeckBarTheme.overlayCornerRadius))
                 }
                 .buttonStyle(.plain)
             }
@@ -188,7 +187,7 @@ struct OnboardingView: View {
                             startPoint: .leading,
                             endPoint: .trailing
                         ),
-                        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        in: DeckBarTheme.roundedRect(DeckBarTheme.overlayCornerRadius)
                     )
             }
             .buttonStyle(.plain)
@@ -210,7 +209,7 @@ struct OnboardingView: View {
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 8)
-            .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .background(Color.primary.opacity(0.07), in: DeckBarTheme.roundedRect(DeckBarTheme.innerCornerRadius))
         }
     }
 
@@ -262,7 +261,7 @@ private struct MenuBarHint: View {
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 6)
-            .deckBarGlass(in: Capsule())
+            .deckBarSurface(in: Capsule(), tier: .card)
         }
     }
 }
@@ -292,7 +291,7 @@ private struct CapabilityTile: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(9)
-        .deckBarGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .deckBarSurface(in: DeckBarTheme.roundedRect(DeckBarTheme.overlayCornerRadius), tier: .card)
     }
 }
 
@@ -322,7 +321,7 @@ private struct PermissionRow: View {
         }
         .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .deckBarGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .deckBarSurface(in: DeckBarTheme.roundedRect(DeckBarTheme.overlayCornerRadius), tier: .card)
     }
 }
 #endif

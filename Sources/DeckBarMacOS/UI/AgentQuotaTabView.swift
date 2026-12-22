@@ -89,7 +89,7 @@ struct AgentQuotaTabView: View {
             }
             .frame(width: 28, height: 28)
             .contentShape(Circle())
-            .deckBarGlass(in: Circle(), interactive: true)
+            .deckBarSurface(in: Circle(), interactive: true, tier: .control)
         }
         .buttonStyle(DeckBarPressButtonStyle())
         .disabled(isRefreshing)
@@ -139,7 +139,7 @@ private struct CompactCapsuleToggle: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 5)
             .contentShape(Capsule())
-            .deckBarGlass(in: Capsule(), interactive: true)
+            .deckBarSurface(in: Capsule(), interactive: true, tier: .control)
         }
         .buttonStyle(.plain)
         .animation(.easeInOut(duration: 0.16), value: isOn)
