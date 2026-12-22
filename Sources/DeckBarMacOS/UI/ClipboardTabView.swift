@@ -261,10 +261,20 @@ private struct ClipboardEntryCardView: View {
 
 private struct ClipboardThumbnailView: View {
     let path: String
+    @Environment(\.displayScale) private var displayScale
+    @State private var loadedImage: NSImage?
+    @State private var loadedPath: String?
+
+    private var displayImage: NSImage? {
+        if let cached = ClipboardThumbnailCache.shared.cachedImage(forPath: path) {
+            return cached
+        }
+        return loadedPath == path ? loadedImage : nil
+    }
 
     var body: some View {
         Group {
-            if let image = NSImage(contentsOfFile: path) {
+            if let image = displayImage {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
@@ -281,6 +291,25 @@ private struct ClipboardThumbnailView: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.7)
         )
+        .task(id: path) {
+            if let cached = ClipboardThumbnailCache.shared.cachedImage(forPath: path) {
+                loadedImage = cached
+                loadedPath = path
+                return
+            }
+            if loadedPath != path {
+                loadedImage = nil
+                loadedPath = nil
+            }
+            let maxPixelSize = ClipboardThumbnailCache.targetPixelSize(forDisplayScale: displayScale)
+            let decoded = await ClipboardThumbnailCache.shared.loadThumbnail(
+                forPath: path,
+                maxPixelSize: maxPixelSize
+            )
+            guard !Task.isCancelled else { return }
+            loadedImage = decoded
+            loadedPath = path
+        }
     }
 }
 #endif

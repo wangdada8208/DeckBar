@@ -349,6 +349,7 @@ final class MacClipboardMonitor {
 
     private func deleteFiles(_ paths: [String]) {
         guard !paths.isEmpty else { return }
+        ClipboardThumbnailCache.shared.remove(paths: paths)
         pendingUnlinks.formUnion(paths)
         flushPendingUnlinks()
     }
@@ -404,6 +405,7 @@ final class MacClipboardMonitor {
                 for reference in references[candidate.path] ?? [] {
                     store.delete(id: reference.entry.id)
                 }
+                ClipboardThumbnailCache.shared.remove(path: candidate.path)
                 pendingUnlinks.insert(candidate.path)
                 total -= candidate.size
             }
