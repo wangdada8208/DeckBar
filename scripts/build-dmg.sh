@@ -156,6 +156,21 @@ hdiutil convert "$RW_DMG" \
 test -s "$DMG_PATH"
 hdiutil verify "$DMG_PATH" >/dev/null
 
+SIGN_IDENTITY="${DECKBAR_SIGN_IDENTITY:--}"
+SIGN_IDENTITY="${SIGN_IDENTITY#"${SIGN_IDENTITY%%[![:space:]]*}"}"
+SIGN_IDENTITY="${SIGN_IDENTITY%"${SIGN_IDENTITY##*[![:space:]]}"}"
+if [[ "$SIGN_IDENTITY" != "-" && -n "$SIGN_IDENTITY" ]]; then
+  DMG_SIGN_ARGS=(--force --sign "$SIGN_IDENTITY")
+  if [[ "$SIGN_IDENTITY" == Developer\ ID\ Application:* || "${DECKBAR_HARDENED_RUNTIME:-0}" == "1" ]]; then
+    DMG_SIGN_ARGS+=(--timestamp)
+  fi
+  echo "Signing DMG with identity: $SIGN_IDENTITY"
+  codesign "${DMG_SIGN_ARGS[@]}" "$DMG_PATH"
+  codesign --verify --verbose=2 "$DMG_PATH"
+else
+  echo "DECKBAR_SIGN_IDENTITY is not set; skipping DMG signature."
+fi
+
 ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$ZIP_PATH"
 test -s "$ZIP_PATH"
 
