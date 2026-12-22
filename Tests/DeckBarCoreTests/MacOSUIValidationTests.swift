@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import QuartzCore
 import SwiftUI
 import XCTest
 @testable import DeckBarCore
@@ -382,6 +383,34 @@ final class PopoverFittingSizeTests: XCTestCase {
             XCTAssertTrue(heightRange.contains(size.height), "\(page) height \(size.height) outside \(heightRange)")
             XCTAssertEqual(size.height, preferredHeight, accuracy: 0.5, page)
         }
+    }
+}
+
+final class MotionTimingTokensTests: XCTestCase {
+    func testAsymmetricDurationsAndPopoverResizeSynchronization() {
+        XCTAssertEqual(DeckBarTheme.entranceDuration, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(DeckBarTheme.quickExitDuration, 0.15, accuracy: 0.0001)
+        XCTAssertEqual(DeckBarTheme.popoverResizeDuration, 0.25, accuracy: 0.0001)
+        XCTAssertLessThan(DeckBarTheme.quickExitDuration, DeckBarTheme.entranceDuration)
+        XCTAssertEqual(DeckBarTheme.popoverResizeDuration, DeckBarTheme.entranceDuration)
+    }
+
+    func testSmoothOutSwiftUIAndAppKitTimingCurvesMatch() {
+        XCTAssertEqual(DeckBarTheme.smoothEntrance, DeckBarTheme.smoothOut(duration: DeckBarTheme.entranceDuration))
+        XCTAssertEqual(DeckBarTheme.quickExit, DeckBarTheme.smoothOut(duration: DeckBarTheme.quickExitDuration))
+        XCTAssertEqual(DeckBarTheme.popoverResize, DeckBarTheme.smoothOut(duration: DeckBarTheme.popoverResizeDuration))
+        XCTAssertEqual(DeckBarTheme.popoverResize, DeckBarTheme.smoothEntrance)
+        XCTAssertNotEqual(DeckBarTheme.quickExit, DeckBarTheme.smoothEntrance)
+
+        let timingFunction = DeckBarTheme.popoverResizeTimingFunction
+        var c1: [Float] = [0, 0]
+        var c2: [Float] = [0, 0]
+        timingFunction.getControlPoint(at: 1, values: &c1)
+        timingFunction.getControlPoint(at: 2, values: &c2)
+        XCTAssertEqual(Double(c1[0]), DeckBarTheme.smoothOutControlPoints.c1x, accuracy: 0.0001)
+        XCTAssertEqual(Double(c1[1]), DeckBarTheme.smoothOutControlPoints.c1y, accuracy: 0.0001)
+        XCTAssertEqual(Double(c2[0]), DeckBarTheme.smoothOutControlPoints.c2x, accuracy: 0.0001)
+        XCTAssertEqual(Double(c2[1]), DeckBarTheme.smoothOutControlPoints.c2y, accuracy: 0.0001)
     }
 }
 #endif

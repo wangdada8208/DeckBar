@@ -47,7 +47,12 @@ struct SystemProcessDrilldownView: View {
                     controller.clearFeedback()
                 }
                 .fixedSize(horizontal: false, vertical: true)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(
+                    reduceMotion ? .identity : .asymmetric(
+                        insertion: .opacity.combined(with: .move(edge: .top)).animation(DeckBarTheme.smoothEntrance),
+                        removal: .opacity.animation(DeckBarTheme.quickExit)
+                    )
+                )
             }
 
             contentArea
@@ -61,7 +66,10 @@ struct SystemProcessDrilldownView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: controller.feedbackBanner)
+        .animation(
+            reduceMotion ? nil : (controller.feedbackBanner == nil ? DeckBarTheme.quickExit : DeckBarTheme.smoothEntrance),
+            value: controller.feedbackBanner
+        )
         .task(id: armedTerminationIdentity?.pid) {
             guard let armed = armedTerminationIdentity else { return }
             try? await Task.sleep(for: .seconds(3.5))

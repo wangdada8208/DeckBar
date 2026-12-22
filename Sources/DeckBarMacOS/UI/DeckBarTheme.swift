@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import DeckBarCore
+import QuartzCore
 import SwiftUI
 
 enum DeckBarTheme {
@@ -23,6 +24,36 @@ enum DeckBarTheme {
 
     static let spring = Animation.spring(response: 0.34, dampingFraction: 0.72)
     static let quickSpring = Animation.spring(response: 0.28, dampingFraction: 0.76)
+
+    /// Shared smooth-out cubic-bezier `(0.22, 1, 0.36, 1)` used across SwiftUI
+    /// overlay transitions and AppKit `NSPopover` height resizes.
+    static let smoothOutControlPoints: (c1x: Double, c1y: Double, c2x: Double, c2y: Double) = (0.22, 1.0, 0.36, 1.0)
+    static let entranceDuration: TimeInterval = 0.25
+    static let quickExitDuration: TimeInterval = 0.15
+    static let popoverResizeDuration: TimeInterval = 0.25
+
+    static func smoothOut(duration: TimeInterval) -> Animation {
+        .timingCurve(
+            smoothOutControlPoints.c1x,
+            smoothOutControlPoints.c1y,
+            smoothOutControlPoints.c2x,
+            smoothOutControlPoints.c2y,
+            duration: duration
+        )
+    }
+
+    static let smoothEntrance = smoothOut(duration: entranceDuration)
+    static let quickExit = smoothOut(duration: quickExitDuration)
+    static let popoverResize = smoothOut(duration: popoverResizeDuration)
+
+    static var popoverResizeTimingFunction: CAMediaTimingFunction {
+        CAMediaTimingFunction(
+            controlPoints: Float(smoothOutControlPoints.c1x),
+            Float(smoothOutControlPoints.c1y),
+            Float(smoothOutControlPoints.c2x),
+            Float(smoothOutControlPoints.c2y)
+        )
+    }
 }
 
 struct VisualEffectBackground: NSViewRepresentable {

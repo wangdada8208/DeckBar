@@ -106,9 +106,9 @@ final class MenuBarController: NSObject {
 
         if popover.isShown && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.28
+                context.duration = DeckBarTheme.popoverResizeDuration
                 context.allowsImplicitAnimation = true
-                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                context.timingFunction = DeckBarTheme.popoverResizeTimingFunction
                 popover.contentSize = targetSize
             }
         } else {

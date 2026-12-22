@@ -102,7 +102,12 @@ struct DeckBarPopoverView: View {
                     }
                 }
                 .padding(DeckBarTheme.outerPadding)
-                .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                .transition(
+                    reduceMotion ? .identity : .asymmetric(
+                        insertion: .opacity.combined(with: .scale(scale: 0.98)).animation(DeckBarTheme.smoothEntrance),
+                        removal: .opacity.animation(DeckBarTheme.quickExit)
+                    )
+                )
             case .settings:
                 SettingsView(
                     model: model,
@@ -118,11 +123,21 @@ struct DeckBarPopoverView: View {
                     }
                 )
                 .padding(DeckBarTheme.outerPadding)
-                .transition(.opacity.combined(with: .move(edge: .trailing)))
+                .transition(
+                    reduceMotion ? .identity : .asymmetric(
+                        insertion: .opacity.combined(with: .move(edge: .trailing)).animation(DeckBarTheme.smoothEntrance),
+                        removal: .opacity.animation(DeckBarTheme.quickExit)
+                    )
+                )
             case .main:
                 mainSurface
                     .padding(DeckBarTheme.outerPadding)
-                    .transition(.opacity)
+                    .transition(
+                        reduceMotion ? .identity : .asymmetric(
+                            insertion: .opacity.animation(DeckBarTheme.smoothEntrance),
+                            removal: .opacity.animation(DeckBarTheme.quickExit)
+                        )
+                    )
             case .processDrilldown(let category):
                 SystemProcessDrilldownView(
                     model: model,
@@ -139,7 +154,12 @@ struct DeckBarPopoverView: View {
                     }
                 )
                 .padding(DeckBarTheme.outerPadding)
-                .transition(.opacity.combined(with: .move(edge: .trailing)))
+                .transition(
+                    reduceMotion ? .identity : .asymmetric(
+                        insertion: .opacity.combined(with: .move(edge: .trailing)).animation(DeckBarTheme.smoothEntrance),
+                        removal: .opacity.animation(DeckBarTheme.quickExit)
+                    )
+                )
             }
 
             if let errorMessage = model.errorMessage {
@@ -151,16 +171,24 @@ struct DeckBarPopoverView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 16)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(
+                    reduceMotion ? .identity : .asymmetric(
+                        insertion: .move(edge: .bottom).combined(with: .opacity).animation(DeckBarTheme.smoothEntrance),
+                        removal: .opacity.animation(DeckBarTheme.quickExit)
+                    )
+                )
             }
         }
         .frame(width: DeckBarTheme.windowWidth, height: preferredHeight)
-        .animation(reduceMotion ? nil : DeckBarTheme.spring, value: surface)
-        .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: model.errorMessage)
+        .animation(reduceMotion ? nil : DeckBarTheme.popoverResize, value: surface)
+        .animation(
+            reduceMotion ? nil : (model.errorMessage == nil ? DeckBarTheme.quickExit : DeckBarTheme.smoothEntrance),
+            value: model.errorMessage
+        )
         .onPreferenceChange(PopoverRegionHeightKey.self) { heights in
             let rounded = heights.mapValues { $0.rounded(.up) }
             if measuredHeights != rounded {
-                withAnimation(reduceMotion ? nil : DeckBarTheme.spring) { measuredHeights = rounded }
+                withAnimation(reduceMotion ? nil : DeckBarTheme.popoverResize) { measuredHeights = rounded }
             }
         }
         .onAppear {
@@ -223,7 +251,12 @@ struct DeckBarPopoverView: View {
                 // clamped by the 520pt ceiling over the tab area.
                 if model.shouldShowUpdateBanner, activeQuickPanel == .none {
                     UpdateBannerView(model: model)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(
+                            reduceMotion ? .identity : .asymmetric(
+                                insertion: .opacity.combined(with: .move(edge: .top)).animation(DeckBarTheme.smoothEntrance),
+                                removal: .opacity.animation(DeckBarTheme.quickExit)
+                            )
+                        )
                 }
 
                 QuickActionsRow(model: model, activePanel: $activeQuickPanel)
@@ -231,6 +264,10 @@ struct DeckBarPopoverView: View {
                 SegmentedTabBar(selection: $selectedTab, namespaceID: tabSelectionAnimation)
             }
             .fixedSize(horizontal: false, vertical: true)
+            .animation(
+                reduceMotion ? nil : (model.shouldShowUpdateBanner ? DeckBarTheme.smoothEntrance : DeckBarTheme.quickExit),
+                value: model.shouldShowUpdateBanner
+            )
 
             ZStack {
                 ForEach(DeckBarPopoverTabKind.allCases, id: \.self) { tab in
@@ -272,7 +309,7 @@ struct DeckBarPopoverView: View {
     }
 
     private func animate(_ changes: @escaping () -> Void) {
-        withAnimation(reduceMotion ? nil : DeckBarTheme.spring, changes)
+        withAnimation(reduceMotion ? nil : DeckBarTheme.popoverResize, changes)
     }
 
     private func syncModelTabState() {
@@ -483,12 +520,22 @@ private struct QuickActionsRow: View {
                 .padding(.vertical, 2)
                 .padding(.top, DeckBarTheme.cardSpacing)
                 .reportPopoverHeight(.quickPanel)
-                .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
+                .transition(
+                    reduceMotion ? .identity : .asymmetric(
+                        insertion: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)).animation(DeckBarTheme.smoothEntrance),
+                        removal: .opacity.animation(DeckBarTheme.quickExit)
+                    )
+                )
             } else if activePanel == .clamshell {
                 ClamshellHelpPanel(model: model)
                     .padding(.top, DeckBarTheme.cardSpacing)
                     .reportPopoverHeight(.quickPanel)
-                    .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
+                    .transition(
+                        reduceMotion ? .identity : .asymmetric(
+                            insertion: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)).animation(DeckBarTheme.smoothEntrance),
+                            removal: .opacity.animation(DeckBarTheme.quickExit)
+                        )
+                    )
             }
         }
     }
@@ -544,7 +591,7 @@ private struct QuickActionsRow: View {
     }
 
     private func togglePanel(_ panel: DeckBarQuickPanelKind) {
-        withAnimation(reduceMotion ? nil : DeckBarTheme.spring) {
+        withAnimation(reduceMotion ? nil : DeckBarTheme.popoverResize) {
             activePanel = activePanel == panel ? .none : panel
         }
     }
