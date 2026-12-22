@@ -162,12 +162,28 @@ final class LicenseVerifierTests: XCTestCase {
     }
 
     func testSourceBuildBypassEnvironmentPrecedence() {
+        #if DECKBAR_OFFICIAL_DISTRIBUTION
+        XCTAssertFalse(DeckBarFeatureGate.isSourceBuildBypassEnabled(environment: [:]))
+        XCTAssertFalse(DeckBarFeatureGate.isSourceBuildBypassEnabled(environment: ["DECKBAR_SOURCE_BUILD": "1"]))
+        XCTAssertFalse(DeckBarFeatureGate.isSourceBuildBypassEnabled(environment: [
+            "DECKBAR_DISTRIBUTION": "official",
+            "DECKBAR_SOURCE_BUILD": "1"
+        ]))
+        #else
         XCTAssertFalse(DeckBarFeatureGate.isSourceBuildBypassEnabled(environment: [:]))
         XCTAssertTrue(DeckBarFeatureGate.isSourceBuildBypassEnabled(environment: ["DECKBAR_SOURCE_BUILD": "1"]))
         XCTAssertFalse(DeckBarFeatureGate.isSourceBuildBypassEnabled(environment: [
             "DECKBAR_DISTRIBUTION": "official",
             "DECKBAR_SOURCE_BUILD": "1"
         ]))
+        #endif
+    }
+
+    func testEveryFeatureHasDisplayNameAndBenefitDescription() {
+        for feature in DeckBarFeature.allCases {
+            XCTAssertFalse(feature.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            XCTAssertFalse(feature.benefitDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
     }
 
     private func hexBytes(_ hex: String) -> Data {

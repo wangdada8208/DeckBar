@@ -40,9 +40,7 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
     }
 
     public func isInstalledLocally() -> Bool {
-        candidateRootDirectories.contains { fileSystem.directoryExists(atPath: $0) }
-            || cacheCandidatePaths.contains { fileSystem.fileExists(atPath: $0) }
-            || credentialCandidatePaths.contains { fileSystem.fileExists(atPath: $0) }
+        QuotaProviderSupport.isInstalled(fileSystem: fileSystem, directories: candidateRootDirectories, files: cacheCandidatePaths + credentialCandidatePaths)
     }
 
     public func fetchQuota() async -> AgentQuotaSnapshot {
@@ -57,39 +55,22 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
                 credentialProblem = true
                 onlineProblem = "Cursor 登录凭证已过期"
             } else if let httpClient {
-                let request = QuotaHTTPRequest(
-                    url: usageEndpoint,
-                    headers: ["Authorization": "Bearer \(credentials.accessToken)", "Accept": "application/json"]
+                let request = QuotaHTTPRequest(url: usageEndpoint, headers: ["Authorization": "Bearer \(credentials.accessToken)", "Accept": "application/json"])
+                let attempt = await QuotaProviderSupport.fetchOnlineOrFallback(
+                    for: self, httpClient: httpClient, request: request,
+                    secrets: credentials.secrets, now: now, parseWindows: Self.parseUsageWindows
                 )
-                let result = await httpClient.send(request)
-                if case .success(let response) = result, response.statusCode == 401 {
-                    return snapshot(status: .signedOut, summary: "Cursor 登录状态已过期，请重新登录", updatedAt: now())
-                }
-                let online = QuotaProviderSupport.onlineProblem(result: result, providerName: displayName) {
-                    Self.parseUsageWindows(from: $0)
-                }
-                if let live = QuotaProviderSupport.snapshot(for: self, windows: online.windows, now: now(), secrets: credentials.secrets, updatedAt: now()) {
-                    return live
-                }
-                onlineProblem = online.problem
+                if let live = attempt.snapshot { return live }
+                onlineProblem = attempt.problem
             } else {
                 onlineProblem = "当前未配置只读网络查询"
             }
         }
 
-        let cache = QuotaProviderSupport.scanWindowCaches(fileSystem: fileSystem, paths: cacheCandidatePaths) {
-            Self.parseUsageWindows(from: $0)
+        let cache = QuotaProviderSupport.scanCaches(fileSystem: fileSystem, paths: cacheCandidatePaths) {
+            let windows = Self.parseUsageWindows(from: $0); return windows.isEmpty ? nil : windows
         }
-        if let windows = cache.windows,
-           let cached = QuotaProviderSupport.snapshot(
-               for: self,
-               windows: windows,
-               now: now(),
-               prefix: "本地缓存",
-               updatedAt: cache.observedAt ?? now()
-           ) {
-            return cached
-        }
+        if let cached = QuotaProviderSupport.localCacheSnapshot(for: self, scan: cache, now: now()) { return cached }
         if credentialProblem {
             return snapshot(status: .signedOut, summary: "Cursor 登录凭证已过期，请重新登录", updatedAt: now())
         }
@@ -98,7 +79,7 @@ public struct CursorQuotaProvider: AgentQuotaProvider {
         }
 
         let summary = (onlineProblem ?? "Cursor 暂时无法查询额度") + "，且本地没有可用额度快照"
-            + (cache.windows == nil && cache.sawUnreadable ? "，且本地额度缓存损坏" : "")
+            + cache.corruptCacheDiagnostic
         return snapshot(status: .unavailable, summary: summary, updatedAt: now())
     }
 

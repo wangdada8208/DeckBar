@@ -155,6 +155,31 @@ public enum UsbCPortKind: String, Codable, Equatable, Sendable {
     case magSafe
 }
 
+public struct UsbCExternalDisplayRecord: Equatable, Sendable, Codable {
+    public var name: String
+    public var productID: Int?
+    public var resolutionText: String?
+    public var pixelsText: String?
+    public var isOnline: Bool
+    public var isInternal: Bool
+
+    public init(
+        name: String,
+        productID: Int? = nil,
+        resolutionText: String? = nil,
+        pixelsText: String? = nil,
+        isOnline: Bool = true,
+        isInternal: Bool = false
+    ) {
+        self.name = name
+        self.productID = productID
+        self.resolutionText = resolutionText
+        self.pixelsText = pixelsText
+        self.isOnline = isOnline
+        self.isInternal = isInternal
+    }
+}
+
 public struct UsbCTypeCPhyRecord: Equatable, Sendable, Codable {
     public var name: String
     public var physicalPortKey: String
@@ -168,6 +193,11 @@ public struct UsbCTypeCPhyRecord: Equatable, Sendable, Codable {
     public var isConnectionActive: Bool? = nil
     public var hasPowerInFeature: Bool = false
     public var pdVendorID: Int? = nil
+    public var dpAltModeActive: Bool = false
+    public var dpDisplayName: String? = nil
+    public var dpDisplayProductID: Int? = nil
+    public var dpLinkRateText: String? = nil
+    public var dpLaneCount: Int? = nil
 
     public init(
         name: String,
@@ -179,7 +209,12 @@ public struct UsbCTypeCPhyRecord: Equatable, Sendable, Codable {
         portKind: UsbCPortKind = .usbC,
         isConnectionActive: Bool? = nil,
         hasPowerInFeature: Bool = false,
-        pdVendorID: Int? = nil
+        pdVendorID: Int? = nil,
+        dpAltModeActive: Bool = false,
+        dpDisplayName: String? = nil,
+        dpDisplayProductID: Int? = nil,
+        dpLinkRateText: String? = nil,
+        dpLaneCount: Int? = nil
     ) {
         self.name = name
         self.physicalPortKey = physicalPortKey
@@ -191,6 +226,11 @@ public struct UsbCTypeCPhyRecord: Equatable, Sendable, Codable {
         self.isConnectionActive = isConnectionActive
         self.hasPowerInFeature = hasPowerInFeature
         self.pdVendorID = pdVendorID
+        self.dpAltModeActive = dpAltModeActive
+        self.dpDisplayName = dpDisplayName
+        self.dpDisplayProductID = dpDisplayProductID
+        self.dpLinkRateText = dpLinkRateText
+        self.dpLaneCount = dpLaneCount
     }
 }
 
@@ -234,17 +274,20 @@ public struct UsbCInspectionInput: Equatable, Sendable, Codable {
     public var thunderboltPorts: [UsbCThunderboltPortRecord]
     public var typeCPhys: [UsbCTypeCPhyRecord]
     public var powerAdapters: [UsbCPowerAdapterInfo]
+    public var displayPorts: [UsbCExternalDisplayRecord]
 
     public init(
         usbDevices: [UsbCUSBDeviceRecord] = [],
         thunderboltPorts: [UsbCThunderboltPortRecord] = [],
         typeCPhys: [UsbCTypeCPhyRecord] = [],
-        powerAdapters: [UsbCPowerAdapterInfo] = []
+        powerAdapters: [UsbCPowerAdapterInfo] = [],
+        displayPorts: [UsbCExternalDisplayRecord] = []
     ) {
         self.usbDevices = usbDevices
         self.thunderboltPorts = thunderboltPorts
         self.typeCPhys = typeCPhys
         self.powerAdapters = powerAdapters
+        self.displayPorts = displayPorts
     }
 
     public static func + (lhs: UsbCInspectionInput, rhs: UsbCInspectionInput) -> UsbCInspectionInput {
@@ -252,7 +295,8 @@ public struct UsbCInspectionInput: Equatable, Sendable, Codable {
             usbDevices: lhs.usbDevices + rhs.usbDevices,
             thunderboltPorts: lhs.thunderboltPorts + rhs.thunderboltPorts,
             typeCPhys: lhs.typeCPhys + rhs.typeCPhys,
-            powerAdapters: lhs.powerAdapters + rhs.powerAdapters
+            powerAdapters: lhs.powerAdapters + rhs.powerAdapters,
+            displayPorts: lhs.displayPorts + rhs.displayPorts
         )
     }
 }
