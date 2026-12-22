@@ -12,12 +12,56 @@ enum DeckBarTheme {
     static let cardCornerRadius: CGFloat = 16
     static let tileCornerRadius: CGFloat = 17
 
-    static let accent = Color(red: 0.36, green: 0.61, blue: 1.0)
-    static let cyan = Color(red: 0.26, green: 0.78, blue: 0.88)
-    static let violet = Color(red: 0.57, green: 0.45, blue: 1.0)
-    static let green = Color(red: 0.27, green: 0.82, blue: 0.48)
-    static let amber = Color(red: 1.0, green: 0.68, blue: 0.24)
-    static let red = Color(red: 1.0, green: 0.36, blue: 0.34)
+    static let accent = adaptiveColor(for: .accent)
+    static let cyan = adaptiveColor(for: .cyan)
+    static let violet = adaptiveColor(for: .violet)
+    static let green = adaptiveColor(for: .green)
+    static let amber = adaptiveColor(for: .amber)
+    static let red = adaptiveColor(for: .red)
+
+    static func color(for token: DeckBarSemanticColorToken) -> Color {
+        switch token {
+        case .accent: return accent
+        case .cyan: return cyan
+        case .violet: return violet
+        case .green: return green
+        case .amber: return amber
+        case .red: return red
+        }
+    }
+
+    static func adaptiveNSColor(for token: DeckBarSemanticColorToken) -> NSColor {
+        NSColor(name: "DeckBarTheme.\(token.rawValue)") { appearance in
+            let match = appearance.bestMatch(from: [
+                .aqua,
+                .darkAqua,
+                .accessibilityHighContrastAqua,
+                .accessibilityHighContrastDarkAqua
+            ])
+            let variant: DeckBarColorAppearance
+            switch match {
+            case .accessibilityHighContrastDarkAqua:
+                variant = .highContrastDark
+            case .darkAqua:
+                variant = .dark
+            case .accessibilityHighContrastAqua:
+                variant = .highContrastLight
+            default:
+                variant = .light
+            }
+            let srgb = token.srgbColor(for: variant)
+            return NSColor(
+                srgbRed: CGFloat(srgb.red),
+                green: CGFloat(srgb.green),
+                blue: CGFloat(srgb.blue),
+                alpha: 1.0
+            )
+        }
+    }
+
+    private static func adaptiveColor(for token: DeckBarSemanticColorToken) -> Color {
+        Color(nsColor: adaptiveNSColor(for: token))
+    }
 
     static let cardFill = Color.primary.opacity(0.048)
 
@@ -25,7 +69,24 @@ enum DeckBarTheme {
     static let quickSpring = Animation.spring(response: 0.28, dampingFraction: 0.76)
 }
 
-struct VisualEffectBackground: NSViewRepresentable {
+struct VisualEffectBackground: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    var body: some View {
+        let resolution = DeckBarSurfaceResolution.resolve(
+            reduceTransparency: reduceTransparency,
+            increasedContrast: colorSchemeContrast == .increased
+        )
+        if resolution.usesOpaqueWindowBackground {
+            Color(nsColor: .windowBackgroundColor)
+        } else {
+            VisualEffectRepresentable()
+        }
+    }
+}
+
+private struct VisualEffectRepresentable: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.material = .popover
@@ -41,42 +102,100 @@ struct VisualEffectBackground: NSViewRepresentable {
 }
 
 private struct DeckBarGlassFill<ShapeType: InsettableShape>: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
     let shape: ShapeType
     let tint: Color?
     let interactive: Bool
 
     var body: some View {
+        let resolution = DeckBarSurfaceResolution.resolve(
+            reduceTransparency: reduceTransparency,
+            increasedContrast: colorSchemeContrast == .increased
+        )
         ZStack {
-            shape.fill(DeckBarTheme.cardFill)
-            shape.fill(
-                LinearGradient(
-                    colors: [
-                        .white.opacity(interactive ? 0.20 : 0.15),
-                        .white.opacity(0.035),
-                        .black.opacity(0.035)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
+            switch resolution.fill {
+            case .opaqueControlBackground:
+                shape.fill(Color(nsColor: .controlBackgroundColor))
+                if let tint {
+                    shape.fill(tint.opacity(0.10))
+                }
+            case .translucentGlass:
+                shape.fill(DeckBarTheme.cardFill)
+                shape.fill(
+                    LinearGradient(
+                        colors: [
+                            .white.opacity(interactive ? 0.20 : 0.15),
+                            .white.opacity(0.035),
+                            .black.opacity(0.035)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
                 )
-            )
-            if let tint {
-                shape.fill(tint.opacity(0.10))
+                if let tint {
+                    shape.fill(tint.opacity(0.10))
+                }
             }
-            shape.strokeBorder(
-                LinearGradient(
-                    colors: [
-                        .white.opacity(0.32),
-                        .white.opacity(0.06),
-                        .white.opacity(0.14)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
-                lineWidth: 1
-            )
+
+            switch resolution.border {
+            case .highContrastPrimary:
+                shape.strokeBorder(Color.primary.opacity(0.55), lineWidth: 1)
+            case .separator:
+                shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
+            case .translucentHighlight:
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            .white.opacity(0.32),
+                            .white.opacity(0.06),
+                            .white.opacity(0.14)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+            }
         }
     }
 }
+
+#if compiler(>=6.2)
+private struct DeckBarNativeGlassModifier<ShapeType: InsettableShape>: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    let shape: ShapeType
+    let tint: Color?
+    let interactive: Bool
+
+    func body(content: Content) -> some View {
+        let resolution = DeckBarSurfaceResolution.resolve(
+            reduceTransparency: reduceTransparency,
+            increasedContrast: colorSchemeContrast == .increased
+        )
+        if #available(macOS 26.0, *) {
+            if resolution.usesNativeGlassEffect {
+                if interactive, let tint {
+                    content.glassEffect(.regular.tint(tint).interactive(), in: shape)
+                } else if interactive {
+                    content.glassEffect(.regular.interactive(), in: shape)
+                } else if let tint {
+                    content.glassEffect(.regular.tint(tint), in: shape)
+                } else {
+                    content.glassEffect(.regular, in: shape)
+                }
+            } else {
+                content.background(DeckBarGlassFill(shape: shape, tint: tint, interactive: interactive))
+            }
+        } else {
+            content.background(DeckBarGlassFill(shape: shape, tint: tint, interactive: interactive))
+        }
+    }
+}
+#endif
 
 extension View {
     func deckBarGlass<ShapeType: InsettableShape>(
@@ -87,28 +206,15 @@ extension View {
         background(DeckBarGlassFill(shape: shape, tint: tint, interactive: interactive))
     }
 
-    @ViewBuilder
     func deckBarNativeGlass<ShapeType: InsettableShape>(
         in shape: ShapeType,
         tint: Color? = nil,
         interactive: Bool = false
     ) -> some View {
         #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            if interactive, let tint {
-                self.glassEffect(.regular.tint(tint).interactive(), in: shape)
-            } else if interactive {
-                self.glassEffect(.regular.interactive(), in: shape)
-            } else if let tint {
-                self.glassEffect(.regular.tint(tint), in: shape)
-            } else {
-                self.glassEffect(.regular, in: shape)
-            }
-        } else {
-            self.background(DeckBarGlassFill(shape: shape, tint: tint, interactive: interactive))
-        }
+        modifier(DeckBarNativeGlassModifier(shape: shape, tint: tint, interactive: interactive))
         #else
-        self.background(DeckBarGlassFill(shape: shape, tint: tint, interactive: interactive))
+        background(DeckBarGlassFill(shape: shape, tint: tint, interactive: interactive))
         #endif
     }
 }
