@@ -6,40 +6,6 @@ import XCTest
 
 final class MacUpdateSwapSecurityTests: XCTestCase {
 
-    // MARK: swap shape gate (pure)
-
-    func testSwapShapeAcceptsPlannerPaths() {
-        XCTAssertTrue(MacUpdateInstallerBackend.swapShapeIsValid(
-            incomingPath: "/Applications/.DeckBar.app.incoming.4242",
-            targetPath: "/Applications/DeckBar.app"
-        ))
-    }
-
-    func testSwapShapeRejectsNonDeckBarTarget() {
-        XCTAssertFalse(MacUpdateInstallerBackend.swapShapeIsValid(
-            incomingPath: "/Applications/.DeckBar.app.incoming.4242",
-            targetPath: "/Applications/Evil.app"
-        ))
-    }
-
-    func testSwapShapeRejectsForeignIncomingName() {
-        XCTAssertFalse(MacUpdateInstallerBackend.swapShapeIsValid(
-            incomingPath: "/Applications/.evil.app",
-            targetPath: "/Applications/DeckBar.app"
-        ))
-        XCTAssertFalse(MacUpdateInstallerBackend.swapShapeIsValid(
-            incomingPath: "/Applications/DeckBar.app",
-            targetPath: "/Applications/DeckBar.app"
-        ))
-    }
-
-    func testSwapShapeRejectsDifferentParents() {
-        XCTAssertFalse(MacUpdateInstallerBackend.swapShapeIsValid(
-            incomingPath: "/tmp/.DeckBar.app.incoming.4242",
-            targetPath: "/Applications/DeckBar.app"
-        ))
-    }
-
     // MARK: bundle plist gate
 
     func testHasValidDeckBarPlist() throws {
@@ -66,10 +32,178 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
 
     func testSwapCommandRejectsBadShapesWithoutRename() {
         // Malformed / foreign shapes return 1 before any rename attempt.
+        XCTAssertEqual(MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app", "/Applications/.DeckBar.app.incoming.4242", "/Applications/Evil.app"]), 1)
+        XCTAssertEqual(MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app", "/Applications/.evil.app", "/Applications/DeckBar.app"]), 1)
+        XCTAssertEqual(MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app", "/Applications/DeckBar.app", "/Applications/DeckBar.app"]), 1)
+        XCTAssertEqual(MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app", "/tmp/.DeckBar.app.incoming.4242", "/Applications/DeckBar.app"]), 1)
         XCTAssertEqual(MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app", "/tmp/.evil.app", "/tmp/DeckBar.app"]), 1)
         XCTAssertEqual(MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app", "relative", "/tmp/DeckBar.app"]), 1)
         XCTAssertEqual(MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app"]), 1)
         XCTAssertNil(MacUpdateInstallerBackend.runSwapCommand(["--not-the-swap-command"]))
+    }
+
+    func testFetchLatestReleaseThrowsInvalidReleasePayloadWhenManifestURLMissingOrMalformed() async throws {
+        try XCTSkipIf(
+            ProcessInfo.processInfo.environment[AppUpdateConfig.manifestURLEnvironmentKey]?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .isEmpty == false,
+            "Skipped when DECKBAR_UPDATE_MANIFEST_URL is set"
+        )
+        let backend = MacUpdateNetworkBackend()
+        let invalidConfigs = [
+            AppUpdateConfig(manifestURL: nil),
+            AppUpdateConfig(manifestURL: "   "),
+            AppUpdateConfig(manifestURL: "not a valid url"),
+            AppUpdateConfig(manifestURL: "://bad")
+        ]
+        for config in invalidConfigs {
+            do {
+                _ = try await backend.fetchLatestRelease(config: config, authentication: .none)
+                XCTFail("Expected invalidReleasePayload for manifestURL=\(String(describing: config.manifestURL))")
+            } catch {
+                XCTAssertEqual(error as? UpdateFailure, .invalidReleasePayload)
+            }
+        }
+    }
+
+    func testHasValidDeckBarPlistRejectsPathTraversalExecutable() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("DeckBarSwapExecTest-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root.appendingPathComponent("DeckBar.app/Contents", isDirectory: true), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let appURL = root.appendingPathComponent("DeckBar.app", isDirectory: true)
+        let traversalPlist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+          <key>CFBundleIdentifier</key><string>com.wangdada8208.deckbar</string>
+          <key>CFBundleExecutable</key><string>../../usr/bin/true</string>
+        </dict></plist>
+        """
+        try traversalPlist.write(to: appURL.appendingPathComponent("Contents/Info.plist"), atomically: true, encoding: .utf8)
+        XCTAssertFalse(MacUpdateInstallerBackend.hasValidDeckBarPlist(at: appURL))
+    }
+
+    func testRunSwapCommandRejectsAdHocSignedBundleByDefault() async throws {
+        let (root, target, incoming) = try await makeAdHocSwapFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        XCTAssertEqual(
+            MacUpdateInstallerBackend.runSwapCommand(["--swap-staged-app", incoming.path, target.path]),
+            1
+        )
+        let targetMarker = try String(
+            contentsOf: target.appendingPathComponent("Contents/Resources/marker.txt"),
+            encoding: .utf8
+        )
+        XCTAssertEqual(targetMarker, "original")
+    }
+
+    func testRunSwapCommandRejectsMismatchedTeamIdentifier() async throws {
+        let (root, target, incoming) = try await makeAdHocSwapFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        XCTAssertEqual(
+            MacUpdateInstallerBackend.runSwapCommand(
+                ["--swap-staged-app", incoming.path, target.path],
+                signaturePolicy: .strictDeveloperID(expectedTeamIdentifier: "ABCDE12345")
+            ),
+            1
+        )
+        let targetMarker = try String(
+            contentsOf: target.appendingPathComponent("Contents/Resources/marker.txt"),
+            encoding: .utf8
+        )
+        XCTAssertEqual(targetMarker, "original")
+    }
+
+    func testDesignatedRequirementAndTeamIDParsing() {
+        let developerIDOutput = """
+        Executable=/Applications/DeckBar.app/Contents/MacOS/DeckBar
+        Identifier=com.wangdada8208.deckbar
+        CodeDirectory v=20500 size=1000 flags=0x10000(runtime) hashes=10+7 location=embedded
+        Authority=Developer ID Application: Example Developer (ABCDE12345)
+        Authority=Developer ID Certification Authority
+        Authority=Apple Root CA
+        TeamIdentifier=ABCDE12345
+        """
+        XCTAssertEqual(
+            MacUpdateInstallerBackend.parseDeveloperIDTeamIdentifier(fromCodesignOutput: developerIDOutput),
+            "ABCDE12345"
+        )
+
+        let adHocOutput = """
+        Executable=/tmp/DeckBar.app/Contents/MacOS/DeckBar
+        Identifier=com.wangdada8208.deckbar
+        CodeDirectory v=20400 size=500 flags=0x2(adhoc) hashes=5+7 location=embedded
+        Signature=adhoc
+        TeamIdentifier=not set
+        """
+        XCTAssertNil(MacUpdateInstallerBackend.parseDeveloperIDTeamIdentifier(fromCodesignOutput: adHocOutput))
+
+        let selfSignedOutput = """
+        Executable=/tmp/DeckBar.app/Contents/MacOS/DeckBar
+        Identifier=com.wangdada8208.deckbar
+        Authority=DeckBar Local Signing
+        TeamIdentifier=ABCDE12345
+        """
+        XCTAssertNil(MacUpdateInstallerBackend.parseDeveloperIDTeamIdentifier(fromCodesignOutput: selfSignedOutput))
+
+        XCTAssertTrue(MacUpdateInstallerBackend.isValidTeamIdentifier("ABCDE12345"))
+        XCTAssertFalse(MacUpdateInstallerBackend.isValidTeamIdentifier("not set"))
+        XCTAssertFalse(MacUpdateInstallerBackend.isValidTeamIdentifier("abcde12345"))
+        XCTAssertFalse(MacUpdateInstallerBackend.isValidTeamIdentifier("ABCDE1234\""))
+
+        let requirement = MacUpdateInstallerBackend.designatedRequirement(teamIdentifier: "ABCDE12345")
+        XCTAssertNotNil(requirement)
+        XCTAssertTrue(requirement?.contains("anchor apple generic") == true)
+        XCTAssertTrue(requirement?.contains("identifier \"com.wangdada8208.deckbar\"") == true)
+        XCTAssertTrue(requirement?.contains("certificate leaf[subject.OU] = \"ABCDE12345\"") == true)
+        XCTAssertNil(MacUpdateInstallerBackend.designatedRequirement(teamIdentifier: "not set"))
+    }
+
+    private func makeAdHocSwapFixture() async throws -> (root: URL, target: URL, incoming: URL) {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("DeckBarSwapCodeSignTest-\(UUID().uuidString)", isDirectory: true)
+        let target = root.appendingPathComponent("DeckBar.app", isDirectory: true)
+        let incoming = root.appendingPathComponent(".DeckBar.app.incoming.4242", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let sourceURL = root.appendingPathComponent("main.c")
+        let binaryURL = root.appendingPathComponent("DeckBarBin")
+        try "int main(void) { return 0; }\n".write(to: sourceURL, atomically: true, encoding: .utf8)
+        let compile = try await MacCommandRunner.run(
+            executablePath: "/usr/bin/clang",
+            arguments: [sourceURL.path, "-o", binaryURL.path],
+            timeout: .seconds(30)
+        )
+        XCTAssertEqual(compile.terminationStatus, 0)
+
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+          <key>CFBundleIdentifier</key><string>com.wangdada8208.deckbar</string>
+          <key>CFBundleExecutable</key><string>DeckBar</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+        </dict></plist>
+        """
+        for (bundle, marker) in [(target, "original"), (incoming, "replacement")] {
+            let macOSDir = bundle.appendingPathComponent("Contents/MacOS", isDirectory: true)
+            let resourcesDir = bundle.appendingPathComponent("Contents/Resources", isDirectory: true)
+            try fm.createDirectory(at: macOSDir, withIntermediateDirectories: true)
+            try fm.createDirectory(at: resourcesDir, withIntermediateDirectories: true)
+            try plist.write(to: bundle.appendingPathComponent("Contents/Info.plist"), atomically: true, encoding: .utf8)
+            try marker.write(to: resourcesDir.appendingPathComponent("marker.txt"), atomically: true, encoding: .utf8)
+            try fm.copyItem(at: binaryURL, to: macOSDir.appendingPathComponent("DeckBar"))
+            let sign = try await MacCommandRunner.run(
+                executablePath: "/usr/bin/codesign",
+                arguments: ["--force", "--deep", "--sign", "-", "--timestamp=none", bundle.path],
+                timeout: .seconds(30)
+            )
+            XCTAssertEqual(sign.terminationStatus, 0)
+        }
+        return (root, target, incoming)
     }
 
     // MARK: file token store
@@ -126,6 +260,87 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
         // After clear, file is gone; environment fallback applies.
         let afterClear = await provider.authentication()
         XCTAssertEqual(afterClear.source, .environmentToken)
+    }
+
+    // MARK: download filename and temporary directory containment
+
+    func testSafeFileNameRejectsDotSegmentsSeparatorsAndControlCharacters() {
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName(".."), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName("."), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName(""), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName("   "), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName(" .. "), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName("../escape.zip"), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName("sub/file.zip"), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName("sub\\file.zip"), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName("bad\0name.zip"), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName("bad\nname.zip"), "DeckBar-update.zip")
+        XCTAssertEqual(MacUpdateNetworkBackend.safeFileName("DeckBar-v0.12.0-arm64.zip"), "DeckBar-v0.12.0-arm64.zip")
+    }
+
+    func testValidatedDestinationURLStaysInsideDownloadDirectory() throws {
+        let fm = FileManager.default
+        let downloadDir = fm.temporaryDirectory.appendingPathComponent("DeckBarDownloadContainment-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: downloadDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: downloadDir) }
+
+        let resolvedDir = downloadDir.standardizedFileURL.resolvingSymlinksInPath()
+        let dotDotDestination = try MacUpdateNetworkBackend.validatedDestinationURL(forAssetNamed: "..", in: downloadDir)
+        XCTAssertEqual(dotDotDestination.lastPathComponent, "DeckBar-update.zip")
+        XCTAssertEqual(dotDotDestination.deletingLastPathComponent().path, resolvedDir.path)
+
+        let normalDestination = try MacUpdateNetworkBackend.validatedDestinationURL(forAssetNamed: "DeckBar-v0.12.0-arm64.zip", in: downloadDir)
+        XCTAssertEqual(normalDestination.lastPathComponent, "DeckBar-v0.12.0-arm64.zip")
+        XCTAssertEqual(normalDestination.deletingLastPathComponent().path, resolvedDir.path)
+    }
+
+    func testRemoveIfInsideTemporaryDirectoryRefusesRootAndPrefixSibling() throws {
+        let fm = FileManager.default
+        let sandboxRoot = fm.temporaryDirectory.appendingPathComponent("DeckBarTempContainment-\(UUID().uuidString)", isDirectory: true)
+        let fakeTemp = sandboxRoot.appendingPathComponent("tmp", isDirectory: true)
+        let prefixSibling = sandboxRoot.appendingPathComponent("tmp-sibling", isDirectory: true)
+        let childDir = fakeTemp.appendingPathComponent("DeckBarUpdateStage-child", isDirectory: true)
+        let outsideFile = sandboxRoot.appendingPathComponent("outside.txt")
+        let escapeSymlink = fakeTemp.appendingPathComponent("escape-link")
+
+        try fm.createDirectory(at: childDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: prefixSibling, withIntermediateDirectories: true)
+        try Data("keep".utf8).write(to: outsideFile)
+        try fm.createSymbolicLink(at: escapeSymlink, withDestinationURL: outsideFile)
+        defer { try? fm.removeItem(at: sandboxRoot) }
+
+        XCTAssertFalse(MacUpdateInstallerBackend.isInsideTemporaryDirectory(fm.temporaryDirectory))
+        XCTAssertFalse(MacUpdateInstallerBackend.isInsideTemporaryDirectory(fakeTemp, temporaryDirectory: fakeTemp))
+        XCTAssertFalse(MacUpdateInstallerBackend.isInsideTemporaryDirectory(prefixSibling, temporaryDirectory: fakeTemp))
+        XCTAssertFalse(MacUpdateInstallerBackend.isInsideTemporaryDirectory(escapeSymlink, temporaryDirectory: fakeTemp))
+        XCTAssertTrue(MacUpdateInstallerBackend.isInsideTemporaryDirectory(childDir, temporaryDirectory: fakeTemp))
+
+        let backend = MacUpdateInstallerBackend()
+        backend.removeIfInsideTemporaryDirectory(fakeTemp, temporaryDirectory: fakeTemp)
+        XCTAssertTrue(fm.fileExists(atPath: fakeTemp.path), "temporary directory root must not be removed")
+
+        backend.removeIfInsideTemporaryDirectory(prefixSibling, temporaryDirectory: fakeTemp)
+        XCTAssertTrue(fm.fileExists(atPath: prefixSibling.path), "prefix-matching sibling directory must not be removed")
+
+        backend.removeIfInsideTemporaryDirectory(escapeSymlink, temporaryDirectory: fakeTemp)
+        XCTAssertTrue(fm.fileExists(atPath: outsideFile.path), "symlink target outside temporary directory must not be removed")
+
+        backend.removeIfInsideTemporaryDirectory(childDir, temporaryDirectory: fakeTemp)
+        XCTAssertFalse(fm.fileExists(atPath: childDir.path), "child directory inside temporary directory should be removed")
+    }
+
+    func testGhTokenCacheDistinguishesNegativeHitFromMissAndResetsOnClear() {
+        let cache = GhTokenCache()
+        XCTAssertEqual(cache.lookup(), .miss)
+
+        cache.store(nil)
+        XCTAssertEqual(cache.lookup(), .hit(nil))
+
+        cache.store("gho_exampletoken123")
+        XCTAssertEqual(cache.lookup(), .hit("gho_exampletoken123"))
+
+        cache.clear()
+        XCTAssertEqual(cache.lookup(), .miss)
     }
 }
 #endif

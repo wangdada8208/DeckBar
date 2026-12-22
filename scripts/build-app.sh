@@ -28,9 +28,19 @@ if [[ ! "$APP_BUILD_INPUT" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 
-swift build -c release --product DeckBar
-swift build -c release --product DeckBarPowerHelper
-BIN_DIR="$(swift build -c release --show-bin-path)"
+SIGN_IDENTITY="${DECKBAR_SIGN_IDENTITY:--}"
+SIGN_IDENTITY="${SIGN_IDENTITY#"${SIGN_IDENTITY%%[![:space:]]*}"}"
+SIGN_IDENTITY="${SIGN_IDENTITY%"${SIGN_IDENTITY##*[![:space:]]}"}"
+
+SWIFT_BUILD_ARGS=()
+if [[ "${DECKBAR_OFFICIAL_DISTRIBUTION:-0}" == "1" || "$SIGN_IDENTITY" == Developer\ ID\ Application:* ]]; then
+  SWIFT_BUILD_ARGS+=(-Xswiftc -DDECKBAR_OFFICIAL_DISTRIBUTION)
+  echo "Building with DECKBAR_OFFICIAL_DISTRIBUTION enabled (source-build license bypass compiled out)"
+fi
+
+swift build -c release ${SWIFT_BUILD_ARGS[@]+"${SWIFT_BUILD_ARGS[@]}"} --product DeckBar
+swift build -c release ${SWIFT_BUILD_ARGS[@]+"${SWIFT_BUILD_ARGS[@]}"} --product DeckBarPowerHelper
+BIN_DIR="$(swift build -c release ${SWIFT_BUILD_ARGS[@]+"${SWIFT_BUILD_ARGS[@]}"} --show-bin-path)"
 EXECUTABLE="$BIN_DIR/DeckBar"
 
 if [[ ! -x "$EXECUTABLE" ]]; then
@@ -143,15 +153,12 @@ test -f "$APP_PATH/Contents/Resources/AppIcon.icns"
 test -x "$APP_PATH/Contents/MacOS/DeckBar"
 test -x "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
 
-# Signing identity: stable identity keeps TCC grants (Microphone/Accessibility)
-# and Keychain ACLs across updates. Ad-hoc signing changes the CDHash on every
-# build, so macOS treats each update as a new app and asks for permissions
-# again. Set DECKBAR_SIGN_IDENTITY to a trusted identity (e.g.
-# "Developer ID Application: ..." or a local self-signed cert from
-# scripts/setup-local-signing.sh); "-" or unset falls back to ad-hoc.
-SIGN_IDENTITY="${DECKBAR_SIGN_IDENTITY:--}"
-SIGN_IDENTITY="${SIGN_IDENTITY#"${SIGN_IDENTITY%%[![:space:]]*}"}"
-SIGN_IDENTITY="${SIGN_IDENTITY%"${SIGN_IDENTITY##*[![:space:]]}"}"
+# Signing identity (normalized above): stable identity keeps TCC grants
+# (Microphone/Accessibility) and Keychain ACLs across updates. Ad-hoc signing
+# changes the CDHash on every build, so macOS treats each update as a new app
+# and asks for permissions again. Set DECKBAR_SIGN_IDENTITY to a trusted
+# identity (e.g. "Developer ID Application: ..." or a local self-signed cert
+# from scripts/setup-local-signing.sh); "-" or unset falls back to ad-hoc.
 APP_ENTITLEMENTS="$ROOT_DIR/scripts/entitlements/DeckBar.entitlements"
 
 sign_inside_out() {

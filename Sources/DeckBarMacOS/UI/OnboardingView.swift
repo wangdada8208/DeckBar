@@ -254,11 +254,12 @@ struct OnboardingView: View {
     }
 
     private var previewText: String {
-        let liveText = model.menuBarSummaryText(for: model.showsMenuBarSummary ? model.enabledMenuBarMetrics : [], tracksTelemetry: true)
+        let metrics = model.showsMenuBarSummary ? model.effectiveEnabledMenuBarMetrics : []
+        let liveText = model.menuBarSummaryText(for: metrics, tracksTelemetry: true)
         if !liveText.isEmpty {
             return liveText
         }
-        return Self.previewPlaceholder(for: model.showsMenuBarSummary ? model.enabledMenuBarMetrics : [])
+        return Self.previewPlaceholder(for: metrics)
     }
 
     static func previewPlaceholder(for metrics: Set<MenuBarMetric>) -> String {

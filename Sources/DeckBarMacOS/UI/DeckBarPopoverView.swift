@@ -41,6 +41,10 @@ enum DeckBarPopoverTabKind: CaseIterable {
         case .quota: DeckBarSymbols.quota
         }
     }
+
+    static func visibleTabs(isAgentQuotaUnlocked: Bool) -> [DeckBarPopoverTabKind] {
+        allCases.filter { $0 != .quota || isAgentQuotaUnlocked }
+    }
 }
 
 enum PopoverHeightRegion: Hashable {
@@ -68,6 +72,7 @@ extension View {
 struct DeckBarPopoverView: View {
     let model: DeckBarAppModel
     var onPreferredHeightChange: ((CGFloat) -> Void)?
+    private let tabContentBuilder: (@MainActor (DeckBarPopoverTabKind) -> AnyView)?
 
     @State private var selectedTab: DeckBarPopoverTabKind
     @State private var surface: DeckBarPopoverSurfaceKind
@@ -81,13 +86,26 @@ struct DeckBarPopoverView: View {
         initialSurface: DeckBarPopoverSurfaceKind? = nil,
         initialTab: DeckBarPopoverTabKind = .display,
         initialQuickPanel: DeckBarQuickPanelKind = .none,
-        onPreferredHeightChange: ((CGFloat) -> Void)? = nil
+        onPreferredHeightChange: ((CGFloat) -> Void)? = nil,
+        tabContentBuilder: (@MainActor (DeckBarPopoverTabKind) -> AnyView)? = nil
     ) {
         self.model = model
         self.onPreferredHeightChange = onPreferredHeightChange
+        self.tabContentBuilder = tabContentBuilder
         _surface = State(initialValue: initialSurface ?? (model.hasCompletedOnboarding ? .main : .onboarding))
-        _selectedTab = State(initialValue: initialTab)
+        let resolvedInitialTab: DeckBarPopoverTabKind = (initialTab == .quota && !model.isFeatureUnlocked(.agentQuota))
+            ? .display
+            : initialTab
+        _selectedTab = State(initialValue: resolvedInitialTab)
         _activeQuickPanel = State(initialValue: initialQuickPanel)
+    }
+
+    private var isAgentQuotaUnlocked: Bool {
+        model.isFeatureUnlocked(.agentQuota)
+    }
+
+    private var visibleTabs: [DeckBarPopoverTabKind] {
+        DeckBarPopoverTabKind.visibleTabs(isAgentQuotaUnlocked: isAgentQuotaUnlocked)
     }
 
     var body: some View {
@@ -153,10 +171,25 @@ struct DeckBarPopoverView: View {
                 .padding(.bottom, 16)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+
+            if let promptedFeature = model.promptedProFeature {
+                ProUnlockSheetView(
+                    model: model,
+                    feature: promptedFeature,
+                    onDismiss: {
+                        animate {
+                            model.dismissProPrompt()
+                        }
+                    }
+                )
+                .zIndex(10)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
         }
         .frame(width: DeckBarTheme.windowWidth, height: preferredHeight)
         .animation(reduceMotion ? nil : DeckBarTheme.spring, value: surface)
         .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: model.errorMessage)
+        .animation(reduceMotion ? nil : DeckBarTheme.spring, value: model.promptedProFeature)
         .onPreferenceChange(PopoverRegionHeightKey.self) { heights in
             let rounded = heights.mapValues { $0.rounded(.up) }
             if measuredHeights != rounded {
@@ -164,8 +197,26 @@ struct DeckBarPopoverView: View {
             }
         }
         .onAppear {
+            if !isAgentQuotaUnlocked, selectedTab == .quota {
+                selectedTab = .display
+            }
             syncModelTabState()
+            if model.clamshellError != nil && activeQuickPanel == .none {
+                activeQuickPanel = .clamshell
+            }
             onPreferredHeightChange?(preferredHeight)
+        }
+        .onChange(of: model.clamshellError) { _, newError in
+            if newError != nil {
+                animate {
+                    activeQuickPanel = .clamshell
+                }
+            }
+        }
+        .onChange(of: isAgentQuotaUnlocked) { _, unlocked in
+            if !unlocked, selectedTab == .quota {
+                selectedTab = .display
+            }
         }
         .onChange(of: selectedTab) { _, tab in
             let showsSystemTab = surface == .main || surface.drilldownCategory != nil
@@ -178,9 +229,11 @@ struct DeckBarPopoverView: View {
             onPreferredHeightChange?(newHeight)
         }
         .onChange(of: model.navigationRequestID) { _, _ in
+            let targetTab = model.requestedTab
+            guard targetTab != .quota || isAgentQuotaUnlocked else { return }
             animate {
                 surface = .main
-                selectedTab = model.requestedTab
+                selectedTab = targetTab
             }
         }
         .onChange(of: model.openSettingsRequestID) { _, _ in
@@ -228,7 +281,18 @@ struct DeckBarPopoverView: View {
 
                 QuickActionsRow(model: model, activePanel: $activeQuickPanel)
 
-                SegmentedTabBar(selection: $selectedTab, namespaceID: tabSelectionAnimation)
+                if let powerError = model.powerError {
+                    InfoBanner(
+                        text: powerError,
+                        systemImage: DeckBarSymbols.warningFill,
+                        color: DeckBarTheme.amber,
+                        onRetry: { model.refreshPowerSource() },
+                        onDismiss: { model.clearPowerError() }
+                    )
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                }
+
+                SegmentedTabBar(tabs: visibleTabs, selection: $selectedTab, namespaceID: tabSelectionAnimation)
             }
             .fixedSize(horizontal: false, vertical: true)
             .animation(
@@ -239,43 +303,57 @@ struct DeckBarPopoverView: View {
                 ),
                 value: model.shouldShowUpdateBanner
             )
+            .animation(
+                DeckBarTheme.presenceAnimation(
+                    isVisible: model.powerError != nil,
+                    reduceMotion: reduceMotion
+                ),
+                value: model.powerError
+            )
 
             ZStack {
-                ForEach(DeckBarPopoverTabKind.allCases, id: \.self) { tab in
-                    let index = DeckBarPopoverTabKind.allCases.firstIndex(of: tab) ?? 0
-                    let selected = selectedTab == tab
-                    let selectedIndex = DeckBarPopoverTabKind.allCases.firstIndex(of: selectedTab) ?? 0
-                    tabContent(tab)
+                if model.isPopoverOpen {
+                    tabContent(selectedTab)
+                        .id(selectedTab)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .offset(x: reduceMotion || selected ? 0 : (index < selectedIndex ? -18 : 18))
-                        .opacity(selected ? 1 : 0)
-                        .allowsHitTesting(selected)
-                        .accessibilityHidden(!selected)
+                        .transition(tabTransition)
+                } else {
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityHidden(true)
                 }
             }
             .clipped()
         }
     }
 
+    private var tabTransition: AnyTransition {
+        reduceMotion ? .identity : .opacity
+    }
+
     @ViewBuilder
     private func tabContent(_ tab: DeckBarPopoverTabKind) -> some View {
-        switch tab {
-        case .display: DisplayTabView(model: model)
-        case .peripherals: PeripheralsTabView(model: model)
-        case .clipboard: ClipboardTabView(model: model)
-        case .system:
-            SystemTabView(model: model) { category in
-                if model.isFeatureUnlocked(.processDrilldown) {
-                    animate {
-                        surface = .processDrilldown(category)
-                    }
-                } else {
-                    animate {
-                        surface = .settings
+        if let tabContentBuilder {
+            tabContentBuilder(tab)
+        } else {
+            switch tab {
+            case .display: DisplayTabView(model: model)
+            case .peripherals: PeripheralsTabView(model: model)
+            case .clipboard: ClipboardTabView(model: model)
+            case .system:
+                SystemTabView(model: model) { category in
+                    if model.isFeatureUnlocked(.processDrilldown) {
+                        animate {
+                            surface = .processDrilldown(category)
+                        }
+                    } else {
+                        animate {
+                            model.presentProPrompt(for: .processDrilldown)
+                        }
                     }
                 }
+            case .quota: AgentQuotaTabView(model: model)
             }
-        case .quota: AgentQuotaTabView(model: model)
         }
     }
 
@@ -473,9 +551,11 @@ private struct QuickActionsRow: View {
                         quickActionButton(
                             title: tile.title,
                             subtitle: tile.subtitle,
+                            subtitleColor: tile.subtitleColor,
                             systemImage: tile.systemImage,
                             tint: tile.tint,
                             isActive: tile.isActive,
+                            isProLocked: tile.isProLocked,
                             help: tile.help,
                             action: tile.action
                         )
@@ -493,10 +573,13 @@ private struct QuickActionsRow: View {
                 .reportPopoverHeight(.quickPanel)
                 .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
             } else if activePanel == .clamshell {
-                ClamshellHelpPanel(model: model)
-                    .padding(.top, DeckBarTheme.cardSpacing)
-                    .reportPopoverHeight(.quickPanel)
-                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
+                ClamshellHelpPanel(model: model) {
+                    model.clearClamshellError()
+                    togglePanel(.none)
+                }
+                .padding(.top, DeckBarTheme.cardSpacing)
+                .reportPopoverHeight(.quickPanel)
+                .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)))
             }
         }
     }
@@ -504,36 +587,49 @@ private struct QuickActionsRow: View {
     private struct QuickActionTile {
         let title: String
         let subtitle: String
+        let subtitleColor: Color?
         let systemImage: String
         let tint: Color
         let isActive: Bool
+        var isProLocked: Bool = false
         let help: String
         let action: () -> Void
     }
 
+    private var isClamshellLocked: Bool {
+        !model.isFeatureUnlocked(.clamshellKeepAwake)
+    }
+
     private var tiles: [QuickActionTile] {
         [
-            QuickActionTile(title: "一键息屏", subtitle: "熄屏不停机", systemImage: DeckBarSymbols.sleepDisplays,
+            QuickActionTile(title: "一键息屏", subtitle: "熄屏不停机", subtitleColor: nil, systemImage: DeckBarSymbols.sleepDisplays,
                             tint: DeckBarTheme.cyan, isActive: false,
                             help: "熄灭屏幕，同时保持系统继续运行") { model.sleepDisplaysKeepingSystemAwake() },
-            QuickActionTile(title: "永不休眠", subtitle: keepAwakeSubtitle,
+            QuickActionTile(title: "永不休眠", subtitle: keepAwakeSubtitle, subtitleColor: nil,
                             systemImage: keepAwakeIsOff ? DeckBarSymbols.keepAwakeOff : DeckBarSymbols.bolt,
                             tint: DeckBarTheme.amber, isActive: !keepAwakeIsOff || activePanel == .keepAwake,
                             help: "当前：\(model.keepAwakeDescription)。点按展开定时预设。") { togglePanel(.keepAwake) },
-            QuickActionTile(title: "合盖运行", subtitle: clamshellSubtitle,
+            QuickActionTile(title: "合盖运行",
+                            subtitle: isClamshellLocked ? "Pro 能力" : clamshellSubtitle,
+                            subtitleColor: (!isClamshellLocked && !model.clamshellArmed && !model.clamshellRequested && model.clamshellError != nil) ? DeckBarTheme.amber : nil,
                             systemImage: model.clamshellArmed ? DeckBarSymbols.laptopClosed : DeckBarSymbols.laptop,
                             tint: DeckBarTheme.violet,
-                            isActive: model.clamshellArmed || model.clamshellRequested || activePanel == .clamshell,
-                            help: model.clamshellSafetyExplanation ?? "合盖运行需要安装并授权系统助手；低电量或过热时会自动保护。") { handleClamshellTap() },
+                            isActive: !isClamshellLocked && (model.clamshellArmed || model.clamshellRequested || (activePanel == .clamshell && model.clamshellError == nil)),
+                            isProLocked: isClamshellLocked,
+                            help: isClamshellLocked
+                                ? "合盖防休眠为 DeckBar Pro 能力，点按查看解锁方式。"
+                                : (model.clamshellError ?? model.clamshellSafetyExplanation ?? "合盖运行需要安装并授权系统助手；低电量或过热时会自动保护。")) { handleClamshellTap() },
         ]
     }
 
     private func quickActionButton(
         title: String,
         subtitle: String,
+        subtitleColor: Color?,
         systemImage: String,
         tint: Color,
         isActive: Bool,
+        isProLocked: Bool,
         help: String,
         action: @escaping () -> Void
     ) -> some View {
@@ -541,9 +637,11 @@ private struct QuickActionsRow: View {
             QuickActionTileContent(
                 title: title,
                 subtitle: subtitle,
+                subtitleColor: subtitleColor,
                 systemImage: systemImage,
                 tint: tint,
-                isActive: isActive
+                isActive: isActive,
+                isProLocked: isProLocked
             )
         }
         .buttonStyle(DeckBarPressButtonStyle())
@@ -558,6 +656,12 @@ private struct QuickActionsRow: View {
     }
 
     private func handleClamshellTap() {
+        guard model.isFeatureUnlocked(.clamshellKeepAwake) else {
+            withAnimation(reduceMotion ? nil : DeckBarTheme.spring) {
+                model.presentProPrompt(for: .clamshellKeepAwake)
+            }
+            return
+        }
         if model.clamshellArmed || model.clamshellRequested || model.clamshellHelperStatus == .ready {
             model.toggleClamshell(enabled: !model.clamshellRequested)
         } else {
@@ -601,6 +705,9 @@ private struct QuickActionsRow: View {
         if model.clamshellRequested {
             return "正在启用"
         }
+        if model.clamshellError != nil {
+            return "启用失败"
+        }
         switch model.clamshellHelperStatus {
         case .notInstalled, .needsApproval:
             return "需授权"
@@ -615,9 +722,11 @@ private struct QuickActionsRow: View {
 private struct QuickActionTileContent: View {
     let title: String
     let subtitle: String
+    let subtitleColor: Color?
     let systemImage: String
     let tint: Color
     let isActive: Bool
+    var isProLocked: Bool = false
 
     var body: some View {
         HStack(spacing: 7) {
@@ -638,15 +747,31 @@ private struct QuickActionTileContent: View {
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                Text(subtitle)
-                    .deckBarSecondaryDigitCaption2()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
+                if let subtitleColor {
+                    Text(subtitle)
+                        .font(.caption2.weight(.medium).monospacedDigit())
+                        .foregroundStyle(subtitleColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                } else {
+                    Text(subtitle)
+                        .deckBarSecondaryDigitCaption2()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                }
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 8)
+        .padding(.top, isProLocked ? 10 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .topTrailing) {
+            if isProLocked {
+                DeckBarPill(text: "Pro", systemImage: DeckBarSymbols.lock, color: DeckBarTheme.amber, compact: true)
+                    .padding(.top, 5)
+                    .padding(.trailing, 5)
+            }
+        }
         .contentShape(RoundedRectangle(cornerRadius: DeckBarTheme.tileCornerRadius, style: .continuous))
         .deckBarNativeGlass(
             in: RoundedRectangle(cornerRadius: DeckBarTheme.tileCornerRadius, style: .continuous),
@@ -697,22 +822,42 @@ private struct KeepAwakePresetBar: View {
 
 private struct ClamshellHelpPanel: View {
     let model: DeckBarAppModel
+    let onDismiss: () -> Void
+
+    private var iconTint: Color {
+        model.clamshellError != nil ? DeckBarTheme.amber : DeckBarTheme.violet
+    }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 9) {
+        HStack(alignment: .top, spacing: 9) {
             Image(systemName: DeckBarSymbols.laptop)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(DeckBarTheme.violet)
-                .frame(width: 34, height: 34)
-                .background(DeckBarTheme.violet.opacity(0.16), in: Circle())
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(iconTint)
+                .frame(width: 32, height: 32)
+                .background(iconTint.opacity(0.16), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .padding(.top, 1)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(statusTitle)
-                    .font(.caption.weight(.bold))
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("插电并接外接屏时，macOS 原生支持合盖运行。不插电合盖需要授权 DeckBar 特权助手。")
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(statusTitle)
+                        .font(.caption.weight(.bold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button(action: onDismiss) {
+                        Image(systemName: DeckBarSymbols.close)
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20, height: 20)
+                            .background(Color.primary.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("关闭提示")
+                }
+
+                Text(model.clamshellError ?? "插电并接外接屏时，macOS 原生支持合盖运行。不插电合盖需要授权 DeckBar 特权助手。")
                     .deckBarSecondaryCaption2()
                     .fixedSize(horizontal: false, vertical: true)
+
                 HStack(spacing: 6) {
                     helpButton(title: "重试检测", systemImage: DeckBarSymbols.refresh) {
                         model.retryClamshellHelperDetection()
@@ -725,14 +870,16 @@ private struct ClamshellHelpPanel: View {
                     }
                 }
             }
-            Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.vertical, 9)
         .deckBarGlass(in: RoundedRectangle(cornerRadius: 17, style: .continuous), tint: DeckBarTheme.violet)
     }
 
     private var statusTitle: String {
+        if model.clamshellError != nil {
+            return "合盖运行启用失败"
+        }
         switch model.clamshellHelperStatus {
         case .needsApproval:
             return "助手已安装，等待系统批准"
@@ -763,13 +910,14 @@ private struct ClamshellHelpPanel: View {
 }
 
 private struct SegmentedTabBar: View {
+    let tabs: [DeckBarPopoverTabKind]
     @Binding var selection: DeckBarPopoverTabKind
     let namespaceID: Namespace.ID
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(DeckBarPopoverTabKind.allCases, id: \.self) { tab in
+            ForEach(tabs, id: \.self) { tab in
                 Button {
                     withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.88)) {
                         selection = tab
