@@ -15,13 +15,22 @@ on:
 jobs:
   linux-core-tests:
     runs-on: ubuntu-24.04
+    env:
+      SWIFT_VERSION: "6.0.3"
     steps:
       - uses: actions/checkout@v4
       - uses: swift-actions/setup-swift@v2
         with:
-          swift-version: "6.0.3"
+          swift-version: ${{ env.SWIFT_VERSION }}
       - name: Check source hygiene
         run: scripts/check-source-hygiene.sh
+      - name: Cache SwiftPM build
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: swiftpm-v1-${{ runner.os }}-swift-${{ env.SWIFT_VERSION }}-${{ hashFiles('Package.swift', 'Sources/**') }}
+          restore-keys: |
+            swiftpm-v1-${{ runner.os }}-swift-${{ env.SWIFT_VERSION }}-
       - name: Run DeckBarCore tests
         run: swift test
 
@@ -36,11 +45,20 @@ jobs:
       - name: Check source hygiene
         run: scripts/check-source-hygiene.sh
       - name: Show macOS and Swift toolchain
+        id: swift-toolchain
         run: |
           sw_vers
-          swift --version
-      - name: Build package
-        run: swift build
+          SWIFT_VERSION_RAW="$(swift --version)"
+          printf '%s\n' "$SWIFT_VERSION_RAW"
+          SWIFT_VERSION="$(printf '%s\n' "$SWIFT_VERSION_RAW" | awk 'NR==1' | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//;s/-$//')"
+          echo "version=${SWIFT_VERSION}" >> "$GITHUB_OUTPUT"
+      - name: Cache SwiftPM build
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: swiftpm-v1-${{ runner.os }}-${{ steps.swift-toolchain.outputs.version }}-${{ hashFiles('Package.swift', 'Sources/**') }}
+          restore-keys: |
+            swiftpm-v1-${{ runner.os }}-${{ steps.swift-toolchain.outputs.version }}-
       - name: Run tests
         run: swift test
       - name: Assemble DeckBar.app
