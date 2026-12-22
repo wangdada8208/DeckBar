@@ -384,4 +384,75 @@ final class PopoverFittingSizeTests: XCTestCase {
         }
     }
 }
+
+final class DeckBarMotionTests: XCTestCase {
+    func testAnimationHelperDisablesEveryTokenWhenReduceMotionIsEnabled() {
+        let tokens: [Animation] = [
+            DeckBarMotion.tabSlide,
+            DeckBarMotion.hoverIn,
+            DeckBarMotion.hoverOut,
+            DeckBarMotion.toggle,
+            DeckBarMotion.stepTransition,
+            DeckBarMotion.press,
+            DeckBarMotion.surface,
+            DeckBarMotion.feedback,
+            DeckBarTheme.spring,
+            DeckBarTheme.quickSpring
+        ]
+
+        for token in tokens {
+            XCTAssertNil(DeckBarMotion.animation(token, reduceMotion: true))
+            XCTAssertEqual(DeckBarMotion.animation(token, reduceMotion: false), token)
+        }
+    }
+
+    func testWithAnimationExecutesBodyForBothReduceMotionStates() {
+        var counter = 0
+
+        let reducedResult = DeckBarMotion.withAnimation(DeckBarMotion.stepTransition, reduceMotion: true) {
+            counter += 1
+            return counter
+        }
+        XCTAssertEqual(reducedResult, 1)
+        XCTAssertEqual(counter, 1)
+
+        let animatedResult = DeckBarMotion.withAnimation(DeckBarMotion.stepTransition, reduceMotion: false) {
+            counter += 1
+            return counter
+        }
+        XCTAssertEqual(animatedResult, 2)
+        XCTAssertEqual(counter, 2)
+    }
+
+    func testAppKitHelpersRespectReduceMotion() {
+        XCTAssertFalse(DeckBarMotion.shouldAnimateAppKit(reduceMotion: true))
+        XCTAssertTrue(DeckBarMotion.shouldAnimateAppKit(reduceMotion: false))
+        XCTAssertEqual(DeckBarMotion.appKitDuration(DeckBarMotion.popoverResizeDuration, reduceMotion: true), 0)
+        XCTAssertEqual(
+            DeckBarMotion.appKitDuration(DeckBarMotion.popoverResizeDuration, reduceMotion: false),
+            DeckBarMotion.popoverResizeDuration
+        )
+
+        var reducedExecuted = false
+        DeckBarMotion.runAppKitAnimation(reduceMotion: true) {
+            reducedExecuted = true
+        }
+        XCTAssertTrue(reducedExecuted)
+
+        var animatedExecuted = false
+        DeckBarMotion.runAppKitAnimation(reduceMotion: false) {
+            animatedExecuted = true
+        }
+        XCTAssertTrue(animatedExecuted)
+    }
+
+    func testDurationConstantsAndThemeAliases() {
+        XCTAssertGreaterThan(DeckBarMotion.quick, 0)
+        XCTAssertLessThan(DeckBarMotion.quick, DeckBarMotion.fast)
+        XCTAssertLessThan(DeckBarMotion.fast, DeckBarMotion.medium)
+        XCTAssertEqual(DeckBarMotion.popoverResizeDuration, DeckBarMotion.medium)
+        XCTAssertEqual(DeckBarTheme.spring, DeckBarMotion.surface)
+        XCTAssertEqual(DeckBarTheme.quickSpring, DeckBarMotion.press)
+    }
+}
 #endif

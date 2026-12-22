@@ -155,12 +155,14 @@ struct DeckBarPopoverView: View {
             }
         }
         .frame(width: DeckBarTheme.windowWidth, height: preferredHeight)
-        .animation(reduceMotion ? nil : DeckBarTheme.spring, value: surface)
-        .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: model.errorMessage)
+        .deckBarAnimation(DeckBarMotion.surface, value: surface)
+        .deckBarAnimation(DeckBarMotion.feedback, value: model.errorMessage)
         .onPreferenceChange(PopoverRegionHeightKey.self) { heights in
             let rounded = heights.mapValues { $0.rounded(.up) }
             if measuredHeights != rounded {
-                withAnimation(reduceMotion ? nil : DeckBarTheme.spring) { measuredHeights = rounded }
+                DeckBarMotion.withAnimation(DeckBarMotion.surface, reduceMotion: reduceMotion) {
+                    measuredHeights = rounded
+                }
             }
         }
         .onAppear {
@@ -272,7 +274,7 @@ struct DeckBarPopoverView: View {
     }
 
     private func animate(_ changes: @escaping () -> Void) {
-        withAnimation(reduceMotion ? nil : DeckBarTheme.spring, changes)
+        DeckBarMotion.withAnimation(DeckBarMotion.surface, reduceMotion: reduceMotion, changes)
     }
 
     private func syncModelTabState() {
@@ -544,7 +546,7 @@ private struct QuickActionsRow: View {
     }
 
     private func togglePanel(_ panel: DeckBarQuickPanelKind) {
-        withAnimation(reduceMotion ? nil : DeckBarTheme.spring) {
+        DeckBarMotion.withAnimation(DeckBarMotion.surface, reduceMotion: reduceMotion) {
             activePanel = activePanel == panel ? .none : panel
         }
     }
@@ -763,7 +765,7 @@ private struct SegmentedTabBar: View {
         HStack(spacing: 2) {
             ForEach(DeckBarPopoverTabKind.allCases, id: \.self) { tab in
                 Button {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.88)) {
+                    DeckBarMotion.withAnimation(DeckBarMotion.tabSlide, reduceMotion: reduceMotion) {
                         selection = tab
                     }
                 } label: {

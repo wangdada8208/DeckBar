@@ -13,7 +13,6 @@ struct SystemProcessDrilldownView: View {
     /// reused PID (new instance) must not inherit the armed state.
     @State private var armedTerminationIdentity: (pid: Int32, startAbsTime: UInt64?)?
     @Namespace private var categoryAnimation
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var controller: SystemProcessDrilldownController {
         model.processDrilldown
@@ -61,7 +60,7 @@ struct SystemProcessDrilldownView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: controller.feedbackBanner)
+        .deckBarAnimation(DeckBarMotion.feedback, value: controller.feedbackBanner)
         .task(id: armedTerminationIdentity?.pid) {
             guard let armed = armedTerminationIdentity else { return }
             try? await Task.sleep(for: .seconds(3.5))
@@ -255,7 +254,7 @@ private struct CategorySwitcherBar: View {
             ForEach(SystemMetricCategory.allCases) { category in
                 let isSelected = selection == category
                 Button {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.88)) {
+                    DeckBarMotion.withAnimation(DeckBarMotion.tabSlide, reduceMotion: reduceMotion) {
                         onSelect(category)
                     }
                 } label: {
@@ -323,6 +322,7 @@ private struct ProcessUsageRow: View {
     let onConfirmTerminate: () -> Void
 
     @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 8) {
@@ -355,7 +355,7 @@ private struct ProcessUsageRow: View {
                             isArmed ? DeckBarTheme.red : Color.primary.opacity(0.10),
                             in: Capsule()
                         )
-                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                        .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.94)))
                     }
 
                     Text(ProcessMetricFormatter.metricValue(for: entry, category: category))
@@ -392,7 +392,8 @@ private struct ProcessUsageRow: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.14)) {
+            let animation = hovering ? DeckBarMotion.hoverIn : DeckBarMotion.hoverOut
+            DeckBarMotion.withAnimation(animation, reduceMotion: reduceMotion) {
                 isHovered = hovering
             }
         }

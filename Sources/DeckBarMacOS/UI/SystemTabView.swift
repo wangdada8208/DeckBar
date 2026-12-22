@@ -198,6 +198,7 @@ private struct BentoMetricCard<Content: View>: View {
     var action: (() -> Void)? = nil
     @ViewBuilder let content: Content
     @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if let action {
@@ -245,7 +246,8 @@ private struct BentoMetricCard<Content: View>: View {
         )
         .onHover { hovering in
             guard action != nil else { return }
-            withAnimation(.easeOut(duration: 0.14)) {
+            let animation = hovering ? DeckBarMotion.hoverIn : DeckBarMotion.hoverOut
+            DeckBarMotion.withAnimation(animation, reduceMotion: reduceMotion) {
                 isHovered = hovering
             }
         }

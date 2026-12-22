@@ -8,6 +8,7 @@ struct OnboardingView: View {
     let onFinished: () -> Void
 
     @State private var step = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,7 +40,7 @@ struct OnboardingView: View {
                         .frame(width: index == step ? 20 : 7, height: 7)
                 }
             }
-            .animation(.easeInOut(duration: 0.18), value: step)
+            .deckBarAnimation(DeckBarMotion.stepTransition, value: step)
 
             Spacer()
 
@@ -155,7 +156,7 @@ struct OnboardingView: View {
         HStack(spacing: 9) {
             if step > 0 {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
+                    DeckBarMotion.withAnimation(DeckBarMotion.stepTransition, reduceMotion: reduceMotion) {
                         step -= 1
                     }
                 } label: {
@@ -170,7 +171,7 @@ struct OnboardingView: View {
 
             Button {
                 if step < 2 {
-                    withAnimation(.easeInOut(duration: 0.18)) {
+                    DeckBarMotion.withAnimation(DeckBarMotion.stepTransition, reduceMotion: reduceMotion) {
                         step += 1
                     }
                 } else {

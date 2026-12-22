@@ -2,7 +2,6 @@
 import AppKit
 import CoreGraphics
 import DeckBarCore
-import QuartzCore
 import SwiftUI
 
 private func deckBarDisplayReconfigurationCallback(
@@ -34,7 +33,7 @@ final class MenuBarController: NSObject {
         popover.contentSize = NSSize(width: DeckBarTheme.windowWidth, height: DeckBarTheme.defaultWindowHeight)
         popover.behavior = .transient
         popover.delegate = self
-        popover.animates = true
+        popover.animates = DeckBarMotion.shouldAnimateAppKit
 
         let rootView = DeckBarPopoverView(model: model) { [weak self] preferredHeight in
             Task { @MainActor in
@@ -104,11 +103,8 @@ final class MenuBarController: NSObject {
         let targetSize = NSSize(width: DeckBarTheme.windowWidth, height: preferredHeight)
         guard abs(popover.contentSize.height - targetSize.height) > 0.5 else { return }
 
-        if popover.isShown && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.28
-                context.allowsImplicitAnimation = true
-                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        if popover.isShown {
+            DeckBarMotion.runAppKitAnimation(duration: DeckBarMotion.popoverResizeDuration) {
                 popover.contentSize = targetSize
             }
         } else {
@@ -116,8 +112,13 @@ final class MenuBarController: NSObject {
         }
     }
 
+    private func refreshPopoverAnimationPreference() {
+        popover.animates = DeckBarMotion.shouldAnimateAppKit
+    }
+
     private func closePopover() {
         guard popover.isShown else { return }
+        refreshPopoverAnimationPreference()
         popover.performClose(nil)
     }
 
@@ -132,6 +133,7 @@ final class MenuBarController: NSObject {
         guard let button = statusItem.button else { return }
         if !popover.isShown {
             pinModulesBeforeShow()
+            refreshPopoverAnimationPreference()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
         NSApp.activate(ignoringOtherApps: true)
@@ -140,9 +142,11 @@ final class MenuBarController: NSObject {
     @objc private func togglePopover(_ sender: Any?) {
         guard let button = statusItem.button else { return }
         if popover.isShown {
+            refreshPopoverAnimationPreference()
             popover.performClose(sender)
         } else {
             pinModulesBeforeShow()
+            refreshPopoverAnimationPreference()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             NSApp.activate(ignoringOtherApps: true)
         }

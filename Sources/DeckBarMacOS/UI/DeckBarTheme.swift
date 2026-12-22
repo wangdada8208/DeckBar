@@ -1,7 +1,83 @@
 #if os(macOS)
 import AppKit
 import DeckBarCore
+import QuartzCore
 import SwiftUI
+
+enum DeckBarMotion {
+    static let quick: TimeInterval = 0.14
+    static let fast: TimeInterval = 0.18
+    static let medium: TimeInterval = 0.28
+
+    static let tabSlide = Animation.spring(response: 0.26, dampingFraction: 0.88)
+    static let hoverIn = Animation.easeOut(duration: quick)
+    static let hoverOut = Animation.easeOut(duration: fast)
+    static let toggle = Animation.easeInOut(duration: fast)
+    static let stepTransition = Animation.easeInOut(duration: fast)
+    static let press = Animation.spring(response: 0.28, dampingFraction: 0.76)
+    static let surface = Animation.spring(response: 0.34, dampingFraction: 0.72)
+    static let feedback = Animation.spring(response: 0.28, dampingFraction: 0.86)
+    static let popoverResizeDuration: TimeInterval = medium
+
+    static func animation(_ animation: Animation, reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : animation
+    }
+
+    @discardableResult
+    static func withAnimation<Result>(
+        _ animation: Animation,
+        reduceMotion: Bool,
+        _ body: () throws -> Result
+    ) rethrows -> Result {
+        try SwiftUI.withAnimation(Self.animation(animation, reduceMotion: reduceMotion), body)
+    }
+
+    static func shouldAnimateAppKit(reduceMotion: Bool) -> Bool {
+        !reduceMotion
+    }
+
+    static var shouldAnimateAppKit: Bool {
+        shouldAnimateAppKit(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+
+    static func appKitDuration(_ duration: TimeInterval, reduceMotion: Bool) -> TimeInterval {
+        reduceMotion ? 0 : duration
+    }
+
+    static func runAppKitAnimation(
+        duration: TimeInterval = popoverResizeDuration,
+        timingFunction: CAMediaTimingFunction = CAMediaTimingFunction(name: .easeInEaseOut),
+        reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+        changes: () -> Void
+    ) {
+        guard shouldAnimateAppKit(reduceMotion: reduceMotion) else {
+            changes()
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.allowsImplicitAnimation = true
+            context.timingFunction = timingFunction
+            changes()
+        }
+    }
+}
+
+private struct DeckBarAnimationModifier<V: Equatable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let animation: Animation
+    let value: V
+
+    func body(content: Content) -> some View {
+        content.animation(DeckBarMotion.animation(animation, reduceMotion: reduceMotion), value: value)
+    }
+}
+
+extension View {
+    func deckBarAnimation<V: Equatable>(_ animation: Animation, value: V) -> some View {
+        modifier(DeckBarAnimationModifier(animation: animation, value: value))
+    }
+}
 
 enum DeckBarTheme {
     static let windowWidth: CGFloat = 396
@@ -21,8 +97,8 @@ enum DeckBarTheme {
 
     static let cardFill = Color.primary.opacity(0.048)
 
-    static let spring = Animation.spring(response: 0.34, dampingFraction: 0.72)
-    static let quickSpring = Animation.spring(response: 0.28, dampingFraction: 0.76)
+    static let spring = DeckBarMotion.surface
+    static let quickSpring = DeckBarMotion.press
 }
 
 struct VisualEffectBackground: NSViewRepresentable {
@@ -138,13 +214,11 @@ struct DeckBarGlassEffectContainer<Content: View>: View {
 }
 
 struct DeckBarPressButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.965 : 1)
             .opacity(configuration.isPressed ? 0.86 : 1)
-            .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: configuration.isPressed)
+            .deckBarAnimation(DeckBarMotion.press, value: configuration.isPressed)
     }
 }
 

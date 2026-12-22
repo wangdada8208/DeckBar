@@ -142,7 +142,7 @@ private struct CompactCapsuleToggle: View {
             .deckBarGlass(in: Capsule(), interactive: true)
         }
         .buttonStyle(.plain)
-        .animation(.easeInOut(duration: 0.16), value: isOn)
+        .deckBarAnimation(DeckBarMotion.toggle, value: isOn)
     }
 }
 
