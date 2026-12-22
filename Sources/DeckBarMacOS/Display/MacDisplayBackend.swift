@@ -221,26 +221,17 @@ actor MacDisplayBackend: DisplayBackend {
         // state if the hardware write keeps failing, so retries can heal.
         if let builtInID = firstBuiltInDisplayID() ?? suppressedBuiltInDisplayID {
             let persistedSaved = persistedSuppression()?.savedBrightness
-            let target = BuiltInPanelBrightnessPolicy.restoreBrightness(
-                saved: savedBuiltInBrightness ?? persistedSaved
+            let restored = await restoreBuiltInBacklight(
+                displayID: builtInID,
+                savedBrightness: savedBuiltInBrightness ?? persistedSaved,
+                retryDelay: .milliseconds(150)
             )
-            var restored = false
-            for attempt in 0..<3 {
-                if nativeBrightness.setBrightness(displayID: builtInID, level: target.value) {
-                    restored = true
-                    break
-                }
-                if attempt < 2 { try? await Task.sleep(for: .milliseconds(150)) }
-            }
-            guard restored else {
+            guard restored != nil else {
                 throw DeckBarError.operationFailed("Built-in backlight could not be restored")
             }
         }
         await overlayController.setBuiltInBlackout(enabled: false)
-        savedBuiltInBrightness = nil
-        suppressedBuiltInDisplayID = nil
-        isBuiltInPanelSuppressed = false
-        clearPersistedSuppression()
+        resetSuppressionState(clearPersisted: true)
     }
 
     func suppressBuiltInPanel(whileRequested isStillRequested: @Sendable () -> Bool) async throws {
@@ -267,10 +258,7 @@ actor MacDisplayBackend: DisplayBackend {
             level: BuiltInPanelBrightnessPolicy.suppressionHardwareBrightness.value
         )
         guard hardwareSucceeded else {
-            savedBuiltInBrightness = nil
-            suppressedBuiltInDisplayID = nil
-            isBuiltInPanelSuppressed = false
-            clearPersistedSuppression()
+            resetSuppressionState(clearPersisted: true)
             throw DeckBarError.operationFailed("Built-in backlight could not be set to zero")
         }
         suppressedBuiltInDisplayID = builtInID
@@ -292,28 +280,18 @@ actor MacDisplayBackend: DisplayBackend {
             let current = nativeBrightness.brightness(displayID: builtInID)
             let persistedSaved = persistedSuppression()?.savedBrightness
             if isBuiltInPanelSuppressed || persistedSaved != nil || (current ?? 1) <= 0.001 {
-                let target = BuiltInPanelBrightnessPolicy.restoreBrightness(
-                    saved: savedBuiltInBrightness ?? persistedSaved
-                )
-                var restored = false
-                for attempt in 0..<3 {
-                    if nativeBrightness.setBrightness(displayID: builtInID, level: target.value) {
-                        restored = true
-                        break
-                    }
-                    if attempt < 2 { try? await Task.sleep(for: .milliseconds(150)) }
-                }
-                hardwareRestored = restored
+                hardwareRestored = await restoreBuiltInBacklight(
+                    displayID: builtInID,
+                    savedBrightness: savedBuiltInBrightness ?? persistedSaved,
+                    retryDelay: .milliseconds(150)
+                ) != nil
             }
         }
         if let overlayControllerStorage {
             await overlayControllerStorage.removeAll()
         }
         overlayActiveDisplayIDs.removeAll()
-        if hardwareRestored { clearPersistedSuppression() }
-        savedBuiltInBrightness = nil
-        suppressedBuiltInDisplayID = nil
-        isBuiltInPanelSuppressed = false
+        resetSuppressionState(clearPersisted: hardwareRestored)
     }
 
     private static let persistedSavedBrightnessKey = "DeckBar.display.savedBuiltInBrightness"
@@ -354,18 +332,38 @@ actor MacDisplayBackend: DisplayBackend {
         let targetID = firstBuiltInDisplayID()
             ?? persisted.displayID.flatMap { CGDisplayIsBuiltin($0) != 0 ? $0 : nil }
         guard let targetID else { return }
-        let target = BuiltInPanelBrightnessPolicy.restoreBrightness(
-            saved: persisted.savedBrightness ?? savedBuiltInBrightness
-        )
-        for attempt in 0..<3 {
-            if nativeBrightness.setBrightness(displayID: targetID, level: target.value) {
-                clearPersistedSuppression()
-                NSLog("DeckBar restored built-in panel brightness after suppressed-state crash (level %@)", NSNumber(value: target.value))
-                return
-            }
-            if attempt < 2 { try? await Task.sleep(for: .milliseconds(120)) }
+        if let restored = await restoreBuiltInBacklight(
+            displayID: targetID,
+            savedBrightness: persisted.savedBrightness ?? savedBuiltInBrightness,
+            retryDelay: .milliseconds(120)
+        ) {
+            clearPersistedSuppression()
+            NSLog("DeckBar restored built-in panel brightness after suppressed-state crash (level %@)", NSNumber(value: restored.value))
+            return
         }
         NSLog("DeckBar could not restore built-in panel brightness on startup; persisted suppression kept for next launch")
+    }
+
+    private func restoreBuiltInBacklight(
+        displayID: CGDirectDisplayID,
+        savedBrightness: NormalizedLevel?,
+        retryDelay: Duration
+    ) async -> NormalizedLevel? {
+        let target = BuiltInPanelBrightnessPolicy.restoreBrightness(saved: savedBrightness)
+        for attempt in 0..<3 {
+            if nativeBrightness.setBrightness(displayID: displayID, level: target.value) {
+                return target
+            }
+            if attempt < 2 { try? await Task.sleep(for: retryDelay) }
+        }
+        return nil
+    }
+
+    private func resetSuppressionState(clearPersisted: Bool) {
+        savedBuiltInBrightness = nil
+        suppressedBuiltInDisplayID = nil
+        isBuiltInPanelSuppressed = false
+        if clearPersisted { clearPersistedSuppression() }
     }
 
     private func applyOverlay(alpha: NormalizedLevel, displayID: CGDirectDisplayID) async {
