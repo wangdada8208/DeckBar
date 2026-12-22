@@ -7,12 +7,17 @@ import Foundation
 
 actor MacDisplayBackend: DisplayBackend {
     private let nativeBrightness = NativeBrightnessController()
-    private let ddcController = AppleSiliconDDCController()
-    private let audioOutputDetector = DisplayAudioOutputDetector()
+    private let ddcController: any DDCControlling
+    private let onlineDisplayIDsProvider: @Sendable () -> [CGDirectDisplayID]
+    private let isBuiltInProvider: @Sendable (CGDirectDisplayID) -> Bool
+    private let screenNamesProvider: @Sendable () async -> [CGDirectDisplayID: String]
+    private let audioOutputDevicesProvider: @Sendable () -> [DisplayAudioOutputDevice]
+    private let reconcileOverlaysHandler: (@Sendable (Set<CGDirectDisplayID>) async -> Void)?
     private var overlayControllerStorage: SoftwareDimmingOverlayController?
     private var displayRefresh: Task<[DisplayItem], Never>?
     private var cachedDisplays: [DisplayID: DisplayItem] = [:]
     private var vcpMaximums: [DisplayID: [UInt8: UInt16]] = [:]
+    private var unsupportedVCPCache = DDCUnsupportedVCPCache()
     private var overlayActiveDisplayIDs: Set<CGDirectDisplayID> = []
     private var savedBuiltInBrightness: NormalizedLevel?
     private var suppressedBuiltInDisplayID: CGDirectDisplayID?
@@ -20,6 +25,27 @@ actor MacDisplayBackend: DisplayBackend {
     /// Startup blackout self-heal runs once per backend instance (P1-2);
     /// on failure the persisted state remains for the next launch.
     private var didAttemptPersistedSuppressionRestore = false
+
+    init(
+        ddcController: any DDCControlling = AppleSiliconDDCController(),
+        onlineDisplayIDsProvider: @escaping @Sendable () -> [CGDirectDisplayID] = onlineDisplayIDs,
+        isBuiltInProvider: @escaping @Sendable (CGDirectDisplayID) -> Bool = { CGDisplayIsBuiltin($0) != 0 },
+        screenNamesProvider: @escaping @Sendable () async -> [CGDirectDisplayID: String] = { await screenNamesByDisplayID() },
+        audioOutputDevicesProvider: (@Sendable () -> [DisplayAudioOutputDevice])? = nil,
+        reconcileOverlaysHandler: (@Sendable (Set<CGDirectDisplayID>) async -> Void)? = nil
+    ) {
+        self.ddcController = ddcController
+        self.onlineDisplayIDsProvider = onlineDisplayIDsProvider
+        self.isBuiltInProvider = isBuiltInProvider
+        self.screenNamesProvider = screenNamesProvider
+        if let audioOutputDevicesProvider {
+            self.audioOutputDevicesProvider = audioOutputDevicesProvider
+        } else {
+            let detector = DisplayAudioOutputDetector()
+            self.audioOutputDevicesProvider = { detector.outputDevices() }
+        }
+        self.reconcileOverlaysHandler = reconcileOverlaysHandler
+    }
 
     func listDisplays() async throws -> [DisplayItem] {
         // P1-2: self-heal must not depend on the seed-only
@@ -47,24 +73,30 @@ actor MacDisplayBackend: DisplayBackend {
     }
 
     private func collectDisplays() async -> [DisplayItem] {
-        let displayIDs = onlineDisplayIDs()
+        let displayIDs = onlineDisplayIDsProvider()
         let previousDisplays = cachedDisplays
+        let previousDisplayIDs = Set(previousDisplays.keys)
+        let currentDisplayIDs = Set(displayIDs.map(DisplayID.init))
         let previousRawIDs = Set(previousDisplays.keys.map(\.rawValue))
         if previousRawIDs != Set(displayIDs) {
             await ddcController.invalidate()
         }
+        unsupportedVCPCache.reconcileTopology(
+            previousDisplayIDs: previousDisplayIDs,
+            currentDisplayIDs: currentDisplayIDs
+        )
         // CGDirectDisplayIDs can be reused by a different physical display;
         // stale VCP maximums would mis-scale its brightness.
         vcpMaximums = vcpMaximums.filter { displayIDs.contains($0.key.rawValue) }
-        let names = await screenNamesByDisplayID()
-        let audioOutputDevices = audioOutputDetector.outputDevices()
-        let externalDisplayCount = displayIDs.filter { CGDisplayIsBuiltin($0) == 0 }.count
+        let names = await screenNamesProvider()
+        let audioOutputDevices = audioOutputDevicesProvider()
+        let externalDisplayCount = displayIDs.filter { !isBuiltInProvider($0) }.count
         var result: [DisplayItem] = []
         var activeSoftwareIDs = Set<CGDirectDisplayID>()
 
         for rawID in displayIDs {
             let displayID = DisplayID(rawID)
-            let isBuiltIn = CGDisplayIsBuiltin(rawID) != 0
+            let isBuiltIn = isBuiltInProvider(rawID)
             let name = names[rawID] ?? (isBuiltIn ? "Built-in Display" : "External Display \(rawID)")
             let previous = cachedDisplays[displayID]
 
@@ -79,10 +111,12 @@ actor MacDisplayBackend: DisplayBackend {
                 var maximums = vcpMaximums[displayID] ?? [:]
                 let fallbackBrightness = previous?.brightness ?? NormalizedLevel(0.5)
                 var hardwareBrightness: NormalizedLevel?
+                var brightnessReadSucceeded = false
                 if let reply = try? await ddcController.readVCP(displayID: rawID, code: VCPCode.brightness.rawValue),
                    reply.result == .noError, reply.maximumValue > 0 {
                     maximums[VCPCode.brightness.rawValue] = reply.maximumValue
                     hardwareBrightness = VCPValueConverter.normalizedLevel(for: reply.currentValue, maximum: reply.maximumValue)
+                    brightnessReadSucceeded = true
                 }
                 let detectedLogicalBrightness = hardwareBrightness.map {
                     DisplayDimmingCurve.logicalLevel(forHardwareLevel: $0, mode: .ddcHardware)
@@ -95,32 +129,68 @@ actor MacDisplayBackend: DisplayBackend {
                 } else {
                     brightness = detectedLogicalBrightness ?? fallbackBrightness
                 }
-                let volumeMaximumReply = try? await ddcController.readVCP(displayID: rawID, code: VCPCode.speakerVolume.rawValue)
-                let hasReadableVolumeMaximum = volumeMaximumReply?.result == .noError && (volumeMaximumReply?.maximumValue ?? 0) > 0
+
+                let hasMatchingAudioOutput = DisplayAudioCapabilityMatcher.matchingAudioOutput(
+                    displayName: name,
+                    audioOutputDevices: audioOutputDevices,
+                    allowsUnnamedSingleDeviceFallback: externalDisplayCount == 1
+                ) != nil
+
                 var detectedVolume: NormalizedLevel?
                 var detectedVolumeMaximum: UInt16?
-                if hasReadableVolumeMaximum, let volumeMaximumReply {
-                    maximums[VCPCode.speakerVolume.rawValue] = volumeMaximumReply.maximumValue
-                    detectedVolumeMaximum = volumeMaximumReply.maximumValue
-                    detectedVolume = VCPValueConverter.normalizedLevel(
-                        for: volumeMaximumReply.currentValue,
-                        maximum: volumeMaximumReply.maximumValue
-                    )
+                if hasMatchingAudioOutput,
+                   !unsupportedVCPCache.isUnsupported(.speakerVolume, for: displayID) {
+                    var volumeReply: DDCVCPFeatureReply?
+                    var volumeReadFailed = false
+                    do {
+                        volumeReply = try await ddcController.readVCP(displayID: rawID, code: VCPCode.speakerVolume.rawValue)
+                    } catch {
+                        volumeReadFailed = true
+                    }
+                    if DDCUnsupportedVCPCache.shouldMarkUnsupported(
+                        reply: volumeReply,
+                        errorOccurred: volumeReadFailed,
+                        brightnessReadSucceeded: brightnessReadSucceeded
+                    ) {
+                        unsupportedVCPCache.markUnsupported(.speakerVolume, for: displayID)
+                    } else if let volumeReply,
+                              volumeReply.result == .noError,
+                              volumeReply.maximumValue > 0 {
+                        maximums[VCPCode.speakerVolume.rawValue] = volumeReply.maximumValue
+                        detectedVolumeMaximum = volumeReply.maximumValue
+                        detectedVolume = VCPValueConverter.normalizedLevel(
+                            for: volumeReply.currentValue,
+                            maximum: volumeReply.maximumValue
+                        )
+                    }
                 }
-                let supportsVolume = DisplayAudioCapabilityMatcher.supportsVolumeControl(
+
+                let supportsVolume = hasMatchingAudioOutput && DisplayAudioCapabilityMatcher.supportsVolumeControl(
                     displayName: name,
                     isBuiltIn: false,
                     ddcSpeakerVolumeMaximum: detectedVolumeMaximum,
                     audioOutputDevices: audioOutputDevices,
                     allowsUnnamedSingleDeviceFallback: externalDisplayCount == 1
                 )
-                let muteReply: DDCVCPFeatureReply?
-                if supportsVolume {
-                    muteReply = try? await ddcController.readVCP(displayID: rawID, code: VCPCode.audioMute.rawValue)
-                } else {
-                    muteReply = nil
+
+                var muteReply: DDCVCPFeatureReply?
+                if supportsVolume,
+                   !unsupportedVCPCache.isUnsupported(.audioMute, for: displayID) {
+                    var muteReadFailed = false
+                    do {
+                        muteReply = try await ddcController.readVCP(displayID: rawID, code: VCPCode.audioMute.rawValue)
+                    } catch {
+                        muteReadFailed = true
+                    }
+                    if DDCUnsupportedVCPCache.shouldMarkUnsupported(
+                        reply: muteReply,
+                        errorOccurred: muteReadFailed,
+                        brightnessReadSucceeded: brightnessReadSucceeded
+                    ) {
+                        unsupportedVCPCache.markUnsupported(.audioMute, for: displayID)
+                    }
                 }
-                let muted = supportsVolume && muteReply?.currentValue == 1
+                let muted = supportsVolume && muteReply?.result == .noError && muteReply?.currentValue == 1
                 vcpMaximums[displayID] = maximums
                 result.append(DisplayItem(
                     id: displayID,
@@ -158,8 +228,12 @@ actor MacDisplayBackend: DisplayBackend {
         cachedDisplays = Dictionary(uniqueKeysWithValues: result.map { ($0.id, $0) })
         overlayActiveDisplayIDs.formIntersection(Set(displayIDs))
         let retainedOverlayIDs = activeSoftwareIDs.union(overlayActiveDisplayIDs)
-        let overlayController = await overlayController()
-        await overlayController.reconcileDimmingWindows(activeDisplayIDs: retainedOverlayIDs)
+        if let reconcileOverlaysHandler {
+            await reconcileOverlaysHandler(retainedOverlayIDs)
+        } else {
+            let overlayController = await overlayController()
+            await overlayController.reconcileDimmingWindows(activeDisplayIDs: retainedOverlayIDs)
+        }
         return result.compactMap { cachedDisplays[$0.id] }
     }
 
