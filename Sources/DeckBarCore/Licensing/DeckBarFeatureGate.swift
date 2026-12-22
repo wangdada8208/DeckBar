@@ -61,6 +61,26 @@ public enum DeckBarFeature: String, Equatable, Sendable, CaseIterable {
         case .clipboardProFeatures: "剪贴板置顶 / 大图 / 自动粘贴"
         }
     }
+
+    public var benefitDescription: String {
+        switch self {
+        case .basicTelemetry: "实时展示 CPU、内存、网络与温度等基础系统指标。"
+        case .softwareDimming: "使用软件遮罩快速调节内置与外接显示器亮度。"
+        case .clipboardHistory: "自动记录最近 20 条剪贴板历史并跳过密码应用。"
+        case .bluetoothPeripheralList: "快速查看已连接的蓝牙外设电量与充电状态。"
+        case .externalVolumeEject: "一键安全推出外接硬盘、U 盘与磁盘镜像。"
+        case .keepAwakeDisplay: "灵活保持 Mac 亮屏不休眠，支持定时与电量阈值。"
+        case .autoUpdate: "在应用内直接检测、校验并安装最新版本。"
+        case .agentQuota: "聚合 Claude Code、Codex、Cursor、Devin 与 Antigravity 的实时额度与低额提醒。"
+        case .bluetoothMicRouting: "保护蓝牙耳机高音质播放，并支持跟随系统、电脑麦与耳机麦三档调度。"
+        case .usbCDiagnostics: "查看 USB-C / 雷雳端口当前协商速率、PD 供电功率与 DP 视频通道瓶颈诊断。"
+        case .processDrilldown: "查看各进程 CPU 与内存占用，支持一键结束异常进程。"
+        case .ddcHardwareBrightness: "通过 DDC/CI 直接同步调节外接显示器硬件亮度与音量。"
+        case .clamshellKeepAwake: "合上笔记本屏幕盖后保持系统持续运行，支持低电量与过热自动保护。"
+        case .smoothMouseScroll: "将外接鼠标离散滚轮刻度转为流畅的逐帧滚动，支持自定义顺滑度。"
+        case .clipboardProFeatures: "解锁剪贴板条目的置顶收藏、更多历史保留、大图预览与点击直接粘贴。"
+        }
+    }
 }
 
 public struct DeckBarFeatureGate: Equatable, Sendable {
@@ -94,15 +114,20 @@ public struct DeckBarFeatureGate: Equatable, Sendable {
         isUnlocked(.clipboardProFeatures) ? Self.proClipboardMaxEntries : Self.freeClipboardMaxEntries
     }
 
-    /// Official builds enforce Pro gating by default. Source builders can opt
-    /// out explicitly with `DECKBAR_SOURCE_BUILD=1` unless the app is marked as
-    /// `DECKBAR_DISTRIBUTION=official`.
+    /// Official builds (compiled with `-DDECKBAR_OFFICIAL_DISTRIBUTION`) always
+    /// enforce Pro gating and compile out the source-build bypass. Source
+    /// builders can opt out explicitly with `DECKBAR_SOURCE_BUILD=1` unless
+    /// `DECKBAR_DISTRIBUTION=official` is set.
     public static func isSourceBuildBypassEnabled(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> Bool {
+        #if DECKBAR_OFFICIAL_DISTRIBUTION
+        return false
+        #else
         if environment["DECKBAR_DISTRIBUTION"]?.lowercased() == "official" {
             return false
         }
         return environment["DECKBAR_SOURCE_BUILD"] == "1"
+        #endif
     }
 }

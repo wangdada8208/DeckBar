@@ -169,4 +169,137 @@ final class DisplayHardwareLogicTests: XCTestCase {
         XCTAssertEqual(BuiltInPanelBrightnessPolicy.restoreBrightness(saved: NormalizedLevel(0.1)), NormalizedLevel(0.35))
         XCTAssertEqual(BuiltInPanelBrightnessPolicy.restoreBrightness(saved: nil), NormalizedLevel(0.5))
     }
+
+    func testUnsupportedVCPCacheMarksUnsupportedReplyAndErrorAfterBrightnessSuccess() {
+        let unsupportedReply = DDCVCPFeatureReply(
+            result: .unsupportedVCPCode,
+            vcpCode: VCPCode.speakerVolume.rawValue,
+            featureType: .setParameter,
+            maximumValue: 0,
+            currentValue: 0
+        )
+        let validReply = DDCVCPFeatureReply(
+            result: .noError,
+            vcpCode: VCPCode.speakerVolume.rawValue,
+            featureType: .setParameter,
+            maximumValue: 100,
+            currentValue: 50
+        )
+
+        XCTAssertTrue(DDCUnsupportedVCPCache.shouldMarkUnsupported(
+            reply: unsupportedReply,
+            errorOccurred: false,
+            brightnessReadSucceeded: false
+        ))
+        XCTAssertTrue(DDCUnsupportedVCPCache.shouldMarkUnsupported(
+            reply: nil,
+            errorOccurred: true,
+            brightnessReadSucceeded: true
+        ))
+        XCTAssertFalse(DDCUnsupportedVCPCache.shouldMarkUnsupported(
+            reply: nil,
+            errorOccurred: true,
+            brightnessReadSucceeded: false
+        ))
+        XCTAssertFalse(DDCUnsupportedVCPCache.shouldMarkUnsupported(
+            reply: validReply,
+            errorOccurred: false,
+            brightnessReadSucceeded: true
+        ))
+    }
+
+    func testUnsupportedVCPCacheScopesPerDisplayAndClearsOnTopologyChange() {
+        var cache = DDCUnsupportedVCPCache()
+        let displayA = DisplayID(10)
+        let displayB = DisplayID(20)
+
+        cache.markUnsupported(.speakerVolume, for: displayA)
+        XCTAssertTrue(cache.isUnsupported(.speakerVolume, for: displayA))
+        XCTAssertFalse(cache.isUnsupported(.audioMute, for: displayA))
+        XCTAssertFalse(cache.isUnsupported(.speakerVolume, for: displayB))
+
+        // Unchanged topology preserves cached entries.
+        cache.reconcileTopology(
+            previousDisplayIDs: [displayA, displayB],
+            currentDisplayIDs: [displayA, displayB]
+        )
+        XCTAssertTrue(cache.isUnsupported(.speakerVolume, for: displayA))
+
+        // Pruning drops disconnected displays without clearing remaining ones.
+        cache.prune(retaining: [displayA])
+        XCTAssertTrue(cache.isUnsupported(.speakerVolume, for: displayA))
+        cache.prune(retaining: [displayB])
+        XCTAssertFalse(cache.isUnsupported(.speakerVolume, for: displayA))
+
+        // Topology change clears all cached entries.
+        cache.markUnsupported(.speakerVolume, for: displayA)
+        cache.reconcileTopology(
+            previousDisplayIDs: [displayA],
+            currentDisplayIDs: [displayA, displayB]
+        )
+        XCTAssertFalse(cache.isUnsupported(.speakerVolume, for: displayA))
+    }
+
+    func testDDCServiceCacheScopedDropRetainsHealthyDisplaysWithoutGlobalReenumeration() {
+        var cache = DDCServiceCache<Int>()
+        var enumerateCount = 0
+        var releasedHandles: [Int] = []
+        var nextHandle = 100
+
+        let enumerate: () -> [UInt32: Int] = {
+            enumerateCount += 1
+            let handleA = nextHandle
+            let handleB = nextHandle + 1
+            nextHandle += 10
+            return [10: handleA, 20: handleB]
+        }
+        let release: (Int) -> Void = { releasedHandles.append($0) }
+
+        // Cold start enumerates once for all displays.
+        let handleA1 = cache.service(for: 10, enumerate: enumerate, release: release)
+        let handleB1 = cache.service(for: 20, enumerate: enumerate, release: release)
+        let handleMissing = cache.service(for: 30, enumerate: enumerate, release: release)
+        XCTAssertEqual(handleA1, 100)
+        XCTAssertEqual(handleB1, 101)
+        XCTAssertNil(handleMissing)
+        XCTAssertEqual(enumerateCount, 1)
+        XCTAssertEqual(releasedHandles, [])
+
+        // Dropping display 10 releases only handle 100 and keeps display 20 intact.
+        cache.dropService(for: 10, release: release)
+        XCTAssertEqual(releasedHandles, [100])
+        XCTAssertTrue(cache.hasEnumerated)
+        XCTAssertTrue(cache.needsRecovery(for: 10))
+        XCTAssertFalse(cache.needsRecovery(for: 20))
+
+        // Reading display 20 or non-DDC display 30 triggers zero re-enumerations.
+        XCTAssertEqual(cache.service(for: 20, enumerate: enumerate, release: release), 101)
+        XCTAssertNil(cache.service(for: 30, enumerate: enumerate, release: release))
+        XCTAssertEqual(enumerateCount, 1)
+
+        // Requesting recovery for dropped display 10 re-enumerates once, restores
+        // display 10 with the fresh handle, preserves display 20's original handle,
+        // and releases the newly enumerated duplicate for display 20.
+        let handleA2 = cache.service(for: 10, enumerate: enumerate, release: release)
+        XCTAssertEqual(handleA2, 110)
+        XCTAssertEqual(enumerateCount, 2)
+        XCTAssertFalse(cache.needsRecovery(for: 10))
+        XCTAssertEqual(releasedHandles, [100, 111])
+        XCTAssertEqual(cache.service(for: 20, enumerate: enumerate, release: release), 101)
+        XCTAssertEqual(enumerateCount, 2)
+
+        // Explicit topology invalidation releases all cached handles and forces a
+        // full re-enumeration on next access.
+        cache.invalidate(release: release)
+        XCTAssertFalse(cache.hasEnumerated)
+        XCTAssertEqual(Set(releasedHandles), [100, 111, 110, 101])
+
+        let handleB3 = cache.service(for: 20, enumerate: enumerate, release: release)
+        XCTAssertEqual(handleB3, 121)
+        XCTAssertEqual(enumerateCount, 3)
+
+        cache.releaseAll(release: release)
+        XCTAssertTrue(cache.cachedDisplayIDs.isEmpty)
+        XCTAssertEqual(Set(releasedHandles), [100, 111, 110, 101, 120, 121])
+    }
 }
