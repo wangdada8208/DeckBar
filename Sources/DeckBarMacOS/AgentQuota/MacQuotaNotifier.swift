@@ -45,10 +45,10 @@ public actor MacQuotaNotifier: QuotaAlertSending {
         case .authorized:
             return true
         case .notDetermined:
-            do {
-                return try await center.requestAuthorization(options: [.alert, .sound])
-            } catch {
-                return false
+            return await withCheckedContinuation { continuation in
+                center.requestAuthorization(options: [.alert, .sound]) { granted, error in
+                    continuation.resume(returning: error == nil && granted)
+                }
             }
         case .other:
             return false
@@ -66,11 +66,10 @@ public actor MacQuotaNotifier: QuotaAlertSending {
         content.sound = .default
 
         let request = UNNotificationRequest(identifier: alert.id, content: content, trigger: nil)
-        do {
-            try await center.add(request)
-            return true
-        } catch {
-            return false
+        return await withCheckedContinuation { continuation in
+            center.add(request) { error in
+                continuation.resume(returning: error == nil)
+            }
         }
     }
 }
