@@ -36,6 +36,8 @@ struct DisplayTabView: View {
                 }
 
                 ExternalOnlyCard(model: model)
+
+                ProtectionIndicatorCard(controller: model.protectionIndicator)
             }
             .padding(.horizontal, 1)
             .padding(.vertical, 2)

@@ -21,7 +21,6 @@ struct SettingsView: View {
                     proLicenseSection
                     startupSection
                     menuBarSection
-                    protectionIndicatorSection
                     clipboardSection
                     updateSection
                     helpSection
@@ -174,12 +173,6 @@ struct SettingsView: View {
 
                 MenuBarMetricToggles(model: model)
             }
-        }
-    }
-
-    private var protectionIndicatorSection: some View {
-        SettingsSection(title: "系统保护覆盖图标", systemImage: DeckBarSymbols.eyeSlash, color: DeckBarTheme.cyan) {
-            ProtectionIndicatorCard(controller: model.protectionIndicator)
         }
     }
 

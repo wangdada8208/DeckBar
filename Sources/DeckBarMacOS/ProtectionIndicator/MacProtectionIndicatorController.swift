@@ -578,6 +578,9 @@ final class MacProtectionIndicatorController {
 
     var isEnabled: Bool { config.isEnabled }
 
+    @ObservationIgnored var onBeforePresentPanel: (() -> Void)?
+    @ObservationIgnored var onAuthorizationSucceeded: (() -> Void)?
+    @ObservationIgnored private var isPresentingPanel = false
     @ObservationIgnored private var stateMachine = ProtectionIndicatorStateMachine()
     @ObservationIgnored private var workspaceObservers: [(NotificationCenter, NSObjectProtocol)] = []
     @ObservationIgnored private var runningAppsObservation: NSKeyValueObservation?
@@ -641,14 +644,34 @@ final class MacProtectionIndicatorController {
     }
 
     func requestAuthorization() {
-        guard isSupported else { return }
+        guard isSupported, !isPresentingPanel else { return }
         justRestored = false
         lastError = nil
 
         let needsControlCenter = !bridge.isControlCenterAuthorized()
         let needsUniversalAccess = !bridge.isUniversalAccessAuthorized(allowProbe: false)
 
-        NSApp.activate()
+        guard needsControlCenter || needsUniversalAccess else {
+            finalizeAuthorizationFlow()
+            return
+        }
+
+        isPresentingPanel = true
+        onBeforePresentPanel?()
+        Task { @MainActor [weak self] in
+            // Let the transient menu bar popover dismiss before entering the
+            // nested AppKit modal loop so the NSOpenPanel stays frontmost.
+            try? await Task.sleep(for: .milliseconds(120))
+            guard let self else { return }
+            defer { self.isPresentingPanel = false }
+            self.presentAuthorizationPanels(
+                needsControlCenter: needsControlCenter,
+                needsUniversalAccess: needsUniversalAccess
+            )
+        }
+    }
+
+    private func presentAuthorizationPanels(needsControlCenter: Bool, needsUniversalAccess: Bool) {
         if needsControlCenter {
             // Touch the directory first so macOS can show the container access prompt.
             let fd = open(bridge.controlCenterDirURL.path, O_RDONLY)
@@ -684,6 +707,13 @@ final class MacProtectionIndicatorController {
             }
         }
 
+        finalizeAuthorizationFlow()
+        if isFullyAuthorized {
+            onAuthorizationSucceeded?()
+        }
+    }
+
+    private func finalizeAuthorizationFlow() {
         bridge.forgetProbeCache()
         refreshAuthorizationState(allowProbe: true)
         stateMachine.resetBackoff()
@@ -797,6 +827,7 @@ final class MacProtectionIndicatorController {
         panel.canCreateDirectories = false
         panel.showsHiddenFiles = true
         panel.directoryURL = target
+        panel.level = .modalPanel
         panel.prompt = "授权"
         if forControlCenter {
             panel.title = "授权控制中心菜单栏偏好目录"
@@ -805,6 +836,8 @@ final class MacProtectionIndicatorController {
             panel.title = "授权实时活动偏好文件"
             panel.message = "选择 com.apple.universalaccess.plist 后点击“授权”，用于隐藏与恢复实时活动药丸。"
         }
+        NSApp.activate()
+        panel.orderFrontRegardless()
         let result = withExtendedLifetime(delegate) {
             panel.runModal()
         }

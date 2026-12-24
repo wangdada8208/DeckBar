@@ -158,9 +158,9 @@ final class AppModelLifecycleTests: XCTestCase {
 
 final class MacAppVersionInfoTests: XCTestCase {
     func testSwiftPackageVersionFallbackMatchesRelease() {
-        XCTAssertEqual(MacAppVersionInfo.shortVersion, "0.13.1")
-        XCTAssertEqual(MacAppVersionInfo.buildNumber, "15")
-        XCTAssertEqual(MacAppVersionInfo.semanticVersion, SemanticVersion(major: 0, minor: 13, patch: 1))
+        XCTAssertEqual(MacAppVersionInfo.shortVersion, "0.13.2")
+        XCTAssertEqual(MacAppVersionInfo.buildNumber, "16")
+        XCTAssertEqual(MacAppVersionInfo.semanticVersion, SemanticVersion(major: 0, minor: 13, patch: 2))
     }
 }
 
@@ -260,6 +260,37 @@ final class PopoverFittingSizeTests: XCTestCase {
                 baseline = size.height
             }
         }
+    }
+
+    @MainActor
+    func testProtectionIndicatorCardFitsDisplayTabWidthAndLivesInDisplayTabOnly() throws {
+        let suite = "DeckBar.protection.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = MacProtectionIndicatorController(defaults: defaults, enablesLiveMonitoring: false)
+        let contentWidth = DeckBarTheme.windowWidth - DeckBarTheme.outerPadding * 2 - 2
+
+        for scheme in [ColorScheme.light, .dark] {
+            let card = ProtectionIndicatorCard(controller: controller)
+                .environment(\.colorScheme, scheme)
+                .frame(width: contentWidth)
+            let hosting = NSHostingView(rootView: card)
+            hosting.frame = NSRect(x: 0, y: 0, width: contentWidth, height: 1)
+            hosting.layoutSubtreeIfNeeded()
+            let size = hosting.fittingSize
+            XCTAssertLessThanOrEqual(size.width, contentWidth + 0.5)
+            XCTAssertGreaterThan(size.height, 0)
+        }
+
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let displayTab = try String(contentsOf: repoRoot.appendingPathComponent("Sources/DeckBarMacOS/UI/DisplayTabView.swift"), encoding: .utf8)
+        let settingsView = try String(contentsOf: repoRoot.appendingPathComponent("Sources/DeckBarMacOS/UI/SettingsView.swift"), encoding: .utf8)
+        XCTAssertTrue(displayTab.contains("ProtectionIndicatorCard("))
+        XCTAssertFalse(settingsView.contains("ProtectionIndicatorCard"))
+        XCTAssertFalse(settingsView.contains("protectionIndicatorSection"))
     }
 
     @MainActor

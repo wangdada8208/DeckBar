@@ -280,6 +280,12 @@ final class DeckBarAppModel {
             hotKeyEnabled: Self.boolDefault(defaults, "clipboard.hotKeyEnabled", fallback: true),
             pasteOnSelectEnabled: Self.boolDefault(defaults, "clipboard.pasteOnSelectEnabled", fallback: false)
         )
+        protectionIndicator.onBeforePresentPanel = { [weak self] in
+            self?.onRequestClosePopover?()
+        }
+        protectionIndicator.onAuthorizationSucceeded = { [weak self] in
+            self?.onRequestOpenPopover?()
+        }
     }
 
     private static func boolDefault(_ defaults: UserDefaults, _ key: String, fallback: Bool) -> Bool {
