@@ -106,10 +106,12 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         try fileManager.createDirectory(at: rollbackIncomingURL, withIntermediateDirectories: true)
         let rollbackBackupURL = rollbackDirectoryURL.appendingPathComponent(".DeckBar.app.backup.999999", isDirectory: true)
         let rollbackScriptURL = rootURL.appendingPathComponent("rollback-test.sh")
-        try MacUpdateInstallerBackend.replacementShellScript(
+        let rollbackScript = MacUpdateInstallerBackend.replacementShellScript(
             openCommand: "/usr/bin/true",
             simulateIncomingRemovalForRollbackTest: true
-        ).write(to: rollbackScriptURL, atomically: true, encoding: .utf8)
+        )
+        XCTAssertTrue(rollbackScript.contains("app pid $pid exited after ${wait_count}s"))
+        try rollbackScript.write(to: rollbackScriptURL, atomically: true, encoding: .utf8)
         try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: rollbackScriptURL.path)
 
         let rollbackResult = try await MacCommandRunner.run(

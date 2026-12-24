@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import Darwin
 import Observation
 import DeckBarCore
 import Foundation
@@ -75,6 +76,7 @@ final class DeckBarAppModel {
     }
 
     var onRequestClosePopover: (() -> Void)?
+    var onForceClosePopoverForTermination: (() -> Void)?
     var onRequestOpenPopover: (() -> Void)?
 
     let agentQuotaHub: AgentQuotaHub
@@ -113,6 +115,10 @@ final class DeckBarAppModel {
     @ObservationIgnored private var initialLoadTask: Task<Void, Never>?
     @ObservationIgnored private var telemetrySchedule: TelemetrySchedule?
     @ObservationIgnored private var backgroundTasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var hasCompletedTerminationPreparation = false
+    @ObservationIgnored private var terminationPreparationTask: Task<Bool, Never>?
+    @ObservationIgnored private let updateExitSequencer = UpdateExitSequencer()
+    var isTerminationPreparationComplete: Bool { hasCompletedTerminationPreparation }
     @ObservationIgnored private var publishInFlight = false
     @ObservationIgnored private var publishPending = false
     @ObservationIgnored private(set) var lastAppliedRevision: UInt64 = 0
@@ -364,15 +370,75 @@ final class DeckBarAppModel {
         hotKeyManager?.stop()
     }
 
+    func dismissUIForTermination() {
+        if let onForceClosePopoverForTermination {
+            onForceClosePopoverForTermination()
+        } else {
+            onRequestClosePopover?()
+        }
+        guard let app = NSApp else { return }
+        for window in app.windows where window.level != .statusBar {
+            if let sheet = window.attachedSheet {
+                window.endSheet(sheet)
+            }
+            window.orderOut(nil)
+            window.close()
+        }
+    }
+
     @discardableResult
-    func prepareForTermination() async -> Bool {
-        // Stop accepting new publishes first, then drain in-flight writes
-        // (bounded) before asking the coordinator to disarm/restore.
-        isRunning = false
-        await displayWriter.waitUntilIdle(timeout: .seconds(2))
-        await coordinator.prepareForTermination()
-        stop()
-        return true
+    func prepareForTermination(timeout: Duration = UpdateExitSequencer.defaultCleanupTimeout) async -> Bool {
+        if hasCompletedTerminationPreparation {
+            return true
+        }
+        if let existing = terminationPreparationTask {
+            return await existing.value
+        }
+        // Run cleanup in an untracked task so `stop()` cancelling
+        // `backgroundTasks` never cancels its own teardown or exit caller.
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return true }
+            self.isRunning = false
+            self.dismissUIForTermination()
+            let coordinator = self.coordinator
+            let displayWriter = self.displayWriter
+            let airPods = self.airPodsHighStereo
+            _ = await BoundedAsyncRunner.run(timeout: timeout) {
+                await displayWriter.waitUntilIdle(timeout: .seconds(1))
+                await coordinator.prepareForTermination()
+                await airPods.stopAndWait()
+            }
+            self.stop()
+            self.hasCompletedTerminationPreparation = true
+            self.terminationPreparationTask = nil
+            return true
+        }
+        terminationPreparationTask = task
+        return await task.value
+    }
+
+    func beginUpdateTermination() async {
+        await updateExitSequencer.begin(
+            cleanupTimeout: UpdateExitSequencer.defaultCleanupTimeout,
+            hardExitDelay: UpdateExitSequencer.defaultHardExitDelay,
+            dismissUI: { [weak self] in
+                await MainActor.run {
+                    self?.dismissUIForTermination()
+                }
+            },
+            cleanup: { [weak self] in
+                guard let self else { return }
+                _ = await self.prepareForTermination(timeout: UpdateExitSequencer.defaultCleanupTimeout)
+            },
+            terminate: {
+                await MainActor.run {
+                    NSApp?.terminate(nil)
+                }
+            },
+            forceExit: {
+                Darwin._exit(0)
+            }
+        )
     }
 
     func setPopoverVisible(_ visible: Bool) {
@@ -979,10 +1045,7 @@ final class DeckBarAppModel {
         }
         await updateService.setFinishInstallationHandler { [weak self] in
             guard let self else { return }
-            await self.prepareForTermination()
-            await MainActor.run {
-                NSApp.terminate(nil)
-            }
+            await self.beginUpdateTermination()
         }
         // No eager refreshAuthentication() here: the service resolves the
         // keychain/`gh` credential lazily on first networking (check/install),

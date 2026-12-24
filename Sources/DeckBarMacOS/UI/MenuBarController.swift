@@ -56,6 +56,11 @@ final class MenuBarController: NSObject {
                 self?.closePopover()
             }
         }
+        model.onForceClosePopoverForTermination = { [weak self] in
+            MainActor.assumeIsolated {
+                self?.forceClosePopover()
+            }
+        }
         model.onRequestOpenPopover = { [weak self] in
             MainActor.assumeIsolated {
                 self?.openPopover()
@@ -119,6 +124,12 @@ final class MenuBarController: NSObject {
     private func closePopover() {
         guard popover.isShown else { return }
         popover.performClose(nil)
+    }
+
+    func forceClosePopover() {
+        guard popover.isShown else { return }
+        popover.animates = false
+        popover.close()
     }
 
     func pinModulesBeforeShow() {

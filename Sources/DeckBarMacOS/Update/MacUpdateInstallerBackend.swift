@@ -203,6 +203,7 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
           [ "$wait_count" -le 25 ] || fail "timeout waiting for app pid $pid to exit"
           sleep 1
         done
+        echo "[deckbar-updater] $(date '+%Y-%m-%d %H:%M:%S') app pid $pid exited after ${wait_count}s"
         [ -d "$target_app" ] && [ -d "$incoming_app" ] || fail "target or incoming missing"
         \(removeIncoming)
         # Backup strategy: RENAME_SWAP needs both paths to exist, so we cannot
@@ -430,6 +431,7 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
             FileManager.default.createFile(atPath: logURL.path, contents: nil)
         }
         if let logHandle = try? FileHandle(forWritingTo: logURL) {
+            try? logHandle.seekToEnd()
             process.standardOutput = logHandle
             process.standardError = logHandle
         } else {

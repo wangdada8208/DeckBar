@@ -144,6 +144,11 @@ final class AppModelLifecycleTests: XCTestCase {
         model.start()
         let cleaned = await model.prepareForTermination()
         XCTAssertTrue(cleaned)
+        XCTAssertTrue(model.isTerminationPreparationComplete)
+        // Re-entering preparation (e.g. from applicationShouldTerminate after
+        // finishInstallation already ran) is an immediate idempotent no-op.
+        let secondCleaned = await model.prepareForTermination()
+        XCTAssertTrue(secondCleaned)
         // After termination prep the model is stopped: publishes are no-ops.
         let applied = model.lastAppliedRevision
         await model.publishState()
@@ -153,9 +158,9 @@ final class AppModelLifecycleTests: XCTestCase {
 
 final class MacAppVersionInfoTests: XCTestCase {
     func testSwiftPackageVersionFallbackMatchesRelease() {
-        XCTAssertEqual(MacAppVersionInfo.shortVersion, "0.13.0")
-        XCTAssertEqual(MacAppVersionInfo.buildNumber, "14")
-        XCTAssertEqual(MacAppVersionInfo.semanticVersion, SemanticVersion(major: 0, minor: 13, patch: 0))
+        XCTAssertEqual(MacAppVersionInfo.shortVersion, "0.13.1")
+        XCTAssertEqual(MacAppVersionInfo.buildNumber, "15")
+        XCTAssertEqual(MacAppVersionInfo.semanticVersion, SemanticVersion(major: 0, minor: 13, patch: 1))
     }
 }
 

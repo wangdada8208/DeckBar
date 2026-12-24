@@ -1,5 +1,7 @@
 #if os(macOS)
 import AppKit
+import DeckBarCore
+import Dispatch
 import SwiftUI
 
 public struct DeckBarMacOSApp: App {
@@ -26,20 +28,31 @@ final class DeckBarAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        // Defer termination until brightness/clamshell cleanup has actually
-        // drained (bounded), instead of racing an unstructured Task against
-        // process exit.
-        Task { @MainActor [weak self] in
-            guard let self else {
-                NSApp.reply(toApplicationShouldTerminate: true)
-                return
+        // Fast path: update-triggered exit already finished bounded cleanup.
+        // Returning .terminateNow synchronously avoids AppKit deferring or
+        // swallowing a delayed reply in .accessory mode.
+        if model.isTerminationPreparationComplete {
+            return .terminateNow
+        }
+        model.dismissUIForTermination()
+        let replyGate = OneShotGate()
+        let timeoutItem = BoundedAsyncRunner.scheduleDeadline(after: .seconds(3)) {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if replyGate.claim() {
+                        NSApp.reply(toApplicationShouldTerminate: true)
+                    }
+                }
             }
-            await model.prepareForTermination()
-            // P2-5: await AirPods teardown completion before replying
-            // `true`; a fire-and-forget stop() raced process exit and
-            // could drop volume rollback / HAL format releases.
-            await model.airPodsHighStereo.stopAndWait()
-            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        Task { @MainActor [weak self] in
+            if let self {
+                _ = await self.model.prepareForTermination(timeout: UpdateExitSequencer.defaultCleanupTimeout)
+            }
+            timeoutItem.cancel()
+            if replyGate.claim() {
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
         }
         return .terminateLater
     }
