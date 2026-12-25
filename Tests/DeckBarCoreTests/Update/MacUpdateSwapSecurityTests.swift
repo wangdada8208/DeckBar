@@ -156,10 +156,63 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
 
         let requirement = MacUpdateInstallerBackend.designatedRequirement(teamIdentifier: "ABCDE12345")
         XCTAssertNotNil(requirement)
+        XCTAssertEqual(requirement?.hasPrefix("="), false)
         XCTAssertTrue(requirement?.contains("anchor apple generic") == true)
         XCTAssertTrue(requirement?.contains("identifier \"com.wangdada8208.deckbar\"") == true)
         XCTAssertTrue(requirement?.contains("certificate leaf[subject.OU] = \"ABCDE12345\"") == true)
         XCTAssertNil(MacUpdateInstallerBackend.designatedRequirement(teamIdentifier: "not set"))
+    }
+
+    func testParseDeveloperIDTeamIdentifierMatchesSanitizedProductionCodesignOutput() {
+        let productionFormatOutput = """
+        Executable=/Applications/DeckBar.app/Contents/MacOS/DeckBar
+        Identifier=com.wangdada8208.deckbar
+        Format=app bundle with Mach-O thin (arm64)
+        CodeDirectory v=20500 size=1000 flags=0x10000(runtime) hashes=10+7 location=embedded
+        Authority=Developer ID Application: Example Owner (T97J93Q237)
+        Authority=Developer ID Certification Authority
+        Authority=Apple Root CA
+        TeamIdentifier=T97J93Q237
+        """
+        XCTAssertEqual(
+            MacUpdateInstallerBackend.parseDeveloperIDTeamIdentifier(fromCodesignOutput: productionFormatOutput),
+            "T97J93Q237"
+        )
+    }
+
+    func testCodesignVerifyArgumentsPrefixesInlineRequirementWithEquals() throws {
+        let appURL = URL(fileURLWithPath: "/tmp/DeckBar.app", isDirectory: true)
+        let expectedRequirement = try XCTUnwrap(
+            MacUpdateInstallerBackend.designatedRequirement(teamIdentifier: "T97J93Q237")
+        )
+        XCTAssertFalse(expectedRequirement.hasPrefix("="))
+
+        let args = try XCTUnwrap(
+            MacUpdateInstallerBackend.codesignVerifyArguments(
+                for: appURL,
+                policy: .strictDeveloperID(expectedTeamIdentifier: "T97J93Q237")
+            )
+        )
+        XCTAssertEqual(args, ["--verify", "--deep", "--strict", "-R", "=\(expectedRequirement)", appURL.path])
+
+        let flagIndex = try XCTUnwrap(args.firstIndex(of: "-R"))
+        let requirementArg = args[flagIndex + 1]
+        XCTAssertTrue(requirementArg.hasPrefix("="), "codesign -R requires leading '=' for inline requirement strings")
+        XCTAssertEqual(requirementArg, "=\(expectedRequirement)")
+
+        XCTAssertNil(
+            MacUpdateInstallerBackend.codesignVerifyArguments(
+                for: appURL,
+                policy: .strictDeveloperID(expectedTeamIdentifier: "not set")
+            )
+        )
+
+        #if DEBUG
+        XCTAssertEqual(
+            MacUpdateInstallerBackend.codesignVerifyArguments(for: appURL, policy: .allowAdHocForTesting),
+            ["--verify", "--deep", "--strict", appURL.path]
+        )
+        #endif
     }
 
     private func makeAdHocSwapFixture() async throws -> (root: URL, target: URL, incoming: URL) {

@@ -9,7 +9,7 @@ on:
       version:
         description: "Release version tag (for example v0.1.0)"
         required: true
-        default: "v0.13.2"
+        default: "v0.13.3"
         type: string
 
 permissions:
@@ -296,6 +296,17 @@ jobs:
               exit 1
             fi
           done
+          if [[ "${SIGNED_WITH_DEVELOPER_ID:-false}" == "true" ]]; then
+            echo "Verifying updater inline codesign -R requirement against signed release bundle..."
+            TEAM_ID="$(codesign -dv --verbose=4 "$VERIFY_DIR/zip/DeckBar.app" 2>&1 | sed -n 's/^TeamIdentifier=//p' | head -1)"
+            if [[ ! "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
+              echo "error: failed to resolve valid 10-char TeamIdentifier from signed release bundle (got '${TEAM_ID:-empty}')" >&2
+              exit 1
+            fi
+            UPDATER_REQ="anchor apple generic and identifier \"com.wangdada8208.deckbar\" and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = \"${TEAM_ID}\""
+            /usr/bin/codesign --verify --deep --strict -R "=${UPDATER_REQ}" "$VERIFY_DIR/zip/DeckBar.app"
+            echo "Updater inline codesign -R requirement passed for TeamIdentifier=${TEAM_ID}."
+          fi
           if [[ "${NOTARIZED:-false}" == "true" ]]; then
             echo "Verifying Gatekeeper assessment and offline stapled tickets..."
             spctl --assess --type open --context context:primary-signature --verbose=4 "$DMG_PATH"

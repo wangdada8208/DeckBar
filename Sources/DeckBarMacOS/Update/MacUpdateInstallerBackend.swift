@@ -400,7 +400,9 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
                   let requirement = designatedRequirement(teamIdentifier: teamIdentifier) else {
                 return nil
             }
-            return ["--verify", "--deep", "--strict", "-R", requirement, appURL.path]
+            // `/usr/bin/codesign -R` treats its argument as a file path unless
+            // prefixed with `=` for an inline requirement expression.
+            return ["--verify", "--deep", "--strict", "-R", "=\(requirement)", appURL.path]
         #if DEBUG
         case .allowAdHocForTesting:
             return ["--verify", "--deep", "--strict", appURL.path]
