@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// Where a mouse-down landed relative to the open popover.
 public enum PopoverClickTarget: Equatable, Sendable {
