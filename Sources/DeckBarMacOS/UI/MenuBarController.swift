@@ -24,6 +24,8 @@ final class MenuBarController: NSObject {
     private let popover: NSPopover
     private let statusView = MenuBarStatusView(frame: .zero)
     private var pinnedModules: (metrics: Set<MenuBarMetric>, showsIcon: Bool)?
+    private var localClickMonitor: Any?
+    private var globalClickMonitor: Any?
 
     init(model: DeckBarAppModel) {
         self.model = model
@@ -32,9 +34,12 @@ final class MenuBarController: NSObject {
         super.init()
 
         popover.contentSize = NSSize(width: DeckBarTheme.windowWidth, height: DeckBarTheme.defaultWindowHeight)
-        popover.behavior = .transient
+        // `.transient` does not reliably close on clicks on non-activating
+        // surfaces such as the desktop, an empty menu bar, another menu-bar
+        // panel or another screen. The monitors below own that dismissal.
+        popover.behavior = .applicationDefined
         popover.delegate = self
-        popover.animates = true
+        popover.animates = false
 
         let rootView = DeckBarPopoverView(model: model) { [weak self] preferredHeight in
             Task { @MainActor in
@@ -151,22 +156,123 @@ final class MenuBarController: NSObject {
     @objc private func togglePopover(_ sender: Any?) {
         guard let button = statusItem.button else { return }
         if popover.isShown {
-            popover.performClose(sender)
+            closePopover()
         } else {
             pinModulesBeforeShow()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             NSApp.activate()
         }
     }
+
+    private var currentPopoverWindow: NSWindow? {
+        popover.contentViewController?.view.window
+    }
+
+    private func installOutsideClickMonitors() {
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        if localClickMonitor == nil {
+            localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+                guard let self else { return event }
+                let windowNumber = event.window?.windowNumber ?? 0
+                let location = event.locationInWindow
+                MainActor.assumeIsolated {
+                    self.handleClickMonitorEvent(
+                        windowNumber: windowNumber,
+                        locationInWindow: location,
+                        isGlobal: false
+                    )
+                }
+                return event
+            }
+        }
+        if globalClickMonitor == nil {
+            globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+                guard let self else { return }
+                let location = event.locationInWindow
+                MainActor.assumeIsolated {
+                    self.handleClickMonitorEvent(
+                        windowNumber: 0,
+                        locationInWindow: location,
+                        isGlobal: true
+                    )
+                }
+            }
+        }
+    }
+
+    private func removeOutsideClickMonitors() {
+        if let monitor = localClickMonitor {
+            localClickMonitor = nil
+            NSEvent.removeMonitor(monitor)
+        }
+        if let monitor = globalClickMonitor {
+            globalClickMonitor = nil
+            NSEvent.removeMonitor(monitor)
+        }
+    }
+
+    private func handleClickMonitorEvent(windowNumber: Int, locationInWindow: CGPoint, isGlobal: Bool) {
+        guard popover.isShown else { return }
+        let target: PopoverClickTarget
+        if isGlobal {
+            target = popoverClickTarget(window: .none, location: locationInWindow)
+        } else if let window = windowNumber > 0 ? NSApp.window(withWindowNumber: windowNumber) : nil {
+            let location = window.convertPoint(toScreen: locationInWindow)
+            let kind: PopoverEventWindowKind
+            let popoverWindow = currentPopoverWindow
+            if let popoverWindow, isPopoverAuxiliaryWindow(window, popoverWindow: popoverWindow) {
+                kind = .insidePopover
+            } else if let statusWindow = statusItem.button?.window, window === statusWindow {
+                kind = .statusItem
+            } else {
+                kind = .other
+            }
+            target = popoverClickTarget(window: kind, location: location)
+        } else {
+            let location = windowNumber > 0 ? NSEvent.mouseLocation : locationInWindow
+            target = popoverClickTarget(window: .none, location: location)
+        }
+
+        // The status item's button action owns its toggle; leaving it alone on
+        // both monitors avoids closing before the action and reopening.
+        guard target.dismissesPopover else { return }
+        closePopover()
+    }
+
+    private func popoverClickTarget(window: PopoverEventWindowKind, location: CGPoint) -> PopoverClickTarget {
+        let popoverWindow = currentPopoverWindow
+        var interactiveFrames: [CGRect] = []
+        for candidate in NSApp.windows
+        where candidate.isVisible && isPopoverAuxiliaryWindow(candidate, popoverWindow: popoverWindow) {
+            interactiveFrames.append(candidate.frame)
+        }
+        let geometry = PopoverClickGeometry(
+            popoverFrame: popoverWindow?.frame ?? .zero,
+            statusItemFrame: statusItem.button?.window?.frame,
+            interactiveFrames: interactiveFrames
+        )
+        return PopoverClickTargetResolver.target(window: window, location: location, geometry: geometry)
+    }
+
+    private func isPopoverAuxiliaryWindow(_ window: NSWindow, popoverWindow: NSWindow?) -> Bool {
+        if let popoverWindow {
+            if window === popoverWindow { return true }
+            if let parent = window.parent, parent === popoverWindow { return true }
+            if popoverWindow.childWindows?.contains(where: { $0 === window }) == true { return true }
+        }
+        return window.level == .popUpMenu
+    }
 }
 
 extension MenuBarController: NSPopoverDelegate {
     func popoverWillShow(_ notification: Notification) {
         pinnedModules = (configuredMetrics, model.menuBarShowsIcon)
+        installOutsideClickMonitors()
         model.setPopoverVisible(true)
     }
 
     func popoverDidClose(_ notification: Notification) {
+        removeOutsideClickMonitors()
         pinnedModules = nil
         model.setPopoverVisible(false)
         updateStatusItem()
