@@ -9,7 +9,7 @@ on:
       version:
         description: "Release version tag (for example v0.1.0)"
         required: true
-        default: "v0.13.3"
+        default: "v0.13.4"
         type: string
 
 permissions:
@@ -335,13 +335,19 @@ jobs:
           ZIP_SHA256="$(grep -E "DeckBar-${VERSION}-arm64\.zip" "$SUMS_PATH" | awk '{print $1}' | head -1)"
           ZIP_SIZE="$(wc -c < "$ZIP_PATH" | tr -d ' ')"
           PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          NOTES_PATH="docs/release-notes/${VERSION#v}.md"
+          RELEASE_NOTES=""
+          if [[ -f "$NOTES_PATH" ]]; then
+            RELEASE_NOTES="$(tr -d '\r' < "$NOTES_PATH")"
+          fi
           python3 -c '
           import json, pathlib, sys
+          notes = sys.argv[6].strip() or f"DeckBar {sys.argv[1]}"
           manifest = {
               "version": sys.argv[1].lstrip("v"),
               "build": int(sys.argv[2]),
               "publishedAt": sys.argv[3],
-              "releaseNotes": f"DeckBar {sys.argv[1]}",
+              "releaseNotes": notes,
               "arm64": {
                   "dmgUrl": f"https://deckbar.wangdada8208.xyz/downloads/DeckBar-{sys.argv[1]}-arm64.dmg",
                   "zipUrl": f"https://deckbar.wangdada8208.xyz/downloads/DeckBar-{sys.argv[1]}-arm64.zip",
@@ -350,7 +356,7 @@ jobs:
               },
           }
           pathlib.Path("dist/latest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-          ' "$VERSION" "$EXPECTED_BUILD" "$PUBLISHED_AT" "$ZIP_SHA256" "$ZIP_SIZE"
+          ' "$VERSION" "$EXPECTED_BUILD" "$PUBLISHED_AT" "$ZIP_SHA256" "$ZIP_SIZE" "$RELEASE_NOTES"
 
           echo "Uploading verified artifacts and latest.json to private website release endpoint..."
           curl --fail-with-body -sS -X POST "$DECKBAR_RELEASE_UPLOAD_URL" \
