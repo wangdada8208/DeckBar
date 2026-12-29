@@ -13,17 +13,17 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   macos-release:
     name: Build macOS release
     runs-on: macos-15
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Show macOS and Swift toolchain
         run: |
@@ -82,7 +82,7 @@ jobs:
       - name: Verify official distribution build disables source-build bypass
         run: swift test -Xswiftc -DDECKBAR_OFFICIAL_DISTRIBUTION --filter testSourceBuildBypassEnvironmentPrecedence
 
-      - name: Configure signing identity (Developer ID when secrets exist)
+      - name: Configure Developer ID signing identity (required)
         shell: bash
         env:
           APPLE_DEVELOPER_ID_CERT_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12 }}
@@ -110,23 +110,30 @@ jobs:
               echo "::error::Developer ID certificate imported but no signing identity could be resolved. Set the DECKBAR_SIGN_IDENTITY secret." >&2
               exit 1
             fi
+            if [[ "$SIGN_IDENTITY" != "Developer ID Application:"* ]]; then
+              echo "::error::Resolved signing identity is not a Developer ID Application identity: $SIGN_IDENTITY" >&2
+              exit 1
+            fi
             echo "DECKBAR_SIGN_IDENTITY=$SIGN_IDENTITY" >> "$GITHUB_ENV"
             echo "SIGNED_WITH_DEVELOPER_ID=true" >> "$GITHUB_ENV"
             echo "Using Developer ID signing identity: $SIGN_IDENTITY"
           elif [[ -n "${DECKBAR_SIGN_IDENTITY_SECRET:-}" ]]; then
+            if [[ "$DECKBAR_SIGN_IDENTITY_SECRET" != "Developer ID Application:"* ]]; then
+              echo "::error::DECKBAR_SIGN_IDENTITY must name a Developer ID Application identity." >&2
+              exit 1
+            fi
             echo "DECKBAR_SIGN_IDENTITY=$DECKBAR_SIGN_IDENTITY_SECRET" >> "$GITHUB_ENV"
             echo "SIGNED_WITH_DEVELOPER_ID=true" >> "$GITHUB_ENV"
             echo "Using configured DECKBAR_SIGN_IDENTITY from secrets."
           else
-            echo "SIGNED_WITH_DEVELOPER_ID=false" >> "$GITHUB_ENV"
-            echo "No Developer ID secrets configured; build-app.sh will fall back to ad-hoc signing."
+            echo "::error::No Developer ID signing secrets configured. Provide APPLE_DEVELOPER_ID_CERT_P12/APPLE_DEVELOPER_ID_CERT_PASSWORD or DECKBAR_SIGN_IDENTITY; refusing to fall back to ad-hoc signing." >&2
+            exit 1
           fi
 
       - name: Assemble and sign DeckBar.app
         run: DECKBAR_OFFICIAL_DISTRIBUTION=1 DECKBAR_VERSION="${VERSION#v}" DECKBAR_BUILD="${EXPECTED_BUILD}" bash scripts/build-app.sh dist/DeckBar.app
 
       - name: Notarize and staple DeckBar.app
-        if: ${{ env.SIGNED_WITH_DEVELOPER_ID == 'true' }}
         shell: bash
         env:
           APPLE_NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
@@ -157,11 +164,8 @@ jobs:
             echo "NOTARY_MODE=apple_id" >> "$GITHUB_ENV"
             echo "Notarizing DeckBar.app using Apple ID credentials..."
           else
-            echo "NOTARY_MODE=none" >> "$GITHUB_ENV"
-            echo "NOTARIZED_APP=false" >> "$GITHUB_ENV"
-            echo "NOTARIZED=false" >> "$GITHUB_ENV"
-            echo "::warning::No notarization credentials configured; skipping Apple notarization and stapling."
-            exit 0
+            echo "::error::No notarization credentials configured. Provide the App Store Connect API key secrets or Apple ID secrets; refusing to skip notarization." >&2
+            exit 1
           fi
 
           NOTARY_ZIP="$RUNNER_TEMP/DeckBar-notary.zip"
@@ -195,7 +199,6 @@ jobs:
         run: bash scripts/build-dmg.sh dist/DeckBar.app "dist/DeckBar-${VERSION}-arm64.dmg"
 
       - name: Notarize and staple DMG
-        if: ${{ env.NOTARIZED_APP == 'true' }}
         shell: bash
         env:
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
@@ -204,6 +207,10 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: |
+          if [[ "${NOTARIZED_APP:-}" != "true" ]]; then
+            echo "::error::DeckBar.app was not notarized and stapled; refusing to notarize or publish the DMG." >&2
+            exit 1
+          fi
           DMG_PATH="dist/DeckBar-${VERSION}-arm64.dmg"
           ZIP_PATH="dist/DeckBar-${VERSION}-arm64.zip"
           AUTH_ARGS=()
@@ -296,26 +303,49 @@ jobs:
               exit 1
             fi
           done
-          if [[ "${SIGNED_WITH_DEVELOPER_ID:-false}" == "true" ]]; then
-            echo "Verifying updater inline codesign -R requirement against signed release bundle..."
-            TEAM_ID="$(codesign -dv --verbose=4 "$VERIFY_DIR/zip/DeckBar.app" 2>&1 | sed -n 's/^TeamIdentifier=//p' | head -1)"
-            if [[ ! "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
-              echo "error: failed to resolve valid 10-char TeamIdentifier from signed release bundle (got '${TEAM_ID:-empty}')" >&2
+          # TeamIdentifier of the currently published official DeckBar 0.13.3 build
+          # (read-only verified from https://deckbar.wangdada8208.xyz/downloads/DeckBar-v0.13.3-arm64.zip).
+          OFFICIAL_TEAM_ID="T97J93Q237"
+          if [[ "${SIGNED_WITH_DEVELOPER_ID:-}" != "true" ]]; then
+            echo "::error::Release bundle was not signed with a Developer ID identity; refusing to publish." >&2
+            exit 1
+          fi
+          if [[ "${NOTARIZED_APP:-}" != "true" || "${NOTARIZED:-}" != "true" ]]; then
+            echo "::error::App and DMG notarization/stapling did not both complete; refusing to publish." >&2
+            exit 1
+          fi
+          DECKBAR_REQUIREMENT="anchor apple generic and identifier \"com.wangdada8208.deckbar\" and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = \"${OFFICIAL_TEAM_ID}\""
+          echo "Verifying Developer ID signature, TeamIdentifier=${OFFICIAL_TEAM_ID}, notarization, and updater requirement on all app copies..."
+          for APP_BUNDLE in "dist/DeckBar.app" "$MOUNT_POINT/DeckBar.app" "$VERIFY_DIR/zip/DeckBar.app"; do
+            codesign --verify --deep --strict --verbose=4 "$APP_BUNDLE"
+            APP_TEAM_ID="$(codesign -dv --verbose=4 "$APP_BUNDLE" 2>&1 | sed -n 's/^TeamIdentifier=//p' | head -1)"
+            if [[ "$APP_TEAM_ID" != "$OFFICIAL_TEAM_ID" ]]; then
+              echo "::error::Unexpected TeamIdentifier '${APP_TEAM_ID:-empty}' on $APP_BUNDLE (expected $OFFICIAL_TEAM_ID)." >&2
               exit 1
             fi
-            UPDATER_REQ="anchor apple generic and identifier \"com.wangdada8208.deckbar\" and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = \"${TEAM_ID}\""
-            /usr/bin/codesign --verify --deep --strict -R "=${UPDATER_REQ}" "$VERIFY_DIR/zip/DeckBar.app"
-            echo "Updater inline codesign -R requirement passed for TeamIdentifier=${TEAM_ID}."
+            APP_AUTHORITY="$(codesign -dv --verbose=4 "$APP_BUNDLE" 2>&1 | sed -n 's/^Authority=//p' | head -1)"
+            if [[ "$APP_AUTHORITY" != "Developer ID Application:"* ]]; then
+              echo "::error::Unexpected signing authority '${APP_AUTHORITY:-empty}' on $APP_BUNDLE (expected Developer ID Application)." >&2
+              exit 1
+            fi
+            /usr/bin/codesign --verify --deep --strict -R "=${DECKBAR_REQUIREMENT}" "$APP_BUNDLE"
+            xcrun stapler validate "$APP_BUNDLE"
+            spctl --assess --type execute --verbose=4 "$APP_BUNDLE"
+          done
+          echo "Verifying Developer ID signature, TeamIdentifier=${OFFICIAL_TEAM_ID}, and stapled ticket on DMG..."
+          codesign --verify --verbose=2 "$DMG_PATH"
+          DMG_TEAM_ID="$(codesign -dv --verbose=4 "$DMG_PATH" 2>&1 | sed -n 's/^TeamIdentifier=//p' | head -1)"
+          if [[ "$DMG_TEAM_ID" != "$OFFICIAL_TEAM_ID" ]]; then
+            echo "::error::Unexpected TeamIdentifier '${DMG_TEAM_ID:-empty}' on DMG (expected $OFFICIAL_TEAM_ID)." >&2
+            exit 1
           fi
-          if [[ "${NOTARIZED:-false}" == "true" ]]; then
-            echo "Verifying Gatekeeper assessment and offline stapled tickets..."
-            spctl --assess --type open --context context:primary-signature --verbose=4 "$DMG_PATH"
-            spctl --assess --type execute --verbose=4 "$VERIFY_DIR/zip/DeckBar.app"
-            spctl --assess --type execute --verbose=4 "$MOUNT_POINT/DeckBar.app"
-            xcrun stapler validate "$DMG_PATH"
-            xcrun stapler validate "$VERIFY_DIR/zip/DeckBar.app"
-            xcrun stapler validate "$MOUNT_POINT/DeckBar.app"
+          DMG_AUTHORITY="$(codesign -dv --verbose=4 "$DMG_PATH" 2>&1 | sed -n 's/^Authority=//p' | head -1)"
+          if [[ "$DMG_AUTHORITY" != "Developer ID Application:"* ]]; then
+            echo "::error::Unexpected signing authority '${DMG_AUTHORITY:-empty}' on DMG (expected Developer ID Application)." >&2
+            exit 1
           fi
+          spctl --assess --type open --context context:primary-signature --verbose=4 "$DMG_PATH"
+          xcrun stapler validate "$DMG_PATH"
           (cd dist && shasum -a 256 -c SHA256SUMS.txt)
           wc -c "$DMG_PATH" "$ZIP_PATH" "$SUMS_PATH"
 
@@ -325,8 +355,17 @@ jobs:
           DECKBAR_RELEASE_UPLOAD_URL: ${{ secrets.DECKBAR_RELEASE_UPLOAD_URL }}
           DECKBAR_RELEASE_ADMIN_TOKEN: ${{ secrets.DECKBAR_RELEASE_ADMIN_TOKEN }}
         run: |
+          EXPECTED_UPLOAD_URL="https://deckbar.wangdada8208.xyz/api/admin/releases"
           if [[ -z "${DECKBAR_RELEASE_UPLOAD_URL:-}" || -z "${DECKBAR_RELEASE_ADMIN_TOKEN:-}" ]]; then
             echo "::error::DECKBAR_RELEASE_UPLOAD_URL and DECKBAR_RELEASE_ADMIN_TOKEN must both be configured. Refusing to skip upload or publish binaries to GitHub." >&2
+            exit 1
+          fi
+          if [[ "$DECKBAR_RELEASE_UPLOAD_URL" != "$EXPECTED_UPLOAD_URL" ]]; then
+            echo "::error::DECKBAR_RELEASE_UPLOAD_URL must be exactly $EXPECTED_UPLOAD_URL; refusing to upload to any other host or path." >&2
+            exit 1
+          fi
+          if [[ "${SIGNED_WITH_DEVELOPER_ID:-}" != "true" || "${NOTARIZED_APP:-}" != "true" || "${NOTARIZED:-}" != "true" ]]; then
+            echo "::error::Refusing to upload without Developer ID signing plus Accepted app/DMG notarization and stapler validation." >&2
             exit 1
           fi
           DMG_PATH="dist/DeckBar-${VERSION}-arm64.dmg"
@@ -359,7 +398,7 @@ jobs:
           ' "$VERSION" "$EXPECTED_BUILD" "$PUBLISHED_AT" "$ZIP_SHA256" "$ZIP_SIZE" "$RELEASE_NOTES"
 
           echo "Uploading verified artifacts and latest.json to private website release endpoint..."
-          curl --fail-with-body -sS -X POST "$DECKBAR_RELEASE_UPLOAD_URL" \
+          curl --proto '=https' --tlsv1.2 --max-redirs 0 --fail-with-body -sS -X POST "$DECKBAR_RELEASE_UPLOAD_URL" \
             -H "Authorization: Bearer $DECKBAR_RELEASE_ADMIN_TOKEN" \
             -F "version=$VERSION" \
             -F "build=$EXPECTED_BUILD" \
