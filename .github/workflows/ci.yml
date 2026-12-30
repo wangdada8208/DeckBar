@@ -82,11 +82,9 @@ jobs:
         run: verification/run-tlc.sh
 
   macos-build-and-test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15]
-    runs-on: ${{ matrix.os }}
+    name: macos-build-and-test (macos-15)
+    runs-on: macos-15
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - name: Check source hygiene
@@ -116,6 +114,141 @@ jobs:
         run: |
           test -x dist/DeckBar.app/Contents/MacOS/DeckBar
           plutil -lint dist/DeckBar.app/Contents/Info.plist
+
+  macos-runner-fallback-check:
+    name: Check macos-15 runner acquisition
+    needs: macos-build-and-test
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      checks: read
+    outputs:
+      needs_fallback: ${{ steps.check.outputs.needs_fallback }}
+    steps:
+      - name: Classify macos-15 job result
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_JOB_NAME: macos-build-and-test (macos-15)
+        run: |
+          set -euo pipefail
+
+          write_output() {
+            echo "needs_fallback=$1" >> "$GITHUB_OUTPUT"
+          }
+
+          JOBS_URL="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100"
+          echo "Querying workflow run jobs: ${JOBS_URL}"
+
+          if ! JOBS_JSON="$(curl -fsS --retry 3 --retry-all-errors \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "${JOBS_URL}")"; then
+            echo "error: failed to fetch workflow run jobs from GitHub API" >&2
+            write_output "false"
+            exit 1
+          fi
+
+          MATCH_COUNT="$(printf '%s' "$JOBS_JSON" | jq --arg name "$TARGET_JOB_NAME" '[.jobs[] | select(.name == $name)] | length')"
+          if [[ "$MATCH_COUNT" -ne 1 ]]; then
+            echo "error: expected 1 job named '${TARGET_JOB_NAME}', found ${MATCH_COUNT}" >&2
+            write_output "false"
+            exit 1
+          fi
+
+          JOB_JSON="$(printf '%s' "$JOBS_JSON" | jq -c --arg name "$TARGET_JOB_NAME" '.jobs[] | select(.name == $name)')"
+          JOB_ID="$(printf '%s' "$JOB_JSON" | jq -r '.id')"
+          CONCLUSION="$(printf '%s' "$JOB_JSON" | jq -r '.conclusion // ""')"
+          STEPS_COUNT="$(printf '%s' "$JOB_JSON" | jq -r '(.steps // []) | length')"
+
+          echo "Job: ${TARGET_JOB_NAME} (id=${JOB_ID})"
+          echo "Conclusion: ${CONCLUSION}"
+          echo "Steps count: ${STEPS_COUNT}"
+
+          if [[ "$CONCLUSION" == "success" ]]; then
+            echo "Primary macos-15 job succeeded; fallback not needed."
+            write_output "false"
+            exit 0
+          fi
+
+          if [[ "$CONCLUSION" != "failure" && "$CONCLUSION" != "cancelled" ]]; then
+            echo "error: unexpected conclusion '${CONCLUSION}' for '${TARGET_JOB_NAME}'; failing closed." >&2
+            write_output "false"
+            exit 1
+          fi
+
+          ANNOTATIONS_URL="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/check-runs/${JOB_ID}/annotations?per_page=100"
+          echo "Querying check-run annotations: ${ANNOTATIONS_URL}"
+
+          if ! ANNOTATIONS_JSON="$(curl -fsS --retry 3 --retry-all-errors \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "${ANNOTATIONS_URL}")"; then
+            echo "error: failed to fetch check-run annotations from GitHub API" >&2
+            write_output "false"
+            exit 1
+          fi
+
+          echo "Annotations:"
+          printf '%s' "$ANNOTATIONS_JSON" | jq -r 'if length == 0 then "  (none)" else .[] | "  - [\(.annotation_level // "unknown")] \(.message // "")" end'
+
+          IS_QUEUE_FAILURE="$(printf '%s' "$ANNOTATIONS_JSON" | jq -r --argjson steps "$STEPS_COUNT" '
+            any(.[];
+              ((.message // "") | ascii_downcase) as $msg |
+              ($msg | contains("not acquired by runner")) or
+              (($msg | contains("capacity constraints")) and ($steps == 0))
+            )
+          ')"
+
+          if [[ "$IS_QUEUE_FAILURE" == "true" ]]; then
+            echo "Detected GitHub-hosted runner queue/capacity failure on '${TARGET_JOB_NAME}'; triggering macos-26 fallback."
+            write_output "true"
+            exit 0
+          fi
+
+          echo "error: '${TARGET_JOB_NAME}' ended with conclusion='${CONCLUSION}' (steps=${STEPS_COUNT}) and does not match runner queue/capacity failure criteria; refusing fallback." >&2
+          write_output "false"
+          exit 1
+
+  macos-build-and-test-fallback:
+    name: macos-build-and-test (macos-26 fallback)
+    needs: [macos-build-and-test, macos-runner-fallback-check]
+    if: always() && needs.macos-runner-fallback-check.result == 'success' && needs.macos-runner-fallback-check.outputs.needs_fallback == 'true'
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check source hygiene
+        run: scripts/check-source-hygiene.sh
+      - name: Show macOS and Swift toolchain
+        id: swift-toolchain
+        run: |
+          sw_vers
+          SWIFT_VERSION_RAW="$(swift --version)"
+          printf '%s\n' "$SWIFT_VERSION_RAW"
+          SWIFT_VERSION="$(printf '%s\n' "$SWIFT_VERSION_RAW" | awk 'NR==1' | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//;s/-$//')"
+          echo "version=${SWIFT_VERSION}" >> "$GITHUB_OUTPUT"
+      - name: Cache SwiftPM build
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: swiftpm-v1-${{ runner.os }}-${{ steps.swift-toolchain.outputs.version }}-${{ hashFiles('Package.swift', 'Sources/**') }}
+          restore-keys: |
+            swiftpm-v1-${{ runner.os }}-${{ steps.swift-toolchain.outputs.version }}-
+      - name: Run tests
+        run: swift test
+      - name: Verify official distribution build disables source-build bypass
+        run: swift test -Xswiftc -DDECKBAR_OFFICIAL_DISTRIBUTION --filter testSourceBuildBypassEnvironmentPrecedence
+      - name: Assemble DeckBar.app
+        run: scripts/build-app.sh
+      - name: Verify app bundle
+        run: |
+          test -x dist/DeckBar.app/Contents/MacOS/DeckBar
+          plutil -lint dist/DeckBar.app/Contents/Info.plist
+
   macos-release-measurement:
     if: github.event_name == 'workflow_dispatch' && inputs.measurement != 'none'
     runs-on: macos-15
