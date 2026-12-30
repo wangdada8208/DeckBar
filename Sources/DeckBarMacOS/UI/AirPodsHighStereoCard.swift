@@ -27,7 +27,7 @@ struct AirPodsHighStereoCard: View {
                         .toggleStyle(.switch)
                         .controlSize(.small)
                         .disabled(!controller.isSupported || !isProUnlocked)
-                        .help("在支持的耳机上启用高清开麦，输入调度独立生效。")
+                        .help("在支持的蓝牙耳机上启用高清开麦；麦克风输入调度适用于蓝牙、有线 3.5mm 及 USB-C/USB 耳机。")
                 }
 
                 Picker("麦克风输入", selection: Binding(get: { controller.routingMode }, set: { mode in
@@ -94,6 +94,9 @@ struct AirPodsHighStereoCard: View {
 
                 if let detail = snapshot.state.detail {
                     message(detail, amber: badgeColor(snapshot.state) == DeckBarTheme.amber)
+                } else if let wiredName = controller.wiredHeadsetName, snapshot.devices.isEmpty,
+                          snapshot.state == .off || snapshot.state == .unavailable {
+                    message("已连接 \(wiredName)，无需蓝牙高清保护，仅支持麦克风切换。", amber: false)
                 }
 
                 if controller.microphonePermission == .needsPermission {
@@ -123,7 +126,7 @@ struct AirPodsHighStereoCard: View {
                         option("连接耳机自动开启", \.autoEnableOnConnect)
                         option("休眠时暂停", \.pauseOnSleep)
                         option("锁屏时暂停", \.pauseOnScreenLock)
-                        Text("输入调度适用于各类蓝牙耳机。高清开麦需苹果芯片、macOS 26 及支持该格式的耳机。")
+                        Text("输入调度适用于蓝牙、有线 3.5mm 及 USB-C/USB 耳机。高清开麦需苹果芯片、macOS 26 及支持该格式的蓝牙耳机。")
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
