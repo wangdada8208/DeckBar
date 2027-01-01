@@ -25,6 +25,8 @@ public actor DeckBarCoordinator {
     private var clamshellTerminating = false
     private var clamshellRecoveryPending = false
     private var clamshellRecoveryError: String?
+    private var latestClamshellGuideCheck: ClamshellAuthGuideCheckResult?
+    public var latestClamshellHelperCheck: ClamshellAuthGuideCheckResult? { latestClamshellGuideCheck }
     private var displayRefreshGeneration = 0
     private var panelPolicyTask: Task<Void, Error>?
     private var panelSuppressionRequest: PanelSuppressionRequest?
@@ -305,13 +307,31 @@ public actor DeckBarCoordinator {
     @discardableResult
     public func installClamshellHelperOutcome() async -> ClamshellHelperInstallOutcome? {
         guard let clamshellBackend else {
-            state.clamshellError = DeckBarErrorFormatter.backendNotConfiguredMessage(for: .clamshell)
+            let message = DeckBarErrorFormatter.backendNotConfiguredMessage(for: .clamshell)
+            state.clamshellError = message
+            latestClamshellGuideCheck = ClamshellAuthGuideCheckResult.evaluate(
+                registrationStatus: .unavailable(message),
+                runtimeStatus: nil,
+                clamshellError: message
+            )
             return nil
         }
         let outcome = await Task.detached { clamshellBackend.installHelperOutcome() }.value
         clamshellRequestGeneration += 1
         _ = await evaluateClamshellSafety()
         return outcome
+    }
+
+    public func checkClamshellHelperHealth() async -> ClamshellAuthGuideCheckResult {
+        if let inFlight = clamshellSafetyTask {
+            _ = await inFlight.value
+        }
+        _ = await evaluateClamshellSafety()
+        return latestClamshellGuideCheck ?? ClamshellAuthGuideCheckResult.evaluate(
+            registrationStatus: state.clamshellHelperStatus ?? .notInstalled,
+            runtimeStatus: nil,
+            clamshellError: clamshellRecoveryPending ? state.clamshellError : nil
+        )
     }
 
     @discardableResult
@@ -342,7 +362,13 @@ public actor DeckBarCoordinator {
 
     private func applyClamshellSafety(temperature: Double?, terminating: Bool, generation: Int) async -> ClamshellSafetyDecision? {
         guard let clamshellBackend else {
-            state.clamshellError = DeckBarErrorFormatter.backendNotConfiguredMessage(for: .clamshell)
+            let message = DeckBarErrorFormatter.backendNotConfiguredMessage(for: .clamshell)
+            state.clamshellError = message
+            latestClamshellGuideCheck = ClamshellAuthGuideCheckResult.evaluate(
+                registrationStatus: .unavailable(message),
+                runtimeStatus: nil,
+                clamshellError: message
+            )
             return nil
         }
         let status = await Task.detached { clamshellBackend.helperStatus() }.value
@@ -421,6 +447,20 @@ public actor DeckBarCoordinator {
                 state.clamshellError = DeckBarErrorFormatter.clamshellFailureMessage(result.errorMessage, arming: false)
             }
         }
+        let effectiveRuntimeStatus = runtimeStatus.map { sample in
+            clamshellRecoveryPending
+                ? sample
+                : ClamshellHelperRuntimeStatus(
+                    isSleepDisabled: state.clamshellArmed,
+                    recoveryPending: false,
+                    recoveryErrorMessage: nil
+                )
+        }
+        latestClamshellGuideCheck = ClamshellAuthGuideCheckResult.evaluate(
+            registrationStatus: status,
+            runtimeStatus: effectiveRuntimeStatus,
+            clamshellError: clamshellRecoveryPending ? (state.clamshellError ?? clamshellRecoveryError) : nil
+        )
         return decision
     }
 

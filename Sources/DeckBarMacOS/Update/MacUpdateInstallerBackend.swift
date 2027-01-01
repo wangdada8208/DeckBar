@@ -18,8 +18,9 @@ enum CodeSignaturePolicy: Equatable, Sendable {
 }
 
 public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
-    static let helperBundleIdentifier = "com.deckbar.power-helper"
-    static let helperRelativePath = "Contents/Library/LaunchDaemons/com.deckbar.power-helper"
+    static let helperBundleIdentifier = UpdateInstallPlanner.expectedHelperBundleIdentifier
+    static let helperRelativePath = UpdateInstallPlanner.expectedHelperRelativePath
+    static let helperPlistRelativePath = UpdateInstallPlanner.expectedHelperPlistRelativePath
     #if DEBUG
     static let allowAdHocSwapEnvironmentKey = "DECKBAR_ALLOW_ADHOC_SWAP_FOR_TESTS"
     #endif
@@ -83,21 +84,18 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
                 failure: .codeSignatureInvalid
             )
 
-            let stagedHelperURL = stagedAppURL.appendingPathComponent(Self.helperRelativePath)
-            if fileManager.fileExists(atPath: stagedHelperURL.path) {
-                guard let helperCodesignArguments = Self.helperCodesignVerifyArguments(
-                    for: stagedAppURL,
-                    policy: signaturePolicy
-                ) else {
-                    throw UpdateFailure.codeSignatureInvalid
-                }
-                try await runCheckedCommand(
-                    executablePath: "/usr/bin/codesign",
-                    arguments: helperCodesignArguments,
-                    timeout: 30,
-                    failure: .codeSignatureInvalid
-                )
+            guard let helperCodesignArguments = Self.helperCodesignVerifyArguments(
+                for: stagedAppURL,
+                policy: signaturePolicy
+            ) else {
+                throw UpdateFailure.codeSignatureInvalid
             }
+            try await runCheckedCommand(
+                executablePath: "/usr/bin/codesign",
+                arguments: helperCodesignArguments,
+                timeout: 30,
+                failure: .codeSignatureInvalid
+            )
 
             return UpdateStagedInstallation(
                 version: update.version,
@@ -289,8 +287,11 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         guard let iVals = try? incoming.resourceValues(forKeys: keys), iVals.isDirectory == true, iVals.isSymbolicLink == false,
               let tVals = try? target.resourceValues(forKeys: keys), tVals.isDirectory == true, tVals.isSymbolicLink == false else { return 1 }
 
-        // Both bundles must carry a valid Info.plist with our bundle id.
-        guard Self.hasValidDeckBarPlist(at: incoming), Self.hasValidDeckBarPlist(at: target) else { return 1 }
+        // Both bundles must carry a valid Info.plist with our bundle id, and
+        // incoming must contain a complete, metadata-valid power helper bundle.
+        guard Self.hasValidDeckBarPlist(at: incoming),
+              Self.hasValidDeckBarPlist(at: target),
+              Self.hasValidPowerHelperBundle(at: incoming) else { return 1 }
 
         // Incoming must pass strict code-signature verification.
         guard Self.passesCodesignVerify(
@@ -452,11 +453,50 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         }
     }
 
+    static func hasValidPowerHelperBundle(at appURL: URL) -> Bool {
+        (try? validatePowerHelperBundle(at: appURL)) != nil
+    }
+
+    static func validatePowerHelperBundle(at appURL: URL) throws {
+        let fileManager = FileManager.default
+        let resolvedApp = appURL.standardizedFileURL.resolvingSymlinksInPath()
+        let appPrefix = resolvedApp.path.hasSuffix("/") ? resolvedApp.path : resolvedApp.path + "/"
+
+        let helperURL = appURL.appendingPathComponent(helperRelativePath)
+        let helperPlistURL = appURL.appendingPathComponent(helperPlistRelativePath)
+        let resourceKeys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
+
+        guard let helperValues = try? helperURL.resourceValues(forKeys: resourceKeys),
+              helperValues.isRegularFile == true,
+              helperValues.isSymbolicLink == false,
+              helperURL.standardizedFileURL.resolvingSymlinksInPath().path.hasPrefix(appPrefix),
+              fileManager.isExecutableFile(atPath: helperURL.path) else {
+            throw UpdateFailure.installFailed("更新包缺少合盖运行特权助手。为保护您的 Mac，已停止更新。")
+        }
+
+        guard let plistValues = try? helperPlistURL.resourceValues(forKeys: resourceKeys),
+              plistValues.isRegularFile == true,
+              plistValues.isSymbolicLink == false,
+              helperPlistURL.standardizedFileURL.resolvingSymlinksInPath().path.hasPrefix(appPrefix),
+              let plistData = try? Data(contentsOf: helperPlistURL),
+              let facts = UpdateInstallPlanner.powerHelperPlistFacts(
+                  plistData: plistData,
+                  helperExecutableExists: true
+              ) else {
+            throw UpdateFailure.installFailed("更新包中的特权助手描述文件无效。为保护您的 Mac，已停止更新。")
+        }
+
+        try UpdateInstallPlanner.validatePowerHelperPlistFacts(facts)
+    }
+
     static func passesCodesignVerify(
         at appURL: URL,
         policy: CodeSignaturePolicy = .strictDeveloperID(),
         referenceBundleURL: URL = Bundle.main.bundleURL
     ) -> Bool {
+        guard hasValidPowerHelperBundle(at: appURL) else {
+            return false
+        }
         guard let arguments = codesignVerifyArguments(
             for: appURL,
             policy: policy,
@@ -467,20 +507,14 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         guard runCodesignVerification(arguments: arguments) else {
             return false
         }
-        let helperURL = appURL.appendingPathComponent(helperRelativePath)
-        if FileManager.default.fileExists(atPath: helperURL.path) {
-            guard let helperArguments = helperCodesignVerifyArguments(
-                for: appURL,
-                policy: policy,
-                referenceBundleURL: referenceBundleURL
-            ) else {
-                return false
-            }
-            guard runCodesignVerification(arguments: helperArguments) else {
-                return false
-            }
+        guard let helperArguments = helperCodesignVerifyArguments(
+            for: appURL,
+            policy: policy,
+            referenceBundleURL: referenceBundleURL
+        ) else {
+            return false
         }
-        return true
+        return runCodesignVerification(arguments: helperArguments)
     }
 
     private static func runCodesignVerification(arguments: [String]) -> Bool {
@@ -538,6 +572,7 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
             mainExecutableExists: mainExecutableExists
         )
         try UpdateInstallPlanner.validateBundleFacts(facts)
+        try Self.validatePowerHelperBundle(at: appURL)
     }
 
     private func sha256Hex(forFileAt fileURL: URL) throws -> String {

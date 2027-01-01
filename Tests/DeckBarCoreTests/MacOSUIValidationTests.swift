@@ -196,6 +196,7 @@ final class AppModelLifecycleTests: XCTestCase {
             private var currentStatus: ClamshellHelperStatus
             private let installResult: ClamshellHelperStatus
             private var statusCalls = 0
+            private var failNextInstallWithEPERM = false
             let firstStatusEntered = AsyncLatch()
             let releaseFirstStatus = DispatchSemaphore(value: 0)
             let installDone = AsyncLatch()
@@ -203,6 +204,10 @@ final class AppModelLifecycleTests: XCTestCase {
             init(status: ClamshellHelperStatus, installResult: ClamshellHelperStatus) {
                 self.currentStatus = status
                 self.installResult = installResult
+            }
+
+            func setFailNextInstallWithEPERM(_ fail: Bool) {
+                lock.withLock { failNextInstallWithEPERM = fail }
             }
 
             func helperStatus() -> ClamshellHelperStatus {
@@ -220,11 +225,32 @@ final class AppModelLifecycleTests: XCTestCase {
             }
 
             func installHelper() -> ClamshellHelperStatus {
-                lock.lock()
-                currentStatus = installResult
-                lock.unlock()
+                installHelperOutcome().status
+            }
+
+            func installHelperOutcome() -> ClamshellHelperInstallOutcome {
+                let shouldFail = lock.withLock { () -> Bool in
+                    if failNextInstallWithEPERM {
+                        failNextInstallWithEPERM = false
+                        return true
+                    }
+                    currentStatus = installResult
+                    return false
+                }
+                let outcome: ClamshellHelperInstallOutcome
+                if shouldFail {
+                    outcome = ClamshellHelperRegistration.installOutcome(
+                        status: { .notInstalled },
+                        register: { throw NSError(domain: NSPOSIXErrorDomain, code: 1, userInfo: nil) }
+                    )
+                } else {
+                    outcome = ClamshellHelperInstallOutcome(
+                        status: installResult,
+                        requiresSystemApprovalGuide: installResult == .needsApproval
+                    )
+                }
                 installDone.signal()
-                return installResult
+                return outcome
             }
 
             func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) { (false, nil) }
@@ -235,6 +261,7 @@ final class AppModelLifecycleTests: XCTestCase {
         final class RecordingGuidePresenter: ClamshellAuthGuidePresenting {
             struct Presentation: Equatable {
                 let status: ClamshellHelperStatus
+                let runtimeHealth: ClamshellHelperRuntimeHealth
                 let diagnosticMessage: String?
                 let bundlePath: String
             }
@@ -242,8 +269,18 @@ final class AppModelLifecycleTests: XCTestCase {
             var presentations: [Presentation] = []
             var dismissCount = 0
 
-            func present(initialStatus: ClamshellHelperStatus, diagnosticMessage: String?, bundlePath: String) {
-                presentations.append(Presentation(status: initialStatus, diagnosticMessage: diagnosticMessage, bundlePath: bundlePath))
+            func present(
+                initialStatus: ClamshellHelperStatus,
+                initialRuntimeHealth: ClamshellHelperRuntimeHealth,
+                diagnosticMessage: String?,
+                bundlePath: String
+            ) {
+                presentations.append(Presentation(
+                    status: initialStatus,
+                    runtimeHealth: initialRuntimeHealth,
+                    diagnosticMessage: diagnosticMessage,
+                    bundlePath: bundlePath
+                ))
             }
 
             func dismiss() {
@@ -277,7 +314,7 @@ final class AppModelLifecycleTests: XCTestCase {
             model.stop()
         }
         await clamshell.firstStatusEntered.wait()
-        model.errorMessage = "旧错误"
+        model.errorMessage = "显示器通信失败"
 
         model.installClamshellHelper()
         await clamshell.installDone.wait()
@@ -289,13 +326,42 @@ final class AppModelLifecycleTests: XCTestCase {
         }
 
         XCTAssertEqual(model.clamshellHelperStatus, .needsApproval)
-        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(model.errorMessage, "显示器通信失败")
         XCTAssertEqual(openedLoginItemsCount, 1)
         XCTAssertEqual(closePopoverCount, 1)
         XCTAssertEqual(guidePresenter.presentations.count, 1)
         XCTAssertEqual(guidePresenter.presentations.first?.status, .needsApproval)
         XCTAssertNil(guidePresenter.presentations.first?.diagnosticMessage)
         XCTAssertEqual(guidePresenter.presentations.first?.bundlePath, "/Applications/DeckBar.app")
+
+        let ownedModel = DeckBarAppModel(
+            coordinator: DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                clamshellBackend: clamshell,
+                agentQuotaHub: quotaHub
+            ),
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier(),
+            openLoginItemsSettingsHandler: { openedLoginItemsCount += 1 },
+            clamshellGuidePresenter: guidePresenter,
+            appBundlePath: "/Applications/DeckBar.app"
+        )
+        ownedModel.start()
+        defer { ownedModel.stop() }
+        clamshell.setFailNextInstallWithEPERM(true)
+        ownedModel.installClamshellHelper()
+        for _ in 0..<50 where ownedModel.errorMessage == nil {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertNotNil(ownedModel.errorMessage)
+        let presentationsBeforeRetry = guidePresenter.presentations.count
+        ownedModel.installClamshellHelper()
+        for _ in 0..<50 where guidePresenter.presentations.count == presentationsBeforeRetry {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertNil(ownedModel.errorMessage)
     }
 
     @MainActor
@@ -303,7 +369,12 @@ final class AppModelLifecycleTests: XCTestCase {
         @MainActor
         final class RecordingGuidePresenter: ClamshellAuthGuidePresenting {
             var presentations: [(ClamshellHelperStatus, String?, String)] = []
-            func present(initialStatus: ClamshellHelperStatus, diagnosticMessage: String?, bundlePath: String) {
+            func present(
+                initialStatus: ClamshellHelperStatus,
+                initialRuntimeHealth: ClamshellHelperRuntimeHealth,
+                diagnosticMessage: String?,
+                bundlePath: String
+            ) {
                 presentations.append((initialStatus, diagnosticMessage, bundlePath))
             }
             func dismiss() {}
@@ -369,7 +440,12 @@ final class AppModelLifecycleTests: XCTestCase {
         final class RecordingGuidePresenter: ClamshellAuthGuidePresenting {
             var presentations: [(status: ClamshellHelperStatus, diagnostic: String?)] = []
             var dismissCount = 0
-            func present(initialStatus: ClamshellHelperStatus, diagnosticMessage: String?, bundlePath: String) {
+            func present(
+                initialStatus: ClamshellHelperStatus,
+                initialRuntimeHealth: ClamshellHelperRuntimeHealth,
+                diagnosticMessage: String?,
+                bundlePath: String
+            ) {
                 presentations.append((initialStatus, diagnosticMessage))
             }
             func dismiss() {
@@ -381,13 +457,20 @@ final class AppModelLifecycleTests: XCTestCase {
             private let lock = NSLock()
             private var currentStatus: ClamshellHelperStatus
             private let postStatus: ClamshellHelperStatus
+            private let runtimeStatus: ClamshellHelperRuntimeStatus?
             private let thrownError: NSError?
             private var registerCalls = 0
             private var installCalls = 0
 
-            init(initial: ClamshellHelperStatus, post: ClamshellHelperStatus, error: NSError?) {
+            init(
+                initial: ClamshellHelperStatus,
+                post: ClamshellHelperStatus,
+                runtimeStatus: ClamshellHelperRuntimeStatus?,
+                error: NSError?
+            ) {
                 self.currentStatus = initial
                 self.postStatus = post
+                self.runtimeStatus = runtimeStatus
                 self.thrownError = error
             }
 
@@ -396,6 +479,10 @@ final class AppModelLifecycleTests: XCTestCase {
 
             func helperStatus() -> ClamshellHelperStatus {
                 lock.withLock { currentStatus }
+            }
+
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? {
+                lock.withLock { runtimeStatus }
             }
 
             func installHelper() -> ClamshellHelperStatus {
@@ -427,11 +514,14 @@ final class AppModelLifecycleTests: XCTestCase {
             let name: String
             let initial: ClamshellHelperStatus
             let post: ClamshellHelperStatus
+            let runtimeStatus: ClamshellHelperRuntimeStatus?
             let error: NSError?
+            let initialErrorMessage: String?
             let expectedSettingsOpens: Int
             let expectedGuideOpens: Int
             let expectedRegisterCalls: Int
-            let expectsErrorMessage: Bool
+            let expectedErrorMessage: String?
+            let expectedClamshellError: String?
             let expectedDismissCount: Int
         }
 
@@ -440,117 +530,184 @@ final class AppModelLifecycleTests: XCTestCase {
                 name: "needsApproval/sm11",
                 initial: .needsApproval,
                 post: .needsApproval,
+                runtimeStatus: nil,
                 error: NSError(domain: "SMAppServiceErrorDomain", code: 11, userInfo: nil),
+                initialErrorMessage: nil,
                 expectedSettingsOpens: 1,
                 expectedGuideOpens: 1,
                 expectedRegisterCalls: 0,
-                expectsErrorMessage: false,
+                expectedErrorMessage: nil,
+                expectedClamshellError: nil,
                 expectedDismissCount: 0
             ),
             CaseSpec(
                 name: "needsApproval/sm12",
                 initial: .needsApproval,
                 post: .needsApproval,
+                runtimeStatus: nil,
                 error: NSError(domain: "SMAppServiceErrorDomain", code: 12, userInfo: nil),
+                initialErrorMessage: nil,
                 expectedSettingsOpens: 1,
                 expectedGuideOpens: 1,
                 expectedRegisterCalls: 0,
-                expectsErrorMessage: false,
+                expectedErrorMessage: nil,
+                expectedClamshellError: nil,
                 expectedDismissCount: 0
             ),
             CaseSpec(
                 name: "notInstalled/sm11",
                 initial: .notInstalled,
                 post: .notInstalled,
+                runtimeStatus: nil,
                 error: NSError(domain: "SMAppServiceErrorDomain", code: 11, userInfo: nil),
+                initialErrorMessage: nil,
                 expectedSettingsOpens: 1,
                 expectedGuideOpens: 1,
                 expectedRegisterCalls: 1,
-                expectsErrorMessage: true,
+                expectedErrorMessage: DeckBarErrorFormatter.clamshellInstallFailureMessage(for: NSError(domain: "SMAppServiceErrorDomain", code: 11, userInfo: nil)),
+                expectedClamshellError: nil,
                 expectedDismissCount: 0
             ),
             CaseSpec(
                 name: "notInstalled/eperm",
                 initial: .notInstalled,
                 post: .notInstalled,
+                runtimeStatus: nil,
                 error: NSError(domain: NSPOSIXErrorDomain, code: 1, userInfo: nil),
+                initialErrorMessage: nil,
                 expectedSettingsOpens: 1,
                 expectedGuideOpens: 1,
                 expectedRegisterCalls: 1,
-                expectsErrorMessage: true,
+                expectedErrorMessage: DeckBarErrorFormatter.clamshellInstallFailureMessage(for: NSError(domain: NSPOSIXErrorDomain, code: 1, userInfo: nil)),
+                expectedClamshellError: nil,
                 expectedDismissCount: 0
             ),
             CaseSpec(
                 name: "notInstalledToNeedsApproval/sm11",
                 initial: .notInstalled,
                 post: .needsApproval,
+                runtimeStatus: nil,
                 error: NSError(domain: "SMAppServiceErrorDomain", code: 11, userInfo: nil),
+                initialErrorMessage: nil,
                 expectedSettingsOpens: 1,
                 expectedGuideOpens: 1,
                 expectedRegisterCalls: 1,
-                expectsErrorMessage: false,
+                expectedErrorMessage: nil,
+                expectedClamshellError: nil,
                 expectedDismissCount: 0
             ),
             CaseSpec(
                 name: "notInstalledToNeedsApproval/sm12",
                 initial: .notInstalled,
                 post: .needsApproval,
+                runtimeStatus: nil,
                 error: NSError(domain: "SMAppServiceErrorDomain", code: 12, userInfo: nil),
+                initialErrorMessage: nil,
                 expectedSettingsOpens: 1,
                 expectedGuideOpens: 1,
                 expectedRegisterCalls: 1,
-                expectsErrorMessage: false,
+                expectedErrorMessage: nil,
+                expectedClamshellError: nil,
                 expectedDismissCount: 0
             ),
             CaseSpec(
                 name: "notInstalledToNeedsApproval/posix22",
                 initial: .notInstalled,
                 post: .needsApproval,
+                runtimeStatus: nil,
                 error: NSError(domain: NSPOSIXErrorDomain, code: 22, userInfo: nil),
+                initialErrorMessage: nil,
                 expectedSettingsOpens: 1,
                 expectedGuideOpens: 1,
                 expectedRegisterCalls: 1,
-                expectsErrorMessage: true,
+                expectedErrorMessage: DeckBarErrorFormatter.clamshellInstallFailureMessage(for: NSError(domain: NSPOSIXErrorDomain, code: 22, userInfo: nil)),
+                expectedClamshellError: nil,
                 expectedDismissCount: 0
             ),
             CaseSpec(
                 name: "notInstalled/posix22",
                 initial: .notInstalled,
                 post: .notInstalled,
+                runtimeStatus: nil,
                 error: NSError(domain: NSPOSIXErrorDomain, code: 22, userInfo: nil),
+                initialErrorMessage: nil,
                 expectedSettingsOpens: 0,
                 expectedGuideOpens: 0,
                 expectedRegisterCalls: 1,
-                expectsErrorMessage: true,
+                expectedErrorMessage: DeckBarErrorFormatter.clamshellInstallFailureMessage(for: NSError(domain: NSPOSIXErrorDomain, code: 22, userInfo: nil)),
+                expectedClamshellError: nil,
                 expectedDismissCount: 0
             ),
             CaseSpec(
                 name: "notInstalled/invalidSignature3",
                 initial: .notInstalled,
                 post: .notInstalled,
+                runtimeStatus: nil,
                 error: NSError(domain: "SMAppServiceErrorDomain", code: 3, userInfo: nil),
+                initialErrorMessage: nil,
                 expectedSettingsOpens: 0,
                 expectedGuideOpens: 0,
                 expectedRegisterCalls: 1,
-                expectsErrorMessage: true,
+                expectedErrorMessage: DeckBarErrorFormatter.clamshellInstallFailureMessage(for: NSError(domain: "SMAppServiceErrorDomain", code: 3, userInfo: nil)),
+                expectedClamshellError: nil,
                 expectedDismissCount: 0
             ),
             CaseSpec(
                 name: "ready",
                 initial: .ready,
                 post: .ready,
+                runtimeStatus: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false),
                 error: nil,
+                initialErrorMessage: nil,
                 expectedSettingsOpens: 0,
                 expectedGuideOpens: 0,
                 expectedRegisterCalls: 0,
-                expectsErrorMessage: false,
+                expectedErrorMessage: nil,
+                expectedClamshellError: nil,
                 expectedDismissCount: 1
+            ),
+            CaseSpec(
+                name: "ready/unresponsive",
+                initial: .ready,
+                post: .ready,
+                runtimeStatus: nil,
+                error: nil,
+                initialErrorMessage: nil,
+                expectedSettingsOpens: 0,
+                expectedGuideOpens: 0,
+                expectedRegisterCalls: 0,
+                expectedErrorMessage: DeckBarErrorFormatter.clamshellApprovedUnresponsiveMessage,
+                expectedClamshellError: nil,
+                expectedDismissCount: 0
+            ),
+            CaseSpec(
+                name: "ready/recovering",
+                initial: .ready,
+                post: .ready,
+                runtimeStatus: ClamshellHelperRuntimeStatus(
+                    isSleepDisabled: false,
+                    recoveryPending: true,
+                    recoveryErrorMessage: "恢复仍在重试"
+                ),
+                error: nil,
+                initialErrorMessage: "显示器通信失败",
+                expectedSettingsOpens: 0,
+                expectedGuideOpens: 0,
+                expectedRegisterCalls: 0,
+                expectedErrorMessage: "显示器通信失败",
+                expectedClamshellError: "恢复仍在重试",
+                expectedDismissCount: 0
             )
         ]
 
         for spec in cases {
             let quotaHub = AgentQuotaHub(providers: [])
-            let backend = MatrixClamshellBackend(initial: spec.initial, post: spec.post, error: spec.error)
+            let backend = MatrixClamshellBackend(
+                initial: spec.initial,
+                post: spec.post,
+                runtimeStatus: spec.runtimeStatus,
+                error: spec.error
+            )
             let guidePresenter = RecordingGuidePresenter()
             var openedLoginItemsCount = 0
             let model = DeckBarAppModel(
@@ -567,6 +724,7 @@ final class AppModelLifecycleTests: XCTestCase {
                 clamshellGuidePresenter: guidePresenter
             )
             model.start()
+            model.errorMessage = spec.initialErrorMessage
             model.installClamshellHelper()
             for _ in 0..<50 where backend.recordedInstallCalls == 0 {
                 try await Task.sleep(for: .milliseconds(15))
@@ -575,7 +733,8 @@ final class AppModelLifecycleTests: XCTestCase {
                 openedLoginItemsCount != spec.expectedSettingsOpens
                     || guidePresenter.presentations.count != spec.expectedGuideOpens
                     || guidePresenter.dismissCount != spec.expectedDismissCount
-                    || (model.errorMessage != nil) != spec.expectsErrorMessage
+                    || model.errorMessage != spec.expectedErrorMessage
+                    || model.clamshellError != spec.expectedClamshellError
             ) {
                 try await Task.sleep(for: .milliseconds(15))
             }
@@ -584,13 +743,8 @@ final class AppModelLifecycleTests: XCTestCase {
             XCTAssertEqual(openedLoginItemsCount, spec.expectedSettingsOpens, spec.name)
             XCTAssertEqual(guidePresenter.presentations.count, spec.expectedGuideOpens, spec.name)
             XCTAssertEqual(guidePresenter.dismissCount, spec.expectedDismissCount, spec.name)
-            if spec.expectsErrorMessage {
-                let message = try XCTUnwrap(model.errorMessage, spec.name)
-                XCTAssertTrue(message.contains("登录项与扩展"), "\(spec.name): \(message)")
-                XCTAssertFalse(message.lowercased().contains("operation not permitted"), spec.name)
-            } else {
-                XCTAssertNil(model.errorMessage, spec.name)
-            }
+            XCTAssertEqual(model.errorMessage, spec.expectedErrorMessage, spec.name)
+            XCTAssertEqual(model.clamshellError, spec.expectedClamshellError, spec.name)
             model.stop()
         }
     }
@@ -1306,12 +1460,21 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
         let controller = ClamshellAuthGuideController(
             checkStatus: {
                 checkCount += 1
-                return checkCount >= 2 ? .ready : .needsApproval
+                if checkCount >= 2 {
+                    return ClamshellAuthGuideCheckResult(
+                        registrationStatus: .ready,
+                        runtimeHealth: .healthy
+                    )
+                }
+                return ClamshellAuthGuideCheckResult(
+                    registrationStatus: .needsApproval,
+                    runtimeHealth: .notApplicable
+                )
             },
             openSystemSettings: {},
             onReadyDetected: { readyCallbackCount += 1 },
             pollInterval: .milliseconds(30),
-            readyAutoDismissDelay: .milliseconds(60),
+            readyAutoDismissDelay: .milliseconds(250),
             repositionDelay: .milliseconds(500),
             enablesPanelWindow: false
         )
@@ -1320,16 +1483,16 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
         XCTAssertTrue(controller.state.isPresented)
         XCTAssertTrue(controller.hasActivePollingTask)
 
-        for _ in 0..<40 where !controller.state.isReady {
-            try await Task.sleep(for: .milliseconds(15))
+        for _ in 0..<80 where !controller.state.isReady {
+            try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertTrue(controller.state.isReady)
         XCTAssertEqual(readyCallbackCount, 1)
         XCTAssertFalse(controller.hasActivePollingTask)
         XCTAssertTrue(controller.hasActiveAutoDismissTask)
 
-        for _ in 0..<40 where controller.state.isPresented {
-            try await Task.sleep(for: .milliseconds(15))
+        for _ in 0..<80 where controller.state.isPresented {
+            try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertFalse(controller.state.isPresented)
         XCTAssertFalse(controller.hasActivePollingTask)
@@ -1343,7 +1506,10 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
         let controller = ClamshellAuthGuideController(
             checkStatus: {
                 checkCount += 1
-                return .needsApproval
+                return ClamshellAuthGuideCheckResult(
+                    registrationStatus: .needsApproval,
+                    runtimeHealth: .notApplicable
+                )
             },
             openSystemSettings: {},
             onReadyDetected: {},
@@ -1374,6 +1540,319 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
 
         try await Task.sleep(for: .milliseconds(90))
         XCTAssertEqual(checkCount, countAtDismiss)
+    }
+
+    @MainActor
+    func testGuidePollingStaysPendingOnNilRuntimePreservesUnrelatedErrorThenBecomesReady() async throws {
+        final class RuntimeSequenceBackend: ClamshellBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            private var status: ClamshellHelperStatus = .needsApproval
+            private var runtime: ClamshellHelperRuntimeStatus? = nil
+            private var checks = 0
+
+            func setState(status: ClamshellHelperStatus, runtime: ClamshellHelperRuntimeStatus?) {
+                lock.withLock {
+                    self.status = status
+                    self.runtime = runtime
+                }
+            }
+
+            var checkCount: Int { lock.withLock { checks } }
+
+            func helperStatus() -> ClamshellHelperStatus {
+                lock.withLock {
+                    checks += 1
+                    return status
+                }
+            }
+
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? {
+                lock.withLock { runtime }
+            }
+
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) { (false, nil) }
+            func disarmSafely() async -> Bool { false }
+        }
+
+        let backend = RuntimeSequenceBackend()
+        let quotaHub = AgentQuotaHub(providers: [])
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            clamshellBackend: backend,
+            agentQuotaHub: quotaHub
+        )
+        var openSettingsCount = 0
+        let model = DeckBarAppModel(
+            coordinator: coordinator,
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier(),
+            openLoginItemsSettingsHandler: { openSettingsCount += 1 }
+        )
+        let guide = model.makeClamshellGuideController(
+            pollInterval: .milliseconds(25),
+            readyAutoDismissDelay: .milliseconds(250),
+            repositionDelay: .milliseconds(500),
+            enablesPanelWindow: false
+        )
+        model.setClamshellGuidePresenter(guide)
+        model.start()
+        defer { model.stop() }
+
+        model.errorMessage = "显示器通信失败"
+        guide.present(initialStatus: .needsApproval, diagnosticMessage: nil, bundlePath: "/Applications/DeckBar.app")
+
+        backend.setState(status: .ready, runtime: nil)
+        for _ in 0..<80 where guide.state.runtimeHealth != .unresponsive {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(guide.state.runtimeHealth, .unresponsive)
+        XCTAssertFalse(guide.state.isReady)
+        XCTAssertTrue(guide.state.isApprovedAwaitingRuntime)
+        XCTAssertTrue(guide.hasActivePollingTask)
+        XCTAssertFalse(guide.hasActiveAutoDismissTask)
+        XCTAssertEqual(guide.state.diagnosticMessage, DeckBarErrorFormatter.clamshellApprovedUnresponsiveMessage)
+        XCTAssertEqual(model.errorMessage, "显示器通信失败")
+        XCTAssertEqual(openSettingsCount, 0)
+
+        backend.setState(status: .ready, runtime: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false))
+        for _ in 0..<80 where !guide.state.isReady {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(guide.state.isReady)
+        XCTAssertFalse(guide.hasActivePollingTask)
+        XCTAssertTrue(guide.hasActiveAutoDismissTask)
+        XCTAssertEqual(model.errorMessage, "显示器通信失败")
+
+        for _ in 0..<80 where guide.state.isPresented {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(guide.state.isPresented)
+        XCTAssertEqual(model.errorMessage, "显示器通信失败")
+        XCTAssertEqual(openSettingsCount, 0)
+    }
+
+    @MainActor
+    func testGuidePollingStaysPendingDuringRecoveryPreservesCoreAndDisplayErrorsThenBecomesReady() async throws {
+        final class RecoverySequenceBackend: ClamshellBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            private var status: ClamshellHelperStatus = .needsApproval
+            private var runtime: ClamshellHelperRuntimeStatus? = ClamshellHelperRuntimeStatus(
+                isSleepDisabled: false,
+                recoveryPending: true,
+                recoveryErrorMessage: "恢复仍在重试"
+            )
+
+            func setState(status: ClamshellHelperStatus, runtime: ClamshellHelperRuntimeStatus?) {
+                lock.withLock {
+                    self.status = status
+                    self.runtime = runtime
+                }
+            }
+
+            func helperStatus() -> ClamshellHelperStatus { lock.withLock { status } }
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? { lock.withLock { runtime } }
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) { (false, "恢复仍在重试") }
+            func disarmSafely() async -> Bool { false }
+        }
+
+        let backend = RecoverySequenceBackend()
+        let quotaHub = AgentQuotaHub(providers: [])
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            clamshellBackend: backend,
+            agentQuotaHub: quotaHub
+        )
+        var openSettingsCount = 0
+        let model = DeckBarAppModel(
+            coordinator: coordinator,
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier(),
+            openLoginItemsSettingsHandler: { openSettingsCount += 1 }
+        )
+        let guide = model.makeClamshellGuideController(
+            pollInterval: .milliseconds(25),
+            readyAutoDismissDelay: .milliseconds(250),
+            repositionDelay: .milliseconds(500),
+            enablesPanelWindow: false
+        )
+        model.setClamshellGuidePresenter(guide)
+        model.start()
+        defer { model.stop() }
+
+        model.errorMessage = "显示器通信失败"
+        guide.present(initialStatus: .needsApproval, diagnosticMessage: nil, bundlePath: "/Applications/DeckBar.app")
+
+        backend.setState(
+            status: .ready,
+            runtime: ClamshellHelperRuntimeStatus(
+                isSleepDisabled: false,
+                recoveryPending: true,
+                recoveryErrorMessage: "恢复仍在重试"
+            )
+        )
+        for _ in 0..<80 where guide.state.runtimeHealth != .recovering(message: "恢复仍在重试") {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(guide.state.isReady)
+        XCTAssertTrue(guide.state.isApprovedAwaitingRuntime)
+        XCTAssertTrue(guide.hasActivePollingTask)
+        XCTAssertFalse(guide.hasActiveAutoDismissTask)
+        let corePending = await coordinator.state
+        XCTAssertEqual(corePending.clamshellError, "恢复仍在重试")
+        XCTAssertEqual(model.clamshellError, "恢复仍在重试")
+        XCTAssertEqual(model.errorMessage, "显示器通信失败")
+        XCTAssertEqual(openSettingsCount, 0)
+
+        backend.setState(status: .ready, runtime: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false))
+        for _ in 0..<80 where !guide.state.isReady {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(guide.state.isReady)
+        let coreHealthy = await coordinator.state
+        XCTAssertNil(coreHealthy.clamshellError)
+        XCTAssertNil(model.clamshellError)
+        XCTAssertEqual(model.errorMessage, "显示器通信失败")
+
+        for _ in 0..<80 where guide.state.isPresented {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(guide.state.isPresented)
+        XCTAssertEqual(openSettingsCount, 0)
+    }
+
+    @MainActor
+    func testGuideReadyClearsOnlyInstallOwnedErrorAndPreservesDisplayError() async throws {
+        final class TransitionBackend: ClamshellBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            private var status: ClamshellHelperStatus = .notInstalled
+            private var runtime: ClamshellHelperRuntimeStatus? = nil
+
+            func approveHealthy() {
+                lock.withLock {
+                    status = .ready
+                    runtime = ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false)
+                }
+            }
+
+            func resetToNotInstalled() {
+                lock.withLock {
+                    status = .notInstalled
+                    runtime = nil
+                }
+            }
+
+            func helperStatus() -> ClamshellHelperStatus { lock.withLock { status } }
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? { lock.withLock { runtime } }
+
+            func installHelper() -> ClamshellHelperStatus { installHelperOutcome().status }
+
+            func installHelperOutcome() -> ClamshellHelperInstallOutcome {
+                ClamshellHelperRegistration.installOutcome(
+                    status: { .notInstalled },
+                    register: { throw NSError(domain: NSPOSIXErrorDomain, code: 1, userInfo: nil) }
+                )
+            }
+
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) { (false, nil) }
+            func disarmSafely() async -> Bool { false }
+        }
+
+        let backend = TransitionBackend()
+        let quotaHub = AgentQuotaHub(providers: [])
+        let model = DeckBarAppModel(
+            coordinator: DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                clamshellBackend: backend,
+                agentQuotaHub: quotaHub
+            ),
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier(),
+            openLoginItemsSettingsHandler: {}
+        )
+        let guide = model.makeClamshellGuideController(
+            pollInterval: .milliseconds(25),
+            readyAutoDismissDelay: .milliseconds(250),
+            repositionDelay: .milliseconds(500),
+            enablesPanelWindow: false
+        )
+        model.setClamshellGuidePresenter(guide)
+        model.start()
+        defer { model.stop() }
+
+        model.installClamshellHelper()
+        for _ in 0..<80 where model.errorMessage == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotNil(model.errorMessage)
+        backend.approveHealthy()
+        for _ in 0..<80 where !guide.state.isReady {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNil(model.errorMessage)
+
+        guide.dismiss()
+        backend.resetToNotInstalled()
+        model.installClamshellHelper()
+        for _ in 0..<80 where model.errorMessage == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        model.errorMessage = "显示器通信失败"
+        backend.approveHealthy()
+        for _ in 0..<80 where !guide.state.isReady {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(model.errorMessage, "显示器通信失败")
+    }
+
+    @MainActor
+    func testGuideDismissDuringUnresponsiveOrRecoveringCancelsPollingWithoutLeak() async throws {
+        for health in [ClamshellHelperRuntimeHealth.unresponsive, .recovering(message: "恢复仍在重试")] {
+            var checkCount = 0
+            var readyCallbackCount = 0
+            let controller = ClamshellAuthGuideController(
+                checkStatus: {
+                    checkCount += 1
+                    return ClamshellAuthGuideCheckResult(
+                        registrationStatus: .ready,
+                        runtimeHealth: health,
+                        diagnosticMessage: "等待中"
+                    )
+                },
+                openSystemSettings: {},
+                onReadyDetected: { readyCallbackCount += 1 },
+                pollInterval: .milliseconds(25),
+                readyAutoDismissDelay: .milliseconds(50),
+                repositionDelay: .milliseconds(500),
+                enablesPanelWindow: false
+            )
+
+            controller.present(
+                initialStatus: .ready,
+                initialRuntimeHealth: health,
+                diagnosticMessage: "等待中",
+                bundlePath: "/Applications/DeckBar.app"
+            )
+            XCTAssertTrue(controller.hasActivePollingTask)
+            for _ in 0..<40 where checkCount == 0 {
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            XCTAssertGreaterThanOrEqual(checkCount, 1)
+            XCTAssertFalse(controller.state.isReady)
+
+            controller.dismiss()
+            let countAtDismiss = checkCount
+            try await Task.sleep(for: .milliseconds(90))
+            XCTAssertEqual(checkCount, countAtDismiss)
+            XCTAssertEqual(readyCallbackCount, 0)
+            XCTAssertFalse(controller.hasActivePollingTask)
+            XCTAssertFalse(controller.hasActiveAutoDismissTask)
+        }
     }
 
     @MainActor
@@ -1443,13 +1922,27 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
                 diagnosticMessage: "系统未允许注册合盖运行助手。",
                 locationBlockerMessage: ClamshellGuideDiagnostics.installLocationBlocker(bundlePath: "/Users/alice/Downloads/DeckBar.app")
             ),
-            ClamshellAuthGuideState(status: .ready)
+            ClamshellAuthGuideState(
+                status: .ready,
+                runtimeHealth: .unresponsive,
+                diagnosticMessage: DeckBarErrorFormatter.clamshellApprovedUnresponsiveMessage
+            ),
+            ClamshellAuthGuideState(
+                status: .ready,
+                runtimeHealth: .recovering(message: "恢复仍在重试"),
+                diagnosticMessage: "恢复仍在重试"
+            ),
+            ClamshellAuthGuideState(status: .ready, runtimeHealth: .healthy)
         ]
 
         let cases: [(ClamshellAuthGuideState, CGFloat)] = [
             (states[0], ClamshellAuthGuideView.panelWidth),
             (states[0], 264),
-            (states[1], ClamshellAuthGuideView.panelWidth)
+            (states[1], ClamshellAuthGuideView.panelWidth),
+            (states[1], 264),
+            (states[2], ClamshellAuthGuideView.panelWidth),
+            (states[2], 264),
+            (states[3], ClamshellAuthGuideView.panelWidth)
         ]
 
         for (guideState, width) in cases {

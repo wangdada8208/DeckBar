@@ -476,6 +476,176 @@ final class ClamshellHelperRegistrationTests: XCTestCase {
         let clearedState = await coordinator.state
         XCTAssertNil(clearedState.clamshellError)
     }
+
+    func testCheckClamshellHelperHealthReportsUnresponsiveWhenApprovedButRuntimeNil() async {
+        final class UnresponsiveApprovedBackend: ClamshellBackend, @unchecked Sendable {
+            func helperStatus() -> ClamshellHelperStatus { .ready }
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? { nil }
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) { (false, nil) }
+            func disarmSafely() async -> Bool { false }
+        }
+
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: MockTelemetryBackend(snapshot: SystemSnapshot(
+                timestamp: Date(),
+                cpuTotal: 0.2,
+                cpuPerformanceCores: nil,
+                cpuEfficiencyCores: nil,
+                memoryUsedBytes: 1,
+                memoryTotalBytes: 2,
+                memoryPressure: .normal,
+                diskFreeBytes: 1,
+                diskReadBytesPerSec: 0,
+                diskWriteBytesPerSec: 0,
+                cpuTempCelsius: 45,
+                fanRpm: [],
+                systemPowerWatts: nil,
+                netDownBytesPerSec: 0,
+                netUpBytesPerSec: 0
+            )),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            clamshellBackend: UnresponsiveApprovedBackend()
+        )
+
+        let check = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(check.registrationStatus, .ready)
+        XCTAssertEqual(check.runtimeHealth, .unresponsive)
+        XCTAssertFalse(check.isReady)
+        XCTAssertTrue(check.isApprovedAwaitingRuntime)
+        let message = tryUnwrapMessage(check.diagnosticMessage)
+        assertLocalizedChinese(message)
+        XCTAssertEqual(message, DeckBarErrorFormatter.clamshellApprovedUnresponsiveMessage)
+    }
+
+    func testCheckClamshellHelperHealthReportsRecoveringPreservesErrorAcrossNilThenTransitionsHealthy() async {
+        final class FlakyRecoveryBackend: ClamshellBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            private var status: ClamshellHelperRuntimeStatus? = ClamshellHelperRuntimeStatus(
+                isSleepDisabled: false,
+                recoveryPending: true,
+                recoveryErrorMessage: "恢复仍在重试"
+            )
+
+            func setStatus(_ newStatus: ClamshellHelperRuntimeStatus?) {
+                lock.lock()
+                status = newStatus
+                lock.unlock()
+            }
+
+            func helperStatus() -> ClamshellHelperStatus { .ready }
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? { lock.withLock { status } }
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) { (false, "恢复仍在重试") }
+            func disarmSafely() async -> Bool { false }
+        }
+
+        let backend = FlakyRecoveryBackend()
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: MockTelemetryBackend(snapshot: SystemSnapshot(
+                timestamp: Date(),
+                cpuTotal: 0.2,
+                cpuPerformanceCores: nil,
+                cpuEfficiencyCores: nil,
+                memoryUsedBytes: 1,
+                memoryTotalBytes: 2,
+                memoryPressure: .normal,
+                diskFreeBytes: 1,
+                diskReadBytesPerSec: 0,
+                diskWriteBytesPerSec: 0,
+                cpuTempCelsius: 45,
+                fanRpm: [],
+                systemPowerWatts: nil,
+                netDownBytesPerSec: 0,
+                netUpBytesPerSec: 0
+            )),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            clamshellBackend: backend
+        )
+
+        let recovering = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(recovering.registrationStatus, .ready)
+        XCTAssertEqual(recovering.runtimeHealth, .recovering(message: "恢复仍在重试"))
+        XCTAssertEqual(recovering.diagnosticMessage, "恢复仍在重试")
+        XCTAssertFalse(recovering.isReady)
+        XCTAssertTrue(recovering.isApprovedAwaitingRuntime)
+        let recoveringState = await coordinator.state
+        XCTAssertEqual(recoveringState.clamshellError, "恢复仍在重试")
+
+        backend.setStatus(nil)
+        let unresponsiveDuringRecovery = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(unresponsiveDuringRecovery.registrationStatus, .ready)
+        XCTAssertEqual(unresponsiveDuringRecovery.runtimeHealth, .unresponsive)
+        XCTAssertEqual(unresponsiveDuringRecovery.diagnosticMessage, "恢复仍在重试")
+        XCTAssertFalse(unresponsiveDuringRecovery.isReady)
+        let missingSampleState = await coordinator.state
+        XCTAssertEqual(missingSampleState.clamshellError, "恢复仍在重试")
+
+        backend.setStatus(ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false))
+        let healthy = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(healthy.registrationStatus, .ready)
+        XCTAssertEqual(healthy.runtimeHealth, .healthy)
+        XCTAssertNil(healthy.diagnosticMessage)
+        XCTAssertTrue(healthy.isReady)
+        XCTAssertFalse(healthy.isApprovedAwaitingRuntime)
+        let healthyState = await coordinator.state
+        XCTAssertNil(healthyState.clamshellError)
+    }
+
+    func testCheckResultEvaluateCoversAllStates() {
+        XCTAssertEqual(
+            ClamshellAuthGuideCheckResult.evaluate(registrationStatus: .notInstalled, runtimeStatus: nil, clamshellError: nil),
+            ClamshellAuthGuideCheckResult(registrationStatus: .notInstalled, runtimeHealth: .notApplicable, diagnosticMessage: nil)
+        )
+        XCTAssertEqual(
+            ClamshellAuthGuideCheckResult.evaluate(registrationStatus: .needsApproval, runtimeStatus: nil, clamshellError: nil),
+            ClamshellAuthGuideCheckResult(registrationStatus: .needsApproval, runtimeHealth: .notApplicable, diagnosticMessage: nil)
+        )
+        XCTAssertEqual(
+            ClamshellAuthGuideCheckResult.evaluate(registrationStatus: .unavailable("缺失"), runtimeStatus: nil, clamshellError: nil),
+            ClamshellAuthGuideCheckResult(registrationStatus: .unavailable("缺失"), runtimeHealth: .notApplicable, diagnosticMessage: "缺失")
+        )
+        XCTAssertEqual(
+            ClamshellAuthGuideCheckResult.evaluate(registrationStatus: .ready, runtimeStatus: nil, clamshellError: nil),
+            ClamshellAuthGuideCheckResult(
+                registrationStatus: .ready,
+                runtimeHealth: .unresponsive,
+                diagnosticMessage: DeckBarErrorFormatter.clamshellApprovedUnresponsiveMessage
+            )
+        )
+        XCTAssertEqual(
+            ClamshellAuthGuideCheckResult.evaluate(
+                registrationStatus: .ready,
+                runtimeStatus: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: true, recoveryErrorMessage: "恢复中"),
+                clamshellError: nil
+            ),
+            ClamshellAuthGuideCheckResult(
+                registrationStatus: .ready,
+                runtimeHealth: .recovering(message: "恢复中"),
+                diagnosticMessage: "恢复中"
+            )
+        )
+        XCTAssertEqual(
+            ClamshellAuthGuideCheckResult.evaluate(
+                registrationStatus: .ready,
+                runtimeStatus: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false),
+                clamshellError: nil
+            ),
+            ClamshellAuthGuideCheckResult(
+                registrationStatus: .ready,
+                runtimeHealth: .healthy,
+                diagnosticMessage: nil
+            )
+        )
+    }
+
+    private func tryUnwrapMessage(_ value: String?, file: StaticString = #filePath, line: UInt = #line) -> String {
+        guard let value else {
+            XCTFail("Expected diagnostic message", file: file, line: line)
+            return ""
+        }
+        return value
+    }
 }
 
 final class ClamshellAuthGuidePolicyTests: XCTestCase {

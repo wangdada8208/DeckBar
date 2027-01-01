@@ -19,8 +19,30 @@ public struct UpdateInstallPlan: Equatable, Sendable {
     public let processID: Int32
 }
 
+public struct UpdatePowerHelperPlistFacts: Equatable, Sendable {
+    public let label: String?
+    public let bundleProgram: String?
+    public let associatedBundleIdentifiers: [String]?
+    public let helperExecutableExists: Bool
+
+    public init(
+        label: String?,
+        bundleProgram: String?,
+        associatedBundleIdentifiers: [String]?,
+        helperExecutableExists: Bool
+    ) {
+        self.label = label
+        self.bundleProgram = bundleProgram
+        self.associatedBundleIdentifiers = associatedBundleIdentifiers
+        self.helperExecutableExists = helperExecutableExists
+    }
+}
+
 public enum UpdateInstallPlanner {
     public static let expectedBundleIdentifier = "com.wangdada8208.deckbar"
+    public static let expectedHelperBundleIdentifier = "com.deckbar.power-helper"
+    public static let expectedHelperRelativePath = "Contents/Library/LaunchDaemons/com.deckbar.power-helper"
+    public static let expectedHelperPlistRelativePath = "Contents/Library/LaunchDaemons/com.deckbar.power-helper.plist"
 
     public static func isReadOnlyVolumePath(_ path: String) -> Bool {
         let normalized = normalize(path)
@@ -93,6 +115,38 @@ public enum UpdateInstallPlanner {
               isValidExecutableName(executableName),
               facts.mainExecutableExists else {
             throw UpdateFailure.missingMainExecutable
+        }
+    }
+
+    public static func powerHelperPlistFacts(
+        plistData: Data,
+        helperExecutableExists: Bool
+    ) -> UpdatePowerHelperPlistFacts? {
+        guard let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil),
+              let dictionary = plist as? [String: Any] else {
+            return nil
+        }
+        return UpdatePowerHelperPlistFacts(
+            label: dictionary["Label"] as? String,
+            bundleProgram: dictionary["BundleProgram"] as? String,
+            associatedBundleIdentifiers: dictionary["AssociatedBundleIdentifiers"] as? [String],
+            helperExecutableExists: helperExecutableExists
+        )
+    }
+
+    public static func validatePowerHelperPlistFacts(
+        _ facts: UpdatePowerHelperPlistFacts,
+        expectedLabel: String = expectedHelperBundleIdentifier,
+        expectedBundleProgram: String = expectedHelperRelativePath,
+        expectedAssociatedBundleIdentifier: String = expectedBundleIdentifier
+    ) throws {
+        guard facts.helperExecutableExists else {
+            throw UpdateFailure.installFailed("更新包缺少合盖运行特权助手。为保护您的 Mac，已停止更新。")
+        }
+        guard facts.label == expectedLabel,
+              facts.bundleProgram == expectedBundleProgram,
+              facts.associatedBundleIdentifiers == [expectedAssociatedBundleIdentifier] else {
+            throw UpdateFailure.installFailed("更新包中的特权助手描述文件无效。为保护您的 Mac，已停止更新。")
         }
     }
 

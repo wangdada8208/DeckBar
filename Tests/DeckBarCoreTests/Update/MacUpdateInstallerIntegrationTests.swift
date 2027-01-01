@@ -193,6 +193,121 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
     }
 
     #if DEBUG
+    func testVerifyAndStageRejectsMissingHelperBinaryMissingPlistAndMismatchedMetadata() async throws {
+        let replacementExecutable = Bundle(for: MacUpdateInstallerIntegrationTests.self).bundleURL
+            .deletingLastPathComponent().appendingPathComponent("DeckBar")
+        let fileManager = FileManager.default
+        let backend = MacUpdateInstallerBackend(
+            openCommandForTesting: "/usr/bin/true",
+            replacementExecutable: replacementExecutable,
+            signaturePolicy: .allowAdHocForTesting
+        )
+
+        enum Mutation {
+            case missingBinary
+            case missingPlist
+            case wrongLabel
+            case wrongBundleProgram
+            case wrongAssociatedID
+        }
+
+        let cases: [(String, Mutation, String)] = [
+            ("missingBinary", .missingBinary, "特权助手"),
+            ("missingPlist", .missingPlist, "描述文件无效"),
+            ("wrongLabel", .wrongLabel, "描述文件无效"),
+            ("wrongBundleProgram", .wrongBundleProgram, "描述文件无效"),
+            ("wrongAssociatedID", .wrongAssociatedID, "描述文件无效")
+        ]
+
+        for (name, mutation, expectedSubstring) in cases {
+            let rootURL = fileManager.temporaryDirectory
+                .appendingPathComponent("DeckBarHelperReject-\(name)-\(UUID().uuidString)", isDirectory: true)
+            try fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
+            defer { try? fileManager.removeItem(at: rootURL) }
+
+            let sourceAppURL = rootURL.appendingPathComponent("source/DeckBar.app", isDirectory: true)
+            try await makeFakeApp(at: sourceAppURL, marker: name)
+            let helperURL = sourceAppURL.appendingPathComponent(UpdateInstallPlanner.expectedHelperRelativePath)
+            let helperPlistURL = sourceAppURL.appendingPathComponent(UpdateInstallPlanner.expectedHelperPlistRelativePath)
+
+            var hasHelper = true
+            switch mutation {
+            case .missingBinary:
+                try fileManager.removeItem(at: helperURL)
+                hasHelper = false
+            case .missingPlist:
+                try fileManager.removeItem(at: helperPlistURL)
+            case .wrongLabel:
+                try makeHelperPlist(
+                    label: "com.deckbar",
+                    bundleProgram: UpdateInstallPlanner.expectedHelperRelativePath,
+                    associatedIDs: [UpdateInstallPlanner.expectedBundleIdentifier]
+                ).write(to: helperPlistURL, atomically: true, encoding: .utf8)
+            case .wrongBundleProgram:
+                try makeHelperPlist(
+                    label: UpdateInstallPlanner.expectedHelperBundleIdentifier,
+                    bundleProgram: "Contents/Library/LaunchDaemons/other",
+                    associatedIDs: [UpdateInstallPlanner.expectedBundleIdentifier]
+                ).write(to: helperPlistURL, atomically: true, encoding: .utf8)
+            case .wrongAssociatedID:
+                try makeHelperPlist(
+                    label: UpdateInstallPlanner.expectedHelperBundleIdentifier,
+                    bundleProgram: UpdateInstallPlanner.expectedHelperRelativePath,
+                    associatedIDs: ["com.example.other"]
+                ).write(to: helperPlistURL, atomically: true, encoding: .utf8)
+            }
+
+            if hasHelper {
+                try await runCommand("/usr/bin/codesign", [
+                    "--force", "--identifier", UpdateInstallPlanner.expectedHelperBundleIdentifier, "--sign", "-", "--timestamp=none", helperURL.path
+                ])
+            }
+            try await runCommand("/usr/bin/codesign", [
+                "--force", "--sign", "-", "--timestamp=none", sourceAppURL.path
+            ])
+
+            let archiveName = "DeckBar-v9.9.9-arm64.zip"
+            let archiveURL = rootURL.appendingPathComponent(archiveName)
+            try await runCommand("/usr/bin/ditto", [
+                "-c", "-k", "--sequesterRsrc", "--keepParent",
+                sourceAppURL.path,
+                archiveURL.path
+            ])
+            let expectedSHA256 = try sha256Hex(forFileAt: archiveURL)
+            let archiveSizeBytes = ((try fileManager.attributesOfItem(atPath: archiveURL.path))[.size] as? NSNumber)?.int64Value ?? 0
+            let update = AvailableUpdate(
+                version: SemanticVersion(major: 9, minor: 9, patch: 9),
+                tagName: "v9.9.9",
+                releaseURL: "https://github.com/wangdada8208/DeckBar/releases/tag/v9.9.9",
+                releaseNotes: "helper completeness test",
+                zipAsset: ReleaseAsset(
+                    id: 1,
+                    name: archiveName,
+                    apiURL: "https://api.github.com/repos/wangdada8208/DeckBar/releases/assets/1",
+                    browserDownloadURL: "https://github.com/wangdada8208/DeckBar/releases/download/v9.9.9/\(archiveName)",
+                    sizeBytes: archiveSizeBytes
+                ),
+                checksumAsset: nil,
+                publishedAt: nil
+            )
+
+            do {
+                _ = try await backend.verifyAndStage(
+                    update: update,
+                    archiveURL: archiveURL,
+                    expectedSHA256: expectedSHA256
+                )
+                XCTFail("Expected verifyAndStage to reject \(name)")
+            } catch let failure as UpdateFailure {
+                guard case .installFailed(let message) = failure else {
+                    return XCTFail("Expected installFailed for \(name), got \(failure)")
+                }
+                XCTAssertTrue(message.contains(expectedSubstring), "\(name): \(message)")
+            }
+            XCTAssertFalse(fileManager.fileExists(atPath: archiveURL.path), "archive should be cleaned up on rejection for \(name)")
+        }
+    }
+
     func testVerifyAndStagePreservesQuarantineAttribute() async throws {
         let replacementExecutable = Bundle(for: MacUpdateInstallerIntegrationTests.self).bundleURL
             .deletingLastPathComponent().appendingPathComponent("DeckBar")
@@ -330,12 +445,31 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         return (update, archiveURL, expectedSHA256)
     }
 
+    private func makeHelperPlist(label: String, bundleProgram: String, associatedIDs: [String]) -> String {
+        let associatedItems = associatedIDs.map { "<string>\($0)</string>" }.joined()
+        return """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+          <key>Label</key><string>\(label)</string>
+          <key>BundleProgram</key><string>\(bundleProgram)</string>
+          <key>AssociatedBundleIdentifiers</key><array>\(associatedItems)</array>
+          <key>MachServices</key><dict><key>com.deckbar.power-helper</key><true/></dict>
+          <key>RunAtLoad</key><false/>
+        </dict>
+        </plist>
+        """
+    }
+
     private func makeFakeApp(at appURL: URL, marker: String) async throws {
         let fileManager = FileManager.default
         let macOSDirectory = appURL.appendingPathComponent("Contents/MacOS", isDirectory: true)
         let resourcesDirectory = appURL.appendingPathComponent("Contents/Resources", isDirectory: true)
+        let launchDaemonsDirectory = appURL.appendingPathComponent("Contents/Library/LaunchDaemons", isDirectory: true)
         try fileManager.createDirectory(at: macOSDirectory, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: resourcesDirectory, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: launchDaemonsDirectory, withIntermediateDirectories: true)
         try marker.write(to: resourcesDirectory.appendingPathComponent("version-marker.txt"), atomically: true, encoding: .utf8)
 
         let plist = """
@@ -358,8 +492,23 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         try "int main() { return 0; }\n".write(to: sourceURL, atomically: true, encoding: .utf8)
         let executableURL = macOSDirectory.appendingPathComponent("DeckBar")
         try await runCommand("/usr/bin/clang", [sourceURL.path, "-o", executableURL.path])
+
+        let helperURL = appURL.appendingPathComponent(UpdateInstallPlanner.expectedHelperRelativePath)
+        try fileManager.copyItem(at: executableURL, to: helperURL)
+        try makeHelperPlist(
+            label: UpdateInstallPlanner.expectedHelperBundleIdentifier,
+            bundleProgram: UpdateInstallPlanner.expectedHelperRelativePath,
+            associatedIDs: [UpdateInstallPlanner.expectedBundleIdentifier]
+        ).write(
+            to: appURL.appendingPathComponent(UpdateInstallPlanner.expectedHelperPlistRelativePath),
+            atomically: true,
+            encoding: .utf8
+        )
         try await runCommand("/usr/bin/codesign", [
-            "--force", "--deep", "--sign", "-", "--timestamp=none", appURL.path
+            "--force", "--identifier", UpdateInstallPlanner.expectedHelperBundleIdentifier, "--sign", "-", "--timestamp=none", helperURL.path
+        ])
+        try await runCommand("/usr/bin/codesign", [
+            "--force", "--sign", "-", "--timestamp=none", appURL.path
         ])
     }
 

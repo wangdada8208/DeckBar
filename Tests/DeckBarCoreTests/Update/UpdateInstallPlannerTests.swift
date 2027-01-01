@@ -128,4 +128,89 @@ final class UpdateInstallPlannerTests: XCTestCase {
         }
         XCTAssertTrue(UpdateInstallPlanner.isValidExecutableName("DeckBar"))
     }
+
+    func testPowerHelperPlistFactsParsesValidLaunchDaemonPlist() throws {
+        let plist: [String: Any] = [
+            "Label": UpdateInstallPlanner.expectedHelperBundleIdentifier,
+            "BundleProgram": UpdateInstallPlanner.expectedHelperRelativePath,
+            "AssociatedBundleIdentifiers": [UpdateInstallPlanner.expectedBundleIdentifier]
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        let facts = try XCTUnwrap(UpdateInstallPlanner.powerHelperPlistFacts(plistData: data, helperExecutableExists: true))
+
+        XCTAssertEqual(facts.label, UpdateInstallPlanner.expectedHelperBundleIdentifier)
+        XCTAssertEqual(facts.bundleProgram, UpdateInstallPlanner.expectedHelperRelativePath)
+        XCTAssertEqual(facts.associatedBundleIdentifiers, [UpdateInstallPlanner.expectedBundleIdentifier])
+        XCTAssertTrue(facts.helperExecutableExists)
+        XCTAssertNil(UpdateInstallPlanner.powerHelperPlistFacts(plistData: Data("not-a-plist".utf8), helperExecutableExists: true))
+    }
+
+    func testValidatePowerHelperPlistFactsAcceptsValidBundle() {
+        let facts = UpdatePowerHelperPlistFacts(
+            label: UpdateInstallPlanner.expectedHelperBundleIdentifier,
+            bundleProgram: UpdateInstallPlanner.expectedHelperRelativePath,
+            associatedBundleIdentifiers: [UpdateInstallPlanner.expectedBundleIdentifier],
+            helperExecutableExists: true
+        )
+        XCTAssertNoThrow(try UpdateInstallPlanner.validatePowerHelperPlistFacts(facts))
+    }
+
+    func testValidatePowerHelperPlistFactsRejectsMissingHelperExecutable() {
+        let facts = UpdatePowerHelperPlistFacts(
+            label: UpdateInstallPlanner.expectedHelperBundleIdentifier,
+            bundleProgram: UpdateInstallPlanner.expectedHelperRelativePath,
+            associatedBundleIdentifiers: [UpdateInstallPlanner.expectedBundleIdentifier],
+            helperExecutableExists: false
+        )
+        XCTAssertThrowsError(try UpdateInstallPlanner.validatePowerHelperPlistFacts(facts)) { error in
+            guard case .installFailed(let message)? = error as? UpdateFailure else {
+                return XCTFail("Expected installFailed, got \(error)")
+            }
+            XCTAssertTrue(message.contains("特权助手"))
+        }
+    }
+
+    func testValidatePowerHelperPlistFactsRejectsMismatchedLabelBundleProgramAndAssociatedBundleIdentifiers() {
+        let invalidCases: [UpdatePowerHelperPlistFacts] = [
+            UpdatePowerHelperPlistFacts(
+                label: "com.deckbar",
+                bundleProgram: UpdateInstallPlanner.expectedHelperRelativePath,
+                associatedBundleIdentifiers: [UpdateInstallPlanner.expectedBundleIdentifier],
+                helperExecutableExists: true
+            ),
+            UpdatePowerHelperPlistFacts(
+                label: UpdateInstallPlanner.expectedHelperBundleIdentifier,
+                bundleProgram: "Contents/Library/LaunchDaemons/other-helper",
+                associatedBundleIdentifiers: [UpdateInstallPlanner.expectedBundleIdentifier],
+                helperExecutableExists: true
+            ),
+            UpdatePowerHelperPlistFacts(
+                label: UpdateInstallPlanner.expectedHelperBundleIdentifier,
+                bundleProgram: UpdateInstallPlanner.expectedHelperRelativePath,
+                associatedBundleIdentifiers: ["com.example.other"],
+                helperExecutableExists: true
+            ),
+            UpdatePowerHelperPlistFacts(
+                label: UpdateInstallPlanner.expectedHelperBundleIdentifier,
+                bundleProgram: UpdateInstallPlanner.expectedHelperRelativePath,
+                associatedBundleIdentifiers: [UpdateInstallPlanner.expectedBundleIdentifier, "com.example.extra"],
+                helperExecutableExists: true
+            ),
+            UpdatePowerHelperPlistFacts(
+                label: UpdateInstallPlanner.expectedHelperBundleIdentifier,
+                bundleProgram: UpdateInstallPlanner.expectedHelperRelativePath,
+                associatedBundleIdentifiers: nil,
+                helperExecutableExists: true
+            )
+        ]
+
+        for facts in invalidCases {
+            XCTAssertThrowsError(try UpdateInstallPlanner.validatePowerHelperPlistFacts(facts)) { error in
+                guard case .installFailed(let message)? = error as? UpdateFailure else {
+                    return XCTFail("Expected installFailed for \(facts), got \(error)")
+                }
+                XCTAssertTrue(message.contains("描述文件无效"))
+            }
+        }
+    }
 }

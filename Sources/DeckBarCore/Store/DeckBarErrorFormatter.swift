@@ -54,6 +54,8 @@ public enum DeckBarErrorFormatter {
         }
     }
 
+    public static let clamshellApprovedUnresponsiveMessage = "系统已批准合盖运行助手，但助手暂未响应，请稍候或点击“立即重试检测”。"
+
     public static func clamshellFailureMessage(_ rawMessage: String?, arming: Bool) -> String {
         let trimmed = rawMessage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !trimmed.isEmpty, !isOpaqueFoundationMessage(trimmed), containsChinese(trimmed) {

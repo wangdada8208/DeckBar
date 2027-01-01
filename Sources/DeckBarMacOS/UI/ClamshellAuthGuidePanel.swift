@@ -7,28 +7,55 @@ import SwiftUI
 
 @MainActor
 protocol ClamshellAuthGuidePresenting: AnyObject {
-    func present(initialStatus: ClamshellHelperStatus, diagnosticMessage: String?, bundlePath: String)
+    func present(
+        initialStatus: ClamshellHelperStatus,
+        initialRuntimeHealth: ClamshellHelperRuntimeHealth,
+        diagnosticMessage: String?,
+        bundlePath: String
+    )
     func dismiss()
+}
+
+extension ClamshellAuthGuidePresenting {
+    func present(
+        initialStatus: ClamshellHelperStatus,
+        diagnosticMessage: String?,
+        bundlePath: String
+    ) {
+        present(
+            initialStatus: initialStatus,
+            initialRuntimeHealth: .notApplicable,
+            diagnosticMessage: diagnosticMessage,
+            bundlePath: bundlePath
+        )
+    }
 }
 
 @MainActor @Observable
 final class ClamshellAuthGuideState {
     var status: ClamshellHelperStatus
+    var runtimeHealth: ClamshellHelperRuntimeHealth
     var diagnosticMessage: String?
     var locationBlockerMessage: String?
     var isChecking = false
     var isPresented = false
 
     var isReady: Bool {
-        status == .ready
+        status == .ready && runtimeHealth == .healthy
+    }
+
+    var isApprovedAwaitingRuntime: Bool {
+        status == .ready && !isReady
     }
 
     init(
         status: ClamshellHelperStatus = .notInstalled,
+        runtimeHealth: ClamshellHelperRuntimeHealth = .notApplicable,
         diagnosticMessage: String? = nil,
         locationBlockerMessage: String? = nil
     ) {
         self.status = status
+        self.runtimeHealth = runtimeHealth
         self.diagnosticMessage = diagnosticMessage
         self.locationBlockerMessage = locationBlockerMessage
     }
@@ -40,7 +67,7 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
 
     let state = ClamshellAuthGuideState()
 
-    private let checkStatus: @MainActor () async -> ClamshellHelperStatus
+    private let checkStatus: @MainActor () async -> ClamshellAuthGuideCheckResult
     private let openSystemSettings: @MainActor () -> Void
     private let onReadyDetected: @MainActor () -> Void
     private let pollInterval: Duration
@@ -54,6 +81,7 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
     private var hostingController: NSHostingController<ClamshellAuthGuideView>?
     private var currentPanelWidth: CGFloat = ClamshellAuthGuideView.panelWidth
     private var sessionToken: UInt64 = 0
+    private var initialDiagnosticMessage: String?
     private var pollTask: Task<Void, Never>?
     private var autoDismissTask: Task<Void, Never>?
     private var repositionTask: Task<Void, Never>?
@@ -65,7 +93,7 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
     var hasActiveAutoDismissTask: Bool { autoDismissTask != nil }
 
     init(
-        checkStatus: @escaping @MainActor () async -> ClamshellHelperStatus,
+        checkStatus: @escaping @MainActor () async -> ClamshellAuthGuideCheckResult,
         openSystemSettings: @escaping @MainActor () -> Void,
         onReadyDetected: @escaping @MainActor () -> Void,
         pollInterval: Duration = .milliseconds(1500),
@@ -87,13 +115,20 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
         super.init()
     }
 
-    func present(initialStatus: ClamshellHelperStatus, diagnosticMessage: String?, bundlePath: String) {
+    func present(
+        initialStatus: ClamshellHelperStatus,
+        initialRuntimeHealth: ClamshellHelperRuntimeHealth,
+        diagnosticMessage: String?,
+        bundlePath: String
+    ) {
         cancelScheduledTasks()
         sessionToken &+= 1
         let token = sessionToken
         userDidDrag = false
+        initialDiagnosticMessage = diagnosticMessage
 
         state.status = initialStatus
+        state.runtimeHealth = initialRuntimeHealth
         state.diagnosticMessage = diagnosticMessage
         state.locationBlockerMessage = ClamshellGuideDiagnostics.installLocationBlocker(bundlePath: bundlePath)
         state.isChecking = false
@@ -103,7 +138,7 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
             showPanel(reposition: true)
         }
 
-        if initialStatus == .ready {
+        if state.isReady {
             handleReadyDetected(token: token)
             return
         }
@@ -118,6 +153,10 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
         }
 
         pollTask = Task { @MainActor [weak self] in
+            if initialStatus == .ready && initialRuntimeHealth == .notApplicable {
+                guard let self, !Task.isCancelled, self.sessionToken == token, !self.state.isReady else { return }
+                await self.performStatusCheck(token: token)
+            }
             while !Task.isCancelled {
                 guard let self, self.sessionToken == token, !self.state.isReady else { return }
                 try? await Task.sleep(for: self.pollInterval)
@@ -167,13 +206,23 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
             isCheckingInFlight = false
         }
 
-        let updatedStatus = await checkStatus()
+        let result = await checkStatus()
         guard sessionToken == token, state.isPresented else { return }
-        state.status = updatedStatus
-        if updatedStatus == .ready {
+        state.status = result.registrationStatus
+        state.runtimeHealth = result.runtimeHealth
+        if result.isReady {
             handleReadyDetected(token: token)
-        } else if enablesPanelWindow {
-            updatePanelSize(preserveTopEdge: true)
+        } else {
+            if result.isApprovedAwaitingRuntime {
+                state.diagnosticMessage = result.diagnosticMessage
+            } else if let diagnostic = result.diagnosticMessage {
+                state.diagnosticMessage = diagnostic
+            } else {
+                state.diagnosticMessage = initialDiagnosticMessage
+            }
+            if enablesPanelWindow {
+                updatePanelSize(preserveTopEdge: true)
+            }
         }
     }
 
@@ -184,6 +233,7 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
         repositionTask = nil
         state.diagnosticMessage = nil
         state.status = .ready
+        state.runtimeHealth = .healthy
         onReadyDetected()
 
         if enablesPanelWindow {
@@ -398,14 +448,48 @@ struct ClamshellAuthGuideView: View {
     private var isCompactWidth: Bool { panelWidth < 300 }
     private let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
 
+    private var isRecovering: Bool {
+        if case .recovering = state.runtimeHealth {
+            return true
+        }
+        return false
+    }
+
     private var borderColor: Color {
         if state.isReady {
             return DeckBarTheme.green.opacity(0.55)
         }
-        if state.locationBlockerMessage != nil || state.diagnosticMessage != nil {
+        if state.isApprovedAwaitingRuntime || state.locationBlockerMessage != nil || state.diagnosticMessage != nil {
             return DeckBarTheme.amber.opacity(0.45)
         }
         return Color.white.opacity(0.18)
+    }
+
+    private var headerIcon: String {
+        if state.isReady { return DeckBarSymbols.checkmarkCircle }
+        if state.isApprovedAwaitingRuntime { return DeckBarSymbols.warningFill }
+        return DeckBarSymbols.laptop
+    }
+
+    private var headerTint: Color {
+        if state.isReady { return DeckBarTheme.green }
+        if state.isApprovedAwaitingRuntime { return DeckBarTheme.amber }
+        return DeckBarTheme.violet
+    }
+
+    private var headerTitle: String {
+        if state.isReady { return "合盖助手已授权就绪" }
+        if state.isApprovedAwaitingRuntime {
+            return isRecovering ? "合盖助手正在恢复中" : "合盖助手等待响应"
+        }
+        return "合盖运行助手授权指引"
+    }
+
+    private var headerSubtitle: String {
+        if state.isApprovedAwaitingRuntime {
+            return isRecovering ? "等待恢复完成" : "等待助手响应"
+        }
+        return "自动检测中"
     }
 
     var body: some View {
@@ -430,6 +514,8 @@ struct ClamshellAuthGuideView: View {
 
             if state.isReady {
                 readyCard
+            } else if state.isApprovedAwaitingRuntime {
+                approvedRuntimeCard
             } else {
                 stepsSection
             }
@@ -455,17 +541,17 @@ struct ClamshellAuthGuideView: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 9) {
-            Image(systemName: state.isReady ? DeckBarSymbols.checkmarkCircle : DeckBarSymbols.laptop)
+            Image(systemName: headerIcon)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(state.isReady ? DeckBarTheme.green : DeckBarTheme.violet)
+                .foregroundStyle(headerTint)
                 .frame(width: 28, height: 28)
                 .background(
-                    (state.isReady ? DeckBarTheme.green : DeckBarTheme.violet).opacity(0.18),
+                    headerTint.opacity(0.18),
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                 )
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(state.isReady ? "合盖助手已授权就绪" : "合盖运行助手授权指引")
+                Text(headerTitle)
                     .font(.system(size: 13.5, weight: .bold))
                     .foregroundStyle(Color.white.opacity(0.96))
                     .lineLimit(1)
@@ -482,7 +568,7 @@ struct ClamshellAuthGuideView: View {
                         ProgressView()
                             .controlSize(.mini)
                             .colorScheme(.dark)
-                        Text("自动检测中")
+                        Text(headerSubtitle)
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(Color.white.opacity(0.68))
                     }
@@ -576,6 +662,35 @@ struct ClamshellAuthGuideView: View {
         }
     }
 
+    private var approvedRuntimeCard: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: DeckBarSymbols.warningFill)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(DeckBarTheme.amber)
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("系统已批准，无需重复授权")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(0.96))
+                Text(isRecovering
+                     ? "助手正在重试恢复上次合盖休眠设置，恢复完成前无法启用合盖运行。完成后本指引将自动收起。"
+                     : "助手暂时没有响应状态查询，请稍候等待系统拉起，或点击“立即重试检测”。")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.white.opacity(0.78))
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(12)
+        .background(DeckBarTheme.amber.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(DeckBarTheme.amber.opacity(0.45), lineWidth: 0.9)
+        )
+    }
+
     private var readyCard: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: DeckBarSymbols.checkmarkCircle)
@@ -618,18 +733,23 @@ struct ClamshellAuthGuideView: View {
                     }
                     .buttonStyle(.plain)
                 }
+            } else if state.isApprovedAwaitingRuntime {
+                HStack(spacing: 6) {
+                    retryButton(fullWidth: true, primary: true)
+                    dismissButton
+                }
             } else if isCompactWidth {
                 VStack(spacing: 6) {
                     openSettingsButton(fullWidth: true)
                     HStack(spacing: 6) {
-                        retryButton(fullWidth: true)
+                        retryButton(fullWidth: true, primary: false)
                         dismissButton
                     }
                 }
             } else {
                 HStack(spacing: 6) {
                     openSettingsButton(fullWidth: false)
-                    retryButton(fullWidth: false)
+                    retryButton(fullWidth: false, primary: false)
                     Spacer(minLength: 0)
                     dismissButton
                 }
@@ -652,7 +772,7 @@ struct ClamshellAuthGuideView: View {
         .buttonStyle(.plain)
     }
 
-    private func retryButton(fullWidth: Bool) -> some View {
+    private func retryButton(fullWidth: Bool, primary: Bool) -> some View {
         Button(action: onRetry) {
             HStack(spacing: 4) {
                 if state.isChecking {
@@ -665,11 +785,11 @@ struct ClamshellAuthGuideView: View {
                     .minimumScaleFactor(0.85)
             }
             .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(Color.white.opacity(0.92))
+            .foregroundStyle(primary ? Color.white : Color.white.opacity(0.92))
             .padding(.horizontal, 9)
             .padding(.vertical, 6)
             .frame(maxWidth: fullWidth ? .infinity : nil)
-            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(primary ? DeckBarTheme.accent : Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(state.isChecking)

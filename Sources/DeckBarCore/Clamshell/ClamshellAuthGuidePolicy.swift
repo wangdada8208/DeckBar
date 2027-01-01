@@ -149,3 +149,78 @@ public enum ClamshellGuideWindowLayout {
         return ClamshellGuideRect(x: fallbackX, y: fallbackY, width: preferredWidth, height: height)
     }
 }
+
+public enum ClamshellHelperRuntimeHealth: Equatable, Sendable {
+    case notApplicable
+    case unresponsive
+    case recovering(message: String)
+    case healthy
+}
+
+public struct ClamshellAuthGuideCheckResult: Equatable, Sendable {
+    public let registrationStatus: ClamshellHelperStatus
+    public let runtimeHealth: ClamshellHelperRuntimeHealth
+    public let diagnosticMessage: String?
+
+    public init(
+        registrationStatus: ClamshellHelperStatus,
+        runtimeHealth: ClamshellHelperRuntimeHealth,
+        diagnosticMessage: String? = nil
+    ) {
+        self.registrationStatus = registrationStatus
+        self.runtimeHealth = runtimeHealth
+        self.diagnosticMessage = diagnosticMessage
+    }
+
+    public var isReady: Bool {
+        registrationStatus == .ready && runtimeHealth == .healthy
+    }
+
+    public var isApprovedAwaitingRuntime: Bool {
+        registrationStatus == .ready && !isReady
+    }
+
+    public static func evaluate(
+        registrationStatus: ClamshellHelperStatus,
+        runtimeStatus: ClamshellHelperRuntimeStatus?,
+        clamshellError: String?
+    ) -> ClamshellAuthGuideCheckResult {
+        guard registrationStatus == .ready else {
+            let diagnostic: String?
+            if case .unavailable(let message) = registrationStatus {
+                diagnostic = message
+            } else {
+                diagnostic = nil
+            }
+            return ClamshellAuthGuideCheckResult(
+                registrationStatus: registrationStatus,
+                runtimeHealth: .notApplicable,
+                diagnosticMessage: diagnostic
+            )
+        }
+
+        guard let runtimeStatus else {
+            return ClamshellAuthGuideCheckResult(
+                registrationStatus: .ready,
+                runtimeHealth: .unresponsive,
+                diagnosticMessage: clamshellError ?? DeckBarErrorFormatter.clamshellApprovedUnresponsiveMessage
+            )
+        }
+
+        if runtimeStatus.recoveryPending {
+            let message = clamshellError
+                ?? DeckBarErrorFormatter.clamshellFailureMessage(runtimeStatus.recoveryErrorMessage, arming: false)
+            return ClamshellAuthGuideCheckResult(
+                registrationStatus: .ready,
+                runtimeHealth: .recovering(message: message),
+                diagnosticMessage: message
+            )
+        }
+
+        return ClamshellAuthGuideCheckResult(
+            registrationStatus: .ready,
+            runtimeHealth: .healthy,
+            diagnosticMessage: nil
+        )
+    }
+}
