@@ -619,14 +619,62 @@ final class IntegratedCoordinatorTests: XCTestCase {
                 XCTAssertEqual(finalState.clamshellSafetyExplanation, "安全条件满足，可以启用盒盖不休眠。")
             } else {
                 XCTAssertFalse(finalState.clamshellArmed)
-                XCTAssertTrue(finalState.clamshellRequested)
+                XCTAssertFalse(finalState.clamshellRequested)
                 XCTAssertEqual(writes, [true])
                 XCTAssertEqual(finalState.clamshellSafetyExplanation, "温度达到阈值，禁止启用盒盖不休眠。")
-                _ = await coordinator.evaluateClamshellSafety()
-                let recheckState = await coordinator.state
+
+                await telemetry.setSnapshot(baseSnapshot(temperature: nil, timestamp: t0.addingTimeInterval(2)))
+                await coordinator.refreshTelemetry()
+                for _ in 0..<3 {
+                    _ = await coordinator.evaluatePowerSafety()
+                    let powerState = await coordinator.state
+                    writes = await backend.writes
+                    XCTAssertFalse(powerState.clamshellArmed)
+                    XCTAssertFalse(powerState.clamshellRequested)
+                    XCTAssertEqual(writes, [true])
+                    XCTAssertEqual(powerState.clamshellSafetyExplanation, "温度达到阈值，禁止启用盒盖不休眠。")
+
+                    let guideCheck = await coordinator.checkClamshellHelperHealth()
+                    let guideState = await coordinator.state
+                    writes = await backend.writes
+                    XCTAssertTrue(guideCheck.isReady)
+                    XCTAssertFalse(guideState.clamshellArmed)
+                    XCTAssertFalse(guideState.clamshellRequested)
+                    XCTAssertEqual(writes, [true])
+                    XCTAssertEqual(guideState.clamshellSafetyExplanation, "温度达到阈值，禁止启用盒盖不休眠。")
+                }
+
+                await telemetry.setSnapshot(baseSnapshot(temperature: nil, timestamp: t0.addingTimeInterval(3)))
+                await coordinator.setClamshellEnabled(true)
+                let manualNilState = await coordinator.state
                 writes = await backend.writes
-                XCTAssertFalse(recheckState.clamshellArmed)
+                XCTAssertFalse(manualNilState.clamshellArmed)
+                XCTAssertFalse(manualNilState.clamshellRequested)
                 XCTAssertEqual(writes, [true])
+                XCTAssertEqual(manualNilState.clamshellSafetyExplanation, "温度达到阈值，禁止启用盒盖不休眠。")
+
+                await telemetry.setSnapshot(baseSnapshot(temperature: 42, timestamp: t0.addingTimeInterval(4)))
+                await coordinator.refreshTelemetry()
+                _ = await coordinator.evaluatePowerSafety()
+                let cooldownPowerState = await coordinator.state
+                let cooldownGuideCheck = await coordinator.checkClamshellHelperHealth()
+                let cooldownState = await coordinator.state
+                writes = await backend.writes
+                XCTAssertFalse(cooldownPowerState.clamshellArmed)
+                XCTAssertFalse(cooldownPowerState.clamshellRequested)
+                XCTAssertTrue(cooldownGuideCheck.isReady)
+                XCTAssertFalse(cooldownState.clamshellArmed)
+                XCTAssertFalse(cooldownState.clamshellRequested)
+                XCTAssertEqual(writes, [true])
+                XCTAssertEqual(cooldownState.clamshellSafetyExplanation, "盒盖不休眠当前关闭。")
+
+                await coordinator.setClamshellEnabled(true)
+                let manualCooldownState = await coordinator.state
+                writes = await backend.writes
+                XCTAssertTrue(manualCooldownState.clamshellArmed)
+                XCTAssertTrue(manualCooldownState.clamshellRequested)
+                XCTAssertEqual(writes, [true, true])
+                XCTAssertEqual(manualCooldownState.clamshellSafetyExplanation, "安全条件满足，可以启用盒盖不休眠。")
             }
         }
     }
@@ -663,6 +711,7 @@ final class IntegratedCoordinatorTests: XCTestCase {
             let state = await coordinator.state
             let writes = await backend.writes
             XCTAssertFalse(state.clamshellArmed)
+            XCTAssertFalse(state.clamshellRequested)
             XCTAssertTrue(writes.isEmpty)
             XCTAssertEqual(state.clamshellSafetyExplanation, "温度达到阈值，禁止启用盒盖不休眠。")
         }
@@ -695,11 +744,108 @@ final class IntegratedCoordinatorTests: XCTestCase {
             await enableTask.value
 
             let state = await coordinator.state
-            let writes = await backend.writes
+            var writes = await backend.writes
             XCTAssertFalse(state.clamshellArmed)
+            XCTAssertFalse(state.clamshellRequested)
             XCTAssertTrue(writes.isEmpty)
             XCTAssertEqual(state.clamshellSafetyExplanation, "温度达到阈值，禁止启用盒盖不休眠。")
+
+            for _ in 0..<3 {
+                _ = await coordinator.evaluatePowerSafety()
+                let powerState = await coordinator.state
+                writes = await backend.writes
+                XCTAssertFalse(powerState.clamshellArmed)
+                XCTAssertFalse(powerState.clamshellRequested)
+                XCTAssertTrue(writes.isEmpty)
+                XCTAssertEqual(powerState.clamshellSafetyExplanation, "温度达到阈值，禁止启用盒盖不休眠。")
+
+                let guideCheck = await coordinator.checkClamshellHelperHealth()
+                let guideState = await coordinator.state
+                writes = await backend.writes
+                XCTAssertTrue(guideCheck.isReady)
+                XCTAssertFalse(guideState.clamshellArmed)
+                XCTAssertFalse(guideState.clamshellRequested)
+                XCTAssertTrue(writes.isEmpty)
+                XCTAssertEqual(guideState.clamshellSafetyExplanation, "温度达到阈值，禁止启用盒盖不休眠。")
+            }
+
+            await telemetry.setSnapshot(baseSnapshot(temperature: nil, timestamp: t0.addingTimeInterval(2)))
+            await coordinator.setClamshellEnabled(true)
+            let manualNilState = await coordinator.state
+            writes = await backend.writes
+            XCTAssertFalse(manualNilState.clamshellArmed)
+            XCTAssertFalse(manualNilState.clamshellRequested)
+            XCTAssertTrue(writes.isEmpty)
+            XCTAssertEqual(manualNilState.clamshellSafetyExplanation, "温度达到阈值，禁止启用盒盖不休眠。")
+
+            await telemetry.setSnapshot(baseSnapshot(temperature: 42, timestamp: t0.addingTimeInterval(3)))
+            await coordinator.refreshTelemetry()
+            _ = await coordinator.evaluatePowerSafety()
+            let cooldownGuideCheck = await coordinator.checkClamshellHelperHealth()
+            let cooldownState = await coordinator.state
+            writes = await backend.writes
+            XCTAssertTrue(cooldownGuideCheck.isReady)
+            XCTAssertFalse(cooldownState.clamshellArmed)
+            XCTAssertFalse(cooldownState.clamshellRequested)
+            XCTAssertTrue(writes.isEmpty)
+            XCTAssertEqual(cooldownState.clamshellSafetyExplanation, "盒盖不休眠当前关闭。")
+
+            await coordinator.setClamshellEnabled(true)
+            let manualCooldownState = await coordinator.state
+            writes = await backend.writes
+            XCTAssertTrue(manualCooldownState.clamshellArmed)
+            XCTAssertTrue(manualCooldownState.clamshellRequested)
+            XCTAssertEqual(writes, [true])
+            XCTAssertEqual(manualCooldownState.clamshellSafetyExplanation, "安全条件满足，可以启用盒盖不休眠。")
         }
+    }
+
+    func testOverheatDenialDoesNotClearNewerSafeUserEnableGeneration() async {
+        let backend = ScriptedClamshellBackend()
+        let t0 = Date()
+        let telemetry = MockTelemetryBackend(snapshot: baseSnapshot(temperature: 95, timestamp: t0))
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: telemetry,
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            clamshellBackend: backend
+        )
+        await coordinator.refreshTelemetry()
+
+        let gateStarted = AsyncStream<Void>.makeStream()
+        let gateResume = AsyncStream<Void>.makeStream()
+        await backend.pauseNextRuntimeQuery(
+            nextRuntime: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false),
+            started: gateStarted.continuation,
+            resume: gateResume.stream
+        )
+        let firstEnable = Task { await coordinator.setClamshellEnabled(true) }
+        var startedIterator = gateStarted.stream.makeAsyncIterator()
+        _ = await startedIterator.next()
+
+        await telemetry.setSnapshot(baseSnapshot(temperature: 42, timestamp: t0.addingTimeInterval(1)))
+        await coordinator.refreshTelemetry()
+        let revisionBeforeSecond = await coordinator.stateRevision
+        let secondEnable = Task { await coordinator.setClamshellEnabled(true) }
+        var sawBump = false
+        for _ in 0..<200 {
+            if await coordinator.stateRevision > revisionBeforeSecond {
+                sawBump = true
+                break
+            }
+            await Task.yield()
+        }
+        gateResume.continuation.finish()
+        await firstEnable.value
+        await secondEnable.value
+
+        let state = await coordinator.state
+        let writes = await backend.writes
+        XCTAssertTrue(sawBump)
+        XCTAssertTrue(state.clamshellArmed)
+        XCTAssertTrue(state.clamshellRequested)
+        XCTAssertEqual(writes, [true])
+        XCTAssertEqual(state.clamshellSafetyExplanation, "安全条件满足，可以启用盒盖不休眠。")
     }
 }
 
