@@ -23,6 +23,7 @@ public actor DeckBarCoordinator {
     private var clamshellRequestGeneration = 0
     private var clamshellSafetyTask: Task<ClamshellSafetyDecision?, Never>?
     private var clamshellTerminating = false
+    private var clamshellRecoveryPending = false
     private var displayRefreshGeneration = 0
     private var panelPolicyTask: Task<Void, Error>?
     private var panelSuppressionRequest: PanelSuppressionRequest?
@@ -339,9 +340,21 @@ public actor DeckBarCoordinator {
             return nil
         }
         let status = await Task.detached { clamshellBackend.helperStatus() }.value
-        let actualArmed = status == .ready ? await clamshellBackend.isSleepDisabled() : nil
+        let runtimeStatus = status == .ready ? await clamshellBackend.helperRuntimeStatus() : nil
         guard generation == clamshellRequestGeneration, terminating == clamshellTerminating else { return nil }
         state.clamshellHelperStatus = status
+        let actualArmed = runtimeStatus?.isSleepDisabled
+        let recoveryPending = runtimeStatus?.recoveryPending ?? false
+        if recoveryPending {
+            clamshellRecoveryPending = true
+            state.clamshellError = DeckBarErrorFormatter.clamshellFailureMessage(
+                runtimeStatus?.recoveryErrorMessage,
+                arming: false
+            )
+        } else if clamshellRecoveryPending {
+            clamshellRecoveryPending = false
+            state.clamshellError = nil
+        }
         let watchdogDidExpire = state.clamshellArmed && actualArmed == false
         if let actualArmed { state.clamshellArmed = actualArmed }
         if watchdogDidExpire {

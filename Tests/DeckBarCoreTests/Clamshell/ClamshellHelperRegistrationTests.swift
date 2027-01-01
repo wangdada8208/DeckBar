@@ -365,4 +365,66 @@ final class ClamshellHelperRegistrationTests: XCTestCase {
         XCTAssertEqual(finalState.clamshellHelperStatus, .needsApproval)
         XCTAssertGreaterThanOrEqual(backend.totalStatusCalls, 2)
     }
+
+    func testCoordinatorSurfacesAndClearsHelperPendingRecoveryError() async {
+        final class RecoveryStatusBackend: ClamshellBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            private var status = ClamshellHelperRuntimeStatus(
+                isSleepDisabled: false,
+                recoveryPending: true,
+                recoveryErrorMessage: "上次合盖休眠保护尚未完成恢复，正在自动重试还原系统休眠设置。"
+            )
+
+            func setStatus(_ newStatus: ClamshellHelperRuntimeStatus) {
+                lock.lock()
+                status = newStatus
+                lock.unlock()
+            }
+
+            func helperStatus() -> ClamshellHelperStatus { .ready }
+
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? {
+                lock.withLock { status }
+            }
+
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) {
+                (false, "上次合盖休眠保护尚未完成恢复，正在重试还原系统休眠设置，请稍后重试。")
+            }
+
+            func disarmSafely() async -> Bool { false }
+        }
+
+        let backend = RecoveryStatusBackend()
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: MockTelemetryBackend(snapshot: SystemSnapshot(
+                timestamp: Date(),
+                cpuTotal: 0.2,
+                cpuPerformanceCores: nil,
+                cpuEfficiencyCores: nil,
+                memoryUsedBytes: 1,
+                memoryTotalBytes: 2,
+                memoryPressure: .normal,
+                diskFreeBytes: 1,
+                diskReadBytesPerSec: 0,
+                diskWriteBytesPerSec: 0,
+                cpuTempCelsius: 45,
+                fanRpm: [],
+                systemPowerWatts: nil,
+                netDownBytesPerSec: 0,
+                netUpBytesPerSec: 0
+            )),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            clamshellBackend: backend
+        )
+
+        _ = await coordinator.evaluateClamshellSafety()
+        let pendingState = await coordinator.state
+        XCTAssertEqual(pendingState.clamshellError, "上次合盖休眠保护尚未完成恢复，正在自动重试还原系统休眠设置。")
+
+        backend.setStatus(ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false))
+        _ = await coordinator.evaluateClamshellSafety()
+        let clearedState = await coordinator.state
+        XCTAssertNil(clearedState.clamshellError)
+    }
 }

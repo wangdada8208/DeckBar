@@ -106,6 +106,28 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
         await queryHelperStatus()?["disableSleepEnabled"]?.boolValue
     }
 
+    public func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? {
+        await performXPC { proxy, resumer, _ in
+            proxy.queryStatus { status in
+                guard let raw = status as? [String: Any],
+                      let isSleepDisabled = (raw["disableSleepEnabled"] as? NSNumber)?.boolValue
+                else {
+                    resumer.resume(nil)
+                    return
+                }
+                let recoveryPending = (raw["recoveryPending"] as? NSNumber)?.boolValue ?? false
+                let recoveryErrorMessage = raw["recoveryError"] as? String
+                resumer.resume(ClamshellHelperRuntimeStatus(
+                    isSleepDisabled: isSleepDisabled,
+                    recoveryPending: recoveryPending,
+                    recoveryErrorMessage: recoveryErrorMessage
+                ))
+            }
+        } makeFallback: { _, _ in
+            nil
+        }
+    }
+
     public func disarmSafely() async -> Bool {
         let result = await setDisableSleep(false, leaseSeconds: 30)
         return result.success
