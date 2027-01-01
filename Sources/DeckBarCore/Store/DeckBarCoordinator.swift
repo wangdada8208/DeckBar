@@ -21,10 +21,13 @@ public actor DeckBarCoordinator {
     private let bluetoothBatteryBackend: (any BluetoothBatteryBackend)?
     private struct ClamshellTemperatureReading {
         let celsius: Double
-        let timestamp: Date
+        let sequence: UInt64
     }
 
     private var telemetryCaptureGeneration = 0
+    private var telemetrySampleSequence: UInt64 = 0
+    private var lastAppliedTelemetrySequence: UInt64 = 0
+    private var lastTelemetryCapturedAt: ContinuousClock.Instant?
     private var clamshellToggleGeneration = 0
     private var clamshellRequestGeneration = 0
     private var clamshellPendingUserEnableGeneration: Int?
@@ -64,7 +67,9 @@ public actor DeckBarCoordinator {
         self.externalVolumeBackend = externalVolumeBackend
         self.bluetoothBatteryBackend = bluetoothBatteryBackend
         self.state = initialState
-        self.clamshellLastValidTemperature = initialState.telemetry.flatMap(Self.temperatureReading(from:))
+        self.clamshellLastValidTemperature = initialState.telemetry?.cpuTempCelsius.map {
+            ClamshellTemperatureReading(celsius: $0, sequence: 0)
+        }
     }
 
     public func seedDisplays(_ displays: [DisplayItem]) {
@@ -155,6 +160,7 @@ public actor DeckBarCoordinator {
         if let presentation { updateTelemetryPresentation(presentation) }
         telemetryCaptureGeneration += 1
         let generation = telemetryCaptureGeneration
+        let sampleSequence = nextTelemetrySampleSequence()
         do {
             let profile = state.telemetryProfile
             let needsSafetyTemperature = state.clamshellRequested || state.clamshellArmed || state.powerKeep.preventIdleSleep != .off
@@ -172,9 +178,9 @@ public actor DeckBarCoordinator {
                 snapshot = try await telemetryBackend.captureSnapshot(using: captureProfile)
             }
             guard !Task.isCancelled, generation == telemetryCaptureGeneration else { return }
-            state.telemetry = snapshot
-            recordClamshellTemperature(from: snapshot)
-            state.telemetryError = nil
+            if applyTelemetrySnapshot(snapshot, sequence: sampleSequence, capturedAt: ContinuousClock.now) {
+                state.telemetryError = nil
+            }
         } catch {
             guard !Task.isCancelled, generation == telemetryCaptureGeneration else { return }
             state.telemetryError = DeckBarErrorFormatter.message(for: error, domain: .telemetry)
@@ -290,55 +296,63 @@ public actor DeckBarCoordinator {
         return state.bluetoothPeripherals
     }
 
-    private static func temperatureReading(from snapshot: SystemSnapshot) -> ClamshellTemperatureReading? {
-        guard let celsius = snapshot.cpuTempCelsius else {
-            return nil
-        }
-        return ClamshellTemperatureReading(celsius: celsius, timestamp: snapshot.timestamp)
+    private func nextTelemetrySampleSequence() -> UInt64 {
+        telemetrySampleSequence += 1
+        return telemetrySampleSequence
     }
 
-    private func newerTemperatureReading(
-        _ lhs: ClamshellTemperatureReading?,
-        _ rhs: ClamshellTemperatureReading?
-    ) -> ClamshellTemperatureReading? {
-        switch (lhs, rhs) {
-        case (nil, nil):
-            return nil
-        case (let reading?, nil), (nil, let reading?):
-            return reading
-        case (let left?, let right?):
-            return right.timestamp >= left.timestamp ? right : left
+    private func recordClamshellTemperature(from snapshot: SystemSnapshot, sequence: UInt64) {
+        guard let celsius = snapshot.cpuTempCelsius else { return }
+        if let existing = clamshellLastValidTemperature, sequence < existing.sequence {
+            return
         }
+        clamshellLastValidTemperature = ClamshellTemperatureReading(celsius: celsius, sequence: sequence)
     }
 
-    private func recordClamshellTemperature(from snapshot: SystemSnapshot) {
-        guard let reading = Self.temperatureReading(from: snapshot) else { return }
-        clamshellLastValidTemperature = newerTemperatureReading(clamshellLastValidTemperature, reading)
+    private func applyTelemetrySnapshot(
+        _ snapshot: SystemSnapshot,
+        sequence: UInt64,
+        capturedAt: ContinuousClock.Instant
+    ) -> Bool {
+        recordClamshellTemperature(from: snapshot, sequence: sequence)
+        guard sequence >= lastAppliedTelemetrySequence else { return false }
+        state.telemetry = snapshot
+        lastAppliedTelemetrySequence = sequence
+        lastTelemetryCapturedAt = capturedAt
+        return true
+    }
+
+    private func hasFreshClamshellTemperature() -> Bool {
+        guard let telemetry = state.telemetry, telemetry.cpuTempCelsius != nil else {
+            return false
+        }
+        let wallAge = clock.now().timeIntervalSince(telemetry.timestamp)
+        guard wallAge >= 0, wallAge < 15 else {
+            return false
+        }
+        if let capturedAt = lastTelemetryCapturedAt {
+            return (ContinuousClock.now - capturedAt) < .seconds(15)
+        }
+        return true
     }
 
     private func resolvedClamshellTemperature() -> Double? {
-        let current = state.telemetry.flatMap(Self.temperatureReading(from:))
-        return newerTemperatureReading(clamshellLastValidTemperature, current)?.celsius
+        clamshellLastValidTemperature?.celsius
     }
 
     public func setClamshellEnabled(_ enabled: Bool) async {
         clamshellToggleGeneration += 1
         let toggleGeneration = clamshellToggleGeneration
-        if let telemetry = state.telemetry {
-            recordClamshellTemperature(from: telemetry)
-        }
-        let hasFreshTemperature = state.telemetry.map {
-            $0.cpuTempCelsius != nil && clock.now().timeIntervalSince($0.timestamp) < 15
-        } ?? false
-        if enabled, !hasFreshTemperature {
-            // Idle sampling omits sensors. Check the temperature before requesting arming.
+        if enabled, !hasFreshClamshellTemperature() {
+            let sampleSequence = nextTelemetrySampleSequence()
             let sample = try? await telemetryBackend.captureSnapshot(using: .backgroundTemperature, demand: .temperature)
+            let capturedAt = ContinuousClock.now
             if let sample {
-                recordClamshellTemperature(from: sample)
+                recordClamshellTemperature(from: sample, sequence: sampleSequence)
             }
             guard toggleGeneration == clamshellToggleGeneration else { return }
-            if let sample, state.telemetry.map({ $0.timestamp <= sample.timestamp }) ?? true {
-                state.telemetry = sample
+            if let sample {
+                _ = applyTelemetrySnapshot(sample, sequence: sampleSequence, capturedAt: capturedAt)
             }
         }
         clamshellRequestGeneration += 1

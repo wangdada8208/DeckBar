@@ -46,8 +46,25 @@ public enum ClamshellGuideDiagnostics {
     }
 }
 
+public enum ClamshellGuideActionBarLayout: Equatable, Sendable {
+    case inline
+    case twoRow
+    case stacked
+}
+
 public enum ClamshellGuideWindowLayout {
     public static let minimumPanelWidth: Double = 260
+    public static let minimumNarrowPanelWidth: Double = 180
+
+    public static func actionBarLayout(forWidth width: Double) -> ClamshellGuideActionBarLayout {
+        if width >= 300 { return .inline }
+        if width >= 200 { return .twoRow }
+        return .stacked
+    }
+
+    public static func shouldScrollBody(naturalHeight: Double, frameHeight: Double) -> Bool {
+        naturalHeight > frameHeight + 0.5
+    }
 
     public static func settingsActionZone(for settingsWindowFrame: ClamshellGuideRect) -> ClamshellGuideRect {
         let sidebarWidth = min(240.0, settingsWindowFrame.width * 0.32)
@@ -83,16 +100,17 @@ public enum ClamshellGuideWindowLayout {
 
         if let settings = settingsWindowFrame {
             let alignedY = clampedY(settings.maxY - height)
-            let rightX = settings.maxX + gap
+            let rightX = max(visibleFrame.minX + margin, settings.maxX + gap)
             let rightAvailable = (visibleFrame.maxX - margin) - rightX
-            let leftAvailable = (settings.minX - gap) - (visibleFrame.minX + margin)
+            let leftLimitX = min(visibleFrame.maxX - margin, settings.minX - gap)
+            let leftAvailable = leftLimitX - (visibleFrame.minX + margin)
 
             if rightAvailable >= preferredWidth {
                 return ClamshellGuideRect(x: rightX, y: alignedY, width: preferredWidth, height: height)
             }
             if leftAvailable >= preferredWidth {
                 return ClamshellGuideRect(
-                    x: settings.minX - gap - preferredWidth,
+                    x: leftLimitX - preferredWidth,
                     y: alignedY,
                     width: preferredWidth,
                     height: height
@@ -105,13 +123,13 @@ public enum ClamshellGuideWindowLayout {
                 }
                 let compactWidth = min(preferredWidth, floor(leftAvailable))
                 return ClamshellGuideRect(
-                    x: settings.minX - gap - compactWidth,
+                    x: leftLimitX - compactWidth,
                     y: alignedY,
                     width: compactWidth,
                     height: height
                 )
             }
-            let aboveY = settings.maxY + gap
+            let aboveY = max(visibleFrame.minY + margin, settings.maxY + gap)
             if aboveY + height <= visibleFrame.maxY - margin {
                 return ClamshellGuideRect(
                     x: clampedX(settings.minX, width: preferredWidth),
@@ -120,7 +138,8 @@ public enum ClamshellGuideWindowLayout {
                     height: height
                 )
             }
-            let belowY = settings.minY - gap - height
+            let belowTopY = min(visibleFrame.maxY - margin, settings.minY - gap)
+            let belowY = belowTopY - height
             if belowY >= visibleFrame.minY + margin {
                 return ClamshellGuideRect(
                     x: clampedX(settings.minX, width: preferredWidth),
@@ -132,16 +151,46 @@ public enum ClamshellGuideWindowLayout {
 
             let leftEdgeX = visibleFrame.minX + margin
             let actionZone = settingsActionZone(for: settings)
-            let clearanceBeforeActionZone = actionZone.minX - leftEdgeX
-            let fallbackWidth: Double
+            let clearanceBeforeActionZone = floor(min(visibleFrame.maxX - margin, actionZone.minX) - leftEdgeX)
             if clearanceBeforeActionZone >= preferredWidth {
-                fallbackWidth = preferredWidth
-            } else if clearanceBeforeActionZone >= minAllowedWidth {
-                fallbackWidth = floor(clearanceBeforeActionZone)
-            } else {
-                fallbackWidth = minAllowedWidth
+                return ClamshellGuideRect(x: leftEdgeX, y: alignedY, width: preferredWidth, height: height)
             }
-            return ClamshellGuideRect(x: leftEdgeX, y: alignedY, width: fallbackWidth, height: height)
+            if clearanceBeforeActionZone >= minAllowedWidth {
+                return ClamshellGuideRect(x: leftEdgeX, y: alignedY, width: clearanceBeforeActionZone, height: height)
+            }
+
+            let rightFallbackWidth = floor(rightAvailable)
+            let leftFallbackWidth = floor(leftAvailable)
+            if rightFallbackWidth > clearanceBeforeActionZone, rightFallbackWidth >= 1 {
+                let width = min(preferredWidth, rightFallbackWidth)
+                return ClamshellGuideRect(x: rightX, y: alignedY, width: width, height: height)
+            }
+            if leftFallbackWidth > clearanceBeforeActionZone, leftFallbackWidth >= 1 {
+                let width = min(preferredWidth, leftFallbackWidth)
+                return ClamshellGuideRect(x: leftLimitX - width, y: alignedY, width: width, height: height)
+            }
+            if clearanceBeforeActionZone >= minimumNarrowPanelWidth {
+                let width = min(preferredWidth, clearanceBeforeActionZone)
+                return ClamshellGuideRect(x: leftEdgeX, y: alignedY, width: width, height: height)
+            }
+
+            let relaxedLeftClearance = floor(min(visibleFrame.maxX, actionZone.minX) - visibleFrame.minX)
+            if relaxedLeftClearance > clearanceBeforeActionZone, relaxedLeftClearance >= 1 {
+                let width = min(preferredWidth, relaxedLeftClearance)
+                return ClamshellGuideRect(x: visibleFrame.minX, y: alignedY, width: width, height: height)
+            }
+            if clearanceBeforeActionZone >= 1 {
+                let width = min(preferredWidth, clearanceBeforeActionZone)
+                return ClamshellGuideRect(x: leftEdgeX, y: alignedY, width: width, height: height)
+            }
+
+            let relaxedRightX = max(visibleFrame.minX, actionZone.maxX)
+            let relaxedRightClearance = floor(visibleFrame.maxX - relaxedRightX)
+            if relaxedRightClearance >= 1 {
+                let width = min(preferredWidth, relaxedRightClearance)
+                return ClamshellGuideRect(x: relaxedRightX, y: alignedY, width: width, height: height)
+            }
+            return ClamshellGuideRect(x: leftEdgeX, y: alignedY, width: minAllowedWidth, height: height)
         }
 
         let fallbackX = max(visibleFrame.minX + margin, visibleFrame.maxX - margin - preferredWidth)

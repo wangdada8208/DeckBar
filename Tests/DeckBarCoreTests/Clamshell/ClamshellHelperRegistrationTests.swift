@@ -1014,9 +1014,9 @@ final class ClamshellAuthGuidePolicyTests: XCTestCase {
             settingsWindowFrame: fullScreenSettings
         )
         XCTAssertEqual(fullScreenFrame.minX, 16, accuracy: 0.1)
-        XCTAssertEqual(fullScreenFrame.width, 260, accuracy: 0.1)
-        let rightHalf = ClamshellGuideRect(x: 720, y: 0, width: 720, height: 900)
-        XCTAssertFalse(fullScreenFrame.intersects(rightHalf))
+        XCTAssertEqual(fullScreenFrame.width, 224, accuracy: 0.1)
+        XCTAssertEqual(fullScreenFrame.maxX, 240, accuracy: 0.1)
+        XCTAssertFalse(fullScreenFrame.intersects(ClamshellGuideWindowLayout.settingsActionZone(for: fullScreenSettings)))
 
         let fallbackWithoutSettings = ClamshellGuideWindowLayout.frame(
             panelSize: panel,
@@ -1025,5 +1025,92 @@ final class ClamshellAuthGuidePolicyTests: XCTestCase {
         )
         XCTAssertEqual(fallbackWithoutSettings.maxX, visible.maxX - 16, accuracy: 0.1)
         XCTAssertEqual(fallbackWithoutSettings.maxY, visible.maxY - 40, accuracy: 0.1)
+    }
+
+    func testWindowLayoutNeverIntersectsSettingsActionZoneAcrossInsetsAndResolutions() {
+        let panel = ClamshellGuideSize(width: 328, height: 440)
+        let insets: [Double] = [0, 8, 16, 24, 40, 100, 200]
+        let displays: [ClamshellGuideRect] = [
+            ClamshellGuideRect(x: 0, y: 0, width: 1440, height: 900),
+            ClamshellGuideRect(x: 0, y: 0, width: 1280, height: 800),
+            ClamshellGuideRect(x: 0, y: 0, width: 1024, height: 768),
+            ClamshellGuideRect(x: 0, y: 0, width: 800, height: 600),
+            ClamshellGuideRect(x: 0, y: 0, width: 640, height: 480),
+            ClamshellGuideRect(x: 1440, y: 0, width: 1440, height: 900)
+        ]
+
+        for visible in displays {
+            for inset in insets {
+                let width = max(300, visible.width - inset * 2)
+                let settings = ClamshellGuideRect(
+                    x: visible.minX + inset,
+                    y: visible.minY,
+                    width: width,
+                    height: visible.height
+                )
+                let actionZone = ClamshellGuideWindowLayout.settingsActionZone(for: settings)
+                let frame = ClamshellGuideWindowLayout.frame(
+                    panelSize: panel,
+                    visibleFrame: visible,
+                    settingsWindowFrame: settings
+                )
+                XCTAssertFalse(
+                    frame.intersects(actionZone),
+                    "Overlap for visible=\(visible) inset=\(inset) frame=\(frame) actionZone=\(actionZone)"
+                )
+                XCTAssertGreaterThan(frame.width, 0)
+                XCTAssertGreaterThanOrEqual(frame.minX, visible.minX)
+                XCTAssertLessThanOrEqual(frame.maxX, visible.maxX)
+                XCTAssertGreaterThanOrEqual(frame.minY, visible.minY)
+                XCTAssertLessThanOrEqual(frame.maxY, visible.maxY)
+            }
+        }
+
+        let primary = ClamshellGuideRect(x: 0, y: 0, width: 1440, height: 900)
+        let edgeCases: [ClamshellGuideRect] = [
+            ClamshellGuideRect(x: 0, y: 0, width: 1200, height: 900),
+            ClamshellGuideRect(x: 240, y: 0, width: 1200, height: 900),
+            ClamshellGuideRect(x: -100, y: 0, width: 1440, height: 900)
+        ]
+        for settings in edgeCases {
+            let actionZone = ClamshellGuideWindowLayout.settingsActionZone(for: settings)
+            let frame = ClamshellGuideWindowLayout.frame(
+                panelSize: panel,
+                visibleFrame: primary,
+                settingsWindowFrame: settings
+            )
+            XCTAssertFalse(frame.intersects(actionZone), "Overlap for edge settings=\(settings) frame=\(frame)")
+            XCTAssertGreaterThan(frame.width, 0)
+            XCTAssertGreaterThanOrEqual(frame.minX, primary.minX)
+            XCTAssertLessThanOrEqual(frame.maxX, primary.maxX)
+            XCTAssertGreaterThanOrEqual(frame.minY, primary.minY)
+            XCTAssertLessThanOrEqual(frame.maxY, primary.maxY)
+        }
+
+        let fullScreen1440 = ClamshellGuideWindowLayout.frame(
+            panelSize: panel,
+            visibleFrame: primary,
+            settingsWindowFrame: ClamshellGuideRect(x: 0, y: 0, width: 1440, height: 900)
+        )
+        XCTAssertEqual(fullScreen1440.width, 224, accuracy: 0.1)
+        XCTAssertEqual(fullScreen1440.maxX, 240, accuracy: 0.1)
+
+        let inset16 = ClamshellGuideWindowLayout.frame(
+            panelSize: panel,
+            visibleFrame: primary,
+            settingsWindowFrame: ClamshellGuideRect(x: 16, y: 0, width: 1408, height: 900)
+        )
+        XCTAssertEqual(inset16.width, 240, accuracy: 0.1)
+        XCTAssertEqual(inset16.maxX, 256, accuracy: 0.1)
+
+        XCTAssertEqual(ClamshellGuideWindowLayout.actionBarLayout(forWidth: 328), .inline)
+        XCTAssertEqual(ClamshellGuideWindowLayout.actionBarLayout(forWidth: 300), .inline)
+        XCTAssertEqual(ClamshellGuideWindowLayout.actionBarLayout(forWidth: 240), .twoRow)
+        XCTAssertEqual(ClamshellGuideWindowLayout.actionBarLayout(forWidth: 224), .twoRow)
+        XCTAssertEqual(ClamshellGuideWindowLayout.actionBarLayout(forWidth: 200), .twoRow)
+        XCTAssertEqual(ClamshellGuideWindowLayout.actionBarLayout(forWidth: 199), .stacked)
+        XCTAssertEqual(ClamshellGuideWindowLayout.actionBarLayout(forWidth: 180), .stacked)
+        XCTAssertTrue(ClamshellGuideWindowLayout.shouldScrollBody(naturalHeight: 480, frameHeight: 440))
+        XCTAssertFalse(ClamshellGuideWindowLayout.shouldScrollBody(naturalHeight: 440, frameHeight: 440))
     }
 }

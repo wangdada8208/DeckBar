@@ -80,6 +80,7 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
     private var panel: NSPanel?
     private var hostingController: NSHostingController<ClamshellAuthGuideView>?
     private var currentPanelWidth: CGFloat = ClamshellAuthGuideView.panelWidth
+    private var currentMaxPanelHeight: CGFloat?
     private var sessionToken: UInt64 = 0
     private var initialDiagnosticMessage: String?
     private var pollTask: Task<Void, Never>?
@@ -258,20 +259,38 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
         repositionTask = nil
     }
 
-    private func makeRootView(panelWidth: CGFloat) -> ClamshellAuthGuideView {
+    private func makeRootView(panelWidth: CGFloat, maxPanelHeight: CGFloat?) -> ClamshellAuthGuideView {
         ClamshellAuthGuideView(
             state: state,
             panelWidth: panelWidth,
+            maxPanelHeight: maxPanelHeight,
             onOpenSettings: { [weak self] in self?.reopenSettings() },
             onRetry: { [weak self] in self?.retryNow() },
             onDismiss: { [weak self] in self?.dismiss() }
         )
     }
 
+    private func applyRootViewIfNeeded(width: CGFloat, maxPanelHeight: CGFloat?) {
+        let widthChanged = abs(currentPanelWidth - width) > 0.5
+        let heightChanged: Bool
+        switch (currentMaxPanelHeight, maxPanelHeight) {
+        case (nil, nil):
+            heightChanged = false
+        case (let old?, let new?):
+            heightChanged = abs(old - new) > 0.5
+        default:
+            heightChanged = true
+        }
+        guard widthChanged || heightChanged else { return }
+        currentPanelWidth = width
+        currentMaxPanelHeight = maxPanelHeight
+        hostingController?.rootView = makeRootView(panelWidth: width, maxPanelHeight: maxPanelHeight)
+    }
+
     private func ensurePanel() -> NSPanel {
         if let panel { return panel }
 
-        let rootView = makeRootView(panelWidth: currentPanelWidth)
+        let rootView = makeRootView(panelWidth: currentPanelWidth, maxPanelHeight: currentMaxPanelHeight)
         let hosting = NSHostingController(rootView: rootView)
         hosting.sizingOptions = []
         hostingController = hosting
@@ -316,10 +335,7 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
         guard let hosting = hostingController else {
             return ClamshellGuideSize(width: Double(width), height: 320)
         }
-        if abs(currentPanelWidth - width) > 0.5 {
-            currentPanelWidth = width
-            hosting.rootView = makeRootView(panelWidth: width)
-        }
+        applyRootViewIfNeeded(width: width, maxPanelHeight: nil)
         hosting.view.frame.size.width = width
         hosting.view.layoutSubtreeIfNeeded()
         let fittedHeight = ceil(Double(hosting.view.fittingSize.height))
@@ -328,14 +344,25 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
 
     private func updatePanelSize(preserveTopEdge: Bool) {
         guard let panel else { return }
-        let size = measuredPanelSize(width: currentPanelWidth)
+        let visibleFrame = visibleScreenFrameProvider(settingsWindowFrameProvider())
+        let naturalSize = measuredPanelSize(width: currentPanelWidth)
+        let maxAllowedHeight = max(180, visibleFrame.height - 32)
+        let finalHeight = min(naturalSize.height, maxAllowedHeight)
+        let constrainedHeight: CGFloat? = ClamshellGuideWindowLayout.shouldScrollBody(
+            naturalHeight: naturalSize.height,
+            frameHeight: finalHeight
+        ) ? CGFloat(finalHeight) : nil
+        applyRootViewIfNeeded(width: currentPanelWidth, maxPanelHeight: constrainedHeight)
         let previousFrame = panel.frame
-        let nextY = preserveTopEdge ? previousFrame.maxY - CGFloat(size.height) : previousFrame.origin.y
+        let proposedY = preserveTopEdge ? previousFrame.maxY - CGFloat(finalHeight) : previousFrame.origin.y
+        let minY = CGFloat(visibleFrame.minY + 16)
+        let maxY = max(minY, CGFloat(visibleFrame.maxY - 16 - finalHeight))
+        let nextY = min(maxY, max(minY, proposedY))
         let targetFrame = NSRect(
             x: previousFrame.origin.x,
             y: nextY,
-            width: CGFloat(size.width),
-            height: CGFloat(size.height)
+            width: CGFloat(naturalSize.width),
+            height: CGFloat(finalHeight)
         )
         isProgrammaticMove = true
         panel.setFrame(targetFrame, display: true)
@@ -348,19 +375,25 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
         let visibleFrame = visibleScreenFrameProvider(settingsFrame)
         let defaultWidth = ClamshellAuthGuideView.panelWidth
         let initialSize = measuredPanelSize(width: defaultWidth)
+        var naturalSize = initialSize
         var target = ClamshellGuideWindowLayout.frame(
             panelSize: initialSize,
             visibleFrame: visibleFrame,
             settingsWindowFrame: settingsFrame
         )
         if abs(target.width - Double(defaultWidth)) > 0.5 {
-            let compactedSize = measuredPanelSize(width: CGFloat(target.width))
+            naturalSize = measuredPanelSize(width: CGFloat(target.width))
             target = ClamshellGuideWindowLayout.frame(
-                panelSize: compactedSize,
+                panelSize: naturalSize,
                 visibleFrame: visibleFrame,
                 settingsWindowFrame: settingsFrame
             )
         }
+        let constrainedHeight: CGFloat? = ClamshellGuideWindowLayout.shouldScrollBody(
+            naturalHeight: naturalSize.height,
+            frameHeight: target.height
+        ) ? CGFloat(target.height) : nil
+        applyRootViewIfNeeded(width: CGFloat(target.width), maxPanelHeight: constrainedHeight)
         let nsRect = NSRect(x: target.x, y: target.y, width: target.width, height: target.height)
         isProgrammaticMove = true
         panel.setFrame(nsRect, display: true)
@@ -441,11 +474,16 @@ struct ClamshellAuthGuideView: View {
 
     let state: ClamshellAuthGuideState
     var panelWidth: CGFloat = ClamshellAuthGuideView.panelWidth
+    var maxPanelHeight: CGFloat? = nil
     let onOpenSettings: () -> Void
     let onRetry: () -> Void
     let onDismiss: () -> Void
 
     private var isCompactWidth: Bool { panelWidth < 300 }
+    private var isNarrowWidth: Bool { panelWidth < 250 }
+    private var actionBarLayout: ClamshellGuideActionBarLayout {
+        ClamshellGuideWindowLayout.actionBarLayout(forWidth: Double(panelWidth))
+    }
     private let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
 
     private var isRecovering: Bool {
@@ -493,9 +531,41 @@ struct ClamshellAuthGuideView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: isNarrowWidth ? 9 : 12) {
             header
 
+            if maxPanelHeight != nil {
+                ScrollView(.vertical, showsIndicators: true) {
+                    bodyContent
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
+            } else {
+                bodyContent
+            }
+
+            actionBar
+        }
+        .padding(isNarrowWidth ? 10 : (isCompactWidth ? 12 : 16))
+        .frame(width: panelWidth, height: maxPanelHeight, alignment: .topLeading)
+        .background(Self.surfaceColor, in: shape)
+        .overlay(
+            shape.fill(
+                LinearGradient(
+                    colors: [Color.white.opacity(0.06), Color.clear],
+                    startPoint: .top,
+                    endPoint: .center
+                )
+            )
+            .allowsHitTesting(false)
+        )
+        .overlay(shape.strokeBorder(borderColor, lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.48), radius: 22, x: 0, y: 10)
+    }
+
+    @ViewBuilder
+    private var bodyContent: some View {
+        VStack(alignment: .leading, spacing: isNarrowWidth ? 9 : 12) {
             if !state.isReady, let blocker = state.locationBlockerMessage {
                 calloutBanner(
                     text: blocker,
@@ -519,42 +589,26 @@ struct ClamshellAuthGuideView: View {
             } else {
                 stepsSection
             }
-
-            actionBar
         }
-        .padding(isCompactWidth ? 12 : 16)
-        .frame(width: panelWidth, alignment: .leading)
-        .background(Self.surfaceColor, in: shape)
-        .overlay(
-            shape.fill(
-                LinearGradient(
-                    colors: [Color.white.opacity(0.06), Color.clear],
-                    startPoint: .top,
-                    endPoint: .center
-                )
-            )
-            .allowsHitTesting(false)
-        )
-        .overlay(shape.strokeBorder(borderColor, lineWidth: 1))
-        .shadow(color: Color.black.opacity(0.48), radius: 22, x: 0, y: 10)
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 9) {
+        HStack(alignment: .center, spacing: isNarrowWidth ? 7 : 9) {
             Image(systemName: headerIcon)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: isNarrowWidth ? 12 : 14, weight: .semibold))
                 .foregroundStyle(headerTint)
-                .frame(width: 28, height: 28)
+                .frame(width: isNarrowWidth ? 24 : 28, height: isNarrowWidth ? 24 : 28)
                 .background(
                     headerTint.opacity(0.18),
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: isNarrowWidth ? 7 : 8, style: .continuous)
                 )
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(headerTitle)
-                    .font(.system(size: 13.5, weight: .bold))
+                    .font(.system(size: isNarrowWidth ? 12 : 13.5, weight: .bold))
                     .foregroundStyle(Color.white.opacity(0.96))
                     .lineLimit(1)
+                    .minimumScaleFactor(isNarrowWidth ? 0.85 : 1.0)
 
                 HStack(spacing: 5) {
                     if state.isReady {
@@ -613,7 +667,7 @@ struct ClamshellAuthGuideView: View {
     }
 
     private var stepsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: isNarrowWidth ? 8 : 10) {
             stepRow(
                 number: 1,
                 title: "向下滚动找到「允许在后台」",
@@ -630,7 +684,7 @@ struct ClamshellAuthGuideView: View {
                 detail: "如弹出管理员密码或触控 ID 确认框，点击允许即可。就绪后将自动收起本指引。"
             )
         }
-        .padding(12)
+        .padding(isNarrowWidth ? 9 : 12)
         .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -639,21 +693,21 @@ struct ClamshellAuthGuideView: View {
     }
 
     private func stepRow(number: Int, title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: 9) {
+        HStack(alignment: .top, spacing: isNarrowWidth ? 7 : 9) {
             Text("\(number)")
-                .font(.system(size: 11, weight: .bold).monospacedDigit())
+                .font(.system(size: isNarrowWidth ? 10 : 11, weight: .bold).monospacedDigit())
                 .foregroundStyle(Color.white)
-                .frame(width: 20, height: 20)
+                .frame(width: isNarrowWidth ? 18 : 20, height: isNarrowWidth ? 18 : 20)
                 .background(DeckBarTheme.accent.opacity(0.85), in: Circle())
                 .padding(.top, 1)
 
             VStack(alignment: .leading, spacing: 2.5) {
                 Text(title)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: isNarrowWidth ? 11.5 : 12, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(0.95))
                     .fixedSize(horizontal: false, vertical: true)
                 Text(detail)
-                    .font(.system(size: 11, weight: .regular))
+                    .font(.system(size: isNarrowWidth ? 10.5 : 11, weight: .regular))
                     .foregroundStyle(Color.white.opacity(0.76))
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -722,36 +776,55 @@ struct ClamshellAuthGuideView: View {
         Group {
             if state.isReady {
                 HStack(spacing: 6) {
-                    Spacer()
+                    if actionBarLayout != .stacked {
+                        Spacer()
+                    }
                     Button(action: onDismiss) {
                         Text("立即关闭")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(Color.white)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 6)
+                            .frame(maxWidth: actionBarLayout == .stacked ? .infinity : nil)
                             .background(DeckBarTheme.green.opacity(0.85), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
             } else if state.isApprovedAwaitingRuntime {
-                HStack(spacing: 6) {
-                    retryButton(fullWidth: true, primary: true)
-                    dismissButton
-                }
-            } else if isCompactWidth {
-                VStack(spacing: 6) {
-                    openSettingsButton(fullWidth: true)
+                if actionBarLayout == .stacked {
+                    VStack(spacing: 5) {
+                        retryButton(fullWidth: true, primary: true)
+                        dismissButton(fullWidth: true)
+                    }
+                } else {
                     HStack(spacing: 6) {
-                        retryButton(fullWidth: true, primary: false)
-                        dismissButton
+                        retryButton(fullWidth: true, primary: true)
+                        dismissButton(fullWidth: false)
                     }
                 }
             } else {
-                HStack(spacing: 6) {
-                    openSettingsButton(fullWidth: false)
-                    retryButton(fullWidth: false, primary: false)
-                    Spacer(minLength: 0)
-                    dismissButton
+                switch actionBarLayout {
+                case .inline:
+                    HStack(spacing: 6) {
+                        openSettingsButton(fullWidth: false)
+                        retryButton(fullWidth: false, primary: false)
+                        Spacer(minLength: 0)
+                        dismissButton(fullWidth: false)
+                    }
+                case .twoRow:
+                    VStack(spacing: 6) {
+                        openSettingsButton(fullWidth: true)
+                        HStack(spacing: 6) {
+                            retryButton(fullWidth: true, primary: false)
+                            dismissButton(fullWidth: false)
+                        }
+                    }
+                case .stacked:
+                    VStack(spacing: 5) {
+                        openSettingsButton(fullWidth: true)
+                        retryButton(fullWidth: true, primary: false)
+                        dismissButton(fullWidth: true)
+                    }
                 }
             }
         }
@@ -795,7 +868,7 @@ struct ClamshellAuthGuideView: View {
         .disabled(state.isChecking)
     }
 
-    private var dismissButton: some View {
+    private func dismissButton(fullWidth: Bool = false) -> some View {
         Button(action: onDismiss) {
             Text("关闭")
                 .font(.system(size: 11, weight: .medium))
@@ -803,6 +876,7 @@ struct ClamshellAuthGuideView: View {
                 .lineLimit(1)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 6)
+                .frame(maxWidth: fullWidth ? .infinity : nil)
                 .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)

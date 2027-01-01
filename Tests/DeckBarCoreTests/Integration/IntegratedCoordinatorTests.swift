@@ -847,10 +847,317 @@ final class IntegratedCoordinatorTests: XCTestCase {
         XCTAssertEqual(writes, [true])
         XCTAssertEqual(state.clamshellSafetyExplanation, "安全条件满足，可以启用盒盖不休眠。")
     }
+
+    func testClockRollbackOverheatDisarmsArmedClamshellWithoutLeaseRenewal() async {
+        let clock = MutableTestClock(Date(timeIntervalSince1970: 1_800_000_000))
+        let t0 = clock.now()
+        let backend = ScriptedClamshellBackend()
+        let telemetry = MockTelemetryBackend(snapshot: baseSnapshot(temperature: 42, timestamp: t0))
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: telemetry,
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            clock: clock,
+            clamshellBackend: backend
+        )
+
+        await coordinator.refreshTelemetry()
+        await coordinator.setClamshellEnabled(true)
+
+        for step in 1...3 {
+            clock.set(t0.addingTimeInterval(-120 + Double(step) * 10))
+            await telemetry.setSnapshot(baseSnapshot(temperature: 95, timestamp: clock.now()))
+            await coordinator.refreshTelemetry()
+            _ = await coordinator.evaluatePowerSafety()
+
+            let state = await coordinator.state
+            let writes = await backend.writes
+            let heartbeats = await backend.heartbeatCount
+            XCTAssertEqual(state.telemetry?.cpuTempCelsius, 95)
+            XCTAssertFalse(state.clamshellArmed)
+            XCTAssertFalse(state.clamshellRequested)
+            XCTAssertEqual(writes, [true, false])
+            XCTAssertEqual(heartbeats, 0)
+            let expectedExplanation = step == 1
+                ? "温度达到 95°C，无论是否接电源都必须恢复盒盖休眠。"
+                : "温度达到阈值，禁止启用盒盖不休眠。"
+            XCTAssertEqual(state.clamshellSafetyExplanation, expectedExplanation)
+        }
+
+        clock.set(t0.addingTimeInterval(-80))
+        await telemetry.setSnapshot(baseSnapshot(temperature: nil, timestamp: clock.now()))
+        await coordinator.refreshTelemetry()
+        _ = await coordinator.evaluatePowerSafety()
+        let nilCheck = await coordinator.checkClamshellHelperHealth()
+        let nilState = await coordinator.state
+        var writes = await backend.writes
+        var heartbeats = await backend.heartbeatCount
+        XCTAssertTrue(nilCheck.isReady)
+        XCTAssertFalse(nilState.clamshellArmed)
+        XCTAssertFalse(nilState.clamshellRequested)
+        XCTAssertEqual(writes, [true, false])
+        XCTAssertEqual(heartbeats, 0)
+        XCTAssertEqual(nilState.clamshellSafetyExplanation, "温度达到阈值，禁止启用盒盖不休眠。")
+
+        clock.set(t0.addingTimeInterval(-70))
+        await telemetry.setSnapshot(baseSnapshot(temperature: 42, timestamp: clock.now()))
+        await coordinator.refreshTelemetry()
+        _ = await coordinator.evaluatePowerSafety()
+        let cooledState = await coordinator.state
+        writes = await backend.writes
+        heartbeats = await backend.heartbeatCount
+        XCTAssertFalse(cooledState.clamshellArmed)
+        XCTAssertFalse(cooledState.clamshellRequested)
+        XCTAssertEqual(writes, [true, false])
+        XCTAssertEqual(heartbeats, 0)
+        XCTAssertEqual(cooledState.clamshellSafetyExplanation, "盒盖不休眠当前关闭。")
+
+        await coordinator.setClamshellEnabled(true)
+        let rearmedState = await coordinator.state
+        writes = await backend.writes
+        XCTAssertTrue(rearmedState.clamshellArmed)
+        XCTAssertTrue(rearmedState.clamshellRequested)
+        XCTAssertEqual(writes, [true, false, true])
+    }
+
+    func testClockRollbackOverheatBlocksUnarmedEnableAndStaleConcurrentSamples() async {
+        do {
+            let clock = MutableTestClock(Date(timeIntervalSince1970: 1_800_000_000))
+            let t0 = clock.now()
+            let backend = ScriptedClamshellBackend()
+            let telemetry = MockTelemetryBackend(snapshot: baseSnapshot(temperature: 42, timestamp: t0))
+            let coordinator = DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: telemetry,
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                clock: clock,
+                clamshellBackend: backend
+            )
+
+            await coordinator.refreshTelemetry()
+            for step in 1...3 {
+                clock.set(t0.addingTimeInterval(-120 + Double(step) * 10))
+                await telemetry.setSnapshot(baseSnapshot(temperature: 95, timestamp: clock.now()))
+                await coordinator.refreshTelemetry()
+                if step == 1 {
+                    await coordinator.setClamshellEnabled(true)
+                }
+                _ = await coordinator.evaluatePowerSafety()
+
+                let state = await coordinator.state
+                let writes = await backend.writes
+                let heartbeats = await backend.heartbeatCount
+                XCTAssertEqual(state.telemetry?.cpuTempCelsius, 95)
+                XCTAssertFalse(state.clamshellArmed)
+                XCTAssertFalse(state.clamshellRequested)
+                XCTAssertTrue(writes.isEmpty)
+                XCTAssertEqual(heartbeats, 0)
+                XCTAssertEqual(state.clamshellSafetyExplanation, "温度达到阈值，禁止启用盒盖不休眠。")
+            }
+
+            clock.set(t0.addingTimeInterval(-80))
+            await telemetry.setSnapshot(baseSnapshot(temperature: nil, timestamp: clock.now()))
+            await coordinator.refreshTelemetry()
+            await coordinator.setClamshellEnabled(true)
+            let nilState = await coordinator.state
+            var writes = await backend.writes
+            var heartbeats = await backend.heartbeatCount
+            XCTAssertFalse(nilState.clamshellArmed)
+            XCTAssertFalse(nilState.clamshellRequested)
+            XCTAssertTrue(writes.isEmpty)
+            XCTAssertEqual(heartbeats, 0)
+            XCTAssertEqual(nilState.clamshellSafetyExplanation, "温度达到阈值，禁止启用盒盖不休眠。")
+
+            clock.set(t0.addingTimeInterval(-70))
+            await telemetry.setSnapshot(baseSnapshot(temperature: 42, timestamp: clock.now()))
+            await coordinator.refreshTelemetry()
+            _ = await coordinator.evaluatePowerSafety()
+            let cooledState = await coordinator.state
+            writes = await backend.writes
+            heartbeats = await backend.heartbeatCount
+            XCTAssertFalse(cooledState.clamshellArmed)
+            XCTAssertFalse(cooledState.clamshellRequested)
+            XCTAssertTrue(writes.isEmpty)
+            XCTAssertEqual(heartbeats, 0)
+            XCTAssertEqual(cooledState.clamshellSafetyExplanation, "盒盖不休眠当前关闭。")
+
+            await coordinator.setClamshellEnabled(true)
+            let rearmedState = await coordinator.state
+            writes = await backend.writes
+            XCTAssertTrue(rearmedState.clamshellArmed)
+            XCTAssertTrue(rearmedState.clamshellRequested)
+            XCTAssertEqual(writes, [true])
+        }
+
+        do {
+            let clock = MutableTestClock(Date(timeIntervalSince1970: 1_800_000_000))
+            let t0 = clock.now()
+            let backend = ScriptedClamshellBackend()
+            let telemetry = MockTelemetryBackend(snapshot: baseSnapshot(temperature: 42, timestamp: t0))
+            let coordinator = DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: telemetry,
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                clock: clock,
+                clamshellBackend: backend
+            )
+
+            await coordinator.refreshTelemetry()
+            clock.set(t0.addingTimeInterval(-120))
+            await telemetry.setSnapshot(baseSnapshot(temperature: 95, timestamp: clock.now()))
+            await coordinator.setClamshellEnabled(true)
+
+            let state = await coordinator.state
+            let writes = await backend.writes
+            let heartbeats = await backend.heartbeatCount
+            XCTAssertEqual(state.telemetry?.cpuTempCelsius, 95)
+            XCTAssertFalse(state.clamshellArmed)
+            XCTAssertFalse(state.clamshellRequested)
+            XCTAssertTrue(writes.isEmpty)
+            XCTAssertEqual(heartbeats, 0)
+            XCTAssertEqual(state.clamshellSafetyExplanation, "温度达到阈值，禁止启用盒盖不休眠。")
+        }
+
+        do {
+            let clock = MutableTestClock(Date(timeIntervalSince1970: 1_800_000_000))
+            let t0 = clock.now()
+            let backend = ScriptedClamshellBackend()
+            let telemetry = GatedTelemetryBackend(snapshot: baseSnapshot(temperature: 95, timestamp: t0.addingTimeInterval(-120)))
+            let coordinator = DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: telemetry,
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                clock: clock,
+                clamshellBackend: backend
+            )
+
+            let gateStarted = AsyncStream<Void>.makeStream()
+            let gateResume = AsyncStream<Void>.makeStream()
+            await telemetry.pauseNextCapture(
+                snapshot: baseSnapshot(temperature: 42, timestamp: t0.addingTimeInterval(60)),
+                started: gateStarted.continuation,
+                resume: gateResume.stream
+            )
+            let enableTask = Task { await coordinator.setClamshellEnabled(true) }
+            var startedIterator = gateStarted.stream.makeAsyncIterator()
+            _ = await startedIterator.next()
+
+            await telemetry.setSnapshot(baseSnapshot(temperature: 95, timestamp: t0.addingTimeInterval(-120)))
+            await coordinator.refreshTelemetry()
+            gateResume.continuation.finish()
+            await enableTask.value
+
+            let state = await coordinator.state
+            let writes = await backend.writes
+            let heartbeats = await backend.heartbeatCount
+            XCTAssertEqual(state.telemetry?.cpuTempCelsius, 95)
+            XCTAssertFalse(state.clamshellArmed)
+            XCTAssertFalse(state.clamshellRequested)
+            XCTAssertTrue(writes.isEmpty)
+            XCTAssertEqual(heartbeats, 0)
+        }
+
+        do {
+            let clock = MutableTestClock(Date(timeIntervalSince1970: 1_800_000_000))
+            let t0 = clock.now()
+            let backend = ScriptedClamshellBackend()
+            let telemetry = GatedTelemetryBackend(snapshot: baseSnapshot(temperature: 95, timestamp: t0.addingTimeInterval(-120)))
+            let coordinator = DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: telemetry,
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                clock: clock,
+                clamshellBackend: backend
+            )
+
+            let gateStarted = AsyncStream<Void>.makeStream()
+            let gateResume = AsyncStream<Void>.makeStream()
+            await telemetry.pauseNextCapture(
+                snapshot: baseSnapshot(temperature: 42, timestamp: t0.addingTimeInterval(60)),
+                started: gateStarted.continuation,
+                resume: gateResume.stream
+            )
+            let refreshTask = Task { await coordinator.refreshTelemetry() }
+            var startedIterator = gateStarted.stream.makeAsyncIterator()
+            _ = await startedIterator.next()
+
+            await telemetry.setSnapshot(baseSnapshot(temperature: 95, timestamp: t0.addingTimeInterval(-120)))
+            await coordinator.setClamshellEnabled(true)
+            gateResume.continuation.finish()
+            await refreshTask.value
+            _ = await coordinator.evaluatePowerSafety()
+
+            let state = await coordinator.state
+            let writes = await backend.writes
+            let heartbeats = await backend.heartbeatCount
+            XCTAssertEqual(state.telemetry?.cpuTempCelsius, 95)
+            XCTAssertFalse(state.clamshellArmed)
+            XCTAssertFalse(state.clamshellRequested)
+            XCTAssertTrue(writes.isEmpty)
+            XCTAssertEqual(heartbeats, 0)
+        }
+    }
+}
+
+private final class MutableTestClock: DeckBarCore.Clock, @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Date
+
+    init(_ initial: Date) {
+        self.current = initial
+    }
+
+    func now() -> Date {
+        lock.withLock { current }
+    }
+
+    func set(_ date: Date) {
+        lock.withLock { current = date }
+    }
+}
+
+private actor GatedTelemetryBackend: TelemetryBackend {
+    private var snapshot: SystemSnapshot
+    private var pausedCapture: (snapshot: SystemSnapshot, started: AsyncStream<Void>.Continuation, resume: AsyncStream<Void>)?
+
+    init(snapshot: SystemSnapshot) {
+        self.snapshot = snapshot
+    }
+
+    func setSnapshot(_ newValue: SystemSnapshot) {
+        snapshot = newValue
+    }
+
+    func pauseNextCapture(
+        snapshot: SystemSnapshot,
+        started: AsyncStream<Void>.Continuation,
+        resume: AsyncStream<Void>
+    ) {
+        pausedCapture = (snapshot, started, resume)
+    }
+
+    private func capture() async -> SystemSnapshot {
+        if let gate = pausedCapture {
+            pausedCapture = nil
+            gate.started.yield(())
+            for await _ in gate.resume { break }
+            return gate.snapshot
+        }
+        return snapshot
+    }
+
+    func captureSnapshot(using profile: TelemetryRateProfile) async throws -> SystemSnapshot {
+        await capture()
+    }
+
+    func captureSnapshot(using profile: TelemetryRateProfile, demand: TelemetryDemand) async throws -> SystemSnapshot {
+        await capture()
+    }
 }
 
 private actor ScriptedClamshellBackend: ClamshellBackend {
     private(set) var writes: [Bool] = []
+    private(set) var heartbeatCount = 0
     private var runtime: ClamshellHelperRuntimeStatus? = ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false)
     private var heartbeatResult = true
     private var heartbeatNextRuntime: ClamshellHelperRuntimeStatus?
@@ -912,6 +1219,7 @@ private actor ScriptedClamshellBackend: ClamshellBackend {
     }
 
     func heartbeatClamshellLease(leaseSeconds: Int) async -> Bool {
+        heartbeatCount += 1
         if heartbeatChangesRuntime {
             runtime = heartbeatNextRuntime
             heartbeatChangesRuntime = false

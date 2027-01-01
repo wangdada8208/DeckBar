@@ -2083,20 +2083,31 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
             ClamshellAuthGuideState(status: .ready, runtimeHealth: .healthy)
         ]
 
-        let cases: [(ClamshellAuthGuideState, CGFloat)] = [
-            (states[0], ClamshellAuthGuideView.panelWidth),
-            (states[0], 264),
-            (states[1], ClamshellAuthGuideView.panelWidth),
-            (states[1], 264),
-            (states[2], ClamshellAuthGuideView.panelWidth),
-            (states[2], 264),
-            (states[3], ClamshellAuthGuideView.panelWidth)
+        let cases: [(ClamshellAuthGuideState, CGFloat, CGFloat?)] = [
+            (states[0], ClamshellAuthGuideView.panelWidth, nil),
+            (states[0], 264, nil),
+            (states[0], 240, nil),
+            (states[0], 224, nil),
+            (states[0], 224, 340),
+            (states[0], 180, nil),
+            (states[1], ClamshellAuthGuideView.panelWidth, nil),
+            (states[1], 264, nil),
+            (states[1], 224, nil),
+            (states[1], 180, nil),
+            (states[2], ClamshellAuthGuideView.panelWidth, nil),
+            (states[2], 264, nil),
+            (states[2], 224, nil),
+            (states[2], 180, nil),
+            (states[3], ClamshellAuthGuideView.panelWidth, nil),
+            (states[3], 224, nil),
+            (states[3], 180, nil)
         ]
 
-        for (guideState, width) in cases {
+        for (guideState, width, maxHeight) in cases {
             let view = ClamshellAuthGuideView(
                 state: guideState,
                 panelWidth: width,
+                maxPanelHeight: maxHeight,
                 onOpenSettings: {},
                 onRetry: {},
                 onDismiss: {}
@@ -2104,17 +2115,36 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
             .environment(\.colorScheme, .dark)
             let hosting = NSHostingView(rootView: view)
             hosting.appearance = try XCTUnwrap(NSAppearance(named: .darkAqua))
-            hosting.frame = NSRect(x: 0, y: 0, width: width, height: 1)
+            hosting.frame = NSRect(x: 0, y: 0, width: width, height: maxHeight ?? 1)
             hosting.layoutSubtreeIfNeeded()
             let size = hosting.fittingSize
             XCTAssertEqual(size.width, width, accuracy: 0.5)
-            XCTAssertGreaterThan(size.height, 140)
-            hosting.frame = NSRect(x: 0, y: 0, width: size.width, height: size.height)
+            if let maxHeight {
+                XCTAssertEqual(size.height, maxHeight, accuracy: 0.5)
+            } else {
+                XCTAssertGreaterThan(size.height, 140)
+            }
+            hosting.frame = NSRect(x: 0, y: 0, width: size.width, height: maxHeight ?? size.height)
             hosting.layoutSubtreeIfNeeded()
             let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
             hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
             let centerPixel = try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2))
             XCTAssertGreaterThan(centerPixel.alphaComponent, 0.95)
+            if maxHeight != nil || width <= 240 {
+                let actionBarStartY = max(0, bitmap.pixelsHigh - 84)
+                var visibleActionPixels = 0
+                for y in actionBarStartY..<bitmap.pixelsHigh {
+                    for x in 12..<max(13, bitmap.pixelsWide - 12) {
+                        if let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) {
+                            let luminance = 0.2126 * color.redComponent + 0.7152 * color.greenComponent + 0.0722 * color.blueComponent
+                            if luminance > 0.20 {
+                                visibleActionPixels += 1
+                            }
+                        }
+                    }
+                }
+                XCTAssertGreaterThan(visibleActionPixels, 40, "Expected visible action bar controls for width=\(width) maxHeight=\(String(describing: maxHeight))")
+            }
         }
     }
 }
