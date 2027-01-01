@@ -324,4 +324,340 @@ final class IntegratedCoordinatorTests: XCTestCase {
         XCTAssertGreaterThan(after.revision, before)
         XCTAssertTrue(after.state.externalVolumes.first?.isEjecting == true)
     }
+
+    func testHeartbeatLeaseExpiryClearsRequestWithoutRearmingAndPreservesNilAndNewUserRequest() async {
+        let backend = ScriptedClamshellBackend()
+        let telemetry = MockTelemetryBackend(snapshot: baseSnapshot(temperature: 42))
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: telemetry,
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: BatteryPercentage(clamping: 80), isCharging: false, isOnACPower: true)),
+            clamshellBackend: backend
+        )
+
+        await coordinator.setClamshellEnabled(true)
+        var writes = await backend.writes
+        XCTAssertEqual(writes, [true])
+
+        await backend.configureHeartbeat(
+            returns: false,
+            nextRuntime: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false)
+        )
+        _ = await coordinator.evaluateClamshellSafety()
+        let expiredState = await coordinator.state
+        let expiredCheck = await coordinator.latestClamshellHelperCheck
+        XCTAssertFalse(expiredState.clamshellArmed)
+        XCTAssertFalse(expiredState.clamshellRequested)
+        XCTAssertEqual(expiredState.clamshellSafetyExplanation, "主应用心跳租约已过期，不允许启用。")
+        XCTAssertEqual(expiredCheck?.isReady, true)
+        writes = await backend.writes
+        XCTAssertEqual(writes, [true])
+
+        await backend.configureHeartbeat(returns: true, nextRuntime: nil, keepCurrentRuntime: true)
+        _ = await coordinator.evaluateClamshellSafety()
+        let poll1 = await coordinator.checkClamshellHelperHealth()
+        _ = await coordinator.evaluateClamshellSafety()
+        let poll2 = await coordinator.checkClamshellHelperHealth()
+        let afterPolls = await coordinator.state
+        writes = await backend.writes
+        XCTAssertFalse(afterPolls.clamshellArmed)
+        XCTAssertFalse(afterPolls.clamshellRequested)
+        XCTAssertTrue(poll1.isReady)
+        XCTAssertTrue(poll2.isReady)
+        XCTAssertEqual(writes, [true])
+
+        await coordinator.setClamshellEnabled(true)
+        let rearmedState = await coordinator.state
+        writes = await backend.writes
+        XCTAssertTrue(rearmedState.clamshellArmed)
+        XCTAssertTrue(rearmedState.clamshellRequested)
+        XCTAssertEqual(writes, [true, true])
+
+        await backend.configureHeartbeat(returns: false, nextRuntime: nil)
+        _ = await coordinator.evaluateClamshellSafety()
+        let nilState = await coordinator.state
+        let nilCheck = await coordinator.latestClamshellHelperCheck
+        XCTAssertTrue(nilState.clamshellArmed)
+        XCTAssertTrue(nilState.clamshellRequested)
+        XCTAssertEqual(nilCheck?.runtimeHealth, .unresponsive)
+        XCTAssertEqual(nilCheck?.isReady, false)
+
+        await backend.setRuntime(ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false))
+        _ = await coordinator.evaluateClamshellSafety()
+        let clearedAfterNilCheck = await coordinator.checkClamshellHelperHealth()
+        let clearedAfterNilState = await coordinator.state
+        writes = await backend.writes
+        XCTAssertFalse(clearedAfterNilState.clamshellArmed)
+        XCTAssertFalse(clearedAfterNilState.clamshellRequested)
+        XCTAssertTrue(clearedAfterNilCheck.isReady)
+        XCTAssertEqual(writes, [true, true])
+
+        await coordinator.setClamshellEnabled(true)
+        writes = await backend.writes
+        XCTAssertEqual(writes, [true, true, true])
+
+        let gateStarted = AsyncStream<Void>.makeStream()
+        let gateResume = AsyncStream<Void>.makeStream()
+        await backend.configureHeartbeat(
+            returns: false,
+            nextRuntime: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false),
+            pauseNextRuntimeQueryAfterHeartbeat: (gateStarted.continuation, gateResume.stream)
+        )
+        let evalTask = Task { await coordinator.evaluateClamshellSafety() }
+        var startedIterator = gateStarted.stream.makeAsyncIterator()
+        _ = await startedIterator.next()
+
+        let revisionBeforeEnable = await coordinator.stateRevision
+        let enableTask = Task { await coordinator.setClamshellEnabled(true) }
+        var sawBump = false
+        for _ in 0..<200 {
+            if await coordinator.stateRevision > revisionBeforeEnable {
+                sawBump = true
+                break
+            }
+            await Task.yield()
+        }
+        gateResume.continuation.finish()
+        _ = await evalTask.value
+        _ = await enableTask.value
+
+        let concurrentState = await coordinator.state
+        writes = await backend.writes
+        XCTAssertTrue(sawBump)
+        XCTAssertTrue(concurrentState.clamshellArmed)
+        XCTAssertTrue(concurrentState.clamshellRequested)
+        XCTAssertEqual(writes, [true, true, true, true])
+    }
+
+    func testThermalDisarmFailureRecoveryAndCooldownDoesNotRearmAndPreservesNilAndNewUserRequest() async {
+        let backend = ScriptedClamshellBackend()
+        let telemetry = MockTelemetryBackend(snapshot: baseSnapshot(temperature: 42))
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: telemetry,
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: BatteryPercentage(clamping: 80), isCharging: false, isOnACPower: true)),
+            clamshellBackend: backend
+        )
+
+        await coordinator.setClamshellEnabled(true)
+        var writes = await backend.writes
+        XCTAssertEqual(writes, [true])
+
+        await telemetry.setSnapshot(baseSnapshot(temperature: 95))
+        await coordinator.refreshTelemetry()
+        await backend.configureDisarm(
+            succeed: false,
+            errorMessage: "pmset failed",
+            nextRuntime: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: true, recoveryErrorMessage: "恢复中")
+        )
+
+        let thermalDecision = await coordinator.evaluateClamshellSafety()
+        let recoveringState = await coordinator.state
+        let recoveringCheck = await coordinator.latestClamshellHelperCheck
+        writes = await backend.writes
+        XCTAssertEqual(thermalDecision?.action, .disarm(.highTemperature(95)))
+        XCTAssertFalse(recoveringState.clamshellArmed)
+        XCTAssertFalse(recoveringState.clamshellRequested)
+        XCTAssertEqual(recoveringState.clamshellError, "恢复中")
+        XCTAssertTrue(recoveringState.clamshellSafetyExplanation?.contains("95") == true)
+        XCTAssertEqual(recoveringCheck?.runtimeHealth, .recovering(message: "恢复中"))
+        XCTAssertEqual(recoveringCheck?.isReady, false)
+        XCTAssertEqual(writes, [true, false])
+
+        let stillRecoveringCheck = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(stillRecoveringCheck.runtimeHealth, .recovering(message: "恢复中"))
+        XCTAssertFalse(stillRecoveringCheck.isReady)
+
+        await backend.setRuntime(nil)
+        let nilDuringRecoveryCheck = await coordinator.checkClamshellHelperHealth()
+        let nilDuringRecoveryState = await coordinator.state
+        writes = await backend.writes
+        XCTAssertEqual(nilDuringRecoveryCheck.runtimeHealth, .unresponsive)
+        XCTAssertEqual(nilDuringRecoveryCheck.diagnosticMessage, "恢复中")
+        XCTAssertFalse(nilDuringRecoveryCheck.isReady)
+        XCTAssertEqual(nilDuringRecoveryState.clamshellError, "恢复中")
+        XCTAssertEqual(writes, [true, false])
+
+        await backend.setRuntime(ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false))
+        await telemetry.setSnapshot(baseSnapshot(temperature: 42))
+        await coordinator.refreshTelemetry()
+
+        _ = await coordinator.evaluateClamshellSafety()
+        let cooledPoll1 = await coordinator.checkClamshellHelperHealth()
+        _ = await coordinator.evaluateClamshellSafety()
+        let cooledPoll2 = await coordinator.checkClamshellHelperHealth()
+        let cooledState = await coordinator.state
+        writes = await backend.writes
+        XCTAssertFalse(cooledState.clamshellArmed)
+        XCTAssertFalse(cooledState.clamshellRequested)
+        XCTAssertNil(cooledState.clamshellError)
+        XCTAssertTrue(cooledPoll1.isReady)
+        XCTAssertTrue(cooledPoll2.isReady)
+        XCTAssertEqual(writes, [true, false])
+
+        await coordinator.setClamshellEnabled(true)
+        let rearmedState = await coordinator.state
+        writes = await backend.writes
+        XCTAssertTrue(rearmedState.clamshellArmed)
+        XCTAssertTrue(rearmedState.clamshellRequested)
+        XCTAssertEqual(writes, [true, false, true])
+
+        await telemetry.setSnapshot(baseSnapshot(temperature: 95))
+        await coordinator.refreshTelemetry()
+        await backend.configureDisarm(succeed: false, errorMessage: "pmset timeout", nextRuntime: nil)
+        _ = await coordinator.evaluateClamshellSafety()
+        let nilAfterDisarmState = await coordinator.state
+        let nilAfterDisarmCheck = await coordinator.latestClamshellHelperCheck
+        writes = await backend.writes
+        XCTAssertTrue(nilAfterDisarmState.clamshellArmed)
+        XCTAssertTrue(nilAfterDisarmState.clamshellRequested)
+        XCTAssertNotNil(nilAfterDisarmState.clamshellError)
+        XCTAssertEqual(nilAfterDisarmCheck?.runtimeHealth, .unresponsive)
+        XCTAssertEqual(nilAfterDisarmCheck?.isReady, false)
+        XCTAssertEqual(writes, [true, false, true, false])
+
+        await backend.setRuntime(ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false))
+        await telemetry.setSnapshot(baseSnapshot(temperature: 42))
+        await coordinator.refreshTelemetry()
+        _ = await coordinator.evaluateClamshellSafety()
+        let clearedAfterNilCheck = await coordinator.checkClamshellHelperHealth()
+        let clearedAfterNilState = await coordinator.state
+        writes = await backend.writes
+        XCTAssertFalse(clearedAfterNilState.clamshellArmed)
+        XCTAssertFalse(clearedAfterNilState.clamshellRequested)
+        XCTAssertNil(clearedAfterNilState.clamshellError)
+        XCTAssertTrue(clearedAfterNilCheck.isReady)
+        XCTAssertEqual(writes, [true, false, true, false])
+
+        await coordinator.setClamshellEnabled(true)
+        await telemetry.setSnapshot(baseSnapshot(temperature: 95))
+        await coordinator.refreshTelemetry()
+        let gateStarted = AsyncStream<Void>.makeStream()
+        let gateResume = AsyncStream<Void>.makeStream()
+        await backend.configureDisarm(
+            succeed: false,
+            errorMessage: "pmset failed",
+            nextRuntime: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false),
+            pauseNextRuntimeQueryAfterDisarm: (gateStarted.continuation, gateResume.stream)
+        )
+        let evalTask = Task { await coordinator.evaluateClamshellSafety() }
+        var startedIterator = gateStarted.stream.makeAsyncIterator()
+        _ = await startedIterator.next()
+
+        await telemetry.setSnapshot(baseSnapshot(temperature: 42))
+        await coordinator.refreshTelemetry()
+        let revisionBeforeEnable = await coordinator.stateRevision
+        let enableTask = Task { await coordinator.setClamshellEnabled(true) }
+        var sawBump = false
+        for _ in 0..<200 {
+            if await coordinator.stateRevision > revisionBeforeEnable {
+                sawBump = true
+                break
+            }
+            await Task.yield()
+        }
+        gateResume.continuation.finish()
+        _ = await evalTask.value
+        _ = await enableTask.value
+
+        let concurrentState = await coordinator.state
+        writes = await backend.writes
+        XCTAssertTrue(sawBump)
+        XCTAssertTrue(concurrentState.clamshellArmed)
+        XCTAssertTrue(concurrentState.clamshellRequested)
+        XCTAssertEqual(writes.last, true)
+    }
+}
+
+private actor ScriptedClamshellBackend: ClamshellBackend {
+    private(set) var writes: [Bool] = []
+    private var runtime: ClamshellHelperRuntimeStatus? = ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false)
+    private var heartbeatResult = true
+    private var heartbeatNextRuntime: ClamshellHelperRuntimeStatus?
+    private var heartbeatChangesRuntime = false
+    private var disarmSucceed = true
+    private var disarmErrorMessage: String?
+    private var disarmNextRuntime: ClamshellHelperRuntimeStatus?
+    private var disarmChangesRuntime = false
+    private var pausedRuntimeGate: (started: AsyncStream<Void>.Continuation, resume: AsyncStream<Void>)?
+    private var pendingRuntimeGate: (started: AsyncStream<Void>.Continuation, resume: AsyncStream<Void>)?
+
+    nonisolated func helperStatus() -> ClamshellHelperStatus { .ready }
+
+    func setRuntime(_ newValue: ClamshellHelperRuntimeStatus?) {
+        runtime = newValue
+    }
+
+    func configureHeartbeat(
+        returns: Bool,
+        nextRuntime: ClamshellHelperRuntimeStatus?,
+        keepCurrentRuntime: Bool = false,
+        pauseNextRuntimeQueryAfterHeartbeat: (started: AsyncStream<Void>.Continuation, resume: AsyncStream<Void>)? = nil
+    ) {
+        heartbeatResult = returns
+        heartbeatNextRuntime = nextRuntime
+        heartbeatChangesRuntime = !keepCurrentRuntime
+        pendingRuntimeGate = pauseNextRuntimeQueryAfterHeartbeat
+    }
+
+    func configureDisarm(
+        succeed: Bool,
+        errorMessage: String? = nil,
+        nextRuntime: ClamshellHelperRuntimeStatus?,
+        pauseNextRuntimeQueryAfterDisarm: (started: AsyncStream<Void>.Continuation, resume: AsyncStream<Void>)? = nil
+    ) {
+        disarmSucceed = succeed
+        disarmErrorMessage = errorMessage
+        disarmNextRuntime = nextRuntime
+        disarmChangesRuntime = true
+        pendingRuntimeGate = pauseNextRuntimeQueryAfterDisarm
+    }
+
+    func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? {
+        if let gate = pausedRuntimeGate {
+            pausedRuntimeGate = nil
+            gate.started.yield(())
+            for await _ in gate.resume { break }
+        }
+        return runtime
+    }
+
+    func heartbeatClamshellLease(leaseSeconds: Int) async -> Bool {
+        if heartbeatChangesRuntime {
+            runtime = heartbeatNextRuntime
+            heartbeatChangesRuntime = false
+        }
+        if !heartbeatResult, let gate = pendingRuntimeGate {
+            pendingRuntimeGate = nil
+            pausedRuntimeGate = gate
+        }
+        return heartbeatResult
+    }
+
+    func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) {
+        writes.append(enabled)
+        if enabled {
+            runtime = ClamshellHelperRuntimeStatus(isSleepDisabled: true, recoveryPending: false)
+            return (true, nil)
+        }
+        if disarmSucceed {
+            runtime = ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false)
+            return (true, nil)
+        }
+        if disarmChangesRuntime {
+            runtime = disarmNextRuntime
+            disarmChangesRuntime = false
+        }
+        if let gate = pendingRuntimeGate {
+            pendingRuntimeGate = nil
+            pausedRuntimeGate = gate
+        }
+        return (false, disarmErrorMessage)
+    }
+
+    func disarmSafely() async -> Bool {
+        writes.append(false)
+        runtime = ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false)
+        return true
+    }
 }

@@ -21,6 +21,7 @@ public actor DeckBarCoordinator {
     private let bluetoothBatteryBackend: (any BluetoothBatteryBackend)?
     private var telemetryCaptureGeneration = 0
     private var clamshellRequestGeneration = 0
+    private var clamshellPendingUserEnableGeneration: Int?
     private var clamshellSafetyTask: Task<ClamshellSafetyDecision?, Never>?
     private var clamshellTerminating = false
     private var clamshellRecoveryPending = false
@@ -297,6 +298,7 @@ public actor DeckBarCoordinator {
             }
         }
         state.clamshellRequested = enabled
+        clamshellPendingUserEnableGeneration = enabled ? generation : nil
         _ = await evaluateClamshellSafety(temperature: temperature)
     }
 
@@ -405,7 +407,9 @@ public actor DeckBarCoordinator {
                 ?? clamshellRecoveryError
                 ?? DeckBarErrorFormatter.clamshellFailureMessage(nil, arming: false)
         }
-        let watchdogDidExpire = state.clamshellArmed && actualArmed == false
+        let hasFreshUserEnable = !terminating && clamshellPendingUserEnableGeneration != nil && state.clamshellRequested
+        clamshellPendingUserEnableGeneration = nil
+        let watchdogDidExpire = state.clamshellArmed && actualArmed == false && !hasFreshUserEnable
         if let actualArmed { state.clamshellArmed = actualArmed }
         if watchdogDidExpire {
             state.clamshellRequested = false
@@ -475,8 +479,32 @@ public actor DeckBarCoordinator {
                 state.clamshellError = nil
             } else {
                 let message = DeckBarErrorFormatter.clamshellFailureMessage(result.errorMessage, arming: false)
+                clamshellDisarmErrorPendingClear = message
                 state.clamshellError = message
                 actionFailure = .disarm(message)
+            }
+        }
+        func applyPostQueryArmedState(
+            _ postRuntime: ClamshellHelperRuntimeStatus,
+            syncWatchdogExplanation: Bool
+        ) {
+            let disarmedFromArmed = state.clamshellArmed && !postRuntime.isSleepDisabled
+            state.clamshellArmed = postRuntime.isSleepDisabled
+            guard disarmedFromArmed else { return }
+            state.clamshellRequested = false
+            if syncWatchdogExplanation {
+                let postDecision = ClamshellSafetyController.decision(
+                    for: ClamshellSafetyInput(
+                        requestedEnabled: false,
+                        currentlyArmed: false,
+                        isOnACPower: state.batteryStatus?.isOnACPower ?? false,
+                        batteryPercent: state.batteryStatus?.percentage?.value,
+                        temperatureCelsius: temperature ?? state.telemetry?.cpuTempCelsius,
+                        isAppTerminating: terminating,
+                        watchdogDidExpire: true
+                    )
+                )
+                state.clamshellSafetyExplanation = postDecision.explanation
             }
         }
         if let actionFailure {
@@ -491,7 +519,7 @@ public actor DeckBarCoordinator {
             let postActionRuntime = await clamshellBackend.helperRuntimeStatus()
             guard generation == clamshellRequestGeneration, terminating == clamshellTerminating else { return nil }
             if let postActionRuntime {
-                state.clamshellArmed = postActionRuntime.isSleepDisabled
+                applyPostQueryArmedState(postActionRuntime, syncWatchdogExplanation: false)
                 if postActionRuntime.recoveryPending {
                     let recoveryMessage: String
                     if let rawRecovery = postActionRuntime.recoveryErrorMessage?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -545,7 +573,7 @@ public actor DeckBarCoordinator {
             guard generation == clamshellRequestGeneration, terminating == clamshellTerminating else { return nil }
             resolvedRuntimeStatus = postHeartbeatRuntime
             if let postHeartbeatRuntime {
-                state.clamshellArmed = postHeartbeatRuntime.isSleepDisabled
+                applyPostQueryArmedState(postHeartbeatRuntime, syncWatchdogExplanation: true)
                 if postHeartbeatRuntime.recoveryPending {
                     let message = DeckBarErrorFormatter.clamshellFailureMessage(
                         postHeartbeatRuntime.recoveryErrorMessage,
@@ -555,6 +583,18 @@ public actor DeckBarCoordinator {
                     clamshellRecoveryError = message
                     clamshellDisarmErrorPendingClear = nil
                     state.clamshellError = message
+                } else {
+                    if clamshellRecoveryPending {
+                        clamshellRecoveryPending = false
+                        clamshellRecoveryError = nil
+                        state.clamshellError = nil
+                    }
+                    if !postHeartbeatRuntime.isSleepDisabled, let pendingDisarmError = clamshellDisarmErrorPendingClear {
+                        clamshellDisarmErrorPendingClear = nil
+                        if state.clamshellError == pendingDisarmError {
+                            state.clamshellError = nil
+                        }
+                    }
                 }
             }
         }
