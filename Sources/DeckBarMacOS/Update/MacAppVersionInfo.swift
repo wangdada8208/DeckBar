@@ -14,11 +14,11 @@ public enum MacAppVersionInfo {
     }
 
     public static var shortVersion: String {
-        bundleValue("CFBundleShortVersionString") ?? "0.13.6"
+        bundleValue("CFBundleShortVersionString") ?? "0.13.7"
     }
 
     public static var buildNumber: String {
-        bundleValue("CFBundleVersion") ?? "20"
+        bundleValue("CFBundleVersion") ?? "21"
     }
 
     public static var semanticVersion: SemanticVersion {
