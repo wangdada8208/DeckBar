@@ -1,4 +1,7 @@
 import Foundation
+#if os(macOS)
+import CoreFoundation
+#endif
 
 public struct UpdateBundleFacts: Equatable, Sendable {
     public let bundleIdentifier: String?
@@ -19,8 +22,51 @@ public struct UpdateInstallPlan: Equatable, Sendable {
     public let processID: Int32
 }
 
+public enum UpdateMachServiceEntry: Equatable, Sendable {
+    case boolean(Bool)
+    case dictionary
+    case invalid
+
+    public var isEnabled: Bool {
+        switch self {
+        case .boolean(let enabled):
+            return enabled
+        case .dictionary:
+            return true
+        case .invalid:
+            return false
+        }
+    }
+}
+
+public struct UpdatePowerHelperPlistFacts: Equatable, Sendable {
+    public let label: String?
+    public let bundleProgram: String?
+    public let associatedBundleIdentifiers: [String]?
+    public let machServices: [String: UpdateMachServiceEntry]?
+    public let helperExecutableExists: Bool
+
+    public init(
+        label: String?,
+        bundleProgram: String?,
+        associatedBundleIdentifiers: [String]?,
+        machServices: [String: UpdateMachServiceEntry]?,
+        helperExecutableExists: Bool
+    ) {
+        self.label = label
+        self.bundleProgram = bundleProgram
+        self.associatedBundleIdentifiers = associatedBundleIdentifiers
+        self.machServices = machServices
+        self.helperExecutableExists = helperExecutableExists
+    }
+}
+
 public enum UpdateInstallPlanner {
     public static let expectedBundleIdentifier = "com.wangdada8208.deckbar"
+    public static let expectedHelperBundleIdentifier = "com.deckbar.power-helper"
+    public static let expectedHelperMachServiceName = "com.deckbar.power-helper"
+    public static let expectedHelperRelativePath = "Contents/Library/LaunchDaemons/com.deckbar.power-helper"
+    public static let expectedHelperPlistRelativePath = "Contents/Library/LaunchDaemons/com.deckbar.power-helper.plist"
 
     public static func isReadOnlyVolumePath(_ path: String) -> Bool {
         let normalized = normalize(path)
@@ -94,6 +140,58 @@ public enum UpdateInstallPlanner {
               facts.mainExecutableExists else {
             throw UpdateFailure.missingMainExecutable
         }
+    }
+
+    public static func powerHelperPlistFacts(
+        plistData: Data,
+        helperExecutableExists: Bool
+    ) -> UpdatePowerHelperPlistFacts? {
+        guard let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil),
+              let dictionary = plist as? [String: Any] else {
+            return nil
+        }
+        let machServices = (dictionary["MachServices"] as? [String: Any])?.mapValues(parseMachServiceEntry)
+        return UpdatePowerHelperPlistFacts(
+            label: dictionary["Label"] as? String,
+            bundleProgram: dictionary["BundleProgram"] as? String,
+            associatedBundleIdentifiers: dictionary["AssociatedBundleIdentifiers"] as? [String],
+            machServices: machServices,
+            helperExecutableExists: helperExecutableExists
+        )
+    }
+
+    public static func validatePowerHelperPlistFacts(
+        _ facts: UpdatePowerHelperPlistFacts,
+        expectedLabel: String = expectedHelperBundleIdentifier,
+        expectedBundleProgram: String = expectedHelperRelativePath,
+        expectedAssociatedBundleIdentifier: String = expectedBundleIdentifier,
+        expectedMachServiceName: String = expectedHelperMachServiceName
+    ) throws {
+        guard facts.helperExecutableExists else {
+            throw UpdateFailure.installFailed("更新包缺少合盖运行特权助手。为保护您的 Mac，已停止更新。")
+        }
+        guard facts.label == expectedLabel,
+              facts.bundleProgram == expectedBundleProgram,
+              facts.associatedBundleIdentifiers == [expectedAssociatedBundleIdentifier],
+              facts.machServices?[expectedMachServiceName]?.isEnabled == true else {
+            throw UpdateFailure.installFailed("更新包中的特权助手描述文件无效。为保护您的 Mac，已停止更新。")
+        }
+    }
+
+    private static func parseMachServiceEntry(_ value: Any) -> UpdateMachServiceEntry {
+        #if os(macOS)
+        if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
+            return .boolean(number.boolValue)
+        }
+        #else
+        if type(of: value) == Bool.self, let boolValue = value as? Bool {
+            return .boolean(boolValue)
+        }
+        #endif
+        if value is [String: Any] {
+            return .dictionary
+        }
+        return .invalid
     }
 
     private static func normalize(_ path: String) -> String {

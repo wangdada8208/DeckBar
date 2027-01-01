@@ -315,8 +315,41 @@ jobs:
             exit 1
           fi
           DECKBAR_REQUIREMENT="anchor apple generic and identifier \"com.wangdada8208.deckbar\" and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = \"${OFFICIAL_TEAM_ID}\""
+          HELPER_REQUIREMENT="anchor apple generic and identifier \"com.deckbar.power-helper\" and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = \"${OFFICIAL_TEAM_ID}\""
           echo "Verifying Developer ID signature, TeamIdentifier=${OFFICIAL_TEAM_ID}, notarization, and updater requirement on all app copies..."
+          verify_helper_plist() {
+            python3 -c '
+          import plistlib, sys
+          path = sys.argv[1]
+          with open(path, "rb") as f:
+              data = plistlib.load(f)
+          if not isinstance(data, dict):
+              print(f"::error::Helper plist {path} root is not a dict.", file=sys.stderr)
+              sys.exit(1)
+          label = data.get("Label")
+          program = data.get("BundleProgram")
+          assoc = data.get("AssociatedBundleIdentifiers")
+          mach = data.get("MachServices")
+          mach_val = mach.get("com.deckbar.power-helper") if isinstance(mach, dict) else None
+          mach_ok = (type(mach_val) is bool and mach_val is True) or isinstance(mach_val, dict)
+          if (
+              label != "com.deckbar.power-helper"
+              or program != "Contents/Library/LaunchDaemons/com.deckbar.power-helper"
+              or assoc != ["com.wangdada8208.deckbar"]
+              or not mach_ok
+          ):
+              print(
+                  f"::error::Unexpected helper plist metadata on {path} "
+                  f"(Label={label!r}, BundleProgram={program!r}, "
+                  f"AssociatedBundleIdentifiers={assoc!r}, MachServices={mach!r}).",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          ' "$1"
+          }
           for APP_BUNDLE in "dist/DeckBar.app" "$MOUNT_POINT/DeckBar.app" "$VERIFY_DIR/zip/DeckBar.app"; do
+            HELPER_BIN="$APP_BUNDLE/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
+            HELPER_PLIST="$APP_BUNDLE/Contents/Library/LaunchDaemons/com.deckbar.power-helper.plist"
             codesign --verify --deep --strict --verbose=4 "$APP_BUNDLE"
             APP_TEAM_ID="$(codesign -dv --verbose=4 "$APP_BUNDLE" 2>&1 | sed -n 's/^TeamIdentifier=//p' | head -1)"
             if [[ "$APP_TEAM_ID" != "$OFFICIAL_TEAM_ID" ]]; then
@@ -329,6 +362,16 @@ jobs:
               exit 1
             fi
             /usr/bin/codesign --verify --deep --strict -R "=${DECKBAR_REQUIREMENT}" "$APP_BUNDLE"
+            /usr/bin/codesign --verify --strict -R "=${HELPER_REQUIREMENT}" "$HELPER_BIN"
+            if codesign -d -r - "$APP_BUNDLE" 2>&1 | grep -qi 'cdhash'; then
+              echo "::error::Main app designated requirement unexpectedly depends on cdhash on $APP_BUNDLE." >&2
+              exit 1
+            fi
+            if codesign -d -r - "$HELPER_BIN" 2>&1 | grep -qi 'cdhash'; then
+              echo "::error::Helper designated requirement unexpectedly depends on cdhash on $HELPER_BIN." >&2
+              exit 1
+            fi
+            verify_helper_plist "$HELPER_PLIST"
             xcrun stapler validate "$APP_BUNDLE"
             spctl --assess --type execute --verbose=4 "$APP_BUNDLE"
           done

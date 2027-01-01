@@ -59,6 +59,61 @@ struct PopoverRegionHeightKey: PreferenceKey {
     }
 }
 
+enum PopoverCoordinateSpace {
+    static let name = "deckbar.popover"
+}
+
+enum PopoverLayoutFrameRegion: Hashable, Sendable {
+    case tabContent
+    case errorToast
+    case errorToastText
+    case errorToastDismissButton
+    case builtInDisplayPill
+    case externalDisplayPill
+}
+
+struct PopoverLayoutFramesKey: PreferenceKey {
+    static let defaultValue: [PopoverLayoutFrameRegion: CGRect] = [:]
+
+    static func reduce(
+        value: inout [PopoverLayoutFrameRegion: CGRect],
+        nextValue: () -> [PopoverLayoutFrameRegion: CGRect]
+    ) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private struct ReportPopoverLayoutFramesKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var reportPopoverLayoutFrames: Bool {
+        get { self[ReportPopoverLayoutFramesKey.self] }
+        set { self[ReportPopoverLayoutFramesKey.self] = newValue }
+    }
+}
+
+private struct PopoverFrameReporterModifier: ViewModifier {
+    let region: PopoverLayoutFrameRegion
+    @Environment(\.reportPopoverLayoutFrames) private var enabled
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.background {
+                GeometryReader { geometry in
+                    Color.clear.preference(
+                        key: PopoverLayoutFramesKey.self,
+                        value: [region: geometry.frame(in: .named(PopoverCoordinateSpace.name))]
+                    )
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+
 extension View {
     func reportPopoverHeight(_ region: PopoverHeightRegion) -> some View {
         background {
@@ -66,6 +121,10 @@ extension View {
                 Color.clear.preference(key: PopoverRegionHeightKey.self, value: [region: geometry.size.height])
             }
         }
+    }
+
+    func reportPopoverFrame(_ region: PopoverLayoutFrameRegion) -> some View {
+        modifier(PopoverFrameReporterModifier(region: region))
     }
 }
 
@@ -112,64 +171,72 @@ struct DeckBarPopoverView: View {
         ZStack {
             VisualEffectBackground()
 
-            switch surface {
-            case .onboarding:
-                OnboardingView(model: model) {
-                    animate {
-                        surface = .main
+            VStack(spacing: 0) {
+                Group {
+                    switch surface {
+                    case .onboarding:
+                        OnboardingView(model: model) {
+                            animate {
+                                surface = .main
+                            }
+                        }
+                        .padding(DeckBarTheme.outerPadding)
+                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    case .settings:
+                        SettingsView(
+                            model: model,
+                            onBack: {
+                                animate {
+                                    surface = .main
+                                }
+                            },
+                            onShowOnboarding: {
+                                animate {
+                                    surface = .onboarding
+                                }
+                            }
+                        )
+                        .padding(DeckBarTheme.outerPadding)
+                        .transition(.opacity.combined(with: .move(edge: .trailing)))
+                    case .main:
+                        mainSurface
+                            .padding(.top, DeckBarTheme.outerPadding)
+                            .padding(.horizontal, DeckBarTheme.outerPadding)
+                            .padding(.bottom, model.errorMessage == nil ? DeckBarTheme.outerPadding : 8)
+                            .transition(.opacity)
+                    case .processDrilldown(let category):
+                        SystemProcessDrilldownView(
+                            model: model,
+                            category: category,
+                            onBack: {
+                                animate {
+                                    surface = .main
+                                }
+                            },
+                            onSelectCategory: { nextCategory in
+                                animate {
+                                    surface = .processDrilldown(nextCategory)
+                                }
+                            }
+                        )
+                        .padding(DeckBarTheme.outerPadding)
+                        .transition(.opacity.combined(with: .move(edge: .trailing)))
                     }
                 }
-                .padding(DeckBarTheme.outerPadding)
-                .transition(.opacity.combined(with: .scale(scale: 0.98)))
-            case .settings:
-                SettingsView(
-                    model: model,
-                    onBack: {
-                        animate {
-                            surface = .main
-                        }
-                    },
-                    onShowOnboarding: {
-                        animate {
-                            surface = .onboarding
-                        }
-                    }
-                )
-                .padding(DeckBarTheme.outerPadding)
-                .transition(.opacity.combined(with: .move(edge: .trailing)))
-            case .main:
-                mainSurface
-                    .padding(DeckBarTheme.outerPadding)
-                    .transition(.opacity)
-            case .processDrilldown(let category):
-                SystemProcessDrilldownView(
-                    model: model,
-                    category: category,
-                    onBack: {
-                        animate {
-                            surface = .main
-                        }
-                    },
-                    onSelectCategory: { nextCategory in
-                        animate {
-                            surface = .processDrilldown(nextCategory)
-                        }
-                    }
-                )
-                .padding(DeckBarTheme.outerPadding)
-                .transition(.opacity.combined(with: .move(edge: .trailing)))
-            }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if let errorMessage = model.errorMessage {
-                VStack {
-                    Spacer()
+                if let errorMessage = model.errorMessage {
                     ErrorToast(message: errorMessage) {
                         model.clearError()
                     }
+                    .reportPopoverFrame(.errorToast)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                    .padding(.horizontal, DeckBarTheme.outerPadding)
+                    .padding(.top, 4)
+                    .padding(.bottom, DeckBarTheme.outerPadding)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 16)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
             if let promptedFeature = model.promptedProFeature {
@@ -187,6 +254,7 @@ struct DeckBarPopoverView: View {
             }
         }
         .frame(width: DeckBarTheme.windowWidth, height: preferredHeight)
+        .coordinateSpace(name: PopoverCoordinateSpace.name)
         .animation(reduceMotion ? nil : DeckBarTheme.spring, value: surface)
         .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: model.errorMessage)
         .animation(reduceMotion ? nil : DeckBarTheme.spring, value: model.promptedProFeature)
@@ -309,6 +377,7 @@ struct DeckBarPopoverView: View {
                 }
             }
             .clipped()
+            .reportPopoverFrame(.tabContent)
         }
     }
 
@@ -854,7 +923,7 @@ private struct ClamshellHelpPanel: View {
                         model.installClamshellHelper()
                     }
                     helpButton(title: "登录项设置", systemImage: DeckBarSymbols.settings) {
-                        model.openLoginItemsSettings()
+                        model.openClamshellApprovalGuide()
                     }
                 }
             }
@@ -963,34 +1032,52 @@ private struct SegmentedTabBar: View {
     }
 }
 
-private struct ErrorToast: View {
+struct ErrorToast: View {
     let message: String
     let dismiss: () -> Void
 
+    private static let surfaceColor = Color(red: 0.10, green: 0.11, blue: 0.15)
+    private let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: 10) {
             Image(systemName: DeckBarSymbols.warningFill)
-                .font(.caption)
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(DeckBarTheme.amber)
+                .frame(width: 24, height: 24)
+                .background(
+                    DeckBarTheme.amber.opacity(0.20),
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+
             Text(message)
-                .font(.caption)
-                .foregroundStyle(.primary)
-                .lineLimit(3)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.95))
+                .lineSpacing(3)
+                .lineLimit(nil)
+                .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
-                .help(message)
-            Spacer(minLength: 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .reportPopoverFrame(.errorToastText)
+
             Button(action: dismiss) {
                 Image(systemName: DeckBarSymbols.close)
                     .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20)
-                    .background(Color.primary.opacity(0.09), in: Circle())
+                    .foregroundStyle(Color.white.opacity(0.88))
+                    .frame(width: 22, height: 22)
+                    .background(Color.white.opacity(0.14), in: Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("关闭错误提示")
             .help("关闭提示")
+            .reportPopoverFrame(.errorToastDismissButton)
         }
-        .padding(10)
-        .deckBarGlass(in: RoundedRectangle(cornerRadius: 13, style: .continuous), tint: DeckBarTheme.amber)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Self.surfaceColor, in: shape)
+        .overlay(shape.strokeBorder(DeckBarTheme.amber.opacity(0.48), lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.42), radius: 14, x: 0, y: 6)
     }
 }
 #endif

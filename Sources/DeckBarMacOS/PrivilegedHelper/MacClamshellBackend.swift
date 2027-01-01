@@ -41,11 +41,14 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
     }
 
     public func installHelper() -> ClamshellHelperStatus {
+        installHelperOutcome().status
+    }
+
+    public func installHelperOutcome() -> ClamshellHelperInstallOutcome {
         let service = SMAppService.daemon(plistName: plistName)
-        return ClamshellHelperRegistration.install(
+        return ClamshellHelperRegistration.installOutcome(
             status: { Self.mapServiceStatus(service.status) },
             register: { try service.register() },
-            unregister: { try service.unregister() },
             formatError: { DeckBarErrorFormatter.clamshellInstallFailureMessage(for: $0) }
         )
     }

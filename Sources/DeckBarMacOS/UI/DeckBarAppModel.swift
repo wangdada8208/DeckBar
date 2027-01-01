@@ -84,8 +84,12 @@ final class DeckBarAppModel {
     private let coordinator: DeckBarCoordinator
     private let startupDisplayBackend: MacDisplayBackend?
     private let openLoginItemsSettingsHandler: @MainActor () -> Void
+    @ObservationIgnored private var clamshellGuidePresenter: (any ClamshellAuthGuidePresenting)?
+    @ObservationIgnored private var clamshellInstallErrorMessage: String?
+    @ObservationIgnored private let appBundlePath: String
     private let updateService: AppUpdaterService
     private let enablesLiveHardwareMonitors: Bool
+    private let powerScheduleInterval: Duration
     private let polling = MacPollingScheduler()
     private var powerSourceMonitor: MacPowerSourceMonitor?
     private var lifecycleObservers: [(NotificationCenter, NSObjectProtocol)] = []
@@ -242,15 +246,20 @@ final class DeckBarAppModel {
         enablesLiveHardwareMonitors: Bool = false,
         processInspector: (any ProcessInspecting)? = nil,
         licenseController: MacLicenseController? = nil,
-        openLoginItemsSettingsHandler: (@MainActor () -> Void)? = nil
+        openLoginItemsSettingsHandler: (@MainActor () -> Void)? = nil,
+        clamshellGuidePresenter: (any ClamshellAuthGuidePresenting)? = nil,
+        appBundlePath: String? = nil,
+        powerScheduleInterval: Duration = .seconds(10)
     ) {
         self.coordinator = coordinator
         self.startupDisplayBackend = startupDisplayBackend
         self.openLoginItemsSettingsHandler = openLoginItemsSettingsHandler ?? { SMAppService.openSystemSettingsLoginItems() }
+        self.appBundlePath = appBundlePath ?? Bundle.main.bundlePath
         self.agentQuotaHub = agentQuotaHub
         self.quotaNotifier = quotaNotifier
         self.updateService = updateService ?? Self.makeDefaultUpdateService()
         self.enablesLiveHardwareMonitors = enablesLiveHardwareMonitors
+        self.powerScheduleInterval = powerScheduleInterval
         let resolvedLicenseController = licenseController ?? MacLicenseController()
         self.licenseController = resolvedLicenseController
         airPodsHighStereo = MacAirPodsHighStereoController(defaults: enablesLiveHardwareMonitors ? .standard : nil)
@@ -289,6 +298,71 @@ final class DeckBarAppModel {
         }
         protectionIndicator.onAuthorizationSucceeded = { [weak self] in
             self?.onRequestOpenPopover?()
+        }
+        if let clamshellGuidePresenter {
+            self.clamshellGuidePresenter = clamshellGuidePresenter
+        } else if enablesLiveHardwareMonitors {
+            self.clamshellGuidePresenter = makeClamshellGuideController()
+        }
+    }
+
+    func setClamshellGuidePresenter(_ presenter: any ClamshellAuthGuidePresenting) {
+        clamshellGuidePresenter = presenter
+    }
+
+    func makeClamshellGuideController(
+        pollInterval: Duration = .milliseconds(1500),
+        readyAutoDismissDelay: Duration = .milliseconds(2200),
+        repositionDelay: Duration = .milliseconds(700),
+        enablesPanelWindow: Bool = true
+    ) -> ClamshellAuthGuideController {
+        ClamshellAuthGuideController(
+            checkStatus: { [weak self] in
+                guard let self else {
+                    return ClamshellAuthGuideCheckResult(
+                        registrationStatus: .notInstalled,
+                        runtimeHealth: .notApplicable
+                    )
+                }
+                return await self.checkClamshellGuideStatus()
+            },
+            openSystemSettings: { [weak self] in
+                self?.openLoginItemsSettings()
+            },
+            onReadyDetected: { [weak self] in
+                self?.handleClamshellGuideReadyDetected()
+            },
+            pollInterval: pollInterval,
+            readyAutoDismissDelay: readyAutoDismissDelay,
+            repositionDelay: repositionDelay,
+            enablesPanelWindow: enablesPanelWindow
+        )
+    }
+
+    func checkClamshellGuideStatus() async -> ClamshellAuthGuideCheckResult {
+        let result = await coordinator.checkClamshellHelperHealth()
+        await publishState()
+        return result
+    }
+
+    func handleClamshellGuideReadyDetected() {
+        clearClamshellInstallErrorIfOwned()
+    }
+
+    private func setClamshellInstallError(_ message: String?) {
+        if let message {
+            clamshellInstallErrorMessage = message
+            errorMessage = message
+        } else {
+            clearClamshellInstallErrorIfOwned()
+        }
+    }
+
+    private func clearClamshellInstallErrorIfOwned() {
+        guard let owned = clamshellInstallErrorMessage else { return }
+        clamshellInstallErrorMessage = nil
+        if errorMessage == owned {
+            errorMessage = nil
         }
     }
 
@@ -362,6 +436,7 @@ final class DeckBarAppModel {
         sessionInactive = false
         airPodsHighStereo.stop()
         protectionIndicator.stop()
+        clamshellGuidePresenter?.dismiss()
         processDrilldown.stop()
         updateConfigurationTask?.cancel()
         updateConfigurationTask = nil
@@ -383,6 +458,7 @@ final class DeckBarAppModel {
     }
 
     func dismissUIForTermination() {
+        clamshellGuidePresenter?.dismiss()
         if let onForceClosePopoverForTermination {
             onForceClosePopoverForTermination()
         } else {
@@ -611,20 +687,67 @@ final class DeckBarAppModel {
 
     func installClamshellHelper() {
         spawn {
-            let result = await coordinator.installClamshellHelper()
+            guard let outcome = await coordinator.installClamshellHelperOutcome() else {
+                await publishState()
+                return
+            }
+            let healthCheck = await coordinator.latestClamshellHelperCheck
             await publishState()
-            switch result {
-            case .ready:
-                errorMessage = nil
-            case .needsApproval:
-                errorMessage = nil
-                openLoginItemsSettings()
-            case .unavailable(let message):
-                errorMessage = message
-            case .notInstalled, .none:
-                break
+            if outcome.status == .ready || clamshellHelperStatus == .ready {
+                if healthCheck?.isReady == true {
+                    clearClamshellInstallErrorIfOwned()
+                    clamshellGuidePresenter?.dismiss()
+                } else if clamshellError == nil {
+                    setClamshellInstallError(
+                        healthCheck?.diagnosticMessage ?? DeckBarErrorFormatter.clamshellApprovedUnresponsiveMessage
+                    )
+                } else {
+                    clearClamshellInstallErrorIfOwned()
+                }
+            } else if outcome.status == .needsApproval || clamshellHelperStatus == .needsApproval {
+                setClamshellInstallError(outcome.diagnosticMessage)
+                openClamshellApprovalGuide(
+                    initialStatus: .needsApproval,
+                    diagnosticMessage: outcome.diagnosticMessage
+                )
+            } else {
+                switch outcome.status {
+                case .notInstalled:
+                    if outcome.requiresSystemApprovalGuide {
+                        setClamshellInstallError(outcome.diagnosticMessage)
+                        openClamshellApprovalGuide(
+                            initialStatus: .notInstalled,
+                            diagnosticMessage: outcome.diagnosticMessage
+                        )
+                    }
+                case .unavailable(let message):
+                    setClamshellInstallError(message)
+                    if outcome.requiresSystemApprovalGuide {
+                        openClamshellApprovalGuide(
+                            initialStatus: clamshellHelperStatus ?? .notInstalled,
+                            diagnosticMessage: message
+                        )
+                    }
+                case .ready, .needsApproval:
+                    break
+                }
             }
         }
+    }
+
+    func openClamshellApprovalGuide(
+        initialStatus: ClamshellHelperStatus? = nil,
+        initialRuntimeHealth: ClamshellHelperRuntimeHealth = .notApplicable,
+        diagnosticMessage: String? = nil
+    ) {
+        onRequestClosePopover?()
+        openLoginItemsSettings()
+        clamshellGuidePresenter?.present(
+            initialStatus: initialStatus ?? clamshellHelperStatus ?? .notInstalled,
+            initialRuntimeHealth: initialRuntimeHealth,
+            diagnosticMessage: diagnosticMessage,
+            bundlePath: appBundlePath
+        )
     }
 
     func openLoginItemsSettings() {
@@ -870,6 +993,7 @@ final class DeckBarAppModel {
     }
 
     func clearError() {
+        clamshellInstallErrorMessage = nil
         errorMessage = nil
     }
 
@@ -1404,18 +1528,22 @@ final class DeckBarAppModel {
             polling.cancel(.power)
             return
         }
-        polling.schedule(.power, every: .seconds(10), tolerance: .seconds(2)) { [weak self] in
-            guard let self else { return }
-            if needsSafety {
-                // Renew the 30s helper lease on this cadence so an armed
-                // clamshell mode does not self-disarm between safety passes.
-                _ = await coordinator.heartbeatClamshellLease()
-                _ = await coordinator.evaluatePowerSafety()
-            } else {
-                await coordinator.refreshPowerSource()
-            }
-            await publishState()
+        let tolerance = min(.seconds(2), powerScheduleInterval * 0.2)
+        polling.schedule(.power, every: powerScheduleInterval, tolerance: tolerance) { [weak self] in
+            await self?.performPowerScheduleTick()
         }
+    }
+
+    func performPowerScheduleTick() async {
+        guard isRunning, !systemSleeping else { return }
+        let needsSafety = latestState.clamshellRequested || latestState.clamshellArmed
+            || latestState.powerKeep.preventIdleSleep != .off
+        if needsSafety {
+            _ = await coordinator.evaluatePowerSafety()
+        } else {
+            await coordinator.refreshPowerSource()
+        }
+        await publishState()
     }
 
     private func refreshPowerSafety() {

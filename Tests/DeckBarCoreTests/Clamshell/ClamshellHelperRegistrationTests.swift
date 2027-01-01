@@ -20,9 +20,8 @@ final class ClamshellHelperRegistrationTests: XCTestCase {
     func testRegisterThrowingEPERMWhileEnteringNeedsApprovalReturnsNeedsApproval() {
         var currentStatus: ClamshellHelperStatus = .notInstalled
         var registerCalls = 0
-        var unregisterCalls = 0
 
-        let result = ClamshellHelperRegistration.install(
+        let outcome = ClamshellHelperRegistration.installOutcome(
             status: { currentStatus },
             register: {
                 registerCalls += 1
@@ -32,210 +31,188 @@ final class ClamshellHelperRegistrationTests: XCTestCase {
                     code: 1,
                     userInfo: [NSLocalizedDescriptionKey: "The operation couldn't be completed. Operation not permitted"]
                 )
-            },
-            unregister: { unregisterCalls += 1 }
+            }
         )
 
-        XCTAssertEqual(result, .needsApproval)
+        XCTAssertEqual(outcome.status, .needsApproval)
+        XCTAssertTrue(outcome.requiresSystemApprovalGuide)
+        XCTAssertNil(outcome.diagnosticMessage)
         XCTAssertEqual(registerCalls, 1)
-        XCTAssertEqual(unregisterCalls, 0)
     }
 
-    func testRegisterWhileNeedsApprovalUnregistersThenReregistersWithoutSurfacingEPERM() {
-        var currentStatus: ClamshellHelperStatus = .needsApproval
-        var events: [String] = []
-
-        let result = ClamshellHelperRegistration.install(
-            status: { currentStatus },
-            register: {
-                events.append("register")
-                currentStatus = .needsApproval
-                throw NSError(domain: NSPOSIXErrorDomain, code: 1, userInfo: nil)
-            },
-            unregister: {
-                events.append("unregister")
-                currentStatus = .notInstalled
-            }
-        )
-
-        XCTAssertEqual(result, .needsApproval)
-        XCTAssertEqual(events, ["unregister", "register"])
-    }
-
-    func testReregisterFromNeedsApprovalCanTransitionToReady() {
-        var currentStatus: ClamshellHelperStatus = .needsApproval
-        var events: [String] = []
-
-        let result = ClamshellHelperRegistration.install(
-            status: { currentStatus },
-            register: {
-                events.append("register")
-                currentStatus = .ready
-            },
-            unregister: {
-                events.append("unregister")
-                currentStatus = .notInstalled
-            }
-        )
-
-        XCTAssertEqual(result, .ready)
-        XCTAssertEqual(events, ["unregister", "register"])
-    }
-
-    func testAlreadyReadyReturnsReadyWithoutCallingRegisterOrUnregister() {
+    func testInitialNeedsApprovalShortCircuitsAndRequestsGuideWithoutRegistering() {
         var registerCalls = 0
-        var unregisterCalls = 0
 
-        let result = ClamshellHelperRegistration.install(
-            status: { .ready },
-            register: { registerCalls += 1 },
-            unregister: { unregisterCalls += 1 }
+        let outcome = ClamshellHelperRegistration.installOutcome(
+            status: { .needsApproval },
+            register: {
+                registerCalls += 1
+                throw NSError(domain: "SMAppServiceErrorDomain", code: 11, userInfo: nil)
+            }
         )
 
-        XCTAssertEqual(result, .ready)
+        XCTAssertEqual(outcome.status, .needsApproval)
+        XCTAssertTrue(outcome.requiresSystemApprovalGuide)
+        XCTAssertNil(outcome.diagnosticMessage)
         XCTAssertEqual(registerCalls, 0)
-        XCTAssertEqual(unregisterCalls, 0)
+    }
+
+    func testServiceManagementCodes11And12EnteringNeedsApprovalRequestGuideWithoutError() {
+        for domain in ["SMAppServiceErrorDomain", "kSMErrorDomainFramework", "kSMErrorDomainLaunchd"] {
+            for code in [11, 12] {
+                var currentStatus: ClamshellHelperStatus = .notInstalled
+                var registerCalls = 0
+                let outcome = ClamshellHelperRegistration.installOutcome(
+                    status: { currentStatus },
+                    register: {
+                        registerCalls += 1
+                        currentStatus = .needsApproval
+                        throw NSError(domain: domain, code: code, userInfo: nil)
+                    }
+                )
+
+                XCTAssertEqual(outcome.status, .needsApproval, "\(domain)/\(code)")
+                XCTAssertTrue(outcome.requiresSystemApprovalGuide, "\(domain)/\(code)")
+                XCTAssertNil(outcome.diagnosticMessage, "\(domain)/\(code)")
+                XCTAssertEqual(registerCalls, 1, "\(domain)/\(code)")
+            }
+        }
+    }
+
+    func testNotInstalledDeniedByUserCode11ReturnsLocalizedChineseAndRequestsGuide() {
+        for domain in ["SMAppServiceErrorDomain", "kSMErrorDomainFramework", "kSMErrorDomainLaunchd"] {
+            let outcome = ClamshellHelperRegistration.installOutcome(
+                status: { .notInstalled },
+                register: { throw NSError(domain: domain, code: 11, userInfo: nil) }
+            )
+
+            guard case .unavailable(let message) = outcome.status else {
+                return XCTFail("Expected .unavailable for \(domain)/11, got \(outcome.status)")
+            }
+            XCTAssertTrue(outcome.requiresSystemApprovalGuide, "\(domain)/11")
+            XCTAssertEqual(outcome.diagnosticMessage, message, "\(domain)/11")
+            assertLocalizedChinese(message)
+            XCTAssertTrue(message.contains("登录项与扩展"))
+        }
+    }
+
+    func testAlreadyReadyReturnsReadyWithoutCallingRegister() {
+        var registerCalls = 0
+
+        let outcome = ClamshellHelperRegistration.installOutcome(
+            status: { .ready },
+            register: { registerCalls += 1 }
+        )
+
+        XCTAssertEqual(outcome.status, .ready)
+        XCTAssertFalse(outcome.requiresSystemApprovalGuide)
+        XCTAssertEqual(registerCalls, 0)
     }
 
     func testUnavailableStatusShortCircuitsWithoutRegistering() {
         var registerCalls = 0
 
-        let result = ClamshellHelperRegistration.install(
+        let outcome = ClamshellHelperRegistration.installOutcome(
             status: { .unavailable("特权助手描述文件未打包进应用。") },
-            register: { registerCalls += 1 },
-            unregister: {}
+            register: { registerCalls += 1 }
         )
 
-        XCTAssertEqual(result, .unavailable("特权助手描述文件未打包进应用。"))
+        XCTAssertEqual(outcome.status, .unavailable("特权助手描述文件未打包进应用。"))
+        XCTAssertFalse(outcome.requiresSystemApprovalGuide)
+        XCTAssertEqual(outcome.diagnosticMessage, "特权助手描述文件未打包进应用。")
         XCTAssertEqual(registerCalls, 0)
     }
 
-    func testGenuineEPERMWhenStillNotInstalledReturnsLocalizedChineseGuidance() {
+    func testGenuineEPERMWhenStillNotInstalledReturnsLocalizedChineseGuidanceAndRequestsGuide() {
         let error = NSError(
             domain: "SMAppServiceErrorDomain",
             code: 1,
             userInfo: [NSLocalizedDescriptionKey: "The operation couldn't be completed. Operation not permitted"]
         )
 
-        let result = ClamshellHelperRegistration.install(
+        let outcome = ClamshellHelperRegistration.installOutcome(
             status: { .notInstalled },
-            register: { throw error },
-            unregister: {}
+            register: { throw error }
         )
 
-        guard case .unavailable(let message) = result else {
-            return XCTFail("Expected .unavailable, got \(result)")
+        guard case .unavailable(let message) = outcome.status else {
+            return XCTFail("Expected .unavailable, got \(outcome.status)")
         }
+        XCTAssertTrue(outcome.requiresSystemApprovalGuide)
+        XCTAssertEqual(outcome.diagnosticMessage, message)
         assertLocalizedChinese(message)
         XCTAssertTrue(message.contains("登录项与扩展"))
     }
 
-    func testUnexpectedErrorWhenStillNotInstalledFormatsCleanly() {
-        let error = NSError(domain: "TestDomain", code: 42, userInfo: nil)
-
-        let result = ClamshellHelperRegistration.install(
+    func testRegisterSucceedingButRemainingNotInstalledRequestsGuide() {
+        let outcome = ClamshellHelperRegistration.installOutcome(
             status: { .notInstalled },
-            register: { throw error },
-            unregister: {}
+            register: {}
         )
 
-        guard case .unavailable(let message) = result else {
-            return XCTFail("Expected .unavailable, got \(result)")
-        }
-        assertLocalizedChinese(message)
-        XCTAssertTrue(message.contains("42"))
+        XCTAssertEqual(outcome.status, .notInstalled)
+        XCTAssertTrue(outcome.requiresSystemApprovalGuide)
+        XCTAssertNil(outcome.diagnosticMessage)
     }
 
-    func testFirstInstallUnexpectedErrorIsNotSwallowedEvenIfStatusBecomesNeedsApproval() {
+    func testUnexpectedErrorWhenStillNotInstalledFormatsCleanlyWithoutGuide() {
+        let errors: [(NSError, String)] = [
+            (NSError(domain: "SMAppServiceErrorDomain", code: 3, userInfo: nil), "3"),
+            (NSError(domain: "SMAppServiceErrorDomain", code: 10, userInfo: nil), "10"),
+            (NSError(domain: NSPOSIXErrorDomain, code: 22, userInfo: nil), "22"),
+            (NSError(domain: "TestDomain", code: 42, userInfo: nil), "42")
+        ]
+
+        for (error, codeText) in errors {
+            let outcome = ClamshellHelperRegistration.installOutcome(
+                status: { .notInstalled },
+                register: { throw error }
+            )
+
+            guard case .unavailable(let message) = outcome.status else {
+                return XCTFail("Expected .unavailable for \(error.domain)/\(error.code), got \(outcome.status)")
+            }
+            XCTAssertFalse(outcome.requiresSystemApprovalGuide, "\(error.domain)/\(error.code)")
+            assertLocalizedChinese(message)
+            XCTAssertTrue(message.contains(codeText), "\(error.domain)/\(error.code): \(message)")
+        }
+    }
+
+    func testFirstInstallUnexpectedErrorBecomingNeedsApprovalStillRequestsGuideWithDiagnostic() {
         for posixCode in [5, 22] {
             var currentStatus: ClamshellHelperStatus = .notInstalled
             var formatterCalls = 0
-            let result = ClamshellHelperRegistration.install(
+            let outcome = ClamshellHelperRegistration.installOutcome(
                 status: { currentStatus },
                 register: {
                     currentStatus = .needsApproval
                     throw NSError(domain: NSPOSIXErrorDomain, code: posixCode, userInfo: nil)
                 },
-                unregister: {},
                 formatError: { error in
                     formatterCalls += 1
                     return DeckBarErrorFormatter.clamshellInstallFailureMessage(for: error)
                 }
             )
 
-            guard case .unavailable(let message) = result else {
-                return XCTFail("Expected .unavailable for POSIX \(posixCode), got \(result)")
-            }
+            XCTAssertEqual(outcome.status, .needsApproval, "POSIX \(posixCode)")
+            XCTAssertTrue(outcome.requiresSystemApprovalGuide, "POSIX \(posixCode)")
             XCTAssertEqual(formatterCalls, 1)
+            guard let message = outcome.diagnosticMessage else {
+                return XCTFail("Expected diagnosticMessage for POSIX \(posixCode)")
+            }
             assertLocalizedChinese(message)
             XCTAssertTrue(message.contains("\(posixCode)"))
             XCTAssertTrue(message.contains("登录项与扩展"))
         }
     }
 
-    func testReregisterWhenBothUnregisterAndRegisterFailSurfacesLocalizedDiagnostics() {
-        for registerCode in [1, 5, 22] {
-            var formatterCalls = 0
-            let result = ClamshellHelperRegistration.install(
-                status: { .needsApproval },
-                register: {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: registerCode, userInfo: nil)
-                },
-                unregister: {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: 5, userInfo: nil)
-                },
-                formatError: { error in
-                    formatterCalls += 1
-                    return DeckBarErrorFormatter.clamshellInstallFailureMessage(for: error)
-                }
-            )
-
-            guard case .unavailable(let message) = result else {
-                return XCTFail("Expected .unavailable for register POSIX \(registerCode), got \(result)")
-            }
-            XCTAssertEqual(formatterCalls, 1)
-            assertLocalizedChinese(message)
-            XCTAssertTrue(message.contains("5"))
-            XCTAssertTrue(message.contains("\(registerCode)"))
-            XCTAssertTrue(message.contains("登录项与扩展"))
-        }
-    }
-
-    func testReregisterWhenUnregisterLeavesNeedsApprovalUnchangedSurfacesFailure() {
-        for registerCode in [1, 5, 22] {
-            var formatterCalls = 0
-            let result = ClamshellHelperRegistration.install(
-                status: { .needsApproval },
-                register: {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: registerCode, userInfo: nil)
-                },
-                unregister: {},
-                formatError: { error in
-                    formatterCalls += 1
-                    return DeckBarErrorFormatter.clamshellInstallFailureMessage(for: error)
-                }
-            )
-
-            guard case .unavailable(let message) = result else {
-                return XCTFail("Expected .unavailable for unchanged needsApproval POSIX \(registerCode), got \(result)")
-            }
-            XCTAssertEqual(formatterCalls, 1)
-            assertLocalizedChinese(message)
-            XCTAssertTrue(message.contains("\(registerCode)"))
-            XCTAssertTrue(message.contains("登录项与扩展"))
-        }
-    }
-
-    func testReregisterWhenBothFailButStatusBecomesReadyReturnsReady() {
-        var currentStatus: ClamshellHelperStatus = .needsApproval
+    func testInstallConvenienceForwardsOutcomeStatus() {
+        var currentStatus: ClamshellHelperStatus = .notInstalled
         let result = ClamshellHelperRegistration.install(
             status: { currentStatus },
             register: {
                 currentStatus = .ready
                 throw NSError(domain: NSPOSIXErrorDomain, code: 1, userInfo: nil)
-            },
-            unregister: {
-                throw NSError(domain: NSPOSIXErrorDomain, code: 5, userInfo: nil)
             }
         )
 
@@ -498,5 +475,720 @@ final class ClamshellHelperRegistrationTests: XCTestCase {
         _ = await coordinator.evaluateClamshellSafety()
         let clearedState = await coordinator.state
         XCTAssertNil(clearedState.clamshellError)
+    }
+
+    func testCheckClamshellHelperHealthReportsUnresponsiveWhenApprovedButRuntimeNil() async {
+        final class UnresponsiveApprovedBackend: ClamshellBackend, @unchecked Sendable {
+            func helperStatus() -> ClamshellHelperStatus { .ready }
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? { nil }
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) { (false, nil) }
+            func disarmSafely() async -> Bool { false }
+        }
+
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: MockTelemetryBackend(snapshot: SystemSnapshot(
+                timestamp: Date(),
+                cpuTotal: 0.2,
+                cpuPerformanceCores: nil,
+                cpuEfficiencyCores: nil,
+                memoryUsedBytes: 1,
+                memoryTotalBytes: 2,
+                memoryPressure: .normal,
+                diskFreeBytes: 1,
+                diskReadBytesPerSec: 0,
+                diskWriteBytesPerSec: 0,
+                cpuTempCelsius: 45,
+                fanRpm: [],
+                systemPowerWatts: nil,
+                netDownBytesPerSec: 0,
+                netUpBytesPerSec: 0
+            )),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            clamshellBackend: UnresponsiveApprovedBackend()
+        )
+
+        let check = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(check.registrationStatus, .ready)
+        XCTAssertEqual(check.runtimeHealth, .unresponsive)
+        XCTAssertFalse(check.isReady)
+        XCTAssertTrue(check.isApprovedAwaitingRuntime)
+        let message = tryUnwrapMessage(check.diagnosticMessage)
+        assertLocalizedChinese(message)
+        XCTAssertEqual(message, DeckBarErrorFormatter.clamshellApprovedUnresponsiveMessage)
+    }
+
+    func testCheckClamshellHelperHealthReportsRecoveringPreservesErrorAcrossNilThenTransitionsHealthy() async {
+        final class FlakyRecoveryBackend: ClamshellBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            private var status: ClamshellHelperRuntimeStatus? = ClamshellHelperRuntimeStatus(
+                isSleepDisabled: false,
+                recoveryPending: true,
+                recoveryErrorMessage: "恢复仍在重试"
+            )
+
+            func setStatus(_ newStatus: ClamshellHelperRuntimeStatus?) {
+                lock.lock()
+                status = newStatus
+                lock.unlock()
+            }
+
+            func helperStatus() -> ClamshellHelperStatus { .ready }
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? { lock.withLock { status } }
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) { (false, "恢复仍在重试") }
+            func disarmSafely() async -> Bool { false }
+        }
+
+        let backend = FlakyRecoveryBackend()
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: MockTelemetryBackend(snapshot: SystemSnapshot(
+                timestamp: Date(),
+                cpuTotal: 0.2,
+                cpuPerformanceCores: nil,
+                cpuEfficiencyCores: nil,
+                memoryUsedBytes: 1,
+                memoryTotalBytes: 2,
+                memoryPressure: .normal,
+                diskFreeBytes: 1,
+                diskReadBytesPerSec: 0,
+                diskWriteBytesPerSec: 0,
+                cpuTempCelsius: 45,
+                fanRpm: [],
+                systemPowerWatts: nil,
+                netDownBytesPerSec: 0,
+                netUpBytesPerSec: 0
+            )),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            clamshellBackend: backend
+        )
+
+        let recovering = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(recovering.registrationStatus, .ready)
+        XCTAssertEqual(recovering.runtimeHealth, .recovering(message: "恢复仍在重试"))
+        XCTAssertEqual(recovering.diagnosticMessage, "恢复仍在重试")
+        XCTAssertFalse(recovering.isReady)
+        XCTAssertTrue(recovering.isApprovedAwaitingRuntime)
+        let recoveringState = await coordinator.state
+        XCTAssertEqual(recoveringState.clamshellError, "恢复仍在重试")
+
+        backend.setStatus(nil)
+        let unresponsiveDuringRecovery = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(unresponsiveDuringRecovery.registrationStatus, .ready)
+        XCTAssertEqual(unresponsiveDuringRecovery.runtimeHealth, .unresponsive)
+        XCTAssertEqual(unresponsiveDuringRecovery.diagnosticMessage, "恢复仍在重试")
+        XCTAssertFalse(unresponsiveDuringRecovery.isReady)
+        let missingSampleState = await coordinator.state
+        XCTAssertEqual(missingSampleState.clamshellError, "恢复仍在重试")
+
+        backend.setStatus(ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false))
+        let healthy = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(healthy.registrationStatus, .ready)
+        XCTAssertEqual(healthy.runtimeHealth, .healthy)
+        XCTAssertNil(healthy.diagnosticMessage)
+        XCTAssertTrue(healthy.isReady)
+        XCTAssertFalse(healthy.isApprovedAwaitingRuntime)
+        let healthyState = await coordinator.state
+        XCTAssertNil(healthyState.clamshellError)
+    }
+
+    func testCheckResultEvaluateCoversAllStates() {
+        XCTAssertEqual(
+            ClamshellAuthGuideCheckResult.evaluate(registrationStatus: .notInstalled, runtimeStatus: nil, clamshellError: nil),
+            ClamshellAuthGuideCheckResult(registrationStatus: .notInstalled, runtimeHealth: .notApplicable, diagnosticMessage: nil)
+        )
+        XCTAssertEqual(
+            ClamshellAuthGuideCheckResult.evaluate(registrationStatus: .needsApproval, runtimeStatus: nil, clamshellError: nil),
+            ClamshellAuthGuideCheckResult(registrationStatus: .needsApproval, runtimeHealth: .notApplicable, diagnosticMessage: nil)
+        )
+        XCTAssertEqual(
+            ClamshellAuthGuideCheckResult.evaluate(registrationStatus: .unavailable("缺失"), runtimeStatus: nil, clamshellError: nil),
+            ClamshellAuthGuideCheckResult(registrationStatus: .unavailable("缺失"), runtimeHealth: .notApplicable, diagnosticMessage: "缺失")
+        )
+        XCTAssertEqual(
+            ClamshellAuthGuideCheckResult.evaluate(registrationStatus: .ready, runtimeStatus: nil, clamshellError: nil),
+            ClamshellAuthGuideCheckResult(
+                registrationStatus: .ready,
+                runtimeHealth: .unresponsive,
+                diagnosticMessage: DeckBarErrorFormatter.clamshellApprovedUnresponsiveMessage
+            )
+        )
+        XCTAssertEqual(
+            ClamshellAuthGuideCheckResult.evaluate(
+                registrationStatus: .ready,
+                runtimeStatus: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: true, recoveryErrorMessage: "恢复中"),
+                clamshellError: nil
+            ),
+            ClamshellAuthGuideCheckResult(
+                registrationStatus: .ready,
+                runtimeHealth: .recovering(message: "恢复中"),
+                diagnosticMessage: "恢复中"
+            )
+        )
+        XCTAssertEqual(
+            ClamshellAuthGuideCheckResult.evaluate(
+                registrationStatus: .ready,
+                runtimeStatus: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false),
+                clamshellError: nil
+            ),
+            ClamshellAuthGuideCheckResult(
+                registrationStatus: .ready,
+                runtimeHealth: .healthy,
+                diagnosticMessage: nil
+            )
+        )
+    }
+
+    func testCheckClamshellHelperHealthHandlesDisarmFailureIntoRecoveryThenRecoverySuccess() async {
+        final class DisarmRecoveryBackend: ClamshellBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            private var runtime: ClamshellHelperRuntimeStatus? = ClamshellHelperRuntimeStatus(
+                isSleepDisabled: true,
+                recoveryPending: false
+            )
+            private var nextDisarmResult: (success: Bool, errorMessage: String?) = (false, "pmset 执行失败，退出码 1。")
+            private var postDisarmRuntime: ClamshellHelperRuntimeStatus? = ClamshellHelperRuntimeStatus(
+                isSleepDisabled: false,
+                recoveryPending: true,
+                recoveryErrorMessage: "上次合盖休眠保护尚未完成恢复（pmset 退出码 1），正在自动重试。"
+            )
+
+            func setRuntime(_ newValue: ClamshellHelperRuntimeStatus?) {
+                lock.withLock { runtime = newValue }
+            }
+
+            func helperStatus() -> ClamshellHelperStatus { .ready }
+
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? {
+                lock.withLock { runtime }
+            }
+
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) {
+                lock.withLock {
+                    if !enabled {
+                        runtime = postDisarmRuntime
+                        return nextDisarmResult
+                    }
+                    return (true, nil)
+                }
+            }
+
+            func disarmSafely() async -> Bool { false }
+        }
+
+        let backend = DisarmRecoveryBackend()
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: MockTelemetryBackend(snapshot: SystemSnapshot(
+                timestamp: Date(),
+                cpuTotal: 0.2,
+                cpuPerformanceCores: nil,
+                cpuEfficiencyCores: nil,
+                memoryUsedBytes: 1,
+                memoryTotalBytes: 2,
+                memoryPressure: .normal,
+                diskFreeBytes: 1,
+                diskReadBytesPerSec: 0,
+                diskWriteBytesPerSec: 0,
+                cpuTempCelsius: 45,
+                fanRpm: [],
+                systemPowerWatts: nil,
+                netDownBytesPerSec: 0,
+                netUpBytesPerSec: 0
+            )),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            clamshellBackend: backend
+        )
+
+        let expectedRecoveryMessage = "上次合盖休眠保护尚未完成恢复（pmset 退出码 1），正在自动重试。"
+        let check1 = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(check1.registrationStatus, .ready)
+        XCTAssertEqual(check1.runtimeHealth, .recovering(message: expectedRecoveryMessage))
+        XCTAssertFalse(check1.isReady)
+        XCTAssertEqual(check1.diagnosticMessage, expectedRecoveryMessage)
+        let state1 = await coordinator.state
+        XCTAssertEqual(state1.clamshellError, expectedRecoveryMessage)
+        XCTAssertFalse(state1.clamshellArmed)
+
+        let check2 = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(check2.runtimeHealth, .recovering(message: expectedRecoveryMessage))
+        XCTAssertFalse(check2.isReady)
+
+        backend.setRuntime(nil)
+        let check3 = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(check3.runtimeHealth, .unresponsive)
+        XCTAssertEqual(check3.diagnosticMessage, expectedRecoveryMessage)
+        XCTAssertFalse(check3.isReady)
+
+        backend.setRuntime(ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false))
+        let check4 = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(check4.runtimeHealth, .healthy)
+        XCTAssertTrue(check4.isReady)
+        XCTAssertNil(check4.diagnosticMessage)
+        let state4 = await coordinator.state
+        XCTAssertNil(state4.clamshellError)
+    }
+
+    func testCheckClamshellHelperHealthHandlesDisarmFailureIntoUnresponsiveThenHealthy() async {
+        final class DisarmUnresponsiveBackend: ClamshellBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            private var runtime: ClamshellHelperRuntimeStatus? = ClamshellHelperRuntimeStatus(
+                isSleepDisabled: true,
+                recoveryPending: false
+            )
+
+            func setRuntime(_ newValue: ClamshellHelperRuntimeStatus?) {
+                lock.withLock { runtime = newValue }
+            }
+
+            func helperStatus() -> ClamshellHelperStatus { .ready }
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? { lock.withLock { runtime } }
+
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) {
+                lock.withLock {
+                    if !enabled {
+                        runtime = nil
+                        return (false, "特权助手无响应（5 秒超时）。")
+                    }
+                    return (true, nil)
+                }
+            }
+
+            func disarmSafely() async -> Bool { false }
+        }
+
+        let backend = DisarmUnresponsiveBackend()
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: MockTelemetryBackend(snapshot: SystemSnapshot(
+                timestamp: Date(),
+                cpuTotal: 0.2,
+                cpuPerformanceCores: nil,
+                cpuEfficiencyCores: nil,
+                memoryUsedBytes: 1,
+                memoryTotalBytes: 2,
+                memoryPressure: .normal,
+                diskFreeBytes: 1,
+                diskReadBytesPerSec: 0,
+                diskWriteBytesPerSec: 0,
+                cpuTempCelsius: 45,
+                fanRpm: [],
+                systemPowerWatts: nil,
+                netDownBytesPerSec: 0,
+                netUpBytesPerSec: 0
+            )),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            clamshellBackend: backend
+        )
+
+        let expectedMessage = "特权助手无响应（5 秒超时）。"
+        let check1 = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(check1.runtimeHealth, .unresponsive)
+        XCTAssertFalse(check1.isReady)
+        XCTAssertEqual(check1.diagnosticMessage, expectedMessage)
+        let state1 = await coordinator.state
+        XCTAssertEqual(state1.clamshellError, expectedMessage)
+
+        let check2 = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(check2.runtimeHealth, .unresponsive)
+        XCTAssertFalse(check2.isReady)
+        XCTAssertEqual(check2.diagnosticMessage, expectedMessage)
+
+        backend.setRuntime(ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false))
+        let check3 = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(check3.runtimeHealth, .healthy)
+        XCTAssertTrue(check3.isReady)
+        XCTAssertNil(check3.diagnosticMessage)
+        let state3 = await coordinator.state
+        XCTAssertNil(state3.clamshellError)
+    }
+
+    func testCheckClamshellHelperHealthHandlesDisarmFailureWithoutRecoveryFlagAndDoesNotBlockOnHistoricalArmError() async {
+        final class FlexibleActionBackend: ClamshellBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            var runtime: ClamshellHelperRuntimeStatus?
+            var armResult: (success: Bool, errorMessage: String?) = (false, "系统助手未响应合盖休眠请求，请重试检测或检查登录项授权。")
+            var disarmResult: (success: Bool, errorMessage: String?) = (false, "未能关闭合盖休眠保护，请重试检测或检查系统助手状态。")
+            var postDisarmRuntime: ClamshellHelperRuntimeStatus?
+
+            init(runtime: ClamshellHelperRuntimeStatus?) {
+                self.runtime = runtime
+                self.postDisarmRuntime = runtime
+            }
+
+            func configure(
+                runtime: ClamshellHelperRuntimeStatus?,
+                postDisarmRuntime: ClamshellHelperRuntimeStatus? = nil,
+                disarmResult: (success: Bool, errorMessage: String?)? = nil,
+                armResult: (success: Bool, errorMessage: String?)? = nil
+            ) {
+                lock.withLock {
+                    self.runtime = runtime
+                    if let postDisarmRuntime { self.postDisarmRuntime = postDisarmRuntime }
+                    if let disarmResult { self.disarmResult = disarmResult }
+                    if let armResult { self.armResult = armResult }
+                }
+            }
+
+            func helperStatus() -> ClamshellHelperStatus { .ready }
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? { lock.withLock { runtime } }
+
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) {
+                lock.withLock {
+                    if enabled {
+                        return armResult
+                    }
+                    runtime = postDisarmRuntime
+                    if disarmResult.success {
+                        runtime = ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false)
+                    }
+                    return disarmResult
+                }
+            }
+
+            func disarmSafely() async -> Bool { false }
+        }
+
+        func makeCoordinator(_ backend: FlexibleActionBackend) -> DeckBarCoordinator {
+            DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: MockTelemetryBackend(snapshot: SystemSnapshot(
+                    timestamp: Date(),
+                    cpuTotal: 0.2,
+                    cpuPerformanceCores: nil,
+                    cpuEfficiencyCores: nil,
+                    memoryUsedBytes: 1,
+                    memoryTotalBytes: 2,
+                    memoryPressure: .normal,
+                    diskFreeBytes: 1,
+                    diskReadBytesPerSec: 0,
+                    diskWriteBytesPerSec: 0,
+                    cpuTempCelsius: 45,
+                    fanRpm: [],
+                    systemPowerWatts: nil,
+                    netDownBytesPerSec: 0,
+                    netUpBytesPerSec: 0
+                )),
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                clamshellBackend: backend
+            )
+        }
+
+        let disarmError = "未能关闭合盖休眠保护，请重试检测或检查系统助手状态。"
+        let backendA = FlexibleActionBackend(runtime: ClamshellHelperRuntimeStatus(isSleepDisabled: true, recoveryPending: false))
+        let coordinatorA = makeCoordinator(backendA)
+        let checkA1 = await coordinatorA.checkClamshellHelperHealth()
+        XCTAssertEqual(checkA1.runtimeHealth, .recovering(message: disarmError))
+        XCTAssertFalse(checkA1.isReady)
+        XCTAssertEqual(checkA1.diagnosticMessage, disarmError)
+        backendA.configure(
+            runtime: ClamshellHelperRuntimeStatus(isSleepDisabled: true, recoveryPending: false),
+            disarmResult: (true, nil)
+        )
+        let checkA2 = await coordinatorA.checkClamshellHelperHealth()
+        XCTAssertEqual(checkA2.runtimeHealth, .healthy)
+        XCTAssertTrue(checkA2.isReady)
+        let stateA2 = await coordinatorA.state
+        XCTAssertNil(stateA2.clamshellError)
+
+        let backendB = FlexibleActionBackend(runtime: ClamshellHelperRuntimeStatus(isSleepDisabled: true, recoveryPending: false))
+        backendB.configure(
+            runtime: ClamshellHelperRuntimeStatus(isSleepDisabled: true, recoveryPending: false),
+            postDisarmRuntime: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false)
+        )
+        let coordinatorB = makeCoordinator(backendB)
+        let checkB1 = await coordinatorB.checkClamshellHelperHealth()
+        XCTAssertEqual(checkB1.runtimeHealth, .recovering(message: disarmError))
+        XCTAssertFalse(checkB1.isReady)
+        let checkB2 = await coordinatorB.checkClamshellHelperHealth()
+        XCTAssertEqual(checkB2.runtimeHealth, .healthy)
+        XCTAssertTrue(checkB2.isReady)
+        let stateB2 = await coordinatorB.state
+        XCTAssertNil(stateB2.clamshellError)
+
+        let backendC = FlexibleActionBackend(runtime: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false))
+        let coordinatorC = makeCoordinator(backendC)
+        await coordinatorC.setClamshellEnabled(true)
+        let failedArmCheck = await coordinatorC.latestClamshellHelperCheck
+        XCTAssertEqual(failedArmCheck?.isReady, false)
+        let failedArmState = await coordinatorC.state
+        XCTAssertNotNil(failedArmState.clamshellError)
+
+        let recoveredCheck = await coordinatorC.checkClamshellHelperHealth()
+        XCTAssertEqual(recoveredCheck.runtimeHealth, .healthy)
+        XCTAssertTrue(recoveredCheck.isReady)
+        XCTAssertNil(recoveredCheck.diagnosticMessage)
+    }
+
+    private func tryUnwrapMessage(_ value: String?, file: StaticString = #filePath, line: UInt = #line) -> String {
+        guard let value else {
+            XCTFail("Expected diagnostic message", file: file, line: line)
+            return ""
+        }
+        return value
+    }
+}
+
+final class ClamshellAuthGuidePolicyTests: XCTestCase {
+    func testInstallLocationBlockerDetectsApplicationsVolumeAndOtherPaths() {
+        XCTAssertNil(ClamshellGuideDiagnostics.installLocationBlocker(bundlePath: "/Applications/DeckBar.app"))
+        XCTAssertNil(ClamshellGuideDiagnostics.installLocationBlocker(bundlePath: "/Applications/Utilities/DeckBar.app"))
+
+        let dmgBlocker = ClamshellGuideDiagnostics.installLocationBlocker(bundlePath: "/Volumes/DeckBar/DeckBar.app")
+        XCTAssertNotNil(dmgBlocker)
+        XCTAssertTrue(dmgBlocker?.contains("磁盘映像") == true)
+
+        let downloadsBlocker = ClamshellGuideDiagnostics.installLocationBlocker(bundlePath: "/Users/alice/Downloads/DeckBar.app")
+        XCTAssertNotNil(downloadsBlocker)
+        XCTAssertTrue(downloadsBlocker?.contains("/Applications") == true)
+    }
+
+    func testWindowLayoutPlacesPanelBesideSettingsWithClampedFallback() {
+        let visible = ClamshellGuideRect(x: 0, y: 0, width: 1440, height: 900)
+        let panel = ClamshellGuideSize(width: 328, height: 340)
+
+        let centeredSettings = ClamshellGuideRect(x: 200, y: 180, width: 720, height: 600)
+        let rightFrame = ClamshellGuideWindowLayout.frame(
+            panelSize: panel,
+            visibleFrame: visible,
+            settingsWindowFrame: centeredSettings
+        )
+        XCTAssertEqual(rightFrame.minX, centeredSettings.maxX + 14, accuracy: 0.1)
+        XCTAssertEqual(rightFrame.maxY, centeredSettings.maxY, accuracy: 0.1)
+        XCTAssertEqual(rightFrame.width, 328, accuracy: 0.1)
+        XCTAssertFalse(rightFrame.intersects(centeredSettings))
+
+        let rightEdgeSettings = ClamshellGuideRect(x: 700, y: 180, width: 720, height: 600)
+        let leftFrame = ClamshellGuideWindowLayout.frame(
+            panelSize: panel,
+            visibleFrame: visible,
+            settingsWindowFrame: rightEdgeSettings
+        )
+        XCTAssertEqual(leftFrame.maxX, rightEdgeSettings.minX - 14, accuracy: 0.1)
+        XCTAssertEqual(leftFrame.maxY, rightEdgeSettings.maxY, accuracy: 0.1)
+        XCTAssertFalse(leftFrame.intersects(rightEdgeSettings))
+
+        let tallPanel = ClamshellGuideSize(width: 328, height: 440)
+        let wide1440Settings = ClamshellGuideRect(x: 40, y: 120, width: 1360, height: 700)
+        let wide1440Frame = ClamshellGuideWindowLayout.frame(
+            panelSize: tallPanel,
+            visibleFrame: visible,
+            settingsWindowFrame: wide1440Settings
+        )
+        XCTAssertEqual(wide1440Frame.minX, 16, accuracy: 0.1)
+        XCTAssertEqual(wide1440Frame.width, 264, accuracy: 0.1)
+        XCTAssertFalse(wide1440Frame.intersects(ClamshellGuideWindowLayout.settingsActionZone(for: wide1440Settings)))
+        XCTAssertGreaterThanOrEqual(wide1440Frame.minX, visible.minX + 16)
+        XCTAssertLessThanOrEqual(wide1440Frame.maxX, visible.maxX - 16)
+        XCTAssertGreaterThanOrEqual(wide1440Frame.minY, visible.minY + 16)
+        XCTAssertLessThanOrEqual(wide1440Frame.maxY, visible.maxY - 16)
+
+        let visible1280 = ClamshellGuideRect(x: 0, y: 0, width: 1280, height: 900)
+        let wide1280Settings = ClamshellGuideRect(x: 240, y: 120, width: 800, height: 700)
+        let wide1280Frame = ClamshellGuideWindowLayout.frame(
+            panelSize: tallPanel,
+            visibleFrame: visible1280,
+            settingsWindowFrame: wide1280Settings
+        )
+        XCTAssertEqual(wide1280Frame.minX, 16, accuracy: 0.1)
+        XCTAssertEqual(wide1280Frame.width, 328, accuracy: 0.1)
+        XCTAssertFalse(wide1280Frame.intersects(ClamshellGuideWindowLayout.settingsActionZone(for: wide1280Settings)))
+        XCTAssertGreaterThanOrEqual(wide1280Frame.minY, visible1280.minY + 16)
+        XCTAssertLessThanOrEqual(wide1280Frame.maxY, visible1280.maxY - 16)
+
+        let compactRightVisible = ClamshellGuideRect(x: 0, y: 0, width: 1280, height: 800)
+        let compactRightSettings = ClamshellGuideRect(x: 16, y: 80, width: 960, height: 680)
+        let compactRightFrame = ClamshellGuideWindowLayout.frame(
+            panelSize: tallPanel,
+            visibleFrame: compactRightVisible,
+            settingsWindowFrame: compactRightSettings
+        )
+        XCTAssertEqual(compactRightFrame.minX, 990, accuracy: 0.1)
+        XCTAssertEqual(compactRightFrame.width, 274, accuracy: 0.1)
+        XCTAssertFalse(compactRightFrame.intersects(compactRightSettings))
+
+        let fullScreenSettings = ClamshellGuideRect(x: 0, y: 0, width: 1440, height: 900)
+        let fullScreenFrame = ClamshellGuideWindowLayout.frame(
+            panelSize: tallPanel,
+            visibleFrame: visible,
+            settingsWindowFrame: fullScreenSettings
+        )
+        XCTAssertEqual(fullScreenFrame.minX, 16, accuracy: 0.1)
+        XCTAssertEqual(fullScreenFrame.width, 224, accuracy: 0.1)
+        XCTAssertEqual(fullScreenFrame.maxX, 240, accuracy: 0.1)
+        XCTAssertFalse(fullScreenFrame.intersects(ClamshellGuideWindowLayout.settingsActionZone(for: fullScreenSettings)))
+
+        let fallbackWithoutSettings = ClamshellGuideWindowLayout.frame(
+            panelSize: panel,
+            visibleFrame: visible,
+            settingsWindowFrame: nil
+        )
+        XCTAssertEqual(fallbackWithoutSettings.maxX, visible.maxX - 16, accuracy: 0.1)
+        XCTAssertEqual(fallbackWithoutSettings.maxY, visible.maxY - 40, accuracy: 0.1)
+    }
+
+    func testWindowLayoutNeverIntersectsSettingsActionZoneAcrossInsetsAndResolutions() {
+        let panel = ClamshellGuideSize(width: 328, height: 440)
+        let insets: [Double] = [0, 8, 16, 24, 40, 100, 200]
+        let displays: [ClamshellGuideRect] = [
+            ClamshellGuideRect(x: 0, y: 0, width: 1440, height: 900),
+            ClamshellGuideRect(x: 0, y: 0, width: 1280, height: 800),
+            ClamshellGuideRect(x: 0, y: 0, width: 1024, height: 768),
+            ClamshellGuideRect(x: 0, y: 0, width: 800, height: 600),
+            ClamshellGuideRect(x: 0, y: 0, width: 640, height: 480),
+            ClamshellGuideRect(x: 1440, y: 0, width: 1440, height: 900)
+        ]
+
+        for visible in displays {
+            for inset in insets {
+                let width = max(300, visible.width - inset * 2)
+                let settings = ClamshellGuideRect(
+                    x: visible.minX + inset,
+                    y: visible.minY,
+                    width: width,
+                    height: visible.height
+                )
+                let actionZone = ClamshellGuideWindowLayout.settingsActionZone(for: settings)
+                let placement = ClamshellGuideWindowLayout.placement(
+                    panelSize: panel,
+                    visibleFrame: visible,
+                    settingsWindowFrame: settings
+                )
+                let frame = placement.frame
+                XCTAssertFalse(
+                    frame.intersects(actionZone),
+                    "Overlap for visible=\(visible) inset=\(inset) frame=\(frame) actionZone=\(actionZone)"
+                )
+                if placement.mode == .full {
+                    XCTAssertGreaterThanOrEqual(frame.width, ClamshellGuideWindowLayout.minimumNarrowPanelWidth)
+                } else {
+                    XCTAssertEqual(frame.width, ClamshellGuideWindowLayout.compactRailWidth, accuracy: 0.1)
+                }
+                XCTAssertGreaterThanOrEqual(frame.minX, visible.minX)
+                XCTAssertLessThanOrEqual(frame.maxX, visible.maxX)
+                XCTAssertGreaterThanOrEqual(frame.minY, visible.minY)
+                XCTAssertLessThanOrEqual(frame.maxY, visible.maxY)
+            }
+        }
+
+        let primary = ClamshellGuideRect(x: 0, y: 0, width: 1440, height: 900)
+        let fullEdgeCases: [ClamshellGuideRect] = [
+            ClamshellGuideRect(x: 0, y: 0, width: 1200, height: 900),
+            ClamshellGuideRect(x: 240, y: 0, width: 1200, height: 900)
+        ]
+        for settings in fullEdgeCases {
+            let actionZone = ClamshellGuideWindowLayout.settingsActionZone(for: settings)
+            let placement = ClamshellGuideWindowLayout.placement(
+                panelSize: panel,
+                visibleFrame: primary,
+                settingsWindowFrame: settings
+            )
+            XCTAssertEqual(placement.mode, .full)
+            XCTAssertFalse(placement.frame.intersects(actionZone), "Overlap for edge settings=\(settings) frame=\(placement.frame)")
+            XCTAssertGreaterThanOrEqual(placement.frame.width, ClamshellGuideWindowLayout.minimumNarrowPanelWidth)
+            XCTAssertGreaterThanOrEqual(placement.frame.minX, primary.minX)
+            XCTAssertLessThanOrEqual(placement.frame.maxX, primary.maxX)
+            XCTAssertGreaterThanOrEqual(placement.frame.minY, primary.minY)
+            XCTAssertLessThanOrEqual(placement.frame.maxY, primary.maxY)
+        }
+
+        let offScreenCases: [(ClamshellGuideRect, Bool)] = [
+            (ClamshellGuideRect(x: -100, y: 0, width: 1440, height: 900), true),
+            (ClamshellGuideRect(x: -120, y: 0, width: 1440, height: 900), true),
+            (ClamshellGuideRect(x: -160, y: 0, width: 1500, height: 900), true),
+            (ClamshellGuideRect(x: -190, y: 0, width: 1600, height: 900), true),
+            (ClamshellGuideRect(x: -210, y: 0, width: 1650, height: 900), false),
+            (ClamshellGuideRect(x: -239, y: 0, width: 1679, height: 900), false),
+            (ClamshellGuideRect(x: -240, y: 0, width: 1680, height: 900), false)
+        ]
+        for (settings, expectsNoOverlap) in offScreenCases {
+            let actionZone = ClamshellGuideWindowLayout.settingsActionZone(for: settings)
+            let rail = ClamshellGuideWindowLayout.placement(
+                panelSize: panel,
+                visibleFrame: primary,
+                settingsWindowFrame: settings
+            )
+            XCTAssertEqual(rail.mode, .compactRail, "Expected compactRail for settings=\(settings)")
+            XCTAssertEqual(rail.frame.width, ClamshellGuideWindowLayout.compactRailWidth, accuracy: 0.1)
+            XCTAssertGreaterThanOrEqual(rail.frame.minX, primary.minX)
+            XCTAssertLessThanOrEqual(rail.frame.maxX, primary.maxX)
+            XCTAssertGreaterThanOrEqual(rail.frame.minY, primary.minY)
+            XCTAssertLessThanOrEqual(rail.frame.maxY, primary.maxY)
+            if expectsNoOverlap {
+                XCTAssertFalse(rail.frame.intersects(actionZone), "Expected zero overlap for settings=\(settings) frame=\(rail.frame)")
+            } else {
+                XCTAssertEqual(rail.frame.minX, primary.minX, accuracy: 0.1)
+            }
+
+            let expanded = ClamshellGuideWindowLayout.placement(
+                panelSize: panel,
+                visibleFrame: primary,
+                settingsWindowFrame: settings,
+                preferExpandedWhenCompact: true
+            )
+            XCTAssertEqual(expanded.mode, .full)
+            XCTAssertEqual(expanded.frame.width, panel.width, accuracy: 0.1)
+            XCTAssertGreaterThanOrEqual(expanded.frame.minX, primary.minX)
+            XCTAssertLessThanOrEqual(expanded.frame.maxX, primary.maxX)
+        }
+
+        let fullScreen1440 = ClamshellGuideWindowLayout.frame(
+            panelSize: panel,
+            visibleFrame: primary,
+            settingsWindowFrame: ClamshellGuideRect(x: 0, y: 0, width: 1440, height: 900)
+        )
+        XCTAssertEqual(fullScreen1440.width, 224, accuracy: 0.1)
+        XCTAssertEqual(fullScreen1440.maxX, 240, accuracy: 0.1)
+
+        let inset16 = ClamshellGuideWindowLayout.frame(
+            panelSize: panel,
+            visibleFrame: primary,
+            settingsWindowFrame: ClamshellGuideRect(x: 16, y: 0, width: 1408, height: 900)
+        )
+        XCTAssertEqual(inset16.width, 240, accuracy: 0.1)
+        XCTAssertEqual(inset16.maxX, 256, accuracy: 0.1)
+
+        XCTAssertEqual(ClamshellGuideWindowLayout.actionBarLayout(forWidth: 328), .inline)
+        XCTAssertEqual(ClamshellGuideWindowLayout.actionBarLayout(forWidth: 300), .inline)
+        XCTAssertEqual(ClamshellGuideWindowLayout.actionBarLayout(forWidth: 240), .twoRow)
+        XCTAssertEqual(ClamshellGuideWindowLayout.actionBarLayout(forWidth: 224), .twoRow)
+        XCTAssertEqual(ClamshellGuideWindowLayout.actionBarLayout(forWidth: 200), .twoRow)
+        XCTAssertEqual(ClamshellGuideWindowLayout.actionBarLayout(forWidth: 199), .stacked)
+        XCTAssertEqual(ClamshellGuideWindowLayout.actionBarLayout(forWidth: 180), .stacked)
+        XCTAssertTrue(ClamshellGuideWindowLayout.shouldScrollBody(naturalHeight: 480, frameHeight: 440))
+        XCTAssertFalse(ClamshellGuideWindowLayout.shouldScrollBody(naturalHeight: 440, frameHeight: 440))
+    }
+
+    func testPlacementTrackerHandlesDelayedSettingsMovementReopenAndUserDrag() {
+        var tracker = ClamshellGuidePlacementTracker()
+        let visible = ClamshellGuideRect(x: 0, y: 0, width: 1440, height: 900)
+        let settingsA = ClamshellGuideRect(x: 660, y: 60, width: 760, height: 680)
+        let settingsB = ClamshellGuideRect(x: 40, y: 80, width: 760, height: 680)
+        let settingsResized = ClamshellGuideRect(x: 40, y: 80, width: 920, height: 680)
+
+        XCTAssertTrue(tracker.shouldReposition(settingsWindowFrame: nil, visibleScreenFrame: visible))
+        tracker.recordAppliedPlacement(settingsWindowFrame: nil, visibleScreenFrame: visible, naturalMode: .full)
+        XCTAssertFalse(tracker.shouldReposition(settingsWindowFrame: nil, visibleScreenFrame: visible))
+        XCTAssertTrue(tracker.shouldReposition(settingsWindowFrame: nil, visibleScreenFrame: visible, force: true))
+
+        XCTAssertTrue(tracker.shouldReposition(settingsWindowFrame: settingsA, visibleScreenFrame: visible))
+        tracker.recordAppliedPlacement(settingsWindowFrame: settingsA, visibleScreenFrame: visible, naturalMode: .compactRail)
+        tracker.setRailExpanded(true)
+        XCTAssertTrue(tracker.isRailExpanded)
+
+        XCTAssertTrue(tracker.shouldReposition(settingsWindowFrame: settingsB, visibleScreenFrame: visible))
+        tracker.recordAppliedPlacement(settingsWindowFrame: settingsB, visibleScreenFrame: visible, naturalMode: .full)
+        XCTAssertFalse(tracker.isRailExpanded)
+        XCTAssertTrue(tracker.shouldReposition(settingsWindowFrame: settingsResized, visibleScreenFrame: visible))
+
+        tracker.recordUserDrag()
+        XCTAssertFalse(tracker.shouldReposition(settingsWindowFrame: settingsA, visibleScreenFrame: visible))
+        XCTAssertFalse(tracker.shouldReposition(settingsWindowFrame: settingsA, visibleScreenFrame: visible, force: true))
+
+        tracker.resetForNewSession()
+        XCTAssertFalse(tracker.userDidDrag)
+        XCTAssertFalse(tracker.hasPositioned)
+        XCTAssertNil(tracker.lastSettingsWindowFrame)
+        XCTAssertTrue(tracker.shouldReposition(settingsWindowFrame: settingsA, visibleScreenFrame: visible))
     }
 }

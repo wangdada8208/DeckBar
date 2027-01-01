@@ -1,4 +1,5 @@
 #if os(macOS)
+@testable import DeckBarCore
 @testable import DeckBarMacOS
 import Foundation
 import XCTest
@@ -73,15 +74,47 @@ final class MacUpdatePropertyTests: XCTestCase, @unchecked Sendable {
             </dict>
             </plist>
             """
+            let helperPlist = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+              <key>Label</key><string>\(UpdateInstallPlanner.expectedHelperBundleIdentifier)</string>
+              <key>BundleProgram</key><string>\(UpdateInstallPlanner.expectedHelperRelativePath)</string>
+              <key>AssociatedBundleIdentifiers</key><array><string>\(UpdateInstallPlanner.expectedBundleIdentifier)</string></array>
+              <key>MachServices</key><dict><key>com.deckbar.power-helper</key><true/></dict>
+              <key>RunAtLoad</key><false/>
+            </dict>
+            </plist>
+            """
             for (bundle, content) in [(target, oldContent), (incoming, newContent)] {
                 let macOSDir = bundle.appendingPathComponent("Contents/MacOS", isDirectory: true)
                 let resourcesDir = bundle.appendingPathComponent("Contents/Resources", isDirectory: true)
+                let launchDaemonsDir = bundle.appendingPathComponent("Contents/Library/LaunchDaemons", isDirectory: true)
                 try fm.createDirectory(at: macOSDir, withIntermediateDirectories: true)
                 try fm.createDirectory(at: resourcesDir, withIntermediateDirectories: true)
+                try fm.createDirectory(at: launchDaemonsDir, withIntermediateDirectories: true)
                 try plist.write(to: bundle.appendingPathComponent("Contents/Info.plist"), atomically: true, encoding: .utf8)
                 try content.write(to: resourcesDir.appendingPathComponent("marker"), atomically: false, encoding: .utf8)
                 try fm.copyItem(at: dummyBinary, to: macOSDir.appendingPathComponent("DeckBar"))
-                let sign = try await MacCommandRunner.run(executablePath: "/usr/bin/codesign", arguments: ["--force", "--deep", "--sign", "-", "--timestamp=none", bundle.path], timeout: .seconds(30))
+                let helperURL = bundle.appendingPathComponent(UpdateInstallPlanner.expectedHelperRelativePath)
+                try fm.copyItem(at: dummyBinary, to: helperURL)
+                try helperPlist.write(
+                    to: bundle.appendingPathComponent(UpdateInstallPlanner.expectedHelperPlistRelativePath),
+                    atomically: true,
+                    encoding: .utf8
+                )
+                let signHelper = try await MacCommandRunner.run(
+                    executablePath: "/usr/bin/codesign",
+                    arguments: ["--force", "--identifier", UpdateInstallPlanner.expectedHelperBundleIdentifier, "--sign", "-", "--timestamp=none", helperURL.path],
+                    timeout: .seconds(30)
+                )
+                guard signHelper.terminationStatus == 0 else { return false }
+                let sign = try await MacCommandRunner.run(
+                    executablePath: "/usr/bin/codesign",
+                    arguments: ["--force", "--sign", "-", "--timestamp=none", bundle.path],
+                    timeout: .seconds(30)
+                )
                 guard sign.terminationStatus == 0 else { return false }
             }
             let process = Process()

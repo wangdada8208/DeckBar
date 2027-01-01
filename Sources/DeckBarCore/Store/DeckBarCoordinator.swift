@@ -19,12 +19,26 @@ public actor DeckBarCoordinator {
     private let agentQuotaHub: AgentQuotaHub?
     private let externalVolumeBackend: (any ExternalVolumeBackend)?
     private let bluetoothBatteryBackend: (any BluetoothBatteryBackend)?
+    private struct ClamshellTemperatureReading {
+        let celsius: Double
+        let sequence: UInt64
+    }
+
     private var telemetryCaptureGeneration = 0
+    private var telemetrySampleSequence: UInt64 = 0
+    private var lastAppliedTelemetrySequence: UInt64 = 0
+    private var lastTelemetryCapturedAt: ContinuousClock.Instant?
+    private var clamshellToggleGeneration = 0
     private var clamshellRequestGeneration = 0
+    private var clamshellPendingUserEnableGeneration: Int?
+    private var clamshellLastValidTemperature: ClamshellTemperatureReading?
     private var clamshellSafetyTask: Task<ClamshellSafetyDecision?, Never>?
     private var clamshellTerminating = false
     private var clamshellRecoveryPending = false
     private var clamshellRecoveryError: String?
+    private var clamshellDisarmErrorPendingClear: String?
+    private var latestClamshellGuideCheck: ClamshellAuthGuideCheckResult?
+    public var latestClamshellHelperCheck: ClamshellAuthGuideCheckResult? { latestClamshellGuideCheck }
     private var displayRefreshGeneration = 0
     private var panelPolicyTask: Task<Void, Error>?
     private var panelSuppressionRequest: PanelSuppressionRequest?
@@ -53,6 +67,9 @@ public actor DeckBarCoordinator {
         self.externalVolumeBackend = externalVolumeBackend
         self.bluetoothBatteryBackend = bluetoothBatteryBackend
         self.state = initialState
+        self.clamshellLastValidTemperature = initialState.telemetry?.cpuTempCelsius.map {
+            ClamshellTemperatureReading(celsius: $0, sequence: 0)
+        }
     }
 
     public func seedDisplays(_ displays: [DisplayItem]) {
@@ -143,6 +160,7 @@ public actor DeckBarCoordinator {
         if let presentation { updateTelemetryPresentation(presentation) }
         telemetryCaptureGeneration += 1
         let generation = telemetryCaptureGeneration
+        let sampleSequence = nextTelemetrySampleSequence()
         do {
             let profile = state.telemetryProfile
             let needsSafetyTemperature = state.clamshellRequested || state.clamshellArmed || state.powerKeep.preventIdleSleep != .off
@@ -160,8 +178,9 @@ public actor DeckBarCoordinator {
                 snapshot = try await telemetryBackend.captureSnapshot(using: captureProfile)
             }
             guard !Task.isCancelled, generation == telemetryCaptureGeneration else { return }
-            state.telemetry = snapshot
-            state.telemetryError = nil
+            if applyTelemetrySnapshot(snapshot, sequence: sampleSequence, capturedAt: ContinuousClock.now) {
+                state.telemetryError = nil
+            }
         } catch {
             guard !Task.isCancelled, generation == telemetryCaptureGeneration else { return }
             state.telemetryError = DeckBarErrorFormatter.message(for: error, domain: .telemetry)
@@ -277,44 +296,110 @@ public actor DeckBarCoordinator {
         return state.bluetoothPeripherals
     }
 
+    private func nextTelemetrySampleSequence() -> UInt64 {
+        telemetrySampleSequence += 1
+        return telemetrySampleSequence
+    }
+
+    private func recordClamshellTemperature(from snapshot: SystemSnapshot, sequence: UInt64) {
+        guard let celsius = snapshot.cpuTempCelsius else { return }
+        if let existing = clamshellLastValidTemperature, sequence < existing.sequence {
+            return
+        }
+        clamshellLastValidTemperature = ClamshellTemperatureReading(celsius: celsius, sequence: sequence)
+    }
+
+    private func applyTelemetrySnapshot(
+        _ snapshot: SystemSnapshot,
+        sequence: UInt64,
+        capturedAt: ContinuousClock.Instant
+    ) -> Bool {
+        recordClamshellTemperature(from: snapshot, sequence: sequence)
+        guard sequence >= lastAppliedTelemetrySequence else { return false }
+        state.telemetry = snapshot
+        lastAppliedTelemetrySequence = sequence
+        lastTelemetryCapturedAt = capturedAt
+        return true
+    }
+
+    private func hasFreshClamshellTemperature() -> Bool {
+        guard let telemetry = state.telemetry, telemetry.cpuTempCelsius != nil else {
+            return false
+        }
+        let wallAge = clock.now().timeIntervalSince(telemetry.timestamp)
+        guard wallAge >= 0, wallAge < 15 else {
+            return false
+        }
+        if let capturedAt = lastTelemetryCapturedAt {
+            return (ContinuousClock.now - capturedAt) < .seconds(15)
+        }
+        return true
+    }
+
+    private func resolvedClamshellTemperature() -> Double? {
+        clamshellLastValidTemperature?.celsius
+    }
+
     public func setClamshellEnabled(_ enabled: Bool) async {
-        clamshellRequestGeneration += 1
-        let generation = clamshellRequestGeneration
-        var temperature = state.telemetry?.cpuTempCelsius
-        let hasFreshTemperature = state.telemetry.map {
-            $0.cpuTempCelsius != nil && clock.now().timeIntervalSince($0.timestamp) < 15
-        } ?? false
-        if enabled, !hasFreshTemperature {
-            // Idle sampling omits sensors. Check the temperature before requesting arming.
+        clamshellToggleGeneration += 1
+        let toggleGeneration = clamshellToggleGeneration
+        if enabled, !hasFreshClamshellTemperature() {
+            let sampleSequence = nextTelemetrySampleSequence()
             let sample = try? await telemetryBackend.captureSnapshot(using: .backgroundTemperature, demand: .temperature)
-            guard generation == clamshellRequestGeneration else { return }
-            temperature = sample?.cpuTempCelsius ?? temperature
-            if let sample, state.telemetry.map({ $0.timestamp <= sample.timestamp }) ?? true {
-                state.telemetry = sample
+            let capturedAt = ContinuousClock.now
+            if let sample {
+                recordClamshellTemperature(from: sample, sequence: sampleSequence)
+            }
+            guard toggleGeneration == clamshellToggleGeneration else { return }
+            if let sample {
+                _ = applyTelemetrySnapshot(sample, sequence: sampleSequence, capturedAt: capturedAt)
             }
         }
+        clamshellRequestGeneration += 1
+        let generation = clamshellRequestGeneration
         state.clamshellRequested = enabled
-        _ = await evaluateClamshellSafety(temperature: temperature)
+        clamshellPendingUserEnableGeneration = enabled ? generation : nil
+        _ = await evaluateClamshellSafety()
     }
 
     @discardableResult
     public func installClamshellHelper() async -> ClamshellHelperStatus? {
+        await installClamshellHelperOutcome()?.status
+    }
+
+    @discardableResult
+    public func installClamshellHelperOutcome() async -> ClamshellHelperInstallOutcome? {
         guard let clamshellBackend else {
-            state.clamshellError = DeckBarErrorFormatter.backendNotConfiguredMessage(for: .clamshell)
+            let message = DeckBarErrorFormatter.backendNotConfiguredMessage(for: .clamshell)
+            state.clamshellError = message
+            latestClamshellGuideCheck = ClamshellAuthGuideCheckResult.evaluate(
+                registrationStatus: .unavailable(message),
+                runtimeStatus: nil,
+                clamshellError: message
+            )
             return nil
         }
-        let installationStatus = await Task.detached { clamshellBackend.installHelper() }.value
+        let outcome = await Task.detached { clamshellBackend.installHelperOutcome() }.value
         clamshellRequestGeneration += 1
+        clamshellPendingUserEnableGeneration = nil
         _ = await evaluateClamshellSafety()
-        return installationStatus
+        return outcome
+    }
+
+    public func checkClamshellHelperHealth() async -> ClamshellAuthGuideCheckResult {
+        if let inFlight = clamshellSafetyTask {
+            _ = await inFlight.value
+        }
+        _ = await evaluateClamshellSafety()
+        return latestClamshellGuideCheck ?? ClamshellAuthGuideCheckResult.evaluate(
+            registrationStatus: state.clamshellHelperStatus ?? .notInstalled,
+            runtimeStatus: nil,
+            clamshellError: clamshellRecoveryPending ? state.clamshellError : nil
+        )
     }
 
     @discardableResult
     public func evaluateClamshellSafety(isAppTerminating: Bool = false) async -> ClamshellSafetyDecision? {
-        await evaluateClamshellSafety(temperature: nil, isAppTerminating: isAppTerminating)
-    }
-
-    private func evaluateClamshellSafety(temperature: Double?, isAppTerminating: Bool = false) async -> ClamshellSafetyDecision? {
         clamshellTerminating = clamshellTerminating || isAppTerminating
         if let task = clamshellSafetyTask {
             return await task.value
@@ -326,7 +411,7 @@ public actor DeckBarCoordinator {
             repeat {
                 generation = clamshellRequestGeneration
                 terminating = clamshellTerminating
-                decision = await applyClamshellSafety(temperature: temperature, terminating: terminating, generation: generation)
+                decision = await applyClamshellSafety(terminating: terminating, generation: generation)
             } while generation != clamshellRequestGeneration || terminating != clamshellTerminating
             clamshellSafetyTask = nil
             return decision
@@ -335,9 +420,15 @@ public actor DeckBarCoordinator {
         return await task.value
     }
 
-    private func applyClamshellSafety(temperature: Double?, terminating: Bool, generation: Int) async -> ClamshellSafetyDecision? {
+    private func applyClamshellSafety(terminating: Bool, generation: Int) async -> ClamshellSafetyDecision? {
         guard let clamshellBackend else {
-            state.clamshellError = DeckBarErrorFormatter.backendNotConfiguredMessage(for: .clamshell)
+            let message = DeckBarErrorFormatter.backendNotConfiguredMessage(for: .clamshell)
+            state.clamshellError = message
+            latestClamshellGuideCheck = ClamshellAuthGuideCheckResult.evaluate(
+                registrationStatus: .unavailable(message),
+                runtimeStatus: nil,
+                clamshellError: message
+            )
             return nil
         }
         let status = await Task.detached { clamshellBackend.helperStatus() }.value
@@ -353,18 +444,31 @@ public actor DeckBarCoordinator {
                 )
                 clamshellRecoveryPending = true
                 clamshellRecoveryError = message
+                clamshellDisarmErrorPendingClear = nil
                 state.clamshellError = message
-            } else if clamshellRecoveryPending {
-                clamshellRecoveryPending = false
-                clamshellRecoveryError = nil
-                state.clamshellError = nil
+            } else {
+                if clamshellRecoveryPending {
+                    clamshellRecoveryPending = false
+                    clamshellRecoveryError = nil
+                    state.clamshellError = nil
+                }
+                if !runtimeStatus.isSleepDisabled, let pendingDisarmError = clamshellDisarmErrorPendingClear {
+                    clamshellDisarmErrorPendingClear = nil
+                    if state.clamshellError == pendingDisarmError {
+                        state.clamshellError = nil
+                    }
+                }
             }
         } else if clamshellRecoveryPending {
             state.clamshellError = state.clamshellError
                 ?? clamshellRecoveryError
                 ?? DeckBarErrorFormatter.clamshellFailureMessage(nil, arming: false)
         }
-        let watchdogDidExpire = state.clamshellArmed && actualArmed == false
+        let hasFreshUserEnable = !terminating
+            && clamshellPendingUserEnableGeneration == generation
+            && state.clamshellRequested
+        clamshellPendingUserEnableGeneration = nil
+        let watchdogDidExpire = state.clamshellArmed && actualArmed == false && !hasFreshUserEnable
         if let actualArmed { state.clamshellArmed = actualArmed }
         if watchdogDidExpire {
             state.clamshellRequested = false
@@ -374,48 +478,211 @@ public actor DeckBarCoordinator {
             currentlyArmed: state.clamshellArmed,
             isOnACPower: state.batteryStatus?.isOnACPower ?? false,
             batteryPercent: state.batteryStatus?.percentage?.value,
-            temperatureCelsius: temperature ?? state.telemetry?.cpuTempCelsius,
+            temperatureCelsius: resolvedClamshellTemperature(),
             isAppTerminating: terminating,
             watchdogDidExpire: watchdogDidExpire
         )
         let decision = ClamshellSafetyController.decision(for: input)
         state.clamshellSafetyExplanation = decision.explanation
 
+        enum ClamshellActionFailure {
+            case arm(String)
+            case disarm(String)
+
+            var message: String {
+                switch self {
+                case .arm(let message), .disarm(let message):
+                    return message
+                }
+            }
+        }
+        var actionFailure: ClamshellActionFailure?
+        var shouldRequeryAfterHeartbeatFailure = false
+
         switch decision.action {
         case .none:
-            // Already armed with safety conditions normal: the helper lease
-            // (30s) would otherwise expire and disarm on its own. Renew it;
-            // if renewal fails, fall through to the safety loop next pass.
-            if state.clamshellArmed, state.clamshellRequested, !terminating,
-               await clamshellBackend.heartbeatClamshellLease(leaseSeconds: 30) {
-                clamshellRecoveryPending = false
-                clamshellRecoveryError = nil
-                state.clamshellError = nil
+            if !decision.armingAllowed, !state.clamshellArmed, generation == clamshellRequestGeneration {
+                state.clamshellRequested = false
+            }
+            if decision.armingAllowed, state.clamshellArmed, state.clamshellRequested, !terminating {
+                if await clamshellBackend.heartbeatClamshellLease(leaseSeconds: 30) {
+                    clamshellRecoveryPending = false
+                    clamshellRecoveryError = nil
+                    clamshellDisarmErrorPendingClear = nil
+                    state.clamshellError = nil
+                } else if status == .ready {
+                    shouldRequeryAfterHeartbeatFailure = true
+                }
             }
         case .arm:
             let result = await clamshellBackend.setDisableSleep(true, leaseSeconds: 30)
             state.clamshellArmed = result.success
+            clamshellDisarmErrorPendingClear = nil
             if result.success {
                 clamshellRecoveryPending = false
                 clamshellRecoveryError = nil
-            } else if generation == clamshellRequestGeneration {
-                state.clamshellRequested = false
+                state.clamshellError = nil
+            } else {
+                if generation == clamshellRequestGeneration {
+                    state.clamshellRequested = false
+                }
+                let message = DeckBarErrorFormatter.clamshellFailureMessage(result.errorMessage, arming: true)
+                state.clamshellError = message
+                actionFailure = .arm(message)
             }
-            state.clamshellError = result.success
-                ? nil
-                : DeckBarErrorFormatter.clamshellFailureMessage(result.errorMessage, arming: true)
         case .disarm:
             let result = await clamshellBackend.setDisableSleep(false, leaseSeconds: 30)
             if result.success {
                 state.clamshellArmed = false
                 clamshellRecoveryPending = false
                 clamshellRecoveryError = nil
+                clamshellDisarmErrorPendingClear = nil
                 if generation == clamshellRequestGeneration { state.clamshellRequested = false }
                 state.clamshellError = nil
             } else {
-                state.clamshellError = DeckBarErrorFormatter.clamshellFailureMessage(result.errorMessage, arming: false)
+                let message = DeckBarErrorFormatter.clamshellFailureMessage(result.errorMessage, arming: false)
+                clamshellDisarmErrorPendingClear = message
+                state.clamshellError = message
+                actionFailure = .disarm(message)
             }
         }
+        func applyPostQueryArmedState(
+            _ postRuntime: ClamshellHelperRuntimeStatus,
+            syncWatchdogExplanation: Bool
+        ) {
+            let disarmedFromArmed = state.clamshellArmed && !postRuntime.isSleepDisabled
+            state.clamshellArmed = postRuntime.isSleepDisabled
+            guard disarmedFromArmed else { return }
+            state.clamshellRequested = false
+            if syncWatchdogExplanation {
+                let postDecision = ClamshellSafetyController.decision(
+                    for: ClamshellSafetyInput(
+                        requestedEnabled: false,
+                        currentlyArmed: false,
+                        isOnACPower: state.batteryStatus?.isOnACPower ?? false,
+                        batteryPercent: state.batteryStatus?.percentage?.value,
+                        temperatureCelsius: resolvedClamshellTemperature(),
+                        isAppTerminating: terminating,
+                        watchdogDidExpire: true
+                    )
+                )
+                state.clamshellSafetyExplanation = postDecision.explanation
+            }
+        }
+        if let actionFailure {
+            guard status == .ready else {
+                latestClamshellGuideCheck = ClamshellAuthGuideCheckResult.evaluate(
+                    registrationStatus: status,
+                    runtimeStatus: nil,
+                    clamshellError: actionFailure.message
+                )
+                return decision
+            }
+            let postActionRuntime = await clamshellBackend.helperRuntimeStatus()
+            guard generation == clamshellRequestGeneration, terminating == clamshellTerminating else { return nil }
+            if let postActionRuntime {
+                applyPostQueryArmedState(postActionRuntime, syncWatchdogExplanation: false)
+                if postActionRuntime.recoveryPending {
+                    let recoveryMessage: String
+                    if let rawRecovery = postActionRuntime.recoveryErrorMessage?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !rawRecovery.isEmpty {
+                        recoveryMessage = DeckBarErrorFormatter.clamshellFailureMessage(rawRecovery, arming: false)
+                    } else {
+                        recoveryMessage = actionFailure.message
+                    }
+                    clamshellRecoveryPending = true
+                    clamshellRecoveryError = recoveryMessage
+                    clamshellDisarmErrorPendingClear = nil
+                    state.clamshellError = recoveryMessage
+                    latestClamshellGuideCheck = ClamshellAuthGuideCheckResult.evaluate(
+                        registrationStatus: status,
+                        runtimeStatus: postActionRuntime,
+                        clamshellError: recoveryMessage
+                    )
+                } else {
+                    switch actionFailure {
+                    case .disarm(let message):
+                        clamshellDisarmErrorPendingClear = message
+                        latestClamshellGuideCheck = ClamshellAuthGuideCheckResult(
+                            registrationStatus: status,
+                            runtimeHealth: .recovering(message: message),
+                            diagnosticMessage: message
+                        )
+                    case .arm(let message):
+                        latestClamshellGuideCheck = ClamshellAuthGuideCheckResult(
+                            registrationStatus: status,
+                            runtimeHealth: .unresponsive,
+                            diagnosticMessage: message
+                        )
+                    }
+                }
+            } else {
+                if case .disarm(let message) = actionFailure {
+                    clamshellDisarmErrorPendingClear = message
+                }
+                latestClamshellGuideCheck = ClamshellAuthGuideCheckResult.evaluate(
+                    registrationStatus: status,
+                    runtimeStatus: nil,
+                    clamshellError: actionFailure.message
+                )
+            }
+            return decision
+        }
+
+        var resolvedRuntimeStatus = runtimeStatus
+        if shouldRequeryAfterHeartbeatFailure {
+            let postHeartbeatRuntime = await clamshellBackend.helperRuntimeStatus()
+            guard generation == clamshellRequestGeneration, terminating == clamshellTerminating else { return nil }
+            resolvedRuntimeStatus = postHeartbeatRuntime
+            if let postHeartbeatRuntime {
+                applyPostQueryArmedState(postHeartbeatRuntime, syncWatchdogExplanation: true)
+                if postHeartbeatRuntime.recoveryPending {
+                    let message = DeckBarErrorFormatter.clamshellFailureMessage(
+                        postHeartbeatRuntime.recoveryErrorMessage,
+                        arming: false
+                    )
+                    clamshellRecoveryPending = true
+                    clamshellRecoveryError = message
+                    clamshellDisarmErrorPendingClear = nil
+                    state.clamshellError = message
+                } else {
+                    if clamshellRecoveryPending {
+                        clamshellRecoveryPending = false
+                        clamshellRecoveryError = nil
+                        state.clamshellError = nil
+                    }
+                    if !postHeartbeatRuntime.isSleepDisabled, let pendingDisarmError = clamshellDisarmErrorPendingClear {
+                        clamshellDisarmErrorPendingClear = nil
+                        if state.clamshellError == pendingDisarmError {
+                            state.clamshellError = nil
+                        }
+                    }
+                }
+            }
+        }
+
+        let effectiveRuntimeStatus = resolvedRuntimeStatus.map { sample in
+            clamshellRecoveryPending
+                ? sample
+                : ClamshellHelperRuntimeStatus(
+                    isSleepDisabled: state.clamshellArmed,
+                    recoveryPending: false,
+                    recoveryErrorMessage: nil
+                )
+        }
+        let checkError: String?
+        if clamshellRecoveryPending {
+            checkError = state.clamshellError ?? clamshellRecoveryError
+        } else if effectiveRuntimeStatus == nil {
+            checkError = clamshellDisarmErrorPendingClear
+        } else {
+            checkError = nil
+        }
+        latestClamshellGuideCheck = ClamshellAuthGuideCheckResult.evaluate(
+            registrationStatus: status,
+            runtimeStatus: effectiveRuntimeStatus,
+            clamshellError: checkError
+        )
         return decision
     }
 
@@ -505,6 +772,18 @@ public actor DeckBarCoordinator {
     public func heartbeatClamshellLease() async -> Bool {
         guard state.clamshellArmed, state.clamshellRequested, !clamshellTerminating,
               let clamshellBackend else { return false }
+        let decision = ClamshellSafetyController.decision(
+            for: ClamshellSafetyInput(
+                requestedEnabled: state.clamshellRequested,
+                currentlyArmed: state.clamshellArmed,
+                isOnACPower: state.batteryStatus?.isOnACPower ?? false,
+                batteryPercent: state.batteryStatus?.percentage?.value,
+                temperatureCelsius: resolvedClamshellTemperature(),
+                isAppTerminating: clamshellTerminating,
+                watchdogDidExpire: false
+            )
+        )
+        guard decision.armingAllowed, decision.action == .none else { return false }
         return await clamshellBackend.heartbeatClamshellLease(leaseSeconds: 30)
     }
 

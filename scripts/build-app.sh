@@ -213,15 +213,39 @@ if [[ "$SIGN_IDENTITY" != "-" && -n "$SIGN_IDENTITY" ]]; then
     echo "Signing inside-out with local identity: $SIGN_IDENTITY (no Hardened Runtime/timestamp for self-signed cert)"
   fi
   sign_inside_out "$SIGN_IDENTITY" ${EXTRA_SIGN_ARGS[@]+"${EXTRA_SIGN_ARGS[@]}"}
+  HELPER_BIN="$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
   codesign --verify --deep --strict --verbose=2 "$APP_PATH"
-  codesign --verify --strict --verbose=2 "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
+  codesign --verify --strict --verbose=2 "$HELPER_BIN"
+  APP_DR="$(codesign -d -r - "$APP_PATH" 2>&1)"
+  HELPER_DR="$(codesign -d -r - "$HELPER_BIN" 2>&1)"
+  if printf '%s\n' "$APP_DR" | grep -qi 'cdhash'; then
+    echo "error: main app designated requirement unexpectedly depends on cdhash: $APP_DR" >&2
+    exit 1
+  fi
+  if printf '%s\n' "$HELPER_DR" | grep -qi 'cdhash'; then
+    echo "error: helper designated requirement unexpectedly depends on cdhash: $HELPER_DR" >&2
+    exit 1
+  fi
+  HELPER_ID="$(codesign -dv --verbose=4 "$HELPER_BIN" 2>&1 | sed -n 's/^Identifier=//p' | head -1)"
+  if [[ "$HELPER_ID" != "com.deckbar.power-helper" ]]; then
+    echo "error: unexpected helper identifier '${HELPER_ID:-empty}' (expected com.deckbar.power-helper)" >&2
+    exit 1
+  fi
+  if [[ "$SIGN_IDENTITY" == Developer\ ID\ Application:* ]]; then
+    APP_TEAM_ID="$(codesign -dv --verbose=4 "$APP_PATH" 2>&1 | sed -n 's/^TeamIdentifier=//p' | head -1)"
+    HELPER_TEAM_ID="$(codesign -dv --verbose=4 "$HELPER_BIN" 2>&1 | sed -n 's/^TeamIdentifier=//p' | head -1)"
+    if [[ -z "$APP_TEAM_ID" || "$APP_TEAM_ID" == "not set" || "$APP_TEAM_ID" != "$HELPER_TEAM_ID" ]]; then
+      echo "error: TeamIdentifier mismatch between app ('${APP_TEAM_ID:-empty}') and helper ('${HELPER_TEAM_ID:-empty}')" >&2
+      exit 1
+    fi
+  fi
   echo "Built and signed $APP_PATH with identity: $SIGN_IDENTITY"
 else
   echo "WARNING: DECKBAR_SIGN_IDENTITY is not set; falling back to ad-hoc signing."
   echo "WARNING: ad-hoc builds change identity every build, so Microphone/Accessibility permissions and Keychain tokens may need to be re-granted after each update."
   echo "WARNING: run scripts/setup-local-signing.sh for a persistent local identity, or configure a Developer ID certificate (see .github/workflows/release.yml)."
   codesign --force --identifier com.deckbar.power-helper --sign - "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
-  codesign --force --deep --sign - "$APP_PATH"
+  codesign --force --sign - "$APP_PATH"
   codesign --verify --deep --strict --verbose=2 "$APP_PATH"
   codesign --verify --strict --verbose=2 "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
   echo "Built and ad-hoc signed $APP_PATH"
