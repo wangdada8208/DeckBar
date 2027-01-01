@@ -344,9 +344,95 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
             )
         }
     }
+    func testRunSwapCommandRejectsInvalidMachServicesAndPreservesTarget() async throws {
+        let invalidMachSections = [
+            ("missing", ""),
+            ("empty", "<key>MachServices</key><dict/>"),
+            ("wrongOther", "<key>MachServices</key><dict><key>com.deckbar.other</key><true/></dict>"),
+            ("wrongOld", "<key>MachServices</key><dict><key>com.deckbar</key><true/></dict>"),
+            ("nestedDotted", "<key>MachServices</key><dict><key>com</key><dict><key>deckbar</key><dict><key>power-helper</key><true/></dict></dict></dict>"),
+            ("disabledFalse", "<key>MachServices</key><dict><key>com.deckbar.power-helper</key><false/></dict>"),
+            ("integerOne", "<key>MachServices</key><dict><key>com.deckbar.power-helper</key><integer>1</integer></dict>"),
+            ("stringTrue", "<key>MachServices</key><dict><key>com.deckbar.power-helper</key><string>true</string></dict>")
+        ]
+
+        for (name, machSection) in invalidMachSections {
+            let (root, target, incoming) = try await makeAdHocSwapFixture()
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let helperPlistURL = incoming.appendingPathComponent(UpdateInstallPlanner.expectedHelperPlistRelativePath)
+            let plist = makeHelperPlist(
+                label: UpdateInstallPlanner.expectedHelperBundleIdentifier,
+                bundleProgram: UpdateInstallPlanner.expectedHelperRelativePath,
+                associatedIDs: [UpdateInstallPlanner.expectedBundleIdentifier],
+                machServicesXML: machSection
+            )
+            try plist.write(to: helperPlistURL, atomically: true, encoding: .utf8)
+            try await reSignAppInsideOut(incoming, hasHelper: true)
+
+            XCTAssertFalse(MacUpdateInstallerBackend.hasValidPowerHelperBundle(at: incoming), name)
+            XCTAssertFalse(MacUpdateInstallerBackend.passesCodesignVerify(at: incoming, policy: .allowAdHocForTesting), name)
+            XCTAssertEqual(
+                MacUpdateInstallerBackend.runSwapCommand(
+                    ["--swap-staged-app", incoming.path, target.path],
+                    signaturePolicy: .allowAdHocForTesting
+                ),
+                1,
+                name
+            )
+            XCTAssertEqual(
+                try String(contentsOf: target.appendingPathComponent("Contents/Resources/marker.txt"), encoding: .utf8),
+                "original",
+                name
+            )
+        }
+    }
+
+    func testRunSwapCommandAcceptsValidMachServicesBooleanAndDictionary() async throws {
+        let validMachSections = [
+            ("booleanTrue", "<key>MachServices</key><dict><key>com.deckbar.power-helper</key><true/></dict>"),
+            ("dictionary", "<key>MachServices</key><dict><key>com.deckbar.power-helper</key><dict/></dict>")
+        ]
+
+        for (name, machSection) in validMachSections {
+            let (root, target, incoming) = try await makeAdHocSwapFixture()
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let helperPlistURL = incoming.appendingPathComponent(UpdateInstallPlanner.expectedHelperPlistRelativePath)
+            let plist = makeHelperPlist(
+                label: UpdateInstallPlanner.expectedHelperBundleIdentifier,
+                bundleProgram: UpdateInstallPlanner.expectedHelperRelativePath,
+                associatedIDs: [UpdateInstallPlanner.expectedBundleIdentifier],
+                machServicesXML: machSection
+            )
+            try plist.write(to: helperPlistURL, atomically: true, encoding: .utf8)
+            try await reSignAppInsideOut(incoming, hasHelper: true)
+
+            XCTAssertTrue(MacUpdateInstallerBackend.hasValidPowerHelperBundle(at: incoming), name)
+            XCTAssertTrue(MacUpdateInstallerBackend.passesCodesignVerify(at: incoming, policy: .allowAdHocForTesting), name)
+            XCTAssertEqual(
+                MacUpdateInstallerBackend.runSwapCommand(
+                    ["--swap-staged-app", incoming.path, target.path],
+                    signaturePolicy: .allowAdHocForTesting
+                ),
+                0,
+                name
+            )
+            XCTAssertEqual(
+                try String(contentsOf: target.appendingPathComponent("Contents/Resources/marker.txt"), encoding: .utf8),
+                "replacement",
+                name
+            )
+        }
+    }
     #endif
 
-    private func makeHelperPlist(label: String, bundleProgram: String, associatedIDs: [String]) -> String {
+    private func makeHelperPlist(
+        label: String,
+        bundleProgram: String,
+        associatedIDs: [String],
+        machServicesXML: String = "<key>MachServices</key><dict><key>com.deckbar.power-helper</key><true/></dict>"
+    ) -> String {
         let associatedItems = associatedIDs.map { "<string>\($0)</string>" }.joined()
         return """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -355,7 +441,7 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
           <key>Label</key><string>\(label)</string>
           <key>BundleProgram</key><string>\(bundleProgram)</string>
           <key>AssociatedBundleIdentifiers</key><array>\(associatedItems)</array>
-          <key>MachServices</key><dict><key>com.deckbar.power-helper</key><true/></dict>
+          \(machServicesXML)
           <key>RunAtLoad</key><false/>
         </dict></plist>
         """

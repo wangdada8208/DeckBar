@@ -1856,6 +1856,154 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testGuideWithRealPowerHelperStaysPendingWhenDisarmFailsIntoRecoveryThenBecomesReady() async throws {
+        final class SimulatedDisarmGate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var failDisarm = true
+
+            func setFailDisarm(_ value: Bool) {
+                lock.withLock { failDisarm = value }
+            }
+
+            func shouldFailDisarm() -> Bool {
+                lock.withLock { failDisarm }
+            }
+        }
+
+        final class RealPowerHelperBridge: ClamshellBackend, @unchecked Sendable {
+            let gate = SimulatedDisarmGate()
+            let helper: DeckBarPowerHelper
+
+            init() {
+                let gate = self.gate
+                self.helper = DeckBarPowerHelper(
+                    pmsetRunner: { command in
+                        if command.arguments.last == "0", gate.shouldFailDisarm() {
+                            throw DeckBarPowerHelperError.pmsetFailed(terminationStatus: 1)
+                        }
+                    },
+                    pmsetOutputRunner: { _ in
+                        "System-wide power settings:\n SleepDisabled\t\t0\n"
+                    },
+                    recoveryRetryIntervalSeconds: 0.05
+                )
+            }
+
+            func helperStatus() -> ClamshellHelperStatus { .ready }
+
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? {
+                await withCheckedContinuation { continuation in
+                    helper.queryStatus { raw in
+                        let isSleepDisabled = (raw["disableSleepEnabled"] as? NSNumber)?.boolValue ?? false
+                        let recoveryPending = (raw["recoveryPending"] as? NSNumber)?.boolValue ?? false
+                        let recoveryErrorMessage = raw["recoveryError"] as? String
+                        continuation.resume(returning: ClamshellHelperRuntimeStatus(
+                            isSleepDisabled: isSleepDisabled,
+                            recoveryPending: recoveryPending,
+                            recoveryErrorMessage: recoveryErrorMessage
+                        ))
+                    }
+                }
+            }
+
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) {
+                await withCheckedContinuation { continuation in
+                    helper.setDisableSleep(enabled, leaseSeconds: leaseSeconds) { success, message in
+                        continuation.resume(returning: (success, message))
+                    }
+                }
+            }
+
+            func disarmSafely() async -> Bool { false }
+        }
+
+        let bridge = RealPowerHelperBridge()
+        let armed = await bridge.setDisableSleep(true, leaseSeconds: 30)
+        XCTAssertTrue(armed.success)
+
+        let safeSnapshot = SystemSnapshot(
+            timestamp: Date(),
+            cpuTotal: 0.2,
+            cpuPerformanceCores: nil,
+            cpuEfficiencyCores: nil,
+            memoryUsedBytes: 4,
+            memoryTotalBytes: 8,
+            memoryPressure: .normal,
+            diskFreeBytes: 0,
+            diskReadBytesPerSec: 0,
+            diskWriteBytesPerSec: 0,
+            cpuTempCelsius: 42,
+            fanRpm: [],
+            systemPowerWatts: nil,
+            netDownBytesPerSec: 0,
+            netUpBytesPerSec: 0
+        )
+        let quotaHub = AgentQuotaHub(providers: [])
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: MockTelemetryBackend(snapshot: safeSnapshot),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            clamshellBackend: bridge,
+            agentQuotaHub: quotaHub
+        )
+        let model = DeckBarAppModel(
+            coordinator: coordinator,
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier(),
+            openLoginItemsSettingsHandler: {}
+        )
+        let guide = model.makeClamshellGuideController(
+            pollInterval: .milliseconds(25),
+            readyAutoDismissDelay: .milliseconds(150),
+            repositionDelay: .milliseconds(500),
+            enablesPanelWindow: false
+        )
+        model.setClamshellGuidePresenter(guide)
+        model.start()
+        defer {
+            guide.dismiss()
+            model.stop()
+        }
+
+        guide.present(initialStatus: .needsApproval, diagnosticMessage: nil, bundlePath: "/Applications/DeckBar.app")
+
+        for _ in 0..<80 where guide.state.status != .ready {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let runtimeAfterFail = await bridge.helperRuntimeStatus()
+        XCTAssertEqual(runtimeAfterFail?.recoveryPending, true)
+        if case .recovering = guide.state.runtimeHealth {
+        } else {
+            XCTFail("Expected .recovering runtimeHealth, got \(guide.state.runtimeHealth)")
+        }
+        XCTAssertFalse(guide.state.isReady)
+        XCTAssertTrue(guide.hasActivePollingTask)
+        XCTAssertFalse(guide.hasActiveAutoDismissTask)
+        let errorState = await coordinator.state
+        XCTAssertNotNil(errorState.clamshellError)
+
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertTrue(guide.state.isPresented)
+        XCTAssertFalse(guide.state.isReady)
+
+        bridge.gate.setFailDisarm(false)
+        for _ in 0..<120 where !guide.state.isReady {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(guide.state.isReady)
+        XCTAssertEqual(guide.state.runtimeHealth, .healthy)
+        XCTAssertFalse(guide.hasActivePollingTask)
+        XCTAssertTrue(guide.hasActiveAutoDismissTask)
+        let clearedState = await coordinator.state
+        XCTAssertNil(clearedState.clamshellError)
+
+        for _ in 0..<80 where guide.state.isPresented {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(guide.state.isPresented)
+    }
+
+    @MainActor
     func testErrorToastAndPopoverWithClamshellErrorRenderOpaqueAndUnclipped() async throws {
         _ = NSApplication.shared
         let longError = DeckBarErrorFormatter.clamshellInstallFailureMessage(

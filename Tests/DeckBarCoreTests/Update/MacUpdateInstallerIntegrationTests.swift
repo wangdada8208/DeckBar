@@ -209,6 +209,11 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
             case wrongLabel
             case wrongBundleProgram
             case wrongAssociatedID
+            case missingMachServices
+            case wrongMachServiceName
+            case disabledMachService
+            case integerMachServiceValue
+            case nestedDottedMachService
         }
 
         let cases: [(String, Mutation, String)] = [
@@ -216,7 +221,12 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
             ("missingPlist", .missingPlist, "描述文件无效"),
             ("wrongLabel", .wrongLabel, "描述文件无效"),
             ("wrongBundleProgram", .wrongBundleProgram, "描述文件无效"),
-            ("wrongAssociatedID", .wrongAssociatedID, "描述文件无效")
+            ("wrongAssociatedID", .wrongAssociatedID, "描述文件无效"),
+            ("missingMachServices", .missingMachServices, "描述文件无效"),
+            ("wrongMachServiceName", .wrongMachServiceName, "描述文件无效"),
+            ("disabledMachService", .disabledMachService, "描述文件无效"),
+            ("integerMachServiceValue", .integerMachServiceValue, "描述文件无效"),
+            ("nestedDottedMachService", .nestedDottedMachService, "描述文件无效")
         ]
 
         for (name, mutation, expectedSubstring) in cases {
@@ -254,6 +264,41 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
                     label: UpdateInstallPlanner.expectedHelperBundleIdentifier,
                     bundleProgram: UpdateInstallPlanner.expectedHelperRelativePath,
                     associatedIDs: ["com.example.other"]
+                ).write(to: helperPlistURL, atomically: true, encoding: .utf8)
+            case .missingMachServices:
+                try makeHelperPlist(
+                    label: UpdateInstallPlanner.expectedHelperBundleIdentifier,
+                    bundleProgram: UpdateInstallPlanner.expectedHelperRelativePath,
+                    associatedIDs: [UpdateInstallPlanner.expectedBundleIdentifier],
+                    machServicesXML: ""
+                ).write(to: helperPlistURL, atomically: true, encoding: .utf8)
+            case .wrongMachServiceName:
+                try makeHelperPlist(
+                    label: UpdateInstallPlanner.expectedHelperBundleIdentifier,
+                    bundleProgram: UpdateInstallPlanner.expectedHelperRelativePath,
+                    associatedIDs: [UpdateInstallPlanner.expectedBundleIdentifier],
+                    machServicesXML: "<key>MachServices</key><dict><key>com.deckbar.other</key><true/></dict>"
+                ).write(to: helperPlistURL, atomically: true, encoding: .utf8)
+            case .disabledMachService:
+                try makeHelperPlist(
+                    label: UpdateInstallPlanner.expectedHelperBundleIdentifier,
+                    bundleProgram: UpdateInstallPlanner.expectedHelperRelativePath,
+                    associatedIDs: [UpdateInstallPlanner.expectedBundleIdentifier],
+                    machServicesXML: "<key>MachServices</key><dict><key>com.deckbar.power-helper</key><false/></dict>"
+                ).write(to: helperPlistURL, atomically: true, encoding: .utf8)
+            case .integerMachServiceValue:
+                try makeHelperPlist(
+                    label: UpdateInstallPlanner.expectedHelperBundleIdentifier,
+                    bundleProgram: UpdateInstallPlanner.expectedHelperRelativePath,
+                    associatedIDs: [UpdateInstallPlanner.expectedBundleIdentifier],
+                    machServicesXML: "<key>MachServices</key><dict><key>com.deckbar.power-helper</key><integer>1</integer></dict>"
+                ).write(to: helperPlistURL, atomically: true, encoding: .utf8)
+            case .nestedDottedMachService:
+                try makeHelperPlist(
+                    label: UpdateInstallPlanner.expectedHelperBundleIdentifier,
+                    bundleProgram: UpdateInstallPlanner.expectedHelperRelativePath,
+                    associatedIDs: [UpdateInstallPlanner.expectedBundleIdentifier],
+                    machServicesXML: "<key>MachServices</key><dict><key>com</key><dict><key>deckbar</key><dict><key>power-helper</key><true/></dict></dict></dict>"
                 ).write(to: helperPlistURL, atomically: true, encoding: .utf8)
             }
 
@@ -445,7 +490,12 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         return (update, archiveURL, expectedSHA256)
     }
 
-    private func makeHelperPlist(label: String, bundleProgram: String, associatedIDs: [String]) -> String {
+    private func makeHelperPlist(
+        label: String,
+        bundleProgram: String,
+        associatedIDs: [String],
+        machServicesXML: String = "<key>MachServices</key><dict><key>com.deckbar.power-helper</key><true/></dict>"
+    ) -> String {
         let associatedItems = associatedIDs.map { "<string>\($0)</string>" }.joined()
         return """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -455,7 +505,7 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
           <key>Label</key><string>\(label)</string>
           <key>BundleProgram</key><string>\(bundleProgram)</string>
           <key>AssociatedBundleIdentifiers</key><array>\(associatedItems)</array>
-          <key>MachServices</key><dict><key>com.deckbar.power-helper</key><true/></dict>
+          \(machServicesXML)
           <key>RunAtLoad</key><false/>
         </dict>
         </plist>

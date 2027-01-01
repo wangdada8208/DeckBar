@@ -25,6 +25,7 @@ public actor DeckBarCoordinator {
     private var clamshellTerminating = false
     private var clamshellRecoveryPending = false
     private var clamshellRecoveryError: String?
+    private var clamshellDisarmErrorPendingClear: String?
     private var latestClamshellGuideCheck: ClamshellAuthGuideCheckResult?
     public var latestClamshellHelperCheck: ClamshellAuthGuideCheckResult? { latestClamshellGuideCheck }
     private var displayRefreshGeneration = 0
@@ -384,11 +385,20 @@ public actor DeckBarCoordinator {
                 )
                 clamshellRecoveryPending = true
                 clamshellRecoveryError = message
+                clamshellDisarmErrorPendingClear = nil
                 state.clamshellError = message
-            } else if clamshellRecoveryPending {
-                clamshellRecoveryPending = false
-                clamshellRecoveryError = nil
-                state.clamshellError = nil
+            } else {
+                if clamshellRecoveryPending {
+                    clamshellRecoveryPending = false
+                    clamshellRecoveryError = nil
+                    state.clamshellError = nil
+                }
+                if !runtimeStatus.isSleepDisabled, let pendingDisarmError = clamshellDisarmErrorPendingClear {
+                    clamshellDisarmErrorPendingClear = nil
+                    if state.clamshellError == pendingDisarmError {
+                        state.clamshellError = nil
+                    }
+                }
             }
         } else if clamshellRecoveryPending {
             state.clamshellError = state.clamshellError
@@ -412,42 +422,144 @@ public actor DeckBarCoordinator {
         let decision = ClamshellSafetyController.decision(for: input)
         state.clamshellSafetyExplanation = decision.explanation
 
+        enum ClamshellActionFailure {
+            case arm(String)
+            case disarm(String)
+
+            var message: String {
+                switch self {
+                case .arm(let message), .disarm(let message):
+                    return message
+                }
+            }
+        }
+        var actionFailure: ClamshellActionFailure?
+        var shouldRequeryAfterHeartbeatFailure = false
+
         switch decision.action {
         case .none:
-            // Already armed with safety conditions normal: the helper lease
-            // (30s) would otherwise expire and disarm on its own. Renew it;
-            // if renewal fails, fall through to the safety loop next pass.
-            if state.clamshellArmed, state.clamshellRequested, !terminating,
-               await clamshellBackend.heartbeatClamshellLease(leaseSeconds: 30) {
-                clamshellRecoveryPending = false
-                clamshellRecoveryError = nil
-                state.clamshellError = nil
+            if state.clamshellArmed, state.clamshellRequested, !terminating {
+                if await clamshellBackend.heartbeatClamshellLease(leaseSeconds: 30) {
+                    clamshellRecoveryPending = false
+                    clamshellRecoveryError = nil
+                    clamshellDisarmErrorPendingClear = nil
+                    state.clamshellError = nil
+                } else if status == .ready {
+                    shouldRequeryAfterHeartbeatFailure = true
+                }
             }
         case .arm:
             let result = await clamshellBackend.setDisableSleep(true, leaseSeconds: 30)
             state.clamshellArmed = result.success
+            clamshellDisarmErrorPendingClear = nil
             if result.success {
                 clamshellRecoveryPending = false
                 clamshellRecoveryError = nil
-            } else if generation == clamshellRequestGeneration {
-                state.clamshellRequested = false
+                state.clamshellError = nil
+            } else {
+                if generation == clamshellRequestGeneration {
+                    state.clamshellRequested = false
+                }
+                let message = DeckBarErrorFormatter.clamshellFailureMessage(result.errorMessage, arming: true)
+                state.clamshellError = message
+                actionFailure = .arm(message)
             }
-            state.clamshellError = result.success
-                ? nil
-                : DeckBarErrorFormatter.clamshellFailureMessage(result.errorMessage, arming: true)
         case .disarm:
             let result = await clamshellBackend.setDisableSleep(false, leaseSeconds: 30)
             if result.success {
                 state.clamshellArmed = false
                 clamshellRecoveryPending = false
                 clamshellRecoveryError = nil
+                clamshellDisarmErrorPendingClear = nil
                 if generation == clamshellRequestGeneration { state.clamshellRequested = false }
                 state.clamshellError = nil
             } else {
-                state.clamshellError = DeckBarErrorFormatter.clamshellFailureMessage(result.errorMessage, arming: false)
+                let message = DeckBarErrorFormatter.clamshellFailureMessage(result.errorMessage, arming: false)
+                state.clamshellError = message
+                actionFailure = .disarm(message)
             }
         }
-        let effectiveRuntimeStatus = runtimeStatus.map { sample in
+        if let actionFailure {
+            guard status == .ready else {
+                latestClamshellGuideCheck = ClamshellAuthGuideCheckResult.evaluate(
+                    registrationStatus: status,
+                    runtimeStatus: nil,
+                    clamshellError: actionFailure.message
+                )
+                return decision
+            }
+            let postActionRuntime = await clamshellBackend.helperRuntimeStatus()
+            guard generation == clamshellRequestGeneration, terminating == clamshellTerminating else { return nil }
+            if let postActionRuntime {
+                state.clamshellArmed = postActionRuntime.isSleepDisabled
+                if postActionRuntime.recoveryPending {
+                    let recoveryMessage: String
+                    if let rawRecovery = postActionRuntime.recoveryErrorMessage?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !rawRecovery.isEmpty {
+                        recoveryMessage = DeckBarErrorFormatter.clamshellFailureMessage(rawRecovery, arming: false)
+                    } else {
+                        recoveryMessage = actionFailure.message
+                    }
+                    clamshellRecoveryPending = true
+                    clamshellRecoveryError = recoveryMessage
+                    clamshellDisarmErrorPendingClear = nil
+                    state.clamshellError = recoveryMessage
+                    latestClamshellGuideCheck = ClamshellAuthGuideCheckResult.evaluate(
+                        registrationStatus: status,
+                        runtimeStatus: postActionRuntime,
+                        clamshellError: recoveryMessage
+                    )
+                } else {
+                    switch actionFailure {
+                    case .disarm(let message):
+                        clamshellDisarmErrorPendingClear = message
+                        latestClamshellGuideCheck = ClamshellAuthGuideCheckResult(
+                            registrationStatus: status,
+                            runtimeHealth: .recovering(message: message),
+                            diagnosticMessage: message
+                        )
+                    case .arm(let message):
+                        latestClamshellGuideCheck = ClamshellAuthGuideCheckResult(
+                            registrationStatus: status,
+                            runtimeHealth: .unresponsive,
+                            diagnosticMessage: message
+                        )
+                    }
+                }
+            } else {
+                if case .disarm(let message) = actionFailure {
+                    clamshellDisarmErrorPendingClear = message
+                }
+                latestClamshellGuideCheck = ClamshellAuthGuideCheckResult.evaluate(
+                    registrationStatus: status,
+                    runtimeStatus: nil,
+                    clamshellError: actionFailure.message
+                )
+            }
+            return decision
+        }
+
+        var resolvedRuntimeStatus = runtimeStatus
+        if shouldRequeryAfterHeartbeatFailure {
+            let postHeartbeatRuntime = await clamshellBackend.helperRuntimeStatus()
+            guard generation == clamshellRequestGeneration, terminating == clamshellTerminating else { return nil }
+            resolvedRuntimeStatus = postHeartbeatRuntime
+            if let postHeartbeatRuntime {
+                state.clamshellArmed = postHeartbeatRuntime.isSleepDisabled
+                if postHeartbeatRuntime.recoveryPending {
+                    let message = DeckBarErrorFormatter.clamshellFailureMessage(
+                        postHeartbeatRuntime.recoveryErrorMessage,
+                        arming: false
+                    )
+                    clamshellRecoveryPending = true
+                    clamshellRecoveryError = message
+                    clamshellDisarmErrorPendingClear = nil
+                    state.clamshellError = message
+                }
+            }
+        }
+
+        let effectiveRuntimeStatus = resolvedRuntimeStatus.map { sample in
             clamshellRecoveryPending
                 ? sample
                 : ClamshellHelperRuntimeStatus(
@@ -456,10 +568,18 @@ public actor DeckBarCoordinator {
                     recoveryErrorMessage: nil
                 )
         }
+        let checkError: String?
+        if clamshellRecoveryPending {
+            checkError = state.clamshellError ?? clamshellRecoveryError
+        } else if effectiveRuntimeStatus == nil {
+            checkError = clamshellDisarmErrorPendingClear
+        } else {
+            checkError = nil
+        }
         latestClamshellGuideCheck = ClamshellAuthGuideCheckResult.evaluate(
             registrationStatus: status,
             runtimeStatus: effectiveRuntimeStatus,
-            clamshellError: clamshellRecoveryPending ? (state.clamshellError ?? clamshellRecoveryError) : nil
+            clamshellError: checkError
         )
         return decision
     }

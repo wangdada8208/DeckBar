@@ -639,6 +639,287 @@ final class ClamshellHelperRegistrationTests: XCTestCase {
         )
     }
 
+    func testCheckClamshellHelperHealthHandlesDisarmFailureIntoRecoveryThenRecoverySuccess() async {
+        final class DisarmRecoveryBackend: ClamshellBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            private var runtime: ClamshellHelperRuntimeStatus? = ClamshellHelperRuntimeStatus(
+                isSleepDisabled: true,
+                recoveryPending: false
+            )
+            private var nextDisarmResult: (success: Bool, errorMessage: String?) = (false, "pmset 执行失败，退出码 1。")
+            private var postDisarmRuntime: ClamshellHelperRuntimeStatus? = ClamshellHelperRuntimeStatus(
+                isSleepDisabled: false,
+                recoveryPending: true,
+                recoveryErrorMessage: "上次合盖休眠保护尚未完成恢复（pmset 退出码 1），正在自动重试。"
+            )
+
+            func setRuntime(_ newValue: ClamshellHelperRuntimeStatus?) {
+                lock.withLock { runtime = newValue }
+            }
+
+            func helperStatus() -> ClamshellHelperStatus { .ready }
+
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? {
+                lock.withLock { runtime }
+            }
+
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) {
+                lock.withLock {
+                    if !enabled {
+                        runtime = postDisarmRuntime
+                        return nextDisarmResult
+                    }
+                    return (true, nil)
+                }
+            }
+
+            func disarmSafely() async -> Bool { false }
+        }
+
+        let backend = DisarmRecoveryBackend()
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: MockTelemetryBackend(snapshot: SystemSnapshot(
+                timestamp: Date(),
+                cpuTotal: 0.2,
+                cpuPerformanceCores: nil,
+                cpuEfficiencyCores: nil,
+                memoryUsedBytes: 1,
+                memoryTotalBytes: 2,
+                memoryPressure: .normal,
+                diskFreeBytes: 1,
+                diskReadBytesPerSec: 0,
+                diskWriteBytesPerSec: 0,
+                cpuTempCelsius: 45,
+                fanRpm: [],
+                systemPowerWatts: nil,
+                netDownBytesPerSec: 0,
+                netUpBytesPerSec: 0
+            )),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            clamshellBackend: backend
+        )
+
+        let expectedRecoveryMessage = "上次合盖休眠保护尚未完成恢复（pmset 退出码 1），正在自动重试。"
+        let check1 = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(check1.registrationStatus, .ready)
+        XCTAssertEqual(check1.runtimeHealth, .recovering(message: expectedRecoveryMessage))
+        XCTAssertFalse(check1.isReady)
+        XCTAssertEqual(check1.diagnosticMessage, expectedRecoveryMessage)
+        let state1 = await coordinator.state
+        XCTAssertEqual(state1.clamshellError, expectedRecoveryMessage)
+        XCTAssertFalse(state1.clamshellArmed)
+
+        let check2 = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(check2.runtimeHealth, .recovering(message: expectedRecoveryMessage))
+        XCTAssertFalse(check2.isReady)
+
+        backend.setRuntime(nil)
+        let check3 = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(check3.runtimeHealth, .unresponsive)
+        XCTAssertEqual(check3.diagnosticMessage, expectedRecoveryMessage)
+        XCTAssertFalse(check3.isReady)
+
+        backend.setRuntime(ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false))
+        let check4 = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(check4.runtimeHealth, .healthy)
+        XCTAssertTrue(check4.isReady)
+        XCTAssertNil(check4.diagnosticMessage)
+        let state4 = await coordinator.state
+        XCTAssertNil(state4.clamshellError)
+    }
+
+    func testCheckClamshellHelperHealthHandlesDisarmFailureIntoUnresponsiveThenHealthy() async {
+        final class DisarmUnresponsiveBackend: ClamshellBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            private var runtime: ClamshellHelperRuntimeStatus? = ClamshellHelperRuntimeStatus(
+                isSleepDisabled: true,
+                recoveryPending: false
+            )
+
+            func setRuntime(_ newValue: ClamshellHelperRuntimeStatus?) {
+                lock.withLock { runtime = newValue }
+            }
+
+            func helperStatus() -> ClamshellHelperStatus { .ready }
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? { lock.withLock { runtime } }
+
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) {
+                lock.withLock {
+                    if !enabled {
+                        runtime = nil
+                        return (false, "特权助手无响应（5 秒超时）。")
+                    }
+                    return (true, nil)
+                }
+            }
+
+            func disarmSafely() async -> Bool { false }
+        }
+
+        let backend = DisarmUnresponsiveBackend()
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: MockTelemetryBackend(snapshot: SystemSnapshot(
+                timestamp: Date(),
+                cpuTotal: 0.2,
+                cpuPerformanceCores: nil,
+                cpuEfficiencyCores: nil,
+                memoryUsedBytes: 1,
+                memoryTotalBytes: 2,
+                memoryPressure: .normal,
+                diskFreeBytes: 1,
+                diskReadBytesPerSec: 0,
+                diskWriteBytesPerSec: 0,
+                cpuTempCelsius: 45,
+                fanRpm: [],
+                systemPowerWatts: nil,
+                netDownBytesPerSec: 0,
+                netUpBytesPerSec: 0
+            )),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            clamshellBackend: backend
+        )
+
+        let expectedMessage = "特权助手无响应（5 秒超时）。"
+        let check1 = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(check1.runtimeHealth, .unresponsive)
+        XCTAssertFalse(check1.isReady)
+        XCTAssertEqual(check1.diagnosticMessage, expectedMessage)
+        let state1 = await coordinator.state
+        XCTAssertEqual(state1.clamshellError, expectedMessage)
+
+        let check2 = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(check2.runtimeHealth, .unresponsive)
+        XCTAssertFalse(check2.isReady)
+        XCTAssertEqual(check2.diagnosticMessage, expectedMessage)
+
+        backend.setRuntime(ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false))
+        let check3 = await coordinator.checkClamshellHelperHealth()
+        XCTAssertEqual(check3.runtimeHealth, .healthy)
+        XCTAssertTrue(check3.isReady)
+        XCTAssertNil(check3.diagnosticMessage)
+        let state3 = await coordinator.state
+        XCTAssertNil(state3.clamshellError)
+    }
+
+    func testCheckClamshellHelperHealthHandlesDisarmFailureWithoutRecoveryFlagAndDoesNotBlockOnHistoricalArmError() async {
+        final class FlexibleActionBackend: ClamshellBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            var runtime: ClamshellHelperRuntimeStatus?
+            var armResult: (success: Bool, errorMessage: String?) = (false, "系统助手未响应合盖休眠请求，请重试检测或检查登录项授权。")
+            var disarmResult: (success: Bool, errorMessage: String?) = (false, "未能关闭合盖休眠保护，请重试检测或检查系统助手状态。")
+            var postDisarmRuntime: ClamshellHelperRuntimeStatus?
+
+            init(runtime: ClamshellHelperRuntimeStatus?) {
+                self.runtime = runtime
+                self.postDisarmRuntime = runtime
+            }
+
+            func configure(
+                runtime: ClamshellHelperRuntimeStatus?,
+                postDisarmRuntime: ClamshellHelperRuntimeStatus? = nil,
+                disarmResult: (success: Bool, errorMessage: String?)? = nil,
+                armResult: (success: Bool, errorMessage: String?)? = nil
+            ) {
+                lock.withLock {
+                    self.runtime = runtime
+                    if let postDisarmRuntime { self.postDisarmRuntime = postDisarmRuntime }
+                    if let disarmResult { self.disarmResult = disarmResult }
+                    if let armResult { self.armResult = armResult }
+                }
+            }
+
+            func helperStatus() -> ClamshellHelperStatus { .ready }
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? { lock.withLock { runtime } }
+
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) {
+                lock.withLock {
+                    if enabled {
+                        return armResult
+                    }
+                    runtime = postDisarmRuntime
+                    if disarmResult.success {
+                        runtime = ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false)
+                    }
+                    return disarmResult
+                }
+            }
+
+            func disarmSafely() async -> Bool { false }
+        }
+
+        func makeCoordinator(_ backend: FlexibleActionBackend) -> DeckBarCoordinator {
+            DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: MockTelemetryBackend(snapshot: SystemSnapshot(
+                    timestamp: Date(),
+                    cpuTotal: 0.2,
+                    cpuPerformanceCores: nil,
+                    cpuEfficiencyCores: nil,
+                    memoryUsedBytes: 1,
+                    memoryTotalBytes: 2,
+                    memoryPressure: .normal,
+                    diskFreeBytes: 1,
+                    diskReadBytesPerSec: 0,
+                    diskWriteBytesPerSec: 0,
+                    cpuTempCelsius: 45,
+                    fanRpm: [],
+                    systemPowerWatts: nil,
+                    netDownBytesPerSec: 0,
+                    netUpBytesPerSec: 0
+                )),
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                clamshellBackend: backend
+            )
+        }
+
+        let disarmError = "未能关闭合盖休眠保护，请重试检测或检查系统助手状态。"
+        let backendA = FlexibleActionBackend(runtime: ClamshellHelperRuntimeStatus(isSleepDisabled: true, recoveryPending: false))
+        let coordinatorA = makeCoordinator(backendA)
+        let checkA1 = await coordinatorA.checkClamshellHelperHealth()
+        XCTAssertEqual(checkA1.runtimeHealth, .recovering(message: disarmError))
+        XCTAssertFalse(checkA1.isReady)
+        XCTAssertEqual(checkA1.diagnosticMessage, disarmError)
+        backendA.configure(
+            runtime: ClamshellHelperRuntimeStatus(isSleepDisabled: true, recoveryPending: false),
+            disarmResult: (true, nil)
+        )
+        let checkA2 = await coordinatorA.checkClamshellHelperHealth()
+        XCTAssertEqual(checkA2.runtimeHealth, .healthy)
+        XCTAssertTrue(checkA2.isReady)
+        let stateA2 = await coordinatorA.state
+        XCTAssertNil(stateA2.clamshellError)
+
+        let backendB = FlexibleActionBackend(runtime: ClamshellHelperRuntimeStatus(isSleepDisabled: true, recoveryPending: false))
+        backendB.configure(
+            runtime: ClamshellHelperRuntimeStatus(isSleepDisabled: true, recoveryPending: false),
+            postDisarmRuntime: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false)
+        )
+        let coordinatorB = makeCoordinator(backendB)
+        let checkB1 = await coordinatorB.checkClamshellHelperHealth()
+        XCTAssertEqual(checkB1.runtimeHealth, .recovering(message: disarmError))
+        XCTAssertFalse(checkB1.isReady)
+        let checkB2 = await coordinatorB.checkClamshellHelperHealth()
+        XCTAssertEqual(checkB2.runtimeHealth, .healthy)
+        XCTAssertTrue(checkB2.isReady)
+        let stateB2 = await coordinatorB.state
+        XCTAssertNil(stateB2.clamshellError)
+
+        let backendC = FlexibleActionBackend(runtime: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false))
+        let coordinatorC = makeCoordinator(backendC)
+        await coordinatorC.setClamshellEnabled(true)
+        let failedArmCheck = await coordinatorC.latestClamshellHelperCheck
+        XCTAssertEqual(failedArmCheck?.isReady, false)
+        let failedArmState = await coordinatorC.state
+        XCTAssertNotNil(failedArmState.clamshellError)
+
+        let recoveredCheck = await coordinatorC.checkClamshellHelperHealth()
+        XCTAssertEqual(recoveredCheck.runtimeHealth, .healthy)
+        XCTAssertTrue(recoveredCheck.isReady)
+        XCTAssertNil(recoveredCheck.diagnosticMessage)
+    }
+
     private func tryUnwrapMessage(_ value: String?, file: StaticString = #filePath, line: UInt = #line) -> String {
         guard let value else {
             XCTFail("Expected diagnostic message", file: file, line: line)
