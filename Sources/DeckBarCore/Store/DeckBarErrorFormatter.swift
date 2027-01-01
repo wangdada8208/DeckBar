@@ -75,17 +75,6 @@ public enum DeckBarErrorFormatter {
     }
 
     public static func clamshellInstallFailureMessage(for error: Error) -> String {
-        if case let ClamshellHelperRegistrationError.reregistrationFailed(unregisterError, registerError) = error {
-            let registerCode = (registerError as NSError).code
-            if let unregisterError {
-                let unregisterCode = (unregisterError as NSError).code
-                return "重新注册合盖运行助手失败（注销错误码 \(unregisterCode)，注册错误码 \(registerCode)）。请在“系统设置 → 通用 → 登录项与扩展 → 允许在后台”中检查 DeckBar，或重启后重试。"
-            }
-            if isClamshellApprovalRequiredError(registerError) {
-                return "重新注册合盖运行助手未生效（系统仍拒绝批准，错误码 \(registerCode)）。请在“系统设置 → 通用 → 登录项与扩展 → 允许在后台”中开启 DeckBar，或确认应用位于“应用程序”目录后重试。"
-            }
-            return "重新注册合盖运行助手失败（错误码 \(registerCode)）。请在“系统设置 → 通用 → 登录项与扩展 → 允许在后台”中检查 DeckBar，或重启后重试。"
-        }
         if isClamshellApprovalRequiredError(error) {
             return "系统未允许注册合盖运行助手。请确认 DeckBar 位于“应用程序”目录，并在“系统设置 → 通用 → 登录项与扩展 → 允许在后台”中开启 DeckBar；如曾覆盖安装旧版，请重启或重置后台项后重试。"
         }

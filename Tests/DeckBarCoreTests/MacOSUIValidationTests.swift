@@ -231,9 +231,31 @@ final class AppModelLifecycleTests: XCTestCase {
             func disarmSafely() async -> Bool { true }
         }
 
+        @MainActor
+        final class RecordingGuidePresenter: ClamshellAuthGuidePresenting {
+            struct Presentation: Equatable {
+                let status: ClamshellHelperStatus
+                let diagnosticMessage: String?
+                let bundlePath: String
+            }
+
+            var presentations: [Presentation] = []
+            var dismissCount = 0
+
+            func present(initialStatus: ClamshellHelperStatus, diagnosticMessage: String?, bundlePath: String) {
+                presentations.append(Presentation(status: initialStatus, diagnosticMessage: diagnosticMessage, bundlePath: bundlePath))
+            }
+
+            func dismiss() {
+                dismissCount += 1
+            }
+        }
+
         let quotaHub = AgentQuotaHub(providers: [])
         let clamshell = GatedStubClamshellBackend(status: .notInstalled, installResult: .needsApproval)
+        let guidePresenter = RecordingGuidePresenter()
         var openedLoginItemsCount = 0
+        var closePopoverCount = 0
         let model = DeckBarAppModel(
             coordinator: DeckBarCoordinator(
                 displayBackend: MockDisplayBackend(displays: []),
@@ -244,8 +266,11 @@ final class AppModelLifecycleTests: XCTestCase {
             ),
             agentQuotaHub: quotaHub,
             quotaNotifier: UITestQuotaNotifier(),
-            openLoginItemsSettingsHandler: { openedLoginItemsCount += 1 }
+            openLoginItemsSettingsHandler: { openedLoginItemsCount += 1 },
+            clamshellGuidePresenter: guidePresenter,
+            appBundlePath: "/Applications/DeckBar.app"
         )
+        model.onRequestClosePopover = { closePopoverCount += 1 }
         model.start()
         defer {
             clamshell.releaseFirstStatus.signal()
@@ -266,18 +291,35 @@ final class AppModelLifecycleTests: XCTestCase {
         XCTAssertEqual(model.clamshellHelperStatus, .needsApproval)
         XCTAssertNil(model.errorMessage)
         XCTAssertEqual(openedLoginItemsCount, 1)
+        XCTAssertEqual(closePopoverCount, 1)
+        XCTAssertEqual(guidePresenter.presentations.count, 1)
+        XCTAssertEqual(guidePresenter.presentations.first?.status, .needsApproval)
+        XCTAssertNil(guidePresenter.presentations.first?.diagnosticMessage)
+        XCTAssertEqual(guidePresenter.presentations.first?.bundlePath, "/Applications/DeckBar.app")
     }
 
     @MainActor
-    func testInstallClamshellHelperReregisterFailureShowsDiagnosticAndKeepsNeedsApproval() async throws {
-        final class FailingReregisterClamshellBackend: ClamshellBackend, @unchecked Sendable {
-            func helperStatus() -> ClamshellHelperStatus { .needsApproval }
+    func testInstallClamshellHelperEPERMStayingNotInstalledOpensLoginItemsAndGuide() async throws {
+        @MainActor
+        final class RecordingGuidePresenter: ClamshellAuthGuidePresenting {
+            var presentations: [(ClamshellHelperStatus, String?, String)] = []
+            func present(initialStatus: ClamshellHelperStatus, diagnosticMessage: String?, bundlePath: String) {
+                presentations.append((initialStatus, diagnosticMessage, bundlePath))
+            }
+            func dismiss() {}
+        }
+
+        final class EPERMNotInstalledBackend: ClamshellBackend, @unchecked Sendable {
+            func helperStatus() -> ClamshellHelperStatus { .notInstalled }
 
             func installHelper() -> ClamshellHelperStatus {
-                ClamshellHelperRegistration.install(
-                    status: { .needsApproval },
-                    register: { throw NSError(domain: NSPOSIXErrorDomain, code: 22, userInfo: nil) },
-                    unregister: { throw NSError(domain: NSPOSIXErrorDomain, code: 5, userInfo: nil) }
+                installHelperOutcome().status
+            }
+
+            func installHelperOutcome() -> ClamshellHelperInstallOutcome {
+                ClamshellHelperRegistration.installOutcome(
+                    status: { .notInstalled },
+                    register: { throw NSError(domain: NSPOSIXErrorDomain, code: 1, userInfo: nil) }
                 )
             }
 
@@ -286,6 +328,72 @@ final class AppModelLifecycleTests: XCTestCase {
         }
 
         let quotaHub = AgentQuotaHub(providers: [])
+        let guidePresenter = RecordingGuidePresenter()
+        var openedLoginItemsCount = 0
+        let model = DeckBarAppModel(
+            coordinator: DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                clamshellBackend: EPERMNotInstalledBackend(),
+                agentQuotaHub: quotaHub
+            ),
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier(),
+            openLoginItemsSettingsHandler: { openedLoginItemsCount += 1 },
+            clamshellGuidePresenter: guidePresenter,
+            appBundlePath: "/Users/alice/Downloads/DeckBar.app"
+        )
+        model.start()
+        defer { model.stop() }
+
+        model.installClamshellHelper()
+        for _ in 0..<50 where openedLoginItemsCount == 0 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        XCTAssertEqual(model.clamshellHelperStatus, .notInstalled)
+        XCTAssertEqual(openedLoginItemsCount, 1)
+        XCTAssertEqual(guidePresenter.presentations.count, 1)
+        XCTAssertEqual(guidePresenter.presentations.first?.0, .notInstalled)
+        XCTAssertEqual(guidePresenter.presentations.first?.2, "/Users/alice/Downloads/DeckBar.app")
+        let message = try XCTUnwrap(model.errorMessage)
+        XCTAssertEqual(guidePresenter.presentations.first?.1, message)
+        XCTAssertTrue(message.contains("登录项与扩展"))
+        XCTAssertFalse(message.lowercased().contains("operation not permitted"))
+    }
+
+    @MainActor
+    func testInstallClamshellHelperReregisterFailureShowsDiagnosticAndKeepsNeedsApproval() async throws {
+        @MainActor
+        final class RecordingGuidePresenter: ClamshellAuthGuidePresenting {
+            var presentCount = 0
+            func present(initialStatus: ClamshellHelperStatus, diagnosticMessage: String?, bundlePath: String) {
+                presentCount += 1
+            }
+            func dismiss() {}
+        }
+
+        final class FailingReregisterClamshellBackend: ClamshellBackend, @unchecked Sendable {
+            func helperStatus() -> ClamshellHelperStatus { .needsApproval }
+
+            func installHelper() -> ClamshellHelperStatus {
+                installHelperOutcome().status
+            }
+
+            func installHelperOutcome() -> ClamshellHelperInstallOutcome {
+                ClamshellHelperRegistration.installOutcome(
+                    status: { .needsApproval },
+                    register: { throw NSError(domain: NSPOSIXErrorDomain, code: 22, userInfo: nil) }
+                )
+            }
+
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) { (false, nil) }
+            func disarmSafely() async -> Bool { true }
+        }
+
+        let quotaHub = AgentQuotaHub(providers: [])
+        let guidePresenter = RecordingGuidePresenter()
         var openedLoginItemsCount = 0
         let model = DeckBarAppModel(
             coordinator: DeckBarCoordinator(
@@ -297,7 +405,8 @@ final class AppModelLifecycleTests: XCTestCase {
             ),
             agentQuotaHub: quotaHub,
             quotaNotifier: UITestQuotaNotifier(),
-            openLoginItemsSettingsHandler: { openedLoginItemsCount += 1 }
+            openLoginItemsSettingsHandler: { openedLoginItemsCount += 1 },
+            clamshellGuidePresenter: guidePresenter
         )
         model.start()
         defer { model.stop() }
@@ -309,8 +418,8 @@ final class AppModelLifecycleTests: XCTestCase {
 
         XCTAssertEqual(model.clamshellHelperStatus, .needsApproval)
         XCTAssertEqual(openedLoginItemsCount, 0)
+        XCTAssertEqual(guidePresenter.presentCount, 0)
         let message = try XCTUnwrap(model.errorMessage)
-        XCTAssertTrue(message.contains("5"))
         XCTAssertTrue(message.contains("22"))
         XCTAssertTrue(message.contains("登录项与扩展"))
         XCTAssertFalse(message.lowercased().contains("operation not permitted"))
@@ -1015,6 +1124,179 @@ final class ProPromptGatingTests: XCTestCase {
             XCTAssertEqual(size.width, DeckBarTheme.windowWidth, accuracy: 0.5)
             XCTAssertEqual(size.height, expectedHeight, accuracy: 0.5)
             XCTAssertLessThanOrEqual(size.height, DeckBarTheme.maximumWindowHeight)
+        }
+    }
+}
+
+final class ClamshellAuthGuideControllerTests: XCTestCase {
+    @MainActor
+    func testPollingDetectsReadyCancelsTimerAndAutoDismisses() async throws {
+        var checkCount = 0
+        var readyCallbackCount = 0
+        let controller = ClamshellAuthGuideController(
+            checkStatus: {
+                checkCount += 1
+                return checkCount >= 2 ? .ready : .needsApproval
+            },
+            openSystemSettings: {},
+            onReadyDetected: { readyCallbackCount += 1 },
+            pollInterval: .milliseconds(30),
+            readyAutoDismissDelay: .milliseconds(60),
+            repositionDelay: .milliseconds(500),
+            enablesPanelWindow: false
+        )
+
+        controller.present(initialStatus: .needsApproval, diagnosticMessage: nil, bundlePath: "/Applications/DeckBar.app")
+        XCTAssertTrue(controller.state.isPresented)
+        XCTAssertTrue(controller.hasActivePollingTask)
+
+        for _ in 0..<40 where !controller.state.isReady {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertTrue(controller.state.isReady)
+        XCTAssertEqual(readyCallbackCount, 1)
+        XCTAssertFalse(controller.hasActivePollingTask)
+        XCTAssertTrue(controller.hasActiveAutoDismissTask)
+
+        for _ in 0..<40 where controller.state.isPresented {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertFalse(controller.state.isPresented)
+        XCTAssertFalse(controller.hasActivePollingTask)
+        XCTAssertFalse(controller.hasActiveAutoDismissTask)
+        XCTAssertEqual(checkCount, 2)
+    }
+
+    @MainActor
+    func testDismissAndRepresentCancelPreviousPollingWithoutLeak() async throws {
+        var checkCount = 0
+        let controller = ClamshellAuthGuideController(
+            checkStatus: {
+                checkCount += 1
+                return .needsApproval
+            },
+            openSystemSettings: {},
+            onReadyDetected: {},
+            pollInterval: .milliseconds(25),
+            readyAutoDismissDelay: .milliseconds(50),
+            repositionDelay: .milliseconds(500),
+            enablesPanelWindow: false
+        )
+
+        controller.present(initialStatus: .notInstalled, diagnosticMessage: "需批准", bundlePath: "/Users/alice/Downloads/DeckBar.app")
+        XCTAssertNotNil(controller.state.locationBlockerMessage)
+        XCTAssertTrue(controller.hasActivePollingTask)
+
+        controller.present(initialStatus: .needsApproval, diagnosticMessage: nil, bundlePath: "/Applications/DeckBar.app")
+        XCTAssertNil(controller.state.locationBlockerMessage)
+        XCTAssertTrue(controller.hasActivePollingTask)
+
+        for _ in 0..<40 where checkCount == 0 {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertGreaterThanOrEqual(checkCount, 1)
+
+        controller.dismiss()
+        let countAtDismiss = checkCount
+        XCTAssertFalse(controller.state.isPresented)
+        XCTAssertFalse(controller.hasActivePollingTask)
+        XCTAssertFalse(controller.hasActiveAutoDismissTask)
+
+        try await Task.sleep(for: .milliseconds(90))
+        XCTAssertEqual(checkCount, countAtDismiss)
+    }
+
+    @MainActor
+    func testErrorToastAndPopoverWithClamshellErrorRenderOpaqueAndUnclipped() async throws {
+        _ = NSApplication.shared
+        let longError = DeckBarErrorFormatter.clamshellInstallFailureMessage(
+            for: NSError(domain: NSPOSIXErrorDomain, code: 1, userInfo: nil)
+        )
+        let toastWidth = DeckBarTheme.windowWidth - DeckBarTheme.outerPadding * 2
+
+        for (appearanceName, scheme) in [(NSAppearance.Name.darkAqua, ColorScheme.dark), (.aqua, .light)] {
+            let toast = ErrorToast(message: longError, dismiss: {})
+                .environment(\.colorScheme, scheme)
+                .frame(width: toastWidth)
+            let toastHosting = NSHostingView(rootView: toast)
+            toastHosting.appearance = try XCTUnwrap(NSAppearance(named: appearanceName))
+            toastHosting.frame = NSRect(x: 0, y: 0, width: toastWidth, height: 1)
+            toastHosting.layoutSubtreeIfNeeded()
+            let toastSize = toastHosting.fittingSize
+            XCTAssertLessThanOrEqual(toastSize.width, toastWidth + 0.5)
+            XCTAssertGreaterThanOrEqual(toastSize.height, 64)
+            toastHosting.frame = NSRect(x: 0, y: 0, width: toastWidth, height: toastSize.height)
+            toastHosting.layoutSubtreeIfNeeded()
+            let toastBitmap = try XCTUnwrap(toastHosting.bitmapImageRepForCachingDisplay(in: toastHosting.bounds))
+            toastHosting.cacheDisplay(in: toastHosting.bounds, to: toastBitmap)
+            let centerPixel = try XCTUnwrap(toastBitmap.colorAt(x: toastBitmap.pixelsWide / 2, y: toastBitmap.pixelsHigh / 2))
+            XCTAssertEqual(centerPixel.alphaComponent, 1.0, accuracy: 0.02, "ErrorToast surface must be opaque")
+
+            let model = makeUIModel(isGateEnforced: false)
+            model.errorMessage = longError
+            var preferredHeight: CGFloat = 0
+            let popover = DeckBarPopoverView(
+                model: model,
+                initialSurface: .main,
+                initialTab: .display,
+                initialQuickPanel: .clamshell
+            ) { preferredHeight = $0 }
+            .environment(\.colorScheme, scheme)
+            let popoverHosting = NSHostingView(rootView: popover)
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: DeckBarTheme.windowWidth, height: DeckBarTheme.maximumWindowHeight),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.appearance = try XCTUnwrap(NSAppearance(named: appearanceName))
+            window.contentView = popoverHosting
+            defer { window.close() }
+            for _ in 0..<25 {
+                popoverHosting.layoutSubtreeIfNeeded()
+                if abs(popoverHosting.fittingSize.height - preferredHeight) <= 0.5 { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertEqual(popoverHosting.fittingSize.width, DeckBarTheme.windowWidth, accuracy: 0.5)
+            XCTAssertEqual(popoverHosting.fittingSize.height, preferredHeight, accuracy: 0.5)
+            XCTAssertLessThanOrEqual(popoverHosting.fittingSize.height, DeckBarTheme.maximumWindowHeight)
+        }
+    }
+
+    @MainActor
+    func testGuideViewPendingWithBlockerAndReadyFitAndRenderPixels() throws {
+        _ = NSApplication.shared
+        let states: [ClamshellAuthGuideState] = [
+            ClamshellAuthGuideState(
+                status: .notInstalled,
+                diagnosticMessage: "系统未允许注册合盖运行助手。",
+                locationBlockerMessage: ClamshellGuideDiagnostics.installLocationBlocker(bundlePath: "/Users/alice/Downloads/DeckBar.app")
+            ),
+            ClamshellAuthGuideState(status: .ready)
+        ]
+
+        for guideState in states {
+            let view = ClamshellAuthGuideView(
+                state: guideState,
+                onOpenSettings: {},
+                onRetry: {},
+                onDismiss: {}
+            )
+            .environment(\.colorScheme, .dark)
+            let hosting = NSHostingView(rootView: view)
+            hosting.appearance = try XCTUnwrap(NSAppearance(named: .darkAqua))
+            hosting.frame = NSRect(x: 0, y: 0, width: ClamshellAuthGuideView.panelWidth, height: 1)
+            hosting.layoutSubtreeIfNeeded()
+            let size = hosting.fittingSize
+            XCTAssertEqual(size.width, ClamshellAuthGuideView.panelWidth, accuracy: 0.5)
+            XCTAssertGreaterThan(size.height, 140)
+            hosting.frame = NSRect(x: 0, y: 0, width: size.width, height: size.height)
+            hosting.layoutSubtreeIfNeeded()
+            let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+            let centerPixel = try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2))
+            XCTAssertGreaterThan(centerPixel.alphaComponent, 0.95)
         }
     }
 }

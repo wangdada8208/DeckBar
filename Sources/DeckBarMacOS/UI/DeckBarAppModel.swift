@@ -84,6 +84,8 @@ final class DeckBarAppModel {
     private let coordinator: DeckBarCoordinator
     private let startupDisplayBackend: MacDisplayBackend?
     private let openLoginItemsSettingsHandler: @MainActor () -> Void
+    @ObservationIgnored private var clamshellGuidePresenter: (any ClamshellAuthGuidePresenting)?
+    @ObservationIgnored private let appBundlePath: String
     private let updateService: AppUpdaterService
     private let enablesLiveHardwareMonitors: Bool
     private let polling = MacPollingScheduler()
@@ -242,11 +244,14 @@ final class DeckBarAppModel {
         enablesLiveHardwareMonitors: Bool = false,
         processInspector: (any ProcessInspecting)? = nil,
         licenseController: MacLicenseController? = nil,
-        openLoginItemsSettingsHandler: (@MainActor () -> Void)? = nil
+        openLoginItemsSettingsHandler: (@MainActor () -> Void)? = nil,
+        clamshellGuidePresenter: (any ClamshellAuthGuidePresenting)? = nil,
+        appBundlePath: String? = nil
     ) {
         self.coordinator = coordinator
         self.startupDisplayBackend = startupDisplayBackend
         self.openLoginItemsSettingsHandler = openLoginItemsSettingsHandler ?? { SMAppService.openSystemSettingsLoginItems() }
+        self.appBundlePath = appBundlePath ?? Bundle.main.bundlePath
         self.agentQuotaHub = agentQuotaHub
         self.quotaNotifier = quotaNotifier
         self.updateService = updateService ?? Self.makeDefaultUpdateService()
@@ -289,6 +294,25 @@ final class DeckBarAppModel {
         }
         protectionIndicator.onAuthorizationSucceeded = { [weak self] in
             self?.onRequestOpenPopover?()
+        }
+        if let clamshellGuidePresenter {
+            self.clamshellGuidePresenter = clamshellGuidePresenter
+        } else if enablesLiveHardwareMonitors {
+            self.clamshellGuidePresenter = ClamshellAuthGuideController(
+                checkStatus: { [weak self] in
+                    guard let self else { return .notInstalled }
+                    _ = await self.coordinator.evaluateClamshellSafety()
+                    await self.publishState()
+                    return self.clamshellHelperStatus ?? .notInstalled
+                },
+                openSystemSettings: { [weak self] in
+                    self?.openLoginItemsSettings()
+                },
+                onReadyDetected: { [weak self] in
+                    self?.errorMessage = nil
+                    self?.clamshellError = nil
+                }
+            )
         }
     }
 
@@ -362,6 +386,7 @@ final class DeckBarAppModel {
         sessionInactive = false
         airPodsHighStereo.stop()
         protectionIndicator.stop()
+        clamshellGuidePresenter?.dismiss()
         processDrilldown.stop()
         updateConfigurationTask?.cancel()
         updateConfigurationTask = nil
@@ -383,6 +408,7 @@ final class DeckBarAppModel {
     }
 
     func dismissUIForTermination() {
+        clamshellGuidePresenter?.dismiss()
         if let onForceClosePopoverForTermination {
             onForceClosePopoverForTermination()
         } else {
@@ -611,20 +637,45 @@ final class DeckBarAppModel {
 
     func installClamshellHelper() {
         spawn {
-            let result = await coordinator.installClamshellHelper()
+            guard let outcome = await coordinator.installClamshellHelperOutcome() else {
+                await publishState()
+                return
+            }
             await publishState()
-            switch result {
+            switch outcome.status {
             case .ready:
                 errorMessage = nil
+                clamshellGuidePresenter?.dismiss()
             case .needsApproval:
                 errorMessage = nil
-                openLoginItemsSettings()
+                openClamshellApprovalGuide(initialStatus: .needsApproval, diagnosticMessage: nil)
+            case .notInstalled:
+                if outcome.requiresSystemApprovalGuide {
+                    openClamshellApprovalGuide(initialStatus: .notInstalled, diagnosticMessage: outcome.diagnosticMessage)
+                }
             case .unavailable(let message):
                 errorMessage = message
-            case .notInstalled, .none:
-                break
+                if outcome.requiresSystemApprovalGuide {
+                    openClamshellApprovalGuide(
+                        initialStatus: clamshellHelperStatus ?? .notInstalled,
+                        diagnosticMessage: message
+                    )
+                }
             }
         }
+    }
+
+    func openClamshellApprovalGuide(
+        initialStatus: ClamshellHelperStatus? = nil,
+        diagnosticMessage: String? = nil
+    ) {
+        onRequestClosePopover?()
+        openLoginItemsSettings()
+        clamshellGuidePresenter?.present(
+            initialStatus: initialStatus ?? clamshellHelperStatus ?? .notInstalled,
+            diagnosticMessage: diagnosticMessage,
+            bundlePath: appBundlePath
+        )
     }
 
     func openLoginItemsSettings() {

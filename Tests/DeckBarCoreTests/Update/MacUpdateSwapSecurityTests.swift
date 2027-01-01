@@ -215,6 +215,72 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
         #endif
     }
 
+    func testHelperCodesignVerifyArgumentsEnforcesHelperIdentifierAndTeamID() throws {
+        let appURL = URL(fileURLWithPath: "/tmp/DeckBar.app", isDirectory: true)
+        let expectedHelperURL = appURL.appendingPathComponent("Contents/Library/LaunchDaemons/com.deckbar.power-helper")
+        let expectedRequirement = try XCTUnwrap(
+            MacUpdateInstallerBackend.designatedRequirement(
+                teamIdentifier: "T97J93Q237",
+                bundleIdentifier: "com.deckbar.power-helper"
+            )
+        )
+        XCTAssertTrue(expectedRequirement.contains("identifier \"com.deckbar.power-helper\""))
+        XCTAssertTrue(expectedRequirement.contains("certificate leaf[subject.OU] = \"T97J93Q237\""))
+
+        let args = try XCTUnwrap(
+            MacUpdateInstallerBackend.helperCodesignVerifyArguments(
+                for: appURL,
+                policy: .strictDeveloperID(expectedTeamIdentifier: "T97J93Q237")
+            )
+        )
+        XCTAssertEqual(args, ["--verify", "--strict", "-R", "=\(expectedRequirement)", expectedHelperURL.path])
+
+        XCTAssertNil(
+            MacUpdateInstallerBackend.helperCodesignVerifyArguments(
+                for: appURL,
+                policy: .strictDeveloperID(expectedTeamIdentifier: "not set")
+            )
+        )
+    }
+
+    #if DEBUG
+    func testPassesCodesignVerifyRejectsTamperedNestedHelper() async throws {
+        let (root, _, incoming) = try await makeAdHocSwapFixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let launchDaemonsDir = incoming.appendingPathComponent("Contents/Library/LaunchDaemons", isDirectory: true)
+        try FileManager.default.createDirectory(at: launchDaemonsDir, withIntermediateDirectories: true)
+        let helperURL = launchDaemonsDir.appendingPathComponent("com.deckbar.power-helper")
+        let sourceURL = root.appendingPathComponent("helper.c")
+        try "int main(void) { return 0; }\n".write(to: sourceURL, atomically: true, encoding: .utf8)
+        let compile = try await MacCommandRunner.run(
+            executablePath: "/usr/bin/clang",
+            arguments: [sourceURL.path, "-o", helperURL.path],
+            timeout: .seconds(30)
+        )
+        XCTAssertEqual(compile.terminationStatus, 0)
+
+        let signHelper = try await MacCommandRunner.run(
+            executablePath: "/usr/bin/codesign",
+            arguments: ["--force", "--identifier", "com.deckbar.power-helper", "--sign", "-", "--timestamp=none", helperURL.path],
+            timeout: .seconds(30)
+        )
+        XCTAssertEqual(signHelper.terminationStatus, 0)
+        let signApp = try await MacCommandRunner.run(
+            executablePath: "/usr/bin/codesign",
+            arguments: ["--force", "--sign", "-", "--timestamp=none", incoming.path],
+            timeout: .seconds(30)
+        )
+        XCTAssertEqual(signApp.terminationStatus, 0)
+
+        XCTAssertTrue(MacUpdateInstallerBackend.passesCodesignVerify(at: incoming, policy: .allowAdHocForTesting))
+
+        let tamperedData = try Data(contentsOf: helperURL) + Data([0xDE, 0xAD, 0xBE, 0xEF])
+        try tamperedData.write(to: helperURL)
+        XCTAssertFalse(MacUpdateInstallerBackend.passesCodesignVerify(at: incoming, policy: .allowAdHocForTesting))
+    }
+    #endif
+
     private func makeAdHocSwapFixture() async throws -> (root: URL, target: URL, incoming: URL) {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("DeckBarSwapCodeSignTest-\(UUID().uuidString)", isDirectory: true)

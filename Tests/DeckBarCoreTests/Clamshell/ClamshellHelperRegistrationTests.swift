@@ -20,9 +20,8 @@ final class ClamshellHelperRegistrationTests: XCTestCase {
     func testRegisterThrowingEPERMWhileEnteringNeedsApprovalReturnsNeedsApproval() {
         var currentStatus: ClamshellHelperStatus = .notInstalled
         var registerCalls = 0
-        var unregisterCalls = 0
 
-        let result = ClamshellHelperRegistration.install(
+        let outcome = ClamshellHelperRegistration.installOutcome(
             status: { currentStatus },
             register: {
                 registerCalls += 1
@@ -32,116 +31,121 @@ final class ClamshellHelperRegistrationTests: XCTestCase {
                     code: 1,
                     userInfo: [NSLocalizedDescriptionKey: "The operation couldn't be completed. Operation not permitted"]
                 )
-            },
-            unregister: { unregisterCalls += 1 }
-        )
-
-        XCTAssertEqual(result, .needsApproval)
-        XCTAssertEqual(registerCalls, 1)
-        XCTAssertEqual(unregisterCalls, 0)
-    }
-
-    func testRegisterWhileNeedsApprovalUnregistersThenReregistersWithoutSurfacingEPERM() {
-        var currentStatus: ClamshellHelperStatus = .needsApproval
-        var events: [String] = []
-
-        let result = ClamshellHelperRegistration.install(
-            status: { currentStatus },
-            register: {
-                events.append("register")
-                currentStatus = .needsApproval
-                throw NSError(domain: NSPOSIXErrorDomain, code: 1, userInfo: nil)
-            },
-            unregister: {
-                events.append("unregister")
-                currentStatus = .notInstalled
             }
         )
 
-        XCTAssertEqual(result, .needsApproval)
-        XCTAssertEqual(events, ["unregister", "register"])
+        XCTAssertEqual(outcome.status, .needsApproval)
+        XCTAssertTrue(outcome.requiresSystemApprovalGuide)
+        XCTAssertNil(outcome.diagnosticMessage)
+        XCTAssertEqual(registerCalls, 1)
+    }
+
+    func testRegisterWhileNeedsApprovalDoesNotUnregisterAndRequestsGuideOnEPERM() {
+        var registerCalls = 0
+
+        let outcome = ClamshellHelperRegistration.installOutcome(
+            status: { .needsApproval },
+            register: {
+                registerCalls += 1
+                throw NSError(domain: NSPOSIXErrorDomain, code: 1, userInfo: nil)
+            }
+        )
+
+        XCTAssertEqual(outcome.status, .needsApproval)
+        XCTAssertTrue(outcome.requiresSystemApprovalGuide)
+        XCTAssertNil(outcome.diagnosticMessage)
+        XCTAssertEqual(registerCalls, 1)
     }
 
     func testReregisterFromNeedsApprovalCanTransitionToReady() {
         var currentStatus: ClamshellHelperStatus = .needsApproval
-        var events: [String] = []
+        var registerCalls = 0
 
-        let result = ClamshellHelperRegistration.install(
+        let outcome = ClamshellHelperRegistration.installOutcome(
             status: { currentStatus },
             register: {
-                events.append("register")
+                registerCalls += 1
                 currentStatus = .ready
-            },
-            unregister: {
-                events.append("unregister")
-                currentStatus = .notInstalled
             }
         )
 
-        XCTAssertEqual(result, .ready)
-        XCTAssertEqual(events, ["unregister", "register"])
+        XCTAssertEqual(outcome.status, .ready)
+        XCTAssertFalse(outcome.requiresSystemApprovalGuide)
+        XCTAssertNil(outcome.diagnosticMessage)
+        XCTAssertEqual(registerCalls, 1)
     }
 
-    func testAlreadyReadyReturnsReadyWithoutCallingRegisterOrUnregister() {
+    func testAlreadyReadyReturnsReadyWithoutCallingRegister() {
         var registerCalls = 0
-        var unregisterCalls = 0
 
-        let result = ClamshellHelperRegistration.install(
+        let outcome = ClamshellHelperRegistration.installOutcome(
             status: { .ready },
-            register: { registerCalls += 1 },
-            unregister: { unregisterCalls += 1 }
+            register: { registerCalls += 1 }
         )
 
-        XCTAssertEqual(result, .ready)
+        XCTAssertEqual(outcome.status, .ready)
+        XCTAssertFalse(outcome.requiresSystemApprovalGuide)
         XCTAssertEqual(registerCalls, 0)
-        XCTAssertEqual(unregisterCalls, 0)
     }
 
     func testUnavailableStatusShortCircuitsWithoutRegistering() {
         var registerCalls = 0
 
-        let result = ClamshellHelperRegistration.install(
+        let outcome = ClamshellHelperRegistration.installOutcome(
             status: { .unavailable("特权助手描述文件未打包进应用。") },
-            register: { registerCalls += 1 },
-            unregister: {}
+            register: { registerCalls += 1 }
         )
 
-        XCTAssertEqual(result, .unavailable("特权助手描述文件未打包进应用。"))
+        XCTAssertEqual(outcome.status, .unavailable("特权助手描述文件未打包进应用。"))
+        XCTAssertFalse(outcome.requiresSystemApprovalGuide)
+        XCTAssertEqual(outcome.diagnosticMessage, "特权助手描述文件未打包进应用。")
         XCTAssertEqual(registerCalls, 0)
     }
 
-    func testGenuineEPERMWhenStillNotInstalledReturnsLocalizedChineseGuidance() {
+    func testGenuineEPERMWhenStillNotInstalledReturnsLocalizedChineseGuidanceAndRequestsGuide() {
         let error = NSError(
             domain: "SMAppServiceErrorDomain",
             code: 1,
             userInfo: [NSLocalizedDescriptionKey: "The operation couldn't be completed. Operation not permitted"]
         )
 
-        let result = ClamshellHelperRegistration.install(
+        let outcome = ClamshellHelperRegistration.installOutcome(
             status: { .notInstalled },
-            register: { throw error },
-            unregister: {}
+            register: { throw error }
         )
 
-        guard case .unavailable(let message) = result else {
-            return XCTFail("Expected .unavailable, got \(result)")
+        guard case .unavailable(let message) = outcome.status else {
+            return XCTFail("Expected .unavailable, got \(outcome.status)")
         }
+        XCTAssertTrue(outcome.requiresSystemApprovalGuide)
+        XCTAssertEqual(outcome.diagnosticMessage, message)
         assertLocalizedChinese(message)
         XCTAssertTrue(message.contains("登录项与扩展"))
     }
 
-    func testUnexpectedErrorWhenStillNotInstalledFormatsCleanly() {
-        let error = NSError(domain: "TestDomain", code: 42, userInfo: nil)
-
-        let result = ClamshellHelperRegistration.install(
+    func testRegisterSucceedingButRemainingNotInstalledRequestsGuide() {
+        let outcome = ClamshellHelperRegistration.installOutcome(
             status: { .notInstalled },
-            register: { throw error },
-            unregister: {}
+            register: {}
         )
 
-        guard case .unavailable(let message) = result else {
-            return XCTFail("Expected .unavailable, got \(result)")
+        XCTAssertEqual(outcome.status, .notInstalled)
+        XCTAssertTrue(outcome.requiresSystemApprovalGuide)
+        XCTAssertNil(outcome.diagnosticMessage)
+    }
+
+    func testUnexpectedErrorWhenStillNotInstalledFormatsCleanlyWithoutGuide() {
+        let error = NSError(domain: "TestDomain", code: 42, userInfo: nil)
+
+        let outcome = ClamshellHelperRegistration.installOutcome(
+            status: { .notInstalled },
+            register: { throw error }
+        )
+
+        guard case .unavailable(let message) = outcome.status else {
+            return XCTFail("Expected .unavailable, got \(outcome.status)")
         }
+        XCTAssertFalse(outcome.requiresSystemApprovalGuide)
         assertLocalizedChinese(message)
         XCTAssertTrue(message.contains("42"))
     }
@@ -150,22 +154,22 @@ final class ClamshellHelperRegistrationTests: XCTestCase {
         for posixCode in [5, 22] {
             var currentStatus: ClamshellHelperStatus = .notInstalled
             var formatterCalls = 0
-            let result = ClamshellHelperRegistration.install(
+            let outcome = ClamshellHelperRegistration.installOutcome(
                 status: { currentStatus },
                 register: {
                     currentStatus = .needsApproval
                     throw NSError(domain: NSPOSIXErrorDomain, code: posixCode, userInfo: nil)
                 },
-                unregister: {},
                 formatError: { error in
                     formatterCalls += 1
                     return DeckBarErrorFormatter.clamshellInstallFailureMessage(for: error)
                 }
             )
 
-            guard case .unavailable(let message) = result else {
-                return XCTFail("Expected .unavailable for POSIX \(posixCode), got \(result)")
+            guard case .unavailable(let message) = outcome.status else {
+                return XCTFail("Expected .unavailable for POSIX \(posixCode), got \(outcome.status)")
             }
+            XCTAssertFalse(outcome.requiresSystemApprovalGuide)
             XCTAssertEqual(formatterCalls, 1)
             assertLocalizedChinese(message)
             XCTAssertTrue(message.contains("\(posixCode)"))
@@ -173,16 +177,13 @@ final class ClamshellHelperRegistrationTests: XCTestCase {
         }
     }
 
-    func testReregisterWhenBothUnregisterAndRegisterFailSurfacesLocalizedDiagnostics() {
-        for registerCode in [1, 5, 22] {
+    func testNeedsApprovalNonEPERMErrorSurfacesDiagnosticWithoutGuide() {
+        for posixCode in [5, 22] {
             var formatterCalls = 0
-            let result = ClamshellHelperRegistration.install(
+            let outcome = ClamshellHelperRegistration.installOutcome(
                 status: { .needsApproval },
                 register: {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: registerCode, userInfo: nil)
-                },
-                unregister: {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: 5, userInfo: nil)
+                    throw NSError(domain: NSPOSIXErrorDomain, code: posixCode, userInfo: nil)
                 },
                 formatError: { error in
                     formatterCalls += 1
@@ -190,52 +191,24 @@ final class ClamshellHelperRegistrationTests: XCTestCase {
                 }
             )
 
-            guard case .unavailable(let message) = result else {
-                return XCTFail("Expected .unavailable for register POSIX \(registerCode), got \(result)")
+            guard case .unavailable(let message) = outcome.status else {
+                return XCTFail("Expected .unavailable for POSIX \(posixCode), got \(outcome.status)")
             }
+            XCTAssertFalse(outcome.requiresSystemApprovalGuide)
             XCTAssertEqual(formatterCalls, 1)
             assertLocalizedChinese(message)
-            XCTAssertTrue(message.contains("5"))
-            XCTAssertTrue(message.contains("\(registerCode)"))
+            XCTAssertTrue(message.contains("\(posixCode)"))
             XCTAssertTrue(message.contains("登录项与扩展"))
         }
     }
 
-    func testReregisterWhenUnregisterLeavesNeedsApprovalUnchangedSurfacesFailure() {
-        for registerCode in [1, 5, 22] {
-            var formatterCalls = 0
-            let result = ClamshellHelperRegistration.install(
-                status: { .needsApproval },
-                register: {
-                    throw NSError(domain: NSPOSIXErrorDomain, code: registerCode, userInfo: nil)
-                },
-                unregister: {},
-                formatError: { error in
-                    formatterCalls += 1
-                    return DeckBarErrorFormatter.clamshellInstallFailureMessage(for: error)
-                }
-            )
-
-            guard case .unavailable(let message) = result else {
-                return XCTFail("Expected .unavailable for unchanged needsApproval POSIX \(registerCode), got \(result)")
-            }
-            XCTAssertEqual(formatterCalls, 1)
-            assertLocalizedChinese(message)
-            XCTAssertTrue(message.contains("\(registerCode)"))
-            XCTAssertTrue(message.contains("登录项与扩展"))
-        }
-    }
-
-    func testReregisterWhenBothFailButStatusBecomesReadyReturnsReady() {
+    func testInstallConvenienceForwardsOutcomeStatus() {
         var currentStatus: ClamshellHelperStatus = .needsApproval
         let result = ClamshellHelperRegistration.install(
             status: { currentStatus },
             register: {
                 currentStatus = .ready
                 throw NSError(domain: NSPOSIXErrorDomain, code: 1, userInfo: nil)
-            },
-            unregister: {
-                throw NSError(domain: NSPOSIXErrorDomain, code: 5, userInfo: nil)
             }
         )
 
@@ -498,5 +471,62 @@ final class ClamshellHelperRegistrationTests: XCTestCase {
         _ = await coordinator.evaluateClamshellSafety()
         let clearedState = await coordinator.state
         XCTAssertNil(clearedState.clamshellError)
+    }
+}
+
+final class ClamshellAuthGuidePolicyTests: XCTestCase {
+    func testInstallLocationBlockerDetectsApplicationsVolumeAndOtherPaths() {
+        XCTAssertNil(ClamshellGuideDiagnostics.installLocationBlocker(bundlePath: "/Applications/DeckBar.app"))
+        XCTAssertNil(ClamshellGuideDiagnostics.installLocationBlocker(bundlePath: "/Applications/Utilities/DeckBar.app"))
+
+        let dmgBlocker = ClamshellGuideDiagnostics.installLocationBlocker(bundlePath: "/Volumes/DeckBar/DeckBar.app")
+        XCTAssertNotNil(dmgBlocker)
+        XCTAssertTrue(dmgBlocker?.contains("磁盘映像") == true)
+
+        let downloadsBlocker = ClamshellGuideDiagnostics.installLocationBlocker(bundlePath: "/Users/alice/Downloads/DeckBar.app")
+        XCTAssertNotNil(downloadsBlocker)
+        XCTAssertTrue(downloadsBlocker?.contains("/Applications") == true)
+    }
+
+    func testWindowLayoutPlacesPanelBesideSettingsWithClampedFallback() {
+        let visible = ClamshellGuideRect(x: 0, y: 0, width: 1440, height: 900)
+        let panel = ClamshellGuideSize(width: 328, height: 340)
+
+        let centeredSettings = ClamshellGuideRect(x: 200, y: 180, width: 720, height: 600)
+        let rightFrame = ClamshellGuideWindowLayout.frame(
+            panelSize: panel,
+            visibleFrame: visible,
+            settingsWindowFrame: centeredSettings
+        )
+        XCTAssertEqual(rightFrame.minX, centeredSettings.maxX + 14, accuracy: 0.1)
+        XCTAssertEqual(rightFrame.maxY, centeredSettings.maxY, accuracy: 0.1)
+        XCTAssertEqual(rightFrame.width, 328, accuracy: 0.1)
+
+        let rightEdgeSettings = ClamshellGuideRect(x: 700, y: 180, width: 720, height: 600)
+        let leftFrame = ClamshellGuideWindowLayout.frame(
+            panelSize: panel,
+            visibleFrame: visible,
+            settingsWindowFrame: rightEdgeSettings
+        )
+        XCTAssertEqual(leftFrame.maxX, rightEdgeSettings.minX - 14, accuracy: 0.1)
+        XCTAssertEqual(leftFrame.maxY, rightEdgeSettings.maxY, accuracy: 0.1)
+
+        let fullWidthSettings = ClamshellGuideRect(x: 40, y: 120, width: 1360, height: 700)
+        let fallbackFromWide = ClamshellGuideWindowLayout.frame(
+            panelSize: panel,
+            visibleFrame: visible,
+            settingsWindowFrame: fullWidthSettings
+        )
+        XCTAssertEqual(fallbackFromWide.maxX, visible.maxX - 16, accuracy: 0.1)
+        XCTAssertGreaterThanOrEqual(fallbackFromWide.minY, visible.minY + 16)
+        XCTAssertLessThanOrEqual(fallbackFromWide.maxY, visible.maxY - 16)
+
+        let fallbackWithoutSettings = ClamshellGuideWindowLayout.frame(
+            panelSize: panel,
+            visibleFrame: visible,
+            settingsWindowFrame: nil
+        )
+        XCTAssertEqual(fallbackWithoutSettings.maxX, visible.maxX - 16, accuracy: 0.1)
+        XCTAssertEqual(fallbackWithoutSettings.maxY, visible.maxY - 40, accuracy: 0.1)
     }
 }

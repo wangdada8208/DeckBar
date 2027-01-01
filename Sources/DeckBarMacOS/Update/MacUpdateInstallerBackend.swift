@@ -18,6 +18,8 @@ enum CodeSignaturePolicy: Equatable, Sendable {
 }
 
 public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
+    static let helperBundleIdentifier = "com.deckbar.power-helper"
+    static let helperRelativePath = "Contents/Library/LaunchDaemons/com.deckbar.power-helper"
     #if DEBUG
     static let allowAdHocSwapEnvironmentKey = "DECKBAR_ALLOW_ADHOC_SWAP_FOR_TESTS"
     #endif
@@ -80,6 +82,22 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
                 timeout: 30,
                 failure: .codeSignatureInvalid
             )
+
+            let stagedHelperURL = stagedAppURL.appendingPathComponent(Self.helperRelativePath)
+            if fileManager.fileExists(atPath: stagedHelperURL.path) {
+                guard let helperCodesignArguments = Self.helperCodesignVerifyArguments(
+                    for: stagedAppURL,
+                    policy: signaturePolicy
+                ) else {
+                    throw UpdateFailure.codeSignatureInvalid
+                }
+                try await runCheckedCommand(
+                    executablePath: "/usr/bin/codesign",
+                    arguments: helperCodesignArguments,
+                    timeout: 30,
+                    failure: .codeSignatureInvalid
+                )
+            }
 
             return UpdateStagedInstallation(
                 version: update.version,
@@ -410,6 +428,30 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         }
     }
 
+    static func helperCodesignVerifyArguments(
+        for appURL: URL,
+        policy: CodeSignaturePolicy,
+        referenceBundleURL: URL = Bundle.main.bundleURL
+    ) -> [String]? {
+        let helperURL = appURL.appendingPathComponent(helperRelativePath)
+        switch policy {
+        case .strictDeveloperID(let explicitTeamIdentifier):
+            let resolvedTeamIdentifier = explicitTeamIdentifier ?? developerIDTeamIdentifier(at: referenceBundleURL)
+            guard let teamIdentifier = resolvedTeamIdentifier,
+                  let requirement = designatedRequirement(
+                      teamIdentifier: teamIdentifier,
+                      bundleIdentifier: helperBundleIdentifier
+                  ) else {
+                return nil
+            }
+            return ["--verify", "--strict", "-R", "=\(requirement)", helperURL.path]
+        #if DEBUG
+        case .allowAdHocForTesting:
+            return ["--verify", "--strict", helperURL.path]
+        #endif
+        }
+    }
+
     static func passesCodesignVerify(
         at appURL: URL,
         policy: CodeSignaturePolicy = .strictDeveloperID(),
@@ -422,6 +464,26 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         ) else {
             return false
         }
+        guard runCodesignVerification(arguments: arguments) else {
+            return false
+        }
+        let helperURL = appURL.appendingPathComponent(helperRelativePath)
+        if FileManager.default.fileExists(atPath: helperURL.path) {
+            guard let helperArguments = helperCodesignVerifyArguments(
+                for: appURL,
+                policy: policy,
+                referenceBundleURL: referenceBundleURL
+            ) else {
+                return false
+            }
+            guard runCodesignVerification(arguments: helperArguments) else {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func runCodesignVerification(arguments: [String]) -> Bool {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
         process.arguments = arguments

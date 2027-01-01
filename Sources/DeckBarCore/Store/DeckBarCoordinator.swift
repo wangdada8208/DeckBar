@@ -299,14 +299,19 @@ public actor DeckBarCoordinator {
 
     @discardableResult
     public func installClamshellHelper() async -> ClamshellHelperStatus? {
+        await installClamshellHelperOutcome()?.status
+    }
+
+    @discardableResult
+    public func installClamshellHelperOutcome() async -> ClamshellHelperInstallOutcome? {
         guard let clamshellBackend else {
             state.clamshellError = DeckBarErrorFormatter.backendNotConfiguredMessage(for: .clamshell)
             return nil
         }
-        let installationStatus = await Task.detached { clamshellBackend.installHelper() }.value
+        let outcome = await Task.detached { clamshellBackend.installHelperOutcome() }.value
         clamshellRequestGeneration += 1
         _ = await evaluateClamshellSafety()
-        return installationStatus
+        return outcome
     }
 
     @discardableResult
