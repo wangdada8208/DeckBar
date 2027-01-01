@@ -154,6 +154,167 @@ final class AppModelLifecycleTests: XCTestCase {
         await model.publishState()
         XCTAssertEqual(model.lastAppliedRevision, applied)
     }
+
+    @MainActor
+    func testInstallClamshellHelperNeedsApprovalClearsErrorAndOpensLoginItems() async throws {
+        final class AsyncLatch: @unchecked Sendable {
+            private let lock = NSLock()
+            private var signaled = false
+            private var waiters: [CheckedContinuation<Void, Never>] = []
+
+            func signal() {
+                lock.lock()
+                if signaled {
+                    lock.unlock()
+                    return
+                }
+                signaled = true
+                let pending = waiters
+                waiters.removeAll()
+                lock.unlock()
+                for waiter in pending {
+                    waiter.resume()
+                }
+            }
+
+            func wait() async {
+                await withCheckedContinuation { continuation in
+                    lock.lock()
+                    if signaled {
+                        lock.unlock()
+                        continuation.resume()
+                    } else {
+                        waiters.append(continuation)
+                        lock.unlock()
+                    }
+                }
+            }
+        }
+
+        final class GatedStubClamshellBackend: ClamshellBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            private var currentStatus: ClamshellHelperStatus
+            private let installResult: ClamshellHelperStatus
+            private var statusCalls = 0
+            let firstStatusEntered = AsyncLatch()
+            let releaseFirstStatus = DispatchSemaphore(value: 0)
+            let installDone = AsyncLatch()
+
+            init(status: ClamshellHelperStatus, installResult: ClamshellHelperStatus) {
+                self.currentStatus = status
+                self.installResult = installResult
+            }
+
+            func helperStatus() -> ClamshellHelperStatus {
+                lock.lock()
+                statusCalls += 1
+                let callIndex = statusCalls
+                let captured = currentStatus
+                lock.unlock()
+
+                if callIndex == 1 {
+                    firstStatusEntered.signal()
+                    _ = releaseFirstStatus.wait(timeout: .now() + 5)
+                }
+                return captured
+            }
+
+            func installHelper() -> ClamshellHelperStatus {
+                lock.lock()
+                currentStatus = installResult
+                lock.unlock()
+                installDone.signal()
+                return installResult
+            }
+
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) { (false, nil) }
+            func disarmSafely() async -> Bool { true }
+        }
+
+        let quotaHub = AgentQuotaHub(providers: [])
+        let clamshell = GatedStubClamshellBackend(status: .notInstalled, installResult: .needsApproval)
+        var openedLoginItemsCount = 0
+        let model = DeckBarAppModel(
+            coordinator: DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                clamshellBackend: clamshell,
+                agentQuotaHub: quotaHub
+            ),
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier(),
+            openLoginItemsSettingsHandler: { openedLoginItemsCount += 1 }
+        )
+        model.start()
+        defer {
+            clamshell.releaseFirstStatus.signal()
+            model.stop()
+        }
+        await clamshell.firstStatusEntered.wait()
+        model.errorMessage = "旧错误"
+
+        model.installClamshellHelper()
+        await clamshell.installDone.wait()
+        try await Task.sleep(for: .milliseconds(30))
+        clamshell.releaseFirstStatus.signal()
+
+        for _ in 0..<50 where openedLoginItemsCount == 0 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        XCTAssertEqual(model.clamshellHelperStatus, .needsApproval)
+        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(openedLoginItemsCount, 1)
+    }
+
+    @MainActor
+    func testInstallClamshellHelperReregisterFailureShowsDiagnosticAndKeepsNeedsApproval() async throws {
+        final class FailingReregisterClamshellBackend: ClamshellBackend, @unchecked Sendable {
+            func helperStatus() -> ClamshellHelperStatus { .needsApproval }
+
+            func installHelper() -> ClamshellHelperStatus {
+                ClamshellHelperRegistration.install(
+                    status: { .needsApproval },
+                    register: { throw NSError(domain: NSPOSIXErrorDomain, code: 22, userInfo: nil) },
+                    unregister: { throw NSError(domain: NSPOSIXErrorDomain, code: 5, userInfo: nil) }
+                )
+            }
+
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) { (false, nil) }
+            func disarmSafely() async -> Bool { true }
+        }
+
+        let quotaHub = AgentQuotaHub(providers: [])
+        var openedLoginItemsCount = 0
+        let model = DeckBarAppModel(
+            coordinator: DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                clamshellBackend: FailingReregisterClamshellBackend(),
+                agentQuotaHub: quotaHub
+            ),
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier(),
+            openLoginItemsSettingsHandler: { openedLoginItemsCount += 1 }
+        )
+        model.start()
+        defer { model.stop() }
+
+        model.installClamshellHelper()
+        for _ in 0..<50 where model.errorMessage == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        XCTAssertEqual(model.clamshellHelperStatus, .needsApproval)
+        XCTAssertEqual(openedLoginItemsCount, 0)
+        let message = try XCTUnwrap(model.errorMessage)
+        XCTAssertTrue(message.contains("5"))
+        XCTAssertTrue(message.contains("22"))
+        XCTAssertTrue(message.contains("登录项与扩展"))
+        XCTAssertFalse(message.lowercased().contains("operation not permitted"))
+    }
 }
 
 final class MacAppVersionInfoTests: XCTestCase {

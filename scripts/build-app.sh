@@ -66,6 +66,10 @@ if [[ -x "$HELPER_EXECUTABLE" ]]; then
   <string>com.deckbar.power-helper</string>
   <key>BundleProgram</key>
   <string>Contents/Library/LaunchDaemons/com.deckbar.power-helper</string>
+  <key>AssociatedBundleIdentifiers</key>
+  <array>
+    <string>com.wangdada8208.deckbar</string>
+  </array>
   <key>MachServices</key>
   <dict>
     <key>com.deckbar.power-helper</key>
@@ -168,34 +172,34 @@ sign_inside_out() {
 
   # 1. Nested dynamic libraries / shared objects (deepest first).
   while IFS= read -r -d '' lib; do
-    codesign --force --sign "$identity" "${sign_args[@]}" "$lib"
+    codesign --force --sign "$identity" ${sign_args[@]+"${sign_args[@]}"} "$lib"
   done < <(find "$APP_PATH/Contents" -type f \( -name '*.dylib' -o -name '*.so' \) -print0 | sort -rz)
 
   # 2. Nested frameworks (deepest first).
   while IFS= read -r -d '' fw; do
-    codesign --force --sign "$identity" "${sign_args[@]}" "$fw"
+    codesign --force --sign "$identity" ${sign_args[@]+"${sign_args[@]}"} "$fw"
   done < <(find "$APP_PATH/Contents" -type d -name '*.framework' -print0 | sort -rz)
 
   # 3. Privileged helper & any other nested executables (excluding main MacOS binary).
   local helper_bin="$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
   if [[ -f "$helper_bin" ]]; then
-    codesign --force --sign "$identity" "${sign_args[@]}" "$helper_bin"
+    codesign --force --identifier com.deckbar.power-helper --sign "$identity" ${sign_args[@]+"${sign_args[@]}"} "$helper_bin"
   fi
   for nested_dir in "$APP_PATH/Contents/Helpers" "$APP_PATH/Contents/XPCServices" "$APP_PATH/Contents/PlugIns" "$APP_PATH/Contents/Library/LoginItems" "$APP_PATH/Contents/Library/LaunchDaemons"; do
     [[ -d "$nested_dir" ]] || continue
     while IFS= read -r -d '' item; do
       [[ "$item" == "$helper_bin" ]] && continue
-      codesign --force --sign "$identity" "${sign_args[@]}" "$item"
+      codesign --force --sign "$identity" ${sign_args[@]+"${sign_args[@]}"} "$item"
     done < <(find "$nested_dir" -type f -perm -111 ! -name '*.plist' -print0 | sort -rz)
   done
 
   # 4. Main app bundle (never use --deep when signing; apply entitlements to main app only).
-  local main_args=("${sign_args[@]}")
+  local main_args=(${sign_args[@]+"${sign_args[@]}"})
   if [[ "${USE_HARDENED_RUNTIME:-0}" == "1" && -f "$APP_ENTITLEMENTS" ]]; then
     plutil -lint "$APP_ENTITLEMENTS" >/dev/null
     main_args+=(--entitlements "$APP_ENTITLEMENTS")
   fi
-  codesign --force --sign "$identity" "${main_args[@]}" "$APP_PATH"
+  codesign --force --sign "$identity" ${main_args[@]+"${main_args[@]}"} "$APP_PATH"
 }
 
 if [[ "$SIGN_IDENTITY" != "-" && -n "$SIGN_IDENTITY" ]]; then
@@ -208,7 +212,7 @@ if [[ "$SIGN_IDENTITY" != "-" && -n "$SIGN_IDENTITY" ]]; then
   else
     echo "Signing inside-out with local identity: $SIGN_IDENTITY (no Hardened Runtime/timestamp for self-signed cert)"
   fi
-  sign_inside_out "$SIGN_IDENTITY" "${EXTRA_SIGN_ARGS[@]}"
+  sign_inside_out "$SIGN_IDENTITY" ${EXTRA_SIGN_ARGS[@]+"${EXTRA_SIGN_ARGS[@]}"}
   codesign --verify --deep --strict --verbose=2 "$APP_PATH"
   codesign --verify --strict --verbose=2 "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
   echo "Built and signed $APP_PATH with identity: $SIGN_IDENTITY"
@@ -216,7 +220,7 @@ else
   echo "WARNING: DECKBAR_SIGN_IDENTITY is not set; falling back to ad-hoc signing."
   echo "WARNING: ad-hoc builds change identity every build, so Microphone/Accessibility permissions and Keychain tokens may need to be re-granted after each update."
   echo "WARNING: run scripts/setup-local-signing.sh for a persistent local identity, or configure a Developer ID certificate (see .github/workflows/release.yml)."
-  codesign --force --sign - "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
+  codesign --force --identifier com.deckbar.power-helper --sign - "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
   codesign --force --deep --sign - "$APP_PATH"
   codesign --verify --deep --strict --verbose=2 "$APP_PATH"
   codesign --verify --strict --verbose=2 "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"

@@ -74,7 +74,9 @@ public enum PmsetCommandPolicy {
     public static func disableSleepValue(fromPmsetOutput output: String) -> Bool? {
         for line in output.components(separatedBy: .newlines) {
             let fields = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
-            guard fields.count >= 2, fields[0] == "disablesleep" else { continue }
+            guard fields.count >= 2,
+                  fields[0] == "disablesleep" || fields[0] == "SleepDisabled"
+            else { continue }
             switch fields[1] {
             case "1": return true
             case "0": return false

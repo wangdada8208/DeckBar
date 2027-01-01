@@ -7,6 +7,22 @@ public enum ClamshellHelperStatus: Equatable, Sendable, Codable {
     case unavailable(String)
 }
 
+public struct ClamshellHelperRuntimeStatus: Equatable, Sendable {
+    public var isSleepDisabled: Bool
+    public var recoveryPending: Bool
+    public var recoveryErrorMessage: String?
+
+    public init(
+        isSleepDisabled: Bool,
+        recoveryPending: Bool = false,
+        recoveryErrorMessage: String? = nil
+    ) {
+        self.isSleepDisabled = isSleepDisabled
+        self.recoveryPending = recoveryPending
+        self.recoveryErrorMessage = recoveryErrorMessage
+    }
+}
+
 public struct ClamshellSafetyConfig: Equatable, Sendable, Codable {
     public var batteryThresholdPercent: Int
     public var temperatureThresholdCelsius: Double
