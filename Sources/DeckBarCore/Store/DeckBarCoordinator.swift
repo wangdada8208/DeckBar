@@ -504,7 +504,7 @@ public actor DeckBarCoordinator {
             if !decision.armingAllowed, !state.clamshellArmed, generation == clamshellRequestGeneration {
                 state.clamshellRequested = false
             }
-            if state.clamshellArmed, state.clamshellRequested, !terminating {
+            if decision.armingAllowed, state.clamshellArmed, state.clamshellRequested, !terminating {
                 if await clamshellBackend.heartbeatClamshellLease(leaseSeconds: 30) {
                     clamshellRecoveryPending = false
                     clamshellRecoveryError = nil
@@ -772,6 +772,18 @@ public actor DeckBarCoordinator {
     public func heartbeatClamshellLease() async -> Bool {
         guard state.clamshellArmed, state.clamshellRequested, !clamshellTerminating,
               let clamshellBackend else { return false }
+        let decision = ClamshellSafetyController.decision(
+            for: ClamshellSafetyInput(
+                requestedEnabled: state.clamshellRequested,
+                currentlyArmed: state.clamshellArmed,
+                isOnACPower: state.batteryStatus?.isOnACPower ?? false,
+                batteryPercent: state.batteryStatus?.percentage?.value,
+                temperatureCelsius: resolvedClamshellTemperature(),
+                isAppTerminating: clamshellTerminating,
+                watchdogDidExpire: false
+            )
+        )
+        guard decision.armingAllowed, decision.action == .none else { return false }
         return await clamshellBackend.heartbeatClamshellLease(leaseSeconds: 30)
     }
 

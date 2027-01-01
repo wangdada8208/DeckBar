@@ -89,6 +89,7 @@ final class DeckBarAppModel {
     @ObservationIgnored private let appBundlePath: String
     private let updateService: AppUpdaterService
     private let enablesLiveHardwareMonitors: Bool
+    private let powerScheduleInterval: Duration
     private let polling = MacPollingScheduler()
     private var powerSourceMonitor: MacPowerSourceMonitor?
     private var lifecycleObservers: [(NotificationCenter, NSObjectProtocol)] = []
@@ -247,7 +248,8 @@ final class DeckBarAppModel {
         licenseController: MacLicenseController? = nil,
         openLoginItemsSettingsHandler: (@MainActor () -> Void)? = nil,
         clamshellGuidePresenter: (any ClamshellAuthGuidePresenting)? = nil,
-        appBundlePath: String? = nil
+        appBundlePath: String? = nil,
+        powerScheduleInterval: Duration = .seconds(10)
     ) {
         self.coordinator = coordinator
         self.startupDisplayBackend = startupDisplayBackend
@@ -257,6 +259,7 @@ final class DeckBarAppModel {
         self.quotaNotifier = quotaNotifier
         self.updateService = updateService ?? Self.makeDefaultUpdateService()
         self.enablesLiveHardwareMonitors = enablesLiveHardwareMonitors
+        self.powerScheduleInterval = powerScheduleInterval
         let resolvedLicenseController = licenseController ?? MacLicenseController()
         self.licenseController = resolvedLicenseController
         airPodsHighStereo = MacAirPodsHighStereoController(defaults: enablesLiveHardwareMonitors ? .standard : nil)
@@ -1525,18 +1528,22 @@ final class DeckBarAppModel {
             polling.cancel(.power)
             return
         }
-        polling.schedule(.power, every: .seconds(10), tolerance: .seconds(2)) { [weak self] in
-            guard let self else { return }
-            if needsSafety {
-                // Renew the 30s helper lease on this cadence so an armed
-                // clamshell mode does not self-disarm between safety passes.
-                _ = await coordinator.heartbeatClamshellLease()
-                _ = await coordinator.evaluatePowerSafety()
-            } else {
-                await coordinator.refreshPowerSource()
-            }
-            await publishState()
+        let tolerance = min(.seconds(2), powerScheduleInterval * 0.2)
+        polling.schedule(.power, every: powerScheduleInterval, tolerance: tolerance) { [weak self] in
+            await self?.performPowerScheduleTick()
         }
+    }
+
+    func performPowerScheduleTick() async {
+        guard isRunning, !systemSleeping else { return }
+        let needsSafety = latestState.clamshellRequested || latestState.clamshellArmed
+            || latestState.powerKeep.preventIdleSleep != .off
+        if needsSafety {
+            _ = await coordinator.evaluatePowerSafety()
+        } else {
+            await coordinator.refreshPowerSource()
+        }
+        await publishState()
     }
 
     private func refreshPowerSafety() {

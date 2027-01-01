@@ -59,6 +59,61 @@ struct PopoverRegionHeightKey: PreferenceKey {
     }
 }
 
+enum PopoverCoordinateSpace {
+    static let name = "deckbar.popover"
+}
+
+enum PopoverLayoutFrameRegion: Hashable, Sendable {
+    case tabContent
+    case errorToast
+    case errorToastText
+    case errorToastDismissButton
+    case builtInDisplayPill
+    case externalDisplayPill
+}
+
+struct PopoverLayoutFramesKey: PreferenceKey {
+    static let defaultValue: [PopoverLayoutFrameRegion: CGRect] = [:]
+
+    static func reduce(
+        value: inout [PopoverLayoutFrameRegion: CGRect],
+        nextValue: () -> [PopoverLayoutFrameRegion: CGRect]
+    ) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private struct ReportPopoverLayoutFramesKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var reportPopoverLayoutFrames: Bool {
+        get { self[ReportPopoverLayoutFramesKey.self] }
+        set { self[ReportPopoverLayoutFramesKey.self] = newValue }
+    }
+}
+
+private struct PopoverFrameReporterModifier: ViewModifier {
+    let region: PopoverLayoutFrameRegion
+    @Environment(\.reportPopoverLayoutFrames) private var enabled
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.background {
+                GeometryReader { geometry in
+                    Color.clear.preference(
+                        key: PopoverLayoutFramesKey.self,
+                        value: [region: geometry.frame(in: .named(PopoverCoordinateSpace.name))]
+                    )
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+
 extension View {
     func reportPopoverHeight(_ region: PopoverHeightRegion) -> some View {
         background {
@@ -66,6 +121,10 @@ extension View {
                 Color.clear.preference(key: PopoverRegionHeightKey.self, value: [region: geometry.size.height])
             }
         }
+    }
+
+    func reportPopoverFrame(_ region: PopoverLayoutFrameRegion) -> some View {
+        modifier(PopoverFrameReporterModifier(region: region))
     }
 }
 
@@ -141,7 +200,9 @@ struct DeckBarPopoverView: View {
                         .transition(.opacity.combined(with: .move(edge: .trailing)))
                     case .main:
                         mainSurface
-                            .padding(DeckBarTheme.outerPadding)
+                            .padding(.top, DeckBarTheme.outerPadding)
+                            .padding(.horizontal, DeckBarTheme.outerPadding)
+                            .padding(.bottom, model.errorMessage == nil ? DeckBarTheme.outerPadding : 8)
                             .transition(.opacity)
                     case .processDrilldown(let category):
                         SystemProcessDrilldownView(
@@ -168,6 +229,9 @@ struct DeckBarPopoverView: View {
                     ErrorToast(message: errorMessage) {
                         model.clearError()
                     }
+                    .reportPopoverFrame(.errorToast)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
                     .padding(.horizontal, DeckBarTheme.outerPadding)
                     .padding(.top, 4)
                     .padding(.bottom, DeckBarTheme.outerPadding)
@@ -190,6 +254,7 @@ struct DeckBarPopoverView: View {
             }
         }
         .frame(width: DeckBarTheme.windowWidth, height: preferredHeight)
+        .coordinateSpace(name: PopoverCoordinateSpace.name)
         .animation(reduceMotion ? nil : DeckBarTheme.spring, value: surface)
         .animation(reduceMotion ? nil : DeckBarTheme.quickSpring, value: model.errorMessage)
         .animation(reduceMotion ? nil : DeckBarTheme.spring, value: model.promptedProFeature)
@@ -312,6 +377,7 @@ struct DeckBarPopoverView: View {
                 }
             }
             .clipped()
+            .reportPopoverFrame(.tabContent)
         }
     }
 
@@ -992,6 +1058,7 @@ struct ErrorToast: View {
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .reportPopoverFrame(.errorToastText)
 
             Button(action: dismiss) {
                 Image(systemName: DeckBarSymbols.close)
@@ -1003,6 +1070,7 @@ struct ErrorToast: View {
             .buttonStyle(.plain)
             .accessibilityLabel("关闭错误提示")
             .help("关闭提示")
+            .reportPopoverFrame(.errorToastDismissButton)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 11)

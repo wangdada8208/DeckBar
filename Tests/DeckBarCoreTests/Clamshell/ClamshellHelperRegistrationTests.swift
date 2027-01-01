@@ -1049,16 +1049,21 @@ final class ClamshellAuthGuidePolicyTests: XCTestCase {
                     height: visible.height
                 )
                 let actionZone = ClamshellGuideWindowLayout.settingsActionZone(for: settings)
-                let frame = ClamshellGuideWindowLayout.frame(
+                let placement = ClamshellGuideWindowLayout.placement(
                     panelSize: panel,
                     visibleFrame: visible,
                     settingsWindowFrame: settings
                 )
+                let frame = placement.frame
                 XCTAssertFalse(
                     frame.intersects(actionZone),
                     "Overlap for visible=\(visible) inset=\(inset) frame=\(frame) actionZone=\(actionZone)"
                 )
-                XCTAssertGreaterThan(frame.width, 0)
+                if placement.mode == .full {
+                    XCTAssertGreaterThanOrEqual(frame.width, ClamshellGuideWindowLayout.minimumNarrowPanelWidth)
+                } else {
+                    XCTAssertEqual(frame.width, ClamshellGuideWindowLayout.compactRailWidth, accuracy: 0.1)
+                }
                 XCTAssertGreaterThanOrEqual(frame.minX, visible.minX)
                 XCTAssertLessThanOrEqual(frame.maxX, visible.maxX)
                 XCTAssertGreaterThanOrEqual(frame.minY, visible.minY)
@@ -1067,24 +1072,64 @@ final class ClamshellAuthGuidePolicyTests: XCTestCase {
         }
 
         let primary = ClamshellGuideRect(x: 0, y: 0, width: 1440, height: 900)
-        let edgeCases: [ClamshellGuideRect] = [
+        let fullEdgeCases: [ClamshellGuideRect] = [
             ClamshellGuideRect(x: 0, y: 0, width: 1200, height: 900),
-            ClamshellGuideRect(x: 240, y: 0, width: 1200, height: 900),
-            ClamshellGuideRect(x: -100, y: 0, width: 1440, height: 900)
+            ClamshellGuideRect(x: 240, y: 0, width: 1200, height: 900)
         ]
-        for settings in edgeCases {
+        for settings in fullEdgeCases {
             let actionZone = ClamshellGuideWindowLayout.settingsActionZone(for: settings)
-            let frame = ClamshellGuideWindowLayout.frame(
+            let placement = ClamshellGuideWindowLayout.placement(
                 panelSize: panel,
                 visibleFrame: primary,
                 settingsWindowFrame: settings
             )
-            XCTAssertFalse(frame.intersects(actionZone), "Overlap for edge settings=\(settings) frame=\(frame)")
-            XCTAssertGreaterThan(frame.width, 0)
-            XCTAssertGreaterThanOrEqual(frame.minX, primary.minX)
-            XCTAssertLessThanOrEqual(frame.maxX, primary.maxX)
-            XCTAssertGreaterThanOrEqual(frame.minY, primary.minY)
-            XCTAssertLessThanOrEqual(frame.maxY, primary.maxY)
+            XCTAssertEqual(placement.mode, .full)
+            XCTAssertFalse(placement.frame.intersects(actionZone), "Overlap for edge settings=\(settings) frame=\(placement.frame)")
+            XCTAssertGreaterThanOrEqual(placement.frame.width, ClamshellGuideWindowLayout.minimumNarrowPanelWidth)
+            XCTAssertGreaterThanOrEqual(placement.frame.minX, primary.minX)
+            XCTAssertLessThanOrEqual(placement.frame.maxX, primary.maxX)
+            XCTAssertGreaterThanOrEqual(placement.frame.minY, primary.minY)
+            XCTAssertLessThanOrEqual(placement.frame.maxY, primary.maxY)
+        }
+
+        let offScreenCases: [(ClamshellGuideRect, Bool)] = [
+            (ClamshellGuideRect(x: -100, y: 0, width: 1440, height: 900), true),
+            (ClamshellGuideRect(x: -120, y: 0, width: 1440, height: 900), true),
+            (ClamshellGuideRect(x: -160, y: 0, width: 1500, height: 900), true),
+            (ClamshellGuideRect(x: -190, y: 0, width: 1600, height: 900), true),
+            (ClamshellGuideRect(x: -210, y: 0, width: 1650, height: 900), false),
+            (ClamshellGuideRect(x: -239, y: 0, width: 1679, height: 900), false),
+            (ClamshellGuideRect(x: -240, y: 0, width: 1680, height: 900), false)
+        ]
+        for (settings, expectsNoOverlap) in offScreenCases {
+            let actionZone = ClamshellGuideWindowLayout.settingsActionZone(for: settings)
+            let rail = ClamshellGuideWindowLayout.placement(
+                panelSize: panel,
+                visibleFrame: primary,
+                settingsWindowFrame: settings
+            )
+            XCTAssertEqual(rail.mode, .compactRail, "Expected compactRail for settings=\(settings)")
+            XCTAssertEqual(rail.frame.width, ClamshellGuideWindowLayout.compactRailWidth, accuracy: 0.1)
+            XCTAssertGreaterThanOrEqual(rail.frame.minX, primary.minX)
+            XCTAssertLessThanOrEqual(rail.frame.maxX, primary.maxX)
+            XCTAssertGreaterThanOrEqual(rail.frame.minY, primary.minY)
+            XCTAssertLessThanOrEqual(rail.frame.maxY, primary.maxY)
+            if expectsNoOverlap {
+                XCTAssertFalse(rail.frame.intersects(actionZone), "Expected zero overlap for settings=\(settings) frame=\(rail.frame)")
+            } else {
+                XCTAssertEqual(rail.frame.minX, primary.minX, accuracy: 0.1)
+            }
+
+            let expanded = ClamshellGuideWindowLayout.placement(
+                panelSize: panel,
+                visibleFrame: primary,
+                settingsWindowFrame: settings,
+                preferExpandedWhenCompact: true
+            )
+            XCTAssertEqual(expanded.mode, .full)
+            XCTAssertEqual(expanded.frame.width, panel.width, accuracy: 0.1)
+            XCTAssertGreaterThanOrEqual(expanded.frame.minX, primary.minX)
+            XCTAssertLessThanOrEqual(expanded.frame.maxX, primary.maxX)
         }
 
         let fullScreen1440 = ClamshellGuideWindowLayout.frame(
@@ -1112,5 +1157,38 @@ final class ClamshellAuthGuidePolicyTests: XCTestCase {
         XCTAssertEqual(ClamshellGuideWindowLayout.actionBarLayout(forWidth: 180), .stacked)
         XCTAssertTrue(ClamshellGuideWindowLayout.shouldScrollBody(naturalHeight: 480, frameHeight: 440))
         XCTAssertFalse(ClamshellGuideWindowLayout.shouldScrollBody(naturalHeight: 440, frameHeight: 440))
+    }
+
+    func testPlacementTrackerHandlesDelayedSettingsMovementReopenAndUserDrag() {
+        var tracker = ClamshellGuidePlacementTracker()
+        let visible = ClamshellGuideRect(x: 0, y: 0, width: 1440, height: 900)
+        let settingsA = ClamshellGuideRect(x: 660, y: 60, width: 760, height: 680)
+        let settingsB = ClamshellGuideRect(x: 40, y: 80, width: 760, height: 680)
+        let settingsResized = ClamshellGuideRect(x: 40, y: 80, width: 920, height: 680)
+
+        XCTAssertTrue(tracker.shouldReposition(settingsWindowFrame: nil, visibleScreenFrame: visible))
+        tracker.recordAppliedPlacement(settingsWindowFrame: nil, visibleScreenFrame: visible, naturalMode: .full)
+        XCTAssertFalse(tracker.shouldReposition(settingsWindowFrame: nil, visibleScreenFrame: visible))
+        XCTAssertTrue(tracker.shouldReposition(settingsWindowFrame: nil, visibleScreenFrame: visible, force: true))
+
+        XCTAssertTrue(tracker.shouldReposition(settingsWindowFrame: settingsA, visibleScreenFrame: visible))
+        tracker.recordAppliedPlacement(settingsWindowFrame: settingsA, visibleScreenFrame: visible, naturalMode: .compactRail)
+        tracker.setRailExpanded(true)
+        XCTAssertTrue(tracker.isRailExpanded)
+
+        XCTAssertTrue(tracker.shouldReposition(settingsWindowFrame: settingsB, visibleScreenFrame: visible))
+        tracker.recordAppliedPlacement(settingsWindowFrame: settingsB, visibleScreenFrame: visible, naturalMode: .full)
+        XCTAssertFalse(tracker.isRailExpanded)
+        XCTAssertTrue(tracker.shouldReposition(settingsWindowFrame: settingsResized, visibleScreenFrame: visible))
+
+        tracker.recordUserDrag()
+        XCTAssertFalse(tracker.shouldReposition(settingsWindowFrame: settingsA, visibleScreenFrame: visible))
+        XCTAssertFalse(tracker.shouldReposition(settingsWindowFrame: settingsA, visibleScreenFrame: visible, force: true))
+
+        tracker.resetForNewSession()
+        XCTAssertFalse(tracker.userDidDrag)
+        XCTAssertFalse(tracker.hasPositioned)
+        XCTAssertNil(tracker.lastSettingsWindowFrame)
+        XCTAssertTrue(tracker.shouldReposition(settingsWindowFrame: settingsA, visibleScreenFrame: visible))
     }
 }

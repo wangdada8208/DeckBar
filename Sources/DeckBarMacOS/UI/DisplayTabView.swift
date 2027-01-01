@@ -92,6 +92,7 @@ private struct DisplayControlCard: View {
 
                     Spacer(minLength: 6)
                     DeckBarPill(text: controlModeLabel, color: controlModeColor)
+                        .reportPopoverFrame(display.isBuiltIn ? .builtInDisplayPill : .externalDisplayPill)
                 }
 
                 ControlCenterSlider(

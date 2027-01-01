@@ -81,17 +81,32 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
     private var hostingController: NSHostingController<ClamshellAuthGuideView>?
     private var currentPanelWidth: CGFloat = ClamshellAuthGuideView.panelWidth
     private var currentMaxPanelHeight: CGFloat?
+    private var currentPresentationMode: ClamshellGuidePresentationMode = .full
+    private var canCollapseToRail = false
     private var sessionToken: UInt64 = 0
+    private var repositionToken: UInt64 = 0
     private var initialDiagnosticMessage: String?
     private var pollTask: Task<Void, Never>?
     private var autoDismissTask: Task<Void, Never>?
     private var repositionTask: Task<Void, Never>?
     private var isCheckingInFlight = false
-    private var userDidDrag = false
+    private var placementTracker = ClamshellGuidePlacementTracker()
     private var isProgrammaticMove = false
 
     var hasActivePollingTask: Bool { pollTask != nil }
     var hasActiveAutoDismissTask: Bool { autoDismissTask != nil }
+    var hasActiveRepositionTask: Bool { repositionTask != nil }
+    var presentationMode: ClamshellGuidePresentationMode { currentPresentationMode }
+    var isRailCollapsible: Bool { canCollapseToRail }
+    var currentPanelFrame: ClamshellGuideRect? {
+        guard let frame = panel?.frame else { return nil }
+        return ClamshellGuideRect(
+            x: Double(frame.origin.x),
+            y: Double(frame.origin.y),
+            width: Double(frame.size.width),
+            height: Double(frame.size.height)
+        )
+    }
 
     init(
         checkStatus: @escaping @MainActor () async -> ClamshellAuthGuideCheckResult,
@@ -125,7 +140,7 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
         cancelScheduledTasks()
         sessionToken &+= 1
         let token = sessionToken
-        userDidDrag = false
+        placementTracker.resetForNewSession()
         initialDiagnosticMessage = diagnosticMessage
 
         state.status = initialStatus
@@ -145,12 +160,7 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
         }
 
         if enablesPanelWindow {
-            repositionTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: self?.repositionDelay ?? .milliseconds(700))
-                guard let self, !Task.isCancelled, self.sessionToken == token, !self.userDidDrag else { return }
-                self.repositionTask = nil
-                self.positionPanel()
-            }
+            scheduleReposition(token: token, forceFirstPass: false)
         }
 
         pollTask = Task { @MainActor [weak self] in
@@ -177,6 +187,29 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
 
     func reopenSettings() {
         openSystemSettings()
+        guard enablesPanelWindow, state.isPresented, !state.isReady, !placementTracker.userDidDrag else { return }
+        let settingsFrame = settingsWindowFrameProvider()
+        let visibleFrame = visibleScreenFrameProvider(settingsFrame)
+        if placementTracker.shouldReposition(
+            settingsWindowFrame: settingsFrame,
+            visibleScreenFrame: visibleFrame,
+            force: settingsFrame != nil
+        ) {
+            positionPanel(settingsFrame: settingsFrame, visibleFrame: visibleFrame)
+        }
+        scheduleReposition(token: sessionToken, forceFirstPass: true)
+    }
+
+    func toggleRailExpanded() {
+        guard enablesPanelWindow, state.isPresented else { return }
+        placementTracker.setRailExpanded(!placementTracker.isRailExpanded)
+        let settingsFrame = settingsWindowFrameProvider()
+        let visibleFrame = visibleScreenFrameProvider(settingsFrame)
+        if !placementTracker.userDidDrag {
+            positionPanel(settingsFrame: settingsFrame, visibleFrame: visibleFrame)
+        } else {
+            applyExpandedStateInPlace(settingsFrame: settingsFrame, visibleFrame: visibleFrame)
+        }
     }
 
     func dismiss() {
@@ -193,7 +226,50 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
 
     func windowDidMove(_ notification: Notification) {
         guard !isProgrammaticMove else { return }
-        userDidDrag = true
+        placementTracker.recordUserDrag()
+        repositionToken &+= 1
+        repositionTask?.cancel()
+        repositionTask = nil
+    }
+
+    private func scheduleReposition(token: UInt64, forceFirstPass: Bool) {
+        repositionToken &+= 1
+        let localToken = repositionToken
+        repositionTask?.cancel()
+        repositionTask = nil
+        guard enablesPanelWindow, state.isPresented, !state.isReady, !placementTracker.userDidDrag else { return }
+        repositionTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.sessionToken == token, self.repositionToken == localToken {
+                    self.repositionTask = nil
+                }
+            }
+            for attempt in 0..<3 {
+                let delay = self?.repositionDelay ?? .milliseconds(700)
+                try? await Task.sleep(for: delay)
+                guard let self,
+                      !Task.isCancelled,
+                      self.sessionToken == token,
+                      self.repositionToken == localToken,
+                      self.state.isPresented,
+                      !self.state.isReady,
+                      !self.placementTracker.userDidDrag else {
+                    return
+                }
+                let settingsFrame = self.settingsWindowFrameProvider()
+                let visibleFrame = self.visibleScreenFrameProvider(settingsFrame)
+                if self.placementTracker.shouldReposition(
+                    settingsWindowFrame: settingsFrame,
+                    visibleScreenFrame: visibleFrame,
+                    force: forceFirstPass && attempt == 0
+                ) {
+                    self.positionPanel(settingsFrame: settingsFrame, visibleFrame: visibleFrame)
+                }
+                if settingsFrame != nil {
+                    return
+                }
+            }
+        }
     }
 
     private func performStatusCheck(token: UInt64) async {
@@ -222,14 +298,28 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
                 state.diagnosticMessage = initialDiagnosticMessage
             }
             if enablesPanelWindow {
-                updatePanelSize(preserveTopEdge: true)
+                syncPanelPlacementAfterStatusCheck()
             }
+        }
+    }
+
+    private func syncPanelPlacementAfterStatusCheck() {
+        let settingsFrame = settingsWindowFrameProvider()
+        let visibleFrame = visibleScreenFrameProvider(settingsFrame)
+        if placementTracker.shouldReposition(
+            settingsWindowFrame: settingsFrame,
+            visibleScreenFrame: visibleFrame
+        ) {
+            positionPanel(settingsFrame: settingsFrame, visibleFrame: visibleFrame)
+        } else {
+            updatePanelSize(preserveTopEdge: true, settingsFrame: settingsFrame, visibleFrame: visibleFrame)
         }
     }
 
     private func handleReadyDetected(token: UInt64) {
         pollTask?.cancel()
         pollTask = nil
+        repositionToken &+= 1
         repositionTask?.cancel()
         repositionTask = nil
         state.diagnosticMessage = nil
@@ -255,22 +345,36 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
         pollTask = nil
         autoDismissTask?.cancel()
         autoDismissTask = nil
+        repositionToken &+= 1
         repositionTask?.cancel()
         repositionTask = nil
     }
 
-    private func makeRootView(panelWidth: CGFloat, maxPanelHeight: CGFloat?) -> ClamshellAuthGuideView {
+    private func makeRootView(
+        panelWidth: CGFloat,
+        maxPanelHeight: CGFloat?,
+        presentationMode: ClamshellGuidePresentationMode,
+        canCollapseToRail: Bool
+    ) -> ClamshellAuthGuideView {
         ClamshellAuthGuideView(
             state: state,
             panelWidth: panelWidth,
             maxPanelHeight: maxPanelHeight,
+            presentationMode: presentationMode,
+            canCollapseToRail: canCollapseToRail,
             onOpenSettings: { [weak self] in self?.reopenSettings() },
             onRetry: { [weak self] in self?.retryNow() },
-            onDismiss: { [weak self] in self?.dismiss() }
+            onDismiss: { [weak self] in self?.dismiss() },
+            onToggleRailExpanded: { [weak self] in self?.toggleRailExpanded() }
         )
     }
 
-    private func applyRootViewIfNeeded(width: CGFloat, maxPanelHeight: CGFloat?) {
+    private func applyRootViewIfNeeded(
+        width: CGFloat,
+        maxPanelHeight: CGFloat?,
+        presentationMode: ClamshellGuidePresentationMode,
+        canCollapseToRail: Bool
+    ) {
         let widthChanged = abs(currentPanelWidth - width) > 0.5
         let heightChanged: Bool
         switch (currentMaxPanelHeight, maxPanelHeight) {
@@ -281,16 +385,30 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
         default:
             heightChanged = true
         }
-        guard widthChanged || heightChanged else { return }
+        let modeChanged = currentPresentationMode != presentationMode
+        let collapseChanged = self.canCollapseToRail != canCollapseToRail
+        guard widthChanged || heightChanged || modeChanged || collapseChanged else { return }
         currentPanelWidth = width
         currentMaxPanelHeight = maxPanelHeight
-        hostingController?.rootView = makeRootView(panelWidth: width, maxPanelHeight: maxPanelHeight)
+        currentPresentationMode = presentationMode
+        self.canCollapseToRail = canCollapseToRail
+        hostingController?.rootView = makeRootView(
+            panelWidth: width,
+            maxPanelHeight: maxPanelHeight,
+            presentationMode: presentationMode,
+            canCollapseToRail: canCollapseToRail
+        )
     }
 
     private func ensurePanel() -> NSPanel {
         if let panel { return panel }
 
-        let rootView = makeRootView(panelWidth: currentPanelWidth, maxPanelHeight: currentMaxPanelHeight)
+        let rootView = makeRootView(
+            panelWidth: currentPanelWidth,
+            maxPanelHeight: currentMaxPanelHeight,
+            presentationMode: currentPresentationMode,
+            canCollapseToRail: canCollapseToRail
+        )
         let hosting = NSHostingController(rootView: rootView)
         hosting.sizingOptions = []
         hostingController = hosting
@@ -324,35 +442,61 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
 
     private func showPanel(reposition: Bool) {
         let panel = ensurePanel()
-        updatePanelSize(preserveTopEdge: !reposition)
         if reposition {
             positionPanel()
+        } else {
+            updatePanelSize(preserveTopEdge: true)
         }
         panel.orderFrontRegardless()
     }
 
-    private func measuredPanelSize(width: CGFloat) -> ClamshellGuideSize {
+    private func measuredPanelSize(
+        width: CGFloat,
+        presentationMode: ClamshellGuidePresentationMode,
+        canCollapseToRail: Bool
+    ) -> ClamshellGuideSize {
+        let minHeight: Double = presentationMode == .compactRail ? 120 : 180
         guard let hosting = hostingController else {
-            return ClamshellGuideSize(width: Double(width), height: 320)
+            return ClamshellGuideSize(width: Double(width), height: presentationMode == .compactRail ? ClamshellGuideWindowLayout.defaultCompactRailHeight : 320)
         }
-        applyRootViewIfNeeded(width: width, maxPanelHeight: nil)
+        applyRootViewIfNeeded(
+            width: width,
+            maxPanelHeight: nil,
+            presentationMode: presentationMode,
+            canCollapseToRail: canCollapseToRail
+        )
         hosting.view.frame.size.width = width
         hosting.view.layoutSubtreeIfNeeded()
         let fittedHeight = ceil(Double(hosting.view.fittingSize.height))
-        return ClamshellGuideSize(width: Double(width), height: max(180, fittedHeight))
+        return ClamshellGuideSize(width: Double(width), height: max(minHeight, fittedHeight))
     }
 
-    private func updatePanelSize(preserveTopEdge: Bool) {
+    private func updatePanelSize(
+        preserveTopEdge: Bool,
+        settingsFrame providedSettingsFrame: ClamshellGuideRect? = nil,
+        visibleFrame providedVisibleFrame: ClamshellGuideRect? = nil
+    ) {
         guard let panel else { return }
-        let visibleFrame = visibleScreenFrameProvider(settingsWindowFrameProvider())
-        let naturalSize = measuredPanelSize(width: currentPanelWidth)
-        let maxAllowedHeight = max(180, visibleFrame.height - 32)
+        let settingsFrame = providedSettingsFrame ?? settingsWindowFrameProvider()
+        let visibleFrame = providedVisibleFrame ?? visibleScreenFrameProvider(settingsFrame)
+        let naturalSize = measuredPanelSize(
+            width: currentPanelWidth,
+            presentationMode: currentPresentationMode,
+            canCollapseToRail: canCollapseToRail
+        )
+        let minHeight: Double = currentPresentationMode == .compactRail ? 120 : 180
+        let maxAllowedHeight = max(minHeight, visibleFrame.height - 32)
         let finalHeight = min(naturalSize.height, maxAllowedHeight)
         let constrainedHeight: CGFloat? = ClamshellGuideWindowLayout.shouldScrollBody(
             naturalHeight: naturalSize.height,
             frameHeight: finalHeight
         ) ? CGFloat(finalHeight) : nil
-        applyRootViewIfNeeded(width: currentPanelWidth, maxPanelHeight: constrainedHeight)
+        applyRootViewIfNeeded(
+            width: currentPanelWidth,
+            maxPanelHeight: constrainedHeight,
+            presentationMode: currentPresentationMode,
+            canCollapseToRail: canCollapseToRail
+        )
         let previousFrame = panel.frame
         let proposedY = preserveTopEdge ? previousFrame.maxY - CGFloat(finalHeight) : previousFrame.origin.y
         let minY = CGFloat(visibleFrame.minY + 16)
@@ -369,35 +513,180 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
         isProgrammaticMove = false
     }
 
-    private func positionPanel() {
+    private func applyExpandedStateInPlace(
+        settingsFrame: ClamshellGuideRect?,
+        visibleFrame: ClamshellGuideRect
+    ) {
         guard let panel else { return }
+        let defaultWidth = ClamshellAuthGuideView.panelWidth
+        let initialFullSize = measuredPanelSize(
+            width: defaultWidth,
+            presentationMode: .full,
+            canCollapseToRail: false
+        )
+        let naturalPlacement = ClamshellGuideWindowLayout.placement(
+            panelSize: initialFullSize,
+            railHeight: ClamshellGuideWindowLayout.defaultCompactRailHeight,
+            visibleFrame: visibleFrame,
+            settingsWindowFrame: settingsFrame,
+            preferExpandedWhenCompact: false
+        )
+        let targetMode: ClamshellGuidePresentationMode
+        let targetCollapsible: Bool
+        let targetWidth: CGFloat
+        if naturalPlacement.mode == .compactRail && !placementTracker.isRailExpanded {
+            targetMode = .compactRail
+            targetCollapsible = false
+            targetWidth = CGFloat(min(ClamshellGuideWindowLayout.compactRailWidth, max(1, visibleFrame.width)))
+        } else {
+            targetMode = .full
+            targetCollapsible = naturalPlacement.mode == .compactRail
+            targetWidth = CGFloat(min(Double(defaultWidth), max(1, visibleFrame.width - 32)))
+        }
+        let targetSize = measuredPanelSize(
+            width: targetWidth,
+            presentationMode: targetMode,
+            canCollapseToRail: targetCollapsible
+        )
+        let minHeight: Double = targetMode == .compactRail ? 120 : 180
+        let maxAllowedHeight = max(minHeight, visibleFrame.height - 32)
+        let finalHeight = min(targetSize.height, maxAllowedHeight)
+        let constrainedHeight: CGFloat? = ClamshellGuideWindowLayout.shouldScrollBody(
+            naturalHeight: targetSize.height,
+            frameHeight: finalHeight
+        ) ? CGFloat(finalHeight) : nil
+        applyRootViewIfNeeded(
+            width: targetWidth,
+            maxPanelHeight: constrainedHeight,
+            presentationMode: targetMode,
+            canCollapseToRail: targetCollapsible
+        )
+        let previousFrame = panel.frame
+        let minX = CGFloat(visibleFrame.minX)
+        let maxX = max(minX, CGFloat(visibleFrame.maxX - Double(targetWidth)))
+        let nextX = min(maxX, max(minX, previousFrame.origin.x))
+        let minY = CGFloat(visibleFrame.minY + 16)
+        let maxY = max(minY, CGFloat(visibleFrame.maxY - 16 - finalHeight))
+        let nextY = min(maxY, max(minY, previousFrame.maxY - CGFloat(finalHeight)))
+        isProgrammaticMove = true
+        panel.setFrame(
+            NSRect(x: nextX, y: nextY, width: targetWidth, height: CGFloat(finalHeight)),
+            display: true
+        )
+        isProgrammaticMove = false
+    }
+
+    private func positionPanel() {
         let settingsFrame = settingsWindowFrameProvider()
         let visibleFrame = visibleScreenFrameProvider(settingsFrame)
+        positionPanel(settingsFrame: settingsFrame, visibleFrame: visibleFrame)
+    }
+
+    private func positionPanel(settingsFrame: ClamshellGuideRect?, visibleFrame: ClamshellGuideRect) {
+        guard let panel else { return }
         let defaultWidth = ClamshellAuthGuideView.panelWidth
-        let initialSize = measuredPanelSize(width: defaultWidth)
-        var naturalSize = initialSize
-        var target = ClamshellGuideWindowLayout.frame(
-            panelSize: initialSize,
-            visibleFrame: visibleFrame,
-            settingsWindowFrame: settingsFrame
+        let initialFullSize = measuredPanelSize(
+            width: defaultWidth,
+            presentationMode: .full,
+            canCollapseToRail: false
         )
-        if abs(target.width - Double(defaultWidth)) > 0.5 {
-            naturalSize = measuredPanelSize(width: CGFloat(target.width))
-            target = ClamshellGuideWindowLayout.frame(
-                panelSize: naturalSize,
-                visibleFrame: visibleFrame,
-                settingsWindowFrame: settingsFrame
+        let naturalPlacement = ClamshellGuideWindowLayout.placement(
+            panelSize: initialFullSize,
+            railHeight: ClamshellGuideWindowLayout.defaultCompactRailHeight,
+            visibleFrame: visibleFrame,
+            settingsWindowFrame: settingsFrame,
+            preferExpandedWhenCompact: false
+        )
+        let effectiveExpanded = naturalPlacement.mode == .compactRail && placementTracker.isRailExpanded
+
+        var targetPlacement: ClamshellGuidePlacement
+        var finalSize: ClamshellGuideSize
+        let finalMode: ClamshellGuidePresentationMode
+        let finalCanCollapseToRail: Bool
+
+        if naturalPlacement.mode == .compactRail && !effectiveExpanded {
+            let railWidth = CGFloat(min(ClamshellGuideWindowLayout.compactRailWidth, max(1, visibleFrame.width)))
+            let railSize = measuredPanelSize(
+                width: railWidth,
+                presentationMode: .compactRail,
+                canCollapseToRail: false
             )
+            targetPlacement = ClamshellGuideWindowLayout.placement(
+                panelSize: initialFullSize,
+                railHeight: railSize.height,
+                visibleFrame: visibleFrame,
+                settingsWindowFrame: settingsFrame,
+                preferExpandedWhenCompact: false
+            )
+            finalSize = railSize
+            finalMode = .compactRail
+            finalCanCollapseToRail = false
+        } else if effectiveExpanded {
+            finalMode = .full
+            finalCanCollapseToRail = true
+            finalSize = initialFullSize
+            targetPlacement = ClamshellGuideWindowLayout.placement(
+                panelSize: initialFullSize,
+                railHeight: ClamshellGuideWindowLayout.defaultCompactRailHeight,
+                visibleFrame: visibleFrame,
+                settingsWindowFrame: settingsFrame,
+                preferExpandedWhenCompact: true
+            )
+            if abs(targetPlacement.frame.width - Double(defaultWidth)) > 0.5 {
+                finalSize = measuredPanelSize(
+                    width: CGFloat(targetPlacement.frame.width),
+                    presentationMode: .full,
+                    canCollapseToRail: true
+                )
+                targetPlacement = ClamshellGuideWindowLayout.placement(
+                    panelSize: finalSize,
+                    railHeight: ClamshellGuideWindowLayout.defaultCompactRailHeight,
+                    visibleFrame: visibleFrame,
+                    settingsWindowFrame: settingsFrame,
+                    preferExpandedWhenCompact: true
+                )
+            }
+        } else {
+            finalMode = .full
+            finalCanCollapseToRail = false
+            finalSize = initialFullSize
+            targetPlacement = naturalPlacement
+            if abs(targetPlacement.frame.width - Double(defaultWidth)) > 0.5 {
+                finalSize = measuredPanelSize(
+                    width: CGFloat(targetPlacement.frame.width),
+                    presentationMode: .full,
+                    canCollapseToRail: false
+                )
+                targetPlacement = ClamshellGuideWindowLayout.placement(
+                    panelSize: finalSize,
+                    railHeight: ClamshellGuideWindowLayout.defaultCompactRailHeight,
+                    visibleFrame: visibleFrame,
+                    settingsWindowFrame: settingsFrame,
+                    preferExpandedWhenCompact: false
+                )
+            }
         }
+
+        let target = targetPlacement.frame
         let constrainedHeight: CGFloat? = ClamshellGuideWindowLayout.shouldScrollBody(
-            naturalHeight: naturalSize.height,
+            naturalHeight: finalSize.height,
             frameHeight: target.height
         ) ? CGFloat(target.height) : nil
-        applyRootViewIfNeeded(width: CGFloat(target.width), maxPanelHeight: constrainedHeight)
+        applyRootViewIfNeeded(
+            width: CGFloat(target.width),
+            maxPanelHeight: constrainedHeight,
+            presentationMode: finalMode,
+            canCollapseToRail: finalCanCollapseToRail
+        )
         let nsRect = NSRect(x: target.x, y: target.y, width: target.width, height: target.height)
         isProgrammaticMove = true
         panel.setFrame(nsRect, display: true)
         isProgrammaticMove = false
+        placementTracker.recordAppliedPlacement(
+            settingsWindowFrame: settingsFrame,
+            visibleScreenFrame: visibleFrame,
+            naturalMode: naturalPlacement.mode
+        )
     }
 
     private static func defaultSettingsWindowFrame() -> ClamshellGuideRect? {
@@ -468,6 +757,66 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
     }
 }
 
+enum ClamshellGuideCoordinateSpace {
+    static let name = "deckbar.clamshellGuide"
+}
+
+enum ClamshellGuideLayoutFrameRegion: Hashable, Sendable {
+    case expandButton
+    case collapseButton
+    case openSettingsButton
+    case retryButton
+    case dismissButton
+}
+
+struct ClamshellGuideLayoutFramesKey: PreferenceKey {
+    static let defaultValue: [ClamshellGuideLayoutFrameRegion: CGRect] = [:]
+
+    static func reduce(
+        value: inout [ClamshellGuideLayoutFrameRegion: CGRect],
+        nextValue: () -> [ClamshellGuideLayoutFrameRegion: CGRect]
+    ) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private struct ReportGuideLayoutFramesKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var reportGuideLayoutFrames: Bool {
+        get { self[ReportGuideLayoutFramesKey.self] }
+        set { self[ReportGuideLayoutFramesKey.self] = newValue }
+    }
+}
+
+private struct GuideFrameReporterModifier: ViewModifier {
+    let region: ClamshellGuideLayoutFrameRegion
+    @Environment(\.reportGuideLayoutFrames) private var enabled
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.background {
+                GeometryReader { geometry in
+                    Color.clear.preference(
+                        key: ClamshellGuideLayoutFramesKey.self,
+                        value: [region: geometry.frame(in: .named(ClamshellGuideCoordinateSpace.name))]
+                    )
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    fileprivate func reportGuideFrame(_ region: ClamshellGuideLayoutFrameRegion) -> some View {
+        modifier(GuideFrameReporterModifier(region: region))
+    }
+}
+
 struct ClamshellAuthGuideView: View {
     static let panelWidth: CGFloat = 328
     private static let surfaceColor = Color(red: 0.10, green: 0.11, blue: 0.15)
@@ -475,9 +824,12 @@ struct ClamshellAuthGuideView: View {
     let state: ClamshellAuthGuideState
     var panelWidth: CGFloat = ClamshellAuthGuideView.panelWidth
     var maxPanelHeight: CGFloat? = nil
+    var presentationMode: ClamshellGuidePresentationMode = .full
+    var canCollapseToRail: Bool = false
     let onOpenSettings: () -> Void
     let onRetry: () -> Void
     let onDismiss: () -> Void
+    var onToggleRailExpanded: (() -> Void)? = nil
 
     private var isCompactWidth: Bool { panelWidth < 300 }
     private var isNarrowWidth: Bool { panelWidth < 250 }
@@ -485,6 +837,7 @@ struct ClamshellAuthGuideView: View {
         ClamshellGuideWindowLayout.actionBarLayout(forWidth: Double(panelWidth))
     }
     private let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+    private let railShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
 
     private var isRecovering: Bool {
         if case .recovering = state.runtimeHealth {
@@ -531,6 +884,17 @@ struct ClamshellAuthGuideView: View {
     }
 
     var body: some View {
+        Group {
+            if presentationMode == .compactRail {
+                compactRailBody
+            } else {
+                fullBody
+            }
+        }
+        .coordinateSpace(name: ClamshellGuideCoordinateSpace.name)
+    }
+
+    private var fullBody: some View {
         VStack(alignment: .leading, spacing: isNarrowWidth ? 9 : 12) {
             header
 
@@ -561,6 +925,153 @@ struct ClamshellAuthGuideView: View {
         )
         .overlay(shape.strokeBorder(borderColor, lineWidth: 1))
         .shadow(color: Color.black.opacity(0.48), radius: 22, x: 0, y: 10)
+    }
+
+    private var compactRailBody: some View {
+        Group {
+            if maxPanelHeight != nil {
+                ScrollView(.vertical, showsIndicators: false) {
+                    compactRailContent
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
+            } else {
+                compactRailContent
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 9)
+        .frame(width: panelWidth, height: maxPanelHeight, alignment: .top)
+        .background(Self.surfaceColor, in: railShape)
+        .overlay(
+            railShape.fill(
+                LinearGradient(
+                    colors: [Color.white.opacity(0.06), Color.clear],
+                    startPoint: .top,
+                    endPoint: .center
+                )
+            )
+            .allowsHitTesting(false)
+        )
+        .overlay(railShape.strokeBorder(borderColor, lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.48), radius: 18, x: 0, y: 8)
+    }
+
+    private var compactRailContent: some View {
+        VStack(spacing: 7) {
+            Image(systemName: headerIcon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(headerTint)
+                .frame(width: 28, height: 28)
+                .background(
+                    headerTint.opacity(0.18),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+
+            Button {
+                onToggleRailExpanded?()
+            } label: {
+                Image(systemName: DeckBarSymbols.forward)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(0.92))
+                    .frame(width: 34, height: 26)
+                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("展开授权指引")
+            .help("展开授权指引")
+            .reportGuideFrame(.expandButton)
+
+            Rectangle()
+                .fill(Color.white.opacity(0.14))
+                .frame(width: 24, height: 1)
+
+            if state.isReady {
+                railIconButton(
+                    systemImage: DeckBarSymbols.close,
+                    tint: DeckBarTheme.green.opacity(0.85),
+                    foreground: Color.white,
+                    label: "立即关闭",
+                    region: .dismissButton,
+                    action: onDismiss
+                )
+            } else if state.isApprovedAwaitingRuntime {
+                railRetryButton(primary: true)
+                railIconButton(
+                    systemImage: DeckBarSymbols.close,
+                    tint: Color.white.opacity(0.08),
+                    foreground: Color.white.opacity(0.84),
+                    label: "关闭授权指引",
+                    region: .dismissButton,
+                    action: onDismiss
+                )
+            } else {
+                railIconButton(
+                    systemImage: DeckBarSymbols.settings,
+                    tint: DeckBarTheme.accent,
+                    foreground: Color.white,
+                    label: "再次打开系统设置",
+                    region: .openSettingsButton,
+                    action: onOpenSettings
+                )
+                railRetryButton(primary: false)
+                railIconButton(
+                    systemImage: DeckBarSymbols.close,
+                    tint: Color.white.opacity(0.08),
+                    foreground: Color.white.opacity(0.84),
+                    label: "关闭授权指引",
+                    region: .dismissButton,
+                    action: onDismiss
+                )
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func railIconButton(
+        systemImage: String,
+        tint: Color,
+        foreground: Color,
+        label: String,
+        region: ClamshellGuideLayoutFrameRegion,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(foreground)
+                .frame(width: 34, height: 26)
+                .background(tint, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .help(label)
+        .reportGuideFrame(region)
+    }
+
+    private func railRetryButton(primary: Bool) -> some View {
+        Button(action: onRetry) {
+            Group {
+                if state.isChecking {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .colorScheme(.dark)
+                } else {
+                    Image(systemName: DeckBarSymbols.refresh)
+                        .font(.system(size: 11, weight: .semibold))
+                }
+            }
+            .foregroundStyle(primary ? Color.white : Color.white.opacity(0.92))
+            .frame(width: 34, height: 26)
+            .background(
+                primary ? DeckBarTheme.accent : Color.white.opacity(0.12),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(state.isChecking)
+        .accessibilityLabel("立即重试检测")
+        .help("立即重试检测")
+        .reportGuideFrame(.retryButton)
     }
 
     @ViewBuilder
@@ -630,6 +1141,22 @@ struct ClamshellAuthGuideView: View {
             }
 
             Spacer(minLength: 4)
+
+            if canCollapseToRail {
+                Button {
+                    onToggleRailExpanded?()
+                } label: {
+                    Image(systemName: DeckBarSymbols.back)
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Color.white.opacity(0.84))
+                        .frame(width: 22, height: 22)
+                        .background(Color.white.opacity(0.12), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("收起为窄条")
+                .help("收起为窄条")
+                .reportGuideFrame(.collapseButton)
+            }
 
             Button(action: onDismiss) {
                 Image(systemName: DeckBarSymbols.close)
@@ -789,6 +1316,7 @@ struct ClamshellAuthGuideView: View {
                             .background(DeckBarTheme.green.opacity(0.85), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                    .reportGuideFrame(.dismissButton)
                 }
             } else if state.isApprovedAwaitingRuntime {
                 if actionBarLayout == .stacked {
@@ -843,6 +1371,7 @@ struct ClamshellAuthGuideView: View {
                 .background(DeckBarTheme.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
+        .reportGuideFrame(.openSettingsButton)
     }
 
     private func retryButton(fullWidth: Bool, primary: Bool) -> some View {
@@ -866,6 +1395,7 @@ struct ClamshellAuthGuideView: View {
         }
         .buttonStyle(.plain)
         .disabled(state.isChecking)
+        .reportGuideFrame(.retryButton)
     }
 
     private func dismissButton(fullWidth: Bool = false) -> some View {
@@ -880,6 +1410,7 @@ struct ClamshellAuthGuideView: View {
                 .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
+        .reportGuideFrame(.dismissButton)
     }
 }
 #endif

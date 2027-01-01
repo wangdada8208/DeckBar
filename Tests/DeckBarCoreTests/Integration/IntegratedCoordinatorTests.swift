@@ -1097,6 +1097,131 @@ final class IntegratedCoordinatorTests: XCTestCase {
             XCTAssertEqual(heartbeats, 0)
         }
     }
+
+    func testPowerSafetyScheduleRenewsOnceWhenSafeAndZeroOnOverheatOrDroppedDisarm() async {
+        actor DropDisarmBackend: ClamshellBackend {
+            var armed = false
+            var dropDisarm = false
+            private(set) var renewals = 0
+            private(set) var writes: [Bool] = []
+
+            func setDropDisarm(_ value: Bool) { dropDisarm = value }
+            func resetCounters() { renewals = 0; writes.removeAll() }
+            nonisolated func helperStatus() -> ClamshellHelperStatus { .ready }
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? {
+                ClamshellHelperRuntimeStatus(isSleepDisabled: armed, recoveryPending: false)
+            }
+            func heartbeatClamshellLease(leaseSeconds: Int) async -> Bool {
+                renewals += 1
+                return armed
+            }
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) {
+                writes.append(enabled)
+                if !enabled && dropDisarm {
+                    return (false, "模拟撤销请求未送达")
+                }
+                armed = enabled
+                return (true, nil)
+            }
+            func disarmSafely() async -> Bool { false }
+        }
+
+        do {
+            let clock = MutableTestClock(Date(timeIntervalSince1970: 1_800_000_000))
+            let t0 = clock.now()
+            let backend = DropDisarmBackend()
+            let telemetry = MockTelemetryBackend(snapshot: baseSnapshot(temperature: 42, timestamp: t0))
+            let coordinator = DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: telemetry,
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: BatteryPercentage(clamping: 80), isCharging: false, isOnACPower: true)),
+                clock: clock,
+                clamshellBackend: backend
+            )
+
+            await coordinator.refreshTelemetry()
+            await coordinator.setClamshellEnabled(true)
+            await backend.resetCounters()
+
+            for cycle in 1...3 {
+                clock.set(t0.addingTimeInterval(Double(cycle) * 10))
+                await telemetry.setSnapshot(baseSnapshot(temperature: 42, timestamp: clock.now()))
+                await coordinator.refreshTelemetry()
+                _ = await coordinator.evaluatePowerSafety()
+                let renewals = await backend.renewals
+                let armed = await coordinator.state.clamshellArmed
+                XCTAssertEqual(renewals, cycle)
+                XCTAssertTrue(armed)
+            }
+
+            for shift in [0.0, -120.0] {
+                for drop in [false, true] {
+                    await backend.setDropDisarm(false)
+                    clock.set(t0.addingTimeInterval(40))
+                    await telemetry.setSnapshot(baseSnapshot(temperature: 42, timestamp: clock.now()))
+                    await coordinator.refreshTelemetry()
+                    await coordinator.setClamshellEnabled(true)
+                    await backend.setDropDisarm(drop)
+                    await backend.resetCounters()
+
+                    for tick in 1...4 {
+                        clock.set(t0.addingTimeInterval(40 + shift + Double(tick) * 10))
+                        await telemetry.setSnapshot(baseSnapshot(temperature: 95, timestamp: clock.now()))
+                        await coordinator.refreshTelemetry()
+                        let renewed = await coordinator.heartbeatClamshellLease()
+                        _ = await coordinator.evaluatePowerSafety()
+                        XCTAssertFalse(renewed, "Expected heartbeat gate to reject overheat shift=\(shift) drop=\(drop) tick=\(tick)")
+                    }
+                    let renewals = await backend.renewals
+                    let writes = await backend.writes
+                    let state = await coordinator.state
+                    XCTAssertEqual(renewals, 0, "Expected zero renewals for shift=\(shift) drop=\(drop)")
+                    XCTAssertFalse(writes.isEmpty)
+                    XCTAssertTrue(writes.allSatisfy { !$0 })
+                    if !drop {
+                        XCTAssertFalse(state.clamshellArmed)
+                        XCTAssertFalse(state.clamshellRequested)
+                    } else {
+                        XCTAssertTrue(state.clamshellArmed)
+                    }
+                }
+            }
+        }
+
+        do {
+            let clock = MutableTestClock(Date(timeIntervalSince1970: 1_800_000_000))
+            let t0 = clock.now()
+            let backend = DropDisarmBackend()
+            let telemetry = MockTelemetryBackend(snapshot: baseSnapshot(temperature: 42, timestamp: t0))
+            let power = MockPowerBackend(battery: BatteryStatus(percentage: BatteryPercentage(clamping: 80), isCharging: false, isOnACPower: true))
+            let coordinator = DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: telemetry,
+                powerBackend: power,
+                clock: clock,
+                clamshellBackend: backend
+            )
+
+            await coordinator.refreshTelemetry()
+            await coordinator.setClamshellEnabled(true)
+            await backend.setDropDisarm(true)
+            await backend.resetCounters()
+            await power.setBattery(BatteryStatus(percentage: BatteryPercentage(clamping: 10), isCharging: false, isOnACPower: false))
+
+            for tick in 1...3 {
+                clock.set(t0.addingTimeInterval(Double(tick) * 10))
+                await telemetry.setSnapshot(baseSnapshot(temperature: 42, timestamp: clock.now()))
+                await coordinator.refreshTelemetry()
+                _ = await coordinator.evaluatePowerSafety()
+                let renewed = await coordinator.heartbeatClamshellLease()
+                XCTAssertFalse(renewed)
+            }
+            let renewals = await backend.renewals
+            let writes = await backend.writes
+            XCTAssertEqual(renewals, 0)
+            XCTAssertEqual(writes, [false, false, false])
+        }
+    }
 }
 
 private final class MutableTestClock: DeckBarCore.Clock, @unchecked Sendable {

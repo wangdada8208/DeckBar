@@ -2004,6 +2004,261 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testGuideControllerRepositionsOnDelayedSettingsMovementReopenAndRespectsManualDrag() async throws {
+        _ = NSApplication.shared
+        let visible = ClamshellGuideRect(x: 0, y: 0, width: 1440, height: 800)
+        var settingsWindow: ClamshellGuideRect? = nil
+        let rightSideSettings = ClamshellGuideRect(x: 660, y: 60, width: 760, height: 680)
+        let leftSideSettings = ClamshellGuideRect(x: 40, y: 60, width: 760, height: 680)
+        let offScreenSettings = ClamshellGuideRect(x: -210, y: 60, width: 1650, height: 680)
+        let reopenSettingsFrame = ClamshellGuideRect(x: 520, y: 60, width: 880, height: 680)
+
+        let controller = ClamshellAuthGuideController(
+            checkStatus: {
+                ClamshellAuthGuideCheckResult(
+                    registrationStatus: .needsApproval,
+                    runtimeHealth: .notApplicable
+                )
+            },
+            openSystemSettings: {},
+            onReadyDetected: {},
+            pollInterval: .milliseconds(40),
+            readyAutoDismissDelay: .milliseconds(100),
+            repositionDelay: .milliseconds(30),
+            enablesPanelWindow: true,
+            settingsWindowFrameProvider: { settingsWindow },
+            visibleScreenFrameProvider: { _ in visible }
+        )
+        defer { controller.dismiss() }
+
+        controller.present(initialStatus: .needsApproval, diagnosticMessage: nil, bundlePath: "/Applications/DeckBar.app")
+        let initialFrame = try XCTUnwrap(controller.currentPanelFrame)
+        XCTAssertEqual(initialFrame.maxX, visible.maxX - 16, accuracy: 0.5)
+        XCTAssertTrue(initialFrame.intersects(ClamshellGuideWindowLayout.settingsActionZone(for: rightSideSettings)))
+
+        try await Task.sleep(for: .milliseconds(55))
+        settingsWindow = rightSideSettings
+        for _ in 0..<40 {
+            if let frame = controller.currentPanelFrame,
+               !frame.intersects(ClamshellGuideWindowLayout.settingsActionZone(for: rightSideSettings)) {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        let avoidedRight = try XCTUnwrap(controller.currentPanelFrame)
+        XCTAssertFalse(avoidedRight.intersects(ClamshellGuideWindowLayout.settingsActionZone(for: rightSideSettings)))
+
+        settingsWindow = leftSideSettings
+        for _ in 0..<40 {
+            if let frame = controller.currentPanelFrame,
+               !frame.intersects(ClamshellGuideWindowLayout.settingsActionZone(for: leftSideSettings)),
+               frame.minX > leftSideSettings.maxX {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        let avoidedLeft = try XCTUnwrap(controller.currentPanelFrame)
+        XCTAssertFalse(avoidedLeft.intersects(ClamshellGuideWindowLayout.settingsActionZone(for: leftSideSettings)))
+        XCTAssertGreaterThanOrEqual(avoidedLeft.minX, leftSideSettings.maxX + 13.5)
+
+        settingsWindow = reopenSettingsFrame
+        controller.reopenSettings()
+        let afterReopen = try XCTUnwrap(controller.currentPanelFrame)
+        XCTAssertFalse(afterReopen.intersects(ClamshellGuideWindowLayout.settingsActionZone(for: reopenSettingsFrame)))
+
+        controller.windowDidMove(Notification(name: NSWindow.didMoveNotification))
+        let draggedFrame = try XCTUnwrap(controller.currentPanelFrame)
+        settingsWindow = leftSideSettings
+        controller.reopenSettings()
+        try await Task.sleep(for: .milliseconds(120))
+        let afterDragReopen = try XCTUnwrap(controller.currentPanelFrame)
+        XCTAssertEqual(afterDragReopen.x, draggedFrame.x, accuracy: 0.5)
+        XCTAssertEqual(afterDragReopen.y, draggedFrame.y, accuracy: 0.5)
+
+        controller.dismiss()
+        XCTAssertFalse(controller.hasActivePollingTask)
+        XCTAssertFalse(controller.hasActiveRepositionTask)
+        XCTAssertFalse(controller.hasActiveAutoDismissTask)
+
+        settingsWindow = offScreenSettings
+        controller.present(initialStatus: .needsApproval, diagnosticMessage: nil, bundlePath: "/Applications/DeckBar.app")
+        XCTAssertEqual(controller.presentationMode, .compactRail)
+        XCTAssertFalse(controller.isRailCollapsible)
+        let railFrame = try XCTUnwrap(controller.currentPanelFrame)
+        XCTAssertEqual(railFrame.width, ClamshellGuideWindowLayout.compactRailWidth, accuracy: 0.5)
+
+        controller.toggleRailExpanded()
+        XCTAssertEqual(controller.presentationMode, .full)
+        XCTAssertTrue(controller.isRailCollapsible)
+        let expandedFrame = try XCTUnwrap(controller.currentPanelFrame)
+        XCTAssertEqual(expandedFrame.width, ClamshellAuthGuideView.panelWidth, accuracy: 0.5)
+
+        controller.toggleRailExpanded()
+        XCTAssertEqual(controller.presentationMode, .compactRail)
+        XCTAssertFalse(controller.isRailCollapsible)
+
+        settingsWindow = rightSideSettings
+        for _ in 0..<40 where controller.presentationMode != .full {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertEqual(controller.presentationMode, .full)
+        XCTAssertFalse(controller.isRailCollapsible)
+
+        controller.dismiss()
+        XCTAssertFalse(controller.hasActivePollingTask)
+        XCTAssertFalse(controller.hasActiveRepositionTask)
+        XCTAssertFalse(controller.hasActiveAutoDismissTask)
+    }
+
+    @MainActor
+    func testAppModelPowerScheduleRenewsOnceWhenSafeAndNeverRenewsWhenOverheated() async throws {
+        final class ScheduleClock: DeckBarCore.Clock, @unchecked Sendable {
+            private let lock = NSLock()
+            private var current: Date
+            init(_ start: Date) { current = start }
+            func now() -> Date { lock.withLock { current } }
+            func set(_ date: Date) { lock.withLock { current = date } }
+        }
+
+        actor ScheduleClamshellBackend: ClamshellBackend {
+            var armed = false
+            var dropDisarm = false
+            private(set) var renewals = 0
+            private(set) var writes: [Bool] = []
+
+            func setDropDisarm(_ value: Bool) { dropDisarm = value }
+            func resetCounters() { renewals = 0; writes.removeAll() }
+            nonisolated func helperStatus() -> ClamshellHelperStatus { .ready }
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? {
+                ClamshellHelperRuntimeStatus(isSleepDisabled: armed, recoveryPending: false)
+            }
+            func heartbeatClamshellLease(leaseSeconds: Int) async -> Bool {
+                renewals += 1
+                return armed
+            }
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) {
+                writes.append(enabled)
+                if !enabled && dropDisarm {
+                    return (false, "模拟撤销请求未送达")
+                }
+                armed = enabled
+                return (true, nil)
+            }
+            func disarmSafely() async -> Bool { false }
+        }
+
+        func makeSample(temp: Double, date: Date) -> SystemSnapshot {
+            SystemSnapshot(
+                timestamp: date,
+                cpuTotal: 0.2,
+                cpuPerformanceCores: nil,
+                cpuEfficiencyCores: nil,
+                memoryUsedBytes: 4,
+                memoryTotalBytes: 8,
+                memoryPressure: .normal,
+                diskFreeBytes: 0,
+                diskReadBytesPerSec: 0,
+                diskWriteBytesPerSec: 0,
+                cpuTempCelsius: temp,
+                fanRpm: [],
+                systemPowerWatts: nil,
+                netDownBytesPerSec: 0,
+                netUpBytesPerSec: 0
+            )
+        }
+
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let clock = ScheduleClock(t0)
+        let backend = ScheduleClamshellBackend()
+        let telemetry = MockTelemetryBackend(snapshot: makeSample(temp: 42, date: t0))
+        let quotaHub = AgentQuotaHub(providers: [])
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: telemetry,
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            clock: clock,
+            clamshellBackend: backend,
+            agentQuotaHub: quotaHub
+        )
+        let model = DeckBarAppModel(
+            coordinator: coordinator,
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier(),
+            openLoginItemsSettingsHandler: {},
+            powerScheduleInterval: .milliseconds(35)
+        )
+        model.start()
+        defer { model.stop() }
+
+        await coordinator.refreshTelemetry()
+        await coordinator.setClamshellEnabled(true)
+        await model.publishState()
+
+        for step in 1...3 {
+            clock.set(t0.addingTimeInterval(Double(step) * 10))
+            await telemetry.setSnapshot(makeSample(temp: 42, date: clock.now()))
+            await coordinator.refreshTelemetry()
+            let renewalsBefore = await backend.renewals
+            await model.performPowerScheduleTick()
+            let renewalsAfter = await backend.renewals
+            XCTAssertEqual(renewalsAfter - renewalsBefore, 1)
+        }
+
+        for shift in [0.0, -120.0] {
+            for drop in [false, true] {
+                await backend.setDropDisarm(false)
+                await coordinator.refreshTelemetry()
+                clock.set(t0.addingTimeInterval(40))
+                await telemetry.setSnapshot(makeSample(temp: 42, date: clock.now()))
+                await coordinator.refreshTelemetry()
+                await coordinator.setClamshellEnabled(true)
+                await model.publishState()
+                await backend.setDropDisarm(drop)
+                await backend.resetCounters()
+
+                for tick in 1...3 {
+                    clock.set(t0.addingTimeInterval(40 + shift + Double(tick) * 10))
+                    await telemetry.setSnapshot(makeSample(temp: 95, date: clock.now()))
+                    await coordinator.refreshTelemetry()
+                    await model.performPowerScheduleTick()
+                }
+                let renewals = await backend.renewals
+                let writes = await backend.writes
+                XCTAssertEqual(renewals, 0, "Expected zero renewals for shift=\(shift) drop=\(drop)")
+                XCTAssertFalse(writes.isEmpty)
+                XCTAssertTrue(writes.allSatisfy { !$0 })
+            }
+        }
+
+        await backend.setDropDisarm(false)
+        clock.set(t0.addingTimeInterval(100))
+        await telemetry.setSnapshot(makeSample(temp: 42, date: clock.now()))
+        await coordinator.refreshTelemetry()
+        await coordinator.setClamshellEnabled(true)
+        await model.publishState()
+        await backend.resetCounters()
+        for _ in 0..<40 {
+            if await backend.renewals >= 2 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let liveSafeRenewals = await backend.renewals
+        XCTAssertGreaterThanOrEqual(liveSafeRenewals, 2)
+
+        await backend.setDropDisarm(true)
+        clock.set(t0.addingTimeInterval(110))
+        await telemetry.setSnapshot(makeSample(temp: 95, date: clock.now()))
+        await coordinator.refreshTelemetry()
+        _ = await coordinator.evaluatePowerSafety()
+        await backend.resetCounters()
+        try await Task.sleep(for: .milliseconds(160))
+        let liveOverheatRenewals = await backend.renewals
+        let liveOverheatWrites = await backend.writes
+        XCTAssertEqual(liveOverheatRenewals, 0)
+        XCTAssertFalse(liveOverheatWrites.isEmpty)
+        XCTAssertTrue(liveOverheatWrites.allSatisfy { !$0 })
+    }
+
+    @MainActor
     func testErrorToastAndPopoverWithClamshellErrorRenderOpaqueAndUnclipped() async throws {
         _ = NSApplication.shared
         let longError = DeckBarErrorFormatter.clamshellInstallFailureMessage(
@@ -2011,9 +2266,59 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
         )
         let toastWidth = DeckBarTheme.windowWidth - DeckBarTheme.outerPadding * 2
 
+        let builtInDisplay = DisplayItem(
+            id: DisplayID(1),
+            name: "Built-in Display",
+            isBuiltIn: true,
+            isOnline: true,
+            controlMode: .appleNative,
+            brightness: NormalizedLevel(0.3),
+            volume: nil
+        )
+        let externalDisplay = DisplayItem(
+            id: DisplayID(2),
+            name: "T2755U",
+            isBuiltIn: false,
+            isOnline: true,
+            controlMode: .softwareDimming,
+            brightness: NormalizedLevel(1.0),
+            volume: nil
+        )
+
+        func bitmapRegionStats(
+            bitmap: NSBitmapImageRep,
+            viewSize: CGSize,
+            rect: CGRect
+        ) -> (centerAlpha: CGFloat, lightPixelCount: Int, nonEmptyPixelCount: Int) {
+            let scaleX = CGFloat(bitmap.pixelsWide) / max(1, viewSize.width)
+            let scaleY = CGFloat(bitmap.pixelsHigh) / max(1, viewSize.height)
+            let minX = max(0, min(bitmap.pixelsWide - 1, Int(floor(rect.minX * scaleX))))
+            let maxX = max(minX + 1, min(bitmap.pixelsWide, Int(ceil(rect.maxX * scaleX))))
+            let minY = max(0, min(bitmap.pixelsHigh - 1, Int(floor(rect.minY * scaleY))))
+            let maxY = max(minY + 1, min(bitmap.pixelsHigh, Int(ceil(rect.maxY * scaleY))))
+            let centerX = min(bitmap.pixelsWide - 1, max(0, Int(((rect.minX + rect.maxX) * 0.5) * scaleX)))
+            let centerY = min(bitmap.pixelsHigh - 1, max(0, Int(((rect.minY + rect.maxY) * 0.5) * scaleY)))
+            let centerAlpha = bitmap.colorAt(x: centerX, y: centerY)?.alphaComponent ?? 0
+            var lightPixels = 0
+            var nonEmptyPixels = 0
+            for y in minY..<maxY {
+                for x in minX..<maxX {
+                    guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                    if color.alphaComponent > 0.1 { nonEmptyPixels += 1 }
+                    let luminance = 0.2126 * color.redComponent + 0.7152 * color.greenComponent + 0.0722 * color.blueComponent
+                    if luminance > 0.50 { lightPixels += 1 }
+                }
+            }
+            return (centerAlpha, lightPixels, nonEmptyPixels)
+        }
+
         for (appearanceName, scheme) in [(NSAppearance.Name.darkAqua, ColorScheme.dark), (.aqua, .light)] {
+            var standaloneFrames: [PopoverLayoutFrameRegion: CGRect] = [:]
             let toast = ErrorToast(message: longError, dismiss: {})
+                .coordinateSpace(name: PopoverCoordinateSpace.name)
+                .environment(\.reportPopoverLayoutFrames, true)
                 .environment(\.colorScheme, scheme)
+                .onPreferenceChange(PopoverLayoutFramesKey.self) { standaloneFrames = $0 }
                 .frame(width: toastWidth)
             let toastHosting = NSHostingView(rootView: toast)
             toastHosting.appearance = try XCTUnwrap(NSAppearance(named: appearanceName))
@@ -2023,46 +2328,141 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
             XCTAssertLessThanOrEqual(toastSize.width, toastWidth + 0.5)
             XCTAssertGreaterThanOrEqual(toastSize.height, 64)
             toastHosting.frame = NSRect(x: 0, y: 0, width: toastWidth, height: toastSize.height)
-            toastHosting.layoutSubtreeIfNeeded()
+            for _ in 0..<10 {
+                toastHosting.layoutSubtreeIfNeeded()
+                if standaloneFrames[.errorToastText] != nil { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let standaloneTextHeight = try XCTUnwrap(standaloneFrames[.errorToastText]?.height)
             let toastBitmap = try XCTUnwrap(toastHosting.bitmapImageRepForCachingDisplay(in: toastHosting.bounds))
             toastHosting.cacheDisplay(in: toastHosting.bounds, to: toastBitmap)
             let centerPixel = try XCTUnwrap(toastBitmap.colorAt(x: toastBitmap.pixelsWide / 2, y: toastBitmap.pixelsHigh / 2))
             XCTAssertEqual(centerPixel.alphaComponent, 1.0, accuracy: 0.02, "ErrorToast surface must be opaque")
 
-            let model = makeUIModel(isGateEnforced: false)
-            model.errorMessage = longError
-            var preferredHeight: CGFloat = 0
-            let popover = DeckBarPopoverView(
-                model: model,
-                initialSurface: .main,
-                initialTab: .display,
-                initialQuickPanel: .clamshell
-            ) { preferredHeight = $0 }
-            .environment(\.colorScheme, scheme)
-            let popoverHosting = NSHostingView(rootView: popover)
-            let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: DeckBarTheme.windowWidth, height: DeckBarTheme.maximumWindowHeight),
-                styleMask: [.borderless],
-                backing: .buffered,
-                defer: false
-            )
-            window.isReleasedWhenClosed = false
-            window.appearance = try XCTUnwrap(NSAppearance(named: appearanceName))
-            window.contentView = popoverHosting
-            defer { window.close() }
-            for _ in 0..<25 {
+            let scenarios: [(DeckBarQuickPanelKind, [DisplayItem])] = [
+                (.clamshell, [externalDisplay, builtInDisplay]),
+                (.none, [builtInDisplay, externalDisplay])
+            ]
+            for (quickPanel, displays) in scenarios {
+                let quotaHub = AgentQuotaHub(providers: [])
+                let coordinator = DeckBarCoordinator(
+                    displayBackend: MockDisplayBackend(displays: displays),
+                    telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+                    powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                    agentQuotaHub: quotaHub
+                )
+                await coordinator.seedDisplays(displays)
+                let model = DeckBarAppModel(
+                    coordinator: coordinator,
+                    agentQuotaHub: quotaHub,
+                    quotaNotifier: UITestQuotaNotifier(),
+                    licenseController: MacLicenseController(
+                        store: LicenseKeyFileStore(
+                            fileURL: FileManager.default.temporaryDirectory
+                                .appendingPathComponent("DeckBarUITest-\(UUID().uuidString)/license.key")
+                        ),
+                        isGateEnforced: false
+                    )
+                )
+                model.start()
+                defer { model.stop() }
+                model.setPopoverVisible(true)
+                await model.publishState()
+                model.errorMessage = longError
+
+                var preferredHeight: CGFloat = 0
+                var frames: [PopoverLayoutFrameRegion: CGRect] = [:]
+                let popover = DeckBarPopoverView(
+                    model: model,
+                    initialSurface: .main,
+                    initialTab: .display,
+                    initialQuickPanel: quickPanel
+                ) { preferredHeight = $0 }
+                .environment(\.reportPopoverLayoutFrames, true)
+                .environment(\.colorScheme, scheme)
+                .onPreferenceChange(PopoverLayoutFramesKey.self) { frames = $0 }
+                let popoverHosting = NSHostingView(rootView: popover)
+                let window = NSWindow(
+                    contentRect: NSRect(x: 0, y: 0, width: DeckBarTheme.windowWidth, height: DeckBarTheme.maximumWindowHeight),
+                    styleMask: [.borderless],
+                    backing: .buffered,
+                    defer: false
+                )
+                window.isReleasedWhenClosed = false
+                window.appearance = try XCTUnwrap(NSAppearance(named: appearanceName))
+                window.contentView = popoverHosting
+                defer { window.close() }
+                for _ in 0..<30 {
+                    popoverHosting.layoutSubtreeIfNeeded()
+                    if abs(popoverHosting.fittingSize.height - preferredHeight) <= 0.5,
+                       frames[.tabContent] != nil,
+                       frames[.errorToast] != nil,
+                       frames[.errorToastText] != nil,
+                       frames[.errorToastDismissButton] != nil {
+                        break
+                    }
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                XCTAssertTrue(model.isPopoverOpen)
+                XCTAssertEqual(model.displays.cards.count, 2)
+                XCTAssertEqual(popoverHosting.fittingSize.width, DeckBarTheme.windowWidth, accuracy: 0.5)
+                XCTAssertEqual(popoverHosting.fittingSize.height, preferredHeight, accuracy: 0.5)
+                XCTAssertLessThanOrEqual(popoverHosting.fittingSize.height, DeckBarTheme.maximumWindowHeight)
+
+                let tabRect = try XCTUnwrap(frames[.tabContent])
+                let toastRect = try XCTUnwrap(frames[.errorToast])
+                let textRect = try XCTUnwrap(frames[.errorToastText])
+                let dismissRect = try XCTUnwrap(frames[.errorToastDismissButton])
+
+                XCTAssertGreaterThan(tabRect.height, 60)
+                XCTAssertLessThanOrEqual(tabRect.maxY, toastRect.minY + 0.5)
+                XCTAssertGreaterThanOrEqual(dismissRect.width, 22)
+                XCTAssertGreaterThanOrEqual(dismissRect.height, 22)
+                XCTAssertLessThanOrEqual(dismissRect.maxX, toastRect.maxX + 0.5)
+                XCTAssertGreaterThanOrEqual(dismissRect.minX, toastRect.minX - 0.5)
+                XCTAssertLessThanOrEqual(textRect.maxX, dismissRect.minX + 0.5)
+                XCTAssertGreaterThanOrEqual(textRect.height, standaloneTextHeight - 0.5)
+
+                if let pillRect = frames[.builtInDisplayPill] {
+                    let visiblePill = pillRect.intersection(tabRect)
+                    if quickPanel == .none {
+                        XCTAssertFalse(visiblePill.isNull)
+                        XCTAssertGreaterThan(visiblePill.height, 8)
+                    }
+                    if !visiblePill.isNull && visiblePill.width > 0 && visiblePill.height > 0 {
+                        XCTAssertFalse(visiblePill.intersects(toastRect))
+                        XCTAssertFalse(visiblePill.intersects(dismissRect))
+                    }
+                } else if quickPanel == .none {
+                    XCTFail("Expected builtInDisplayPill frame when built-in display is first and quick panel is collapsed")
+                }
+
+                window.setContentSize(NSSize(width: DeckBarTheme.windowWidth, height: preferredHeight))
+                popoverHosting.frame = NSRect(x: 0, y: 0, width: DeckBarTheme.windowWidth, height: preferredHeight)
                 popoverHosting.layoutSubtreeIfNeeded()
-                if abs(popoverHosting.fittingSize.height - preferredHeight) <= 0.5 { break }
-                try await Task.sleep(for: .milliseconds(20))
+                let popoverBitmap = try XCTUnwrap(popoverHosting.bitmapImageRepForCachingDisplay(in: popoverHosting.bounds))
+                popoverHosting.cacheDisplay(in: popoverHosting.bounds, to: popoverBitmap)
+
+                let toastStats = bitmapRegionStats(bitmap: popoverBitmap, viewSize: popoverHosting.bounds.size, rect: toastRect)
+                XCTAssertEqual(toastStats.centerAlpha, 1.0, accuracy: 0.02)
+
+                let bottomLineRect = CGRect(
+                    x: textRect.minX,
+                    y: max(textRect.minY, textRect.maxY - 18),
+                    width: textRect.width,
+                    height: min(18, textRect.height)
+                )
+                let bottomLineStats = bitmapRegionStats(bitmap: popoverBitmap, viewSize: popoverHosting.bounds.size, rect: bottomLineRect)
+                XCTAssertGreaterThan(bottomLineStats.lightPixelCount, 12, "Expected visible text pixels on bottom line of ErrorToast")
+
+                let tabStats = bitmapRegionStats(bitmap: popoverBitmap, viewSize: popoverHosting.bounds.size, rect: tabRect)
+                XCTAssertGreaterThan(tabStats.nonEmptyPixelCount, 100, "Expected rendered display card pixels inside tabContent")
             }
-            XCTAssertEqual(popoverHosting.fittingSize.width, DeckBarTheme.windowWidth, accuracy: 0.5)
-            XCTAssertEqual(popoverHosting.fittingSize.height, preferredHeight, accuracy: 0.5)
-            XCTAssertLessThanOrEqual(popoverHosting.fittingSize.height, DeckBarTheme.maximumWindowHeight)
         }
     }
 
     @MainActor
-    func testGuideViewPendingWithBlockerAndReadyFitAndRenderPixels() throws {
+    func testGuideViewPendingWithBlockerAndReadyFitAndRenderPixels() async throws {
         _ = NSApplication.shared
         let states: [ClamshellAuthGuideState] = [
             ClamshellAuthGuideState(
@@ -2083,54 +2483,114 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
             ClamshellAuthGuideState(status: .ready, runtimeHealth: .healthy)
         ]
 
-        let cases: [(ClamshellAuthGuideState, CGFloat, CGFloat?)] = [
-            (states[0], ClamshellAuthGuideView.panelWidth, nil),
-            (states[0], 264, nil),
-            (states[0], 240, nil),
-            (states[0], 224, nil),
-            (states[0], 224, 340),
-            (states[0], 180, nil),
-            (states[1], ClamshellAuthGuideView.panelWidth, nil),
-            (states[1], 264, nil),
-            (states[1], 224, nil),
-            (states[1], 180, nil),
-            (states[2], ClamshellAuthGuideView.panelWidth, nil),
-            (states[2], 264, nil),
-            (states[2], 224, nil),
-            (states[2], 180, nil),
-            (states[3], ClamshellAuthGuideView.panelWidth, nil),
-            (states[3], 224, nil),
-            (states[3], 180, nil)
+        let cases: [(ClamshellAuthGuideState, CGFloat, CGFloat?, ClamshellGuidePresentationMode, Bool)] = [
+            (states[0], ClamshellAuthGuideView.panelWidth, nil, .full, false),
+            (states[0], ClamshellAuthGuideView.panelWidth, nil, .full, true),
+            (states[0], 264, nil, .full, false),
+            (states[0], 240, nil, .full, false),
+            (states[0], 224, nil, .full, false),
+            (states[0], 224, 340, .full, false),
+            (states[0], 180, nil, .full, false),
+            (states[0], CGFloat(ClamshellGuideWindowLayout.compactRailWidth), nil, .compactRail, false),
+            (states[1], ClamshellAuthGuideView.panelWidth, nil, .full, false),
+            (states[1], 264, nil, .full, false),
+            (states[1], 224, nil, .full, false),
+            (states[1], 180, nil, .full, false),
+            (states[1], CGFloat(ClamshellGuideWindowLayout.compactRailWidth), nil, .compactRail, false),
+            (states[2], ClamshellAuthGuideView.panelWidth, nil, .full, false),
+            (states[2], 264, nil, .full, false),
+            (states[2], 224, nil, .full, false),
+            (states[2], 180, nil, .full, false),
+            (states[2], CGFloat(ClamshellGuideWindowLayout.compactRailWidth), nil, .compactRail, false),
+            (states[3], ClamshellAuthGuideView.panelWidth, nil, .full, false),
+            (states[3], 224, nil, .full, false),
+            (states[3], 180, nil, .full, false),
+            (states[3], CGFloat(ClamshellGuideWindowLayout.compactRailWidth), nil, .compactRail, false)
         ]
 
-        for (guideState, width, maxHeight) in cases {
+        for (guideState, width, maxHeight, mode, collapsible) in cases {
+            var reportedFrames: [ClamshellGuideLayoutFrameRegion: CGRect] = [:]
             let view = ClamshellAuthGuideView(
                 state: guideState,
                 panelWidth: width,
                 maxPanelHeight: maxHeight,
+                presentationMode: mode,
+                canCollapseToRail: collapsible,
                 onOpenSettings: {},
                 onRetry: {},
-                onDismiss: {}
+                onDismiss: {},
+                onToggleRailExpanded: {}
             )
+            .environment(\.reportGuideLayoutFrames, true)
             .environment(\.colorScheme, .dark)
+            .onPreferenceChange(ClamshellGuideLayoutFramesKey.self) { reportedFrames = $0 }
             let hosting = NSHostingView(rootView: view)
             hosting.appearance = try XCTUnwrap(NSAppearance(named: .darkAqua))
             hosting.frame = NSRect(x: 0, y: 0, width: width, height: maxHeight ?? 1)
             hosting.layoutSubtreeIfNeeded()
             let size = hosting.fittingSize
             XCTAssertEqual(size.width, width, accuracy: 0.5)
+            let minExpectedHeight: CGFloat = mode == .compactRail ? 120 : 140
             if let maxHeight {
                 XCTAssertEqual(size.height, maxHeight, accuracy: 0.5)
             } else {
-                XCTAssertGreaterThan(size.height, 140)
+                XCTAssertGreaterThan(size.height, minExpectedHeight)
             }
-            hosting.frame = NSRect(x: 0, y: 0, width: size.width, height: maxHeight ?? size.height)
-            hosting.layoutSubtreeIfNeeded()
+            let renderedHeight = maxHeight ?? size.height
+            hosting.frame = NSRect(x: 0, y: 0, width: size.width, height: renderedHeight)
+            for _ in 0..<10 {
+                hosting.layoutSubtreeIfNeeded()
+                if !reportedFrames.isEmpty { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+
+            let expectedRegions: [ClamshellGuideLayoutFrameRegion]
+            if mode == .compactRail {
+                if guideState.isReady {
+                    expectedRegions = [.expandButton, .dismissButton]
+                } else if guideState.isApprovedAwaitingRuntime {
+                    expectedRegions = [.expandButton, .retryButton, .dismissButton]
+                } else {
+                    expectedRegions = [.expandButton, .openSettingsButton, .retryButton, .dismissButton]
+                }
+            } else {
+                var regions: [ClamshellGuideLayoutFrameRegion]
+                if guideState.isReady {
+                    regions = [.dismissButton]
+                } else if guideState.isApprovedAwaitingRuntime {
+                    regions = [.retryButton, .dismissButton]
+                } else {
+                    regions = [.openSettingsButton, .retryButton, .dismissButton]
+                }
+                if collapsible {
+                    regions.append(.collapseButton)
+                }
+                expectedRegions = regions
+            }
+
+            let bounds = CGRect(x: 0, y: 0, width: size.width, height: renderedHeight)
+            for region in expectedRegions {
+                let rect = try XCTUnwrap(reportedFrames[region], "Missing \(region) for mode=\(mode) width=\(width)")
+                XCTAssertGreaterThanOrEqual(rect.width, 22, "Too narrow \(region) rect=\(rect)")
+                XCTAssertGreaterThanOrEqual(rect.height, 22, "Too short \(region) rect=\(rect)")
+                XCTAssertGreaterThanOrEqual(rect.minX, bounds.minX - 0.5)
+                XCTAssertLessThanOrEqual(rect.maxX, bounds.maxX + 0.5)
+                XCTAssertGreaterThanOrEqual(rect.minY, bounds.minY - 0.5)
+                XCTAssertLessThanOrEqual(rect.maxY, bounds.maxY + 0.5)
+            }
+            for i in 0..<expectedRegions.count {
+                for j in (i + 1)..<expectedRegions.count {
+                    let a = try XCTUnwrap(reportedFrames[expectedRegions[i]])
+                    let b = try XCTUnwrap(reportedFrames[expectedRegions[j]])
+                    XCTAssertFalse(a.intersects(b), "Buttons overlap: \(expectedRegions[i])=\(a) \(expectedRegions[j])=\(b)")
+                }
+            }
+
             let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
             hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
             let centerPixel = try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2))
             XCTAssertGreaterThan(centerPixel.alphaComponent, 0.95)
-            if maxHeight != nil || width <= 240 {
+            if mode == .full && (maxHeight != nil || width <= 240) {
                 let actionBarStartY = max(0, bitmap.pixelsHigh - 84)
                 var visibleActionPixels = 0
                 for y in actionBarStartY..<bitmap.pixelsHigh {
