@@ -191,7 +191,8 @@ final class AirPodsHighStereoEngine: @unchecked Sendable {
             preferences: preferences, headset: selected?.policyInput,
             bluetoothHIDNames: selected?.supportsHighStereo == true && selected?.formatAllowed == false ? HAL.hidNames() : [],
             reconnectRequiresManualStart: manualStartNeeded, isScreenLocked: screenLocked,
-            idleSeconds: idleSeconds, requestedHighStereo: session != nil, micReady: keeper.isHolding
+            idleSeconds: idleSeconds, requestedHighStereo: session != nil, micReady: keeper.isHolding,
+            hasWiredHeadset: selected == nil && HAL.audioDevices().contains(where: \.isWiredHeadset)
         )
         next.state = decision.state
         var delay: TimeInterval?

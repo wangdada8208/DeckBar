@@ -39,9 +39,37 @@ final class AirPodsHighStereoTests: XCTestCase {
     func testOffAndNoConnectedHeadsetRelease() {
         let settings = AirPodsHighStereoPreferences()
         XCTAssertEqual(AirPodsHighStereoPolicy.evaluate(preferences: settings, headset: headset()).state, .off)
+        XCTAssertEqual(
+            AirPodsHighStereoPolicy.evaluate(preferences: settings, headset: nil, hasWiredHeadset: true).state,
+            .off
+        )
         let missing = AirPodsHighStereoPolicy.evaluate(preferences: enabled(), headset: nil)
         XCTAssertEqual(missing.state, .noHeadset)
         XCTAssertEqual(missing.action, .release)
+
+        let wiredOnly = AirPodsHighStereoPolicy.evaluate(preferences: enabled(), headset: nil, hasWiredHeadset: true)
+        XCTAssertEqual(wiredOnly.state, .wiredHeadsetOnly)
+        XCTAssertEqual(wiredOnly.action, .release)
+
+        let sleeping = AirPodsHighStereoPolicy.evaluate(
+            preferences: enabled(), headset: nil, isSleeping: true, hasWiredHeadset: true
+        )
+        XCTAssertEqual(sleeping.state, .pausedForSleep)
+        XCTAssertEqual(sleeping.action, .release)
+
+        var lockSettings = enabled()
+        lockSettings.pauseOnScreenLock = true
+        let locked = AirPodsHighStereoPolicy.evaluate(
+            preferences: lockSettings, headset: nil, isScreenLocked: true, hasWiredHeadset: true
+        )
+        XCTAssertEqual(locked.state, .pausedForLock)
+        XCTAssertEqual(locked.action, .release)
+
+        let btOverridesWired = AirPodsHighStereoPolicy.evaluate(
+            preferences: enabled(), headset: headset(), hasWiredHeadset: true
+        )
+        XCTAssertEqual(btOverridesWired.state, .preparing)
+        XCTAssertEqual(btOverridesWired.action, .engage)
     }
 
     func testPlaybackMustStopBeforeRequestingHighStereo() {
@@ -186,6 +214,12 @@ final class AirPodsHighStereoTests: XCTestCase {
 
     func testLocalizedBadgesAndSampleRates() {
         XCTAssertEqual(AirPodsHighStereoState.off.badge, "已关闭")
+        XCTAssertEqual(AirPodsHighStereoState.unavailable.badge, "仅输入调度")
+        XCTAssertEqual(AirPodsHighStereoState.noHeadset.badge, "未连接蓝牙耳机")
+        XCTAssertFalse(AirPodsHighStereoState.noHeadset.badge.contains("未连接支持的耳机"))
+        XCTAssertNotNil(AirPodsHighStereoState.noHeadset.detail)
+        XCTAssertEqual(AirPodsHighStereoState.wiredHeadsetOnly.badge, "有线/USB 耳机")
+        XCTAssertTrue(AirPodsHighStereoState.wiredHeadsetOnly.detail?.contains("无需蓝牙高清保护，仅支持麦克风切换") == true)
         XCTAssertEqual(AirPodsHighStereoState.highStereo(micReady: false).badge, "48 kHz 高清立体声")
         XCTAssertEqual(AirPodsHighStereoState.highStereo(micReady: true).badge, "麦克风就绪")
         XCTAssertEqual(AirPodsHighStereoState.blockedByBluetoothHID([]).badge, "受蓝牙键鼠限制")

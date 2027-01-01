@@ -39,12 +39,61 @@ enum AirPodsAudioHardware {
         let transport: UInt32
         let hasInput: Bool
         let hasOutput: Bool
-
         let isBluetooth: Bool
+        let isBuiltIn: Bool
+        let outputDataSourceID: UInt32?
+        let outputDataSourceName: String?
+        let inputDataSourceID: UInt32?
+        let inputDataSourceName: String?
+        let jackIsConnected: Bool?
+
+        var candidate: AudioDeviceCandidate {
+            AudioDeviceCandidate(
+                name: name,
+                transport: AirPodsAudioHardware.classifyTransport(transport),
+                isBluetooth: isBluetooth,
+                isBuiltIn: isBuiltIn,
+                hasInput: hasInput,
+                hasOutput: hasOutput,
+                outputDataSourceID: outputDataSourceID,
+                outputDataSourceName: outputDataSourceName,
+                inputDataSourceID: inputDataSourceID,
+                inputDataSourceName: inputDataSourceName,
+                jackIsConnected: jackIsConnected
+            )
+        }
+
+        var headsetKind: HeadsetKind? {
+            AirPodsHighStereoPolicy.classifyHeadset(candidate)
+        }
 
         var isHeadset: Bool {
-            AirPodsHighStereoPolicy.isHeadset(name: name, isBluetooth: isBluetooth,
-                                              hasInput: hasInput, hasOutput: hasOutput)
+            headsetKind != nil
+        }
+
+        var isWiredHeadset: Bool {
+            headsetKind == .wired
+        }
+    }
+
+    static func classifyTransport(_ raw: UInt32) -> AudioDeviceTransport {
+        switch raw {
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE:
+            return .bluetooth
+        case kAudioDeviceTransportTypeUSB:
+            return .usb
+        case kAudioDeviceTransportTypeBuiltIn:
+            return .builtIn
+        case kAudioDeviceTransportTypeDisplayPort, kAudioDeviceTransportTypeHDMI:
+            return .display
+        case kAudioDeviceTransportTypeAirPlay:
+            return .airPlay
+        case kAudioDeviceTransportTypeVirtual:
+            return .virtual
+        case kAudioDeviceTransportTypeAggregate, kAudioDeviceTransportTypeAutoAggregate:
+            return .aggregate
+        default:
+            return .other
         }
     }
 
@@ -52,11 +101,30 @@ enum AirPodsAudioHardware {
         idList(system, kAudioHardwarePropertyDevices).compactMap { id in
             guard alive(id), let transport = uint(id, kAudioDevicePropertyTransportType) else { return nil }
             let bluetooth = transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+            let builtIn = transport == kAudioDeviceTransportTypeBuiltIn
             guard !bluetoothOnly || bluetooth, let name = string(id, kAudioObjectPropertyName), !name.isEmpty else { return nil }
             let input = !idList(id, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeInput).isEmpty
-            let output = bluetooth && !idList(id, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeOutput).isEmpty
+            let output = !idList(id, kAudioDevicePropertyStreams, scope: kAudioDevicePropertyScopeOutput).isEmpty
             guard input || output else { return nil }
-            return AudioDevice(id: id, name: name, transport: transport, hasInput: input, hasOutput: output, isBluetooth: bluetooth)
+            let outSourceID = builtIn && output ? uint(id, kAudioDevicePropertyDataSource, scope: kAudioDevicePropertyScopeOutput) : nil
+            let outSourceName = outSourceID.flatMap { dataSourceName(id, sourceID: $0, scope: kAudioDevicePropertyScopeOutput) }
+            let inSourceID = builtIn && input ? uint(id, kAudioDevicePropertyDataSource, scope: kAudioDevicePropertyScopeInput) : nil
+            let inSourceName = inSourceID.flatMap { dataSourceName(id, sourceID: $0, scope: kAudioDevicePropertyScopeInput) }
+            let jackConnected = builtIn ? jackState(id, hasOutput: output, hasInput: input) : nil
+            return AudioDevice(
+                id: id,
+                name: name,
+                transport: transport,
+                hasInput: input,
+                hasOutput: output,
+                isBluetooth: bluetooth,
+                isBuiltIn: builtIn,
+                outputDataSourceID: outSourceID,
+                outputDataSourceName: outSourceName,
+                inputDataSourceID: inSourceID,
+                inputDataSourceName: inSourceName,
+                jackIsConnected: jackConnected
+            )
         }
     }
 
@@ -167,8 +235,42 @@ enum AirPodsAudioHardware {
         return AirPodsHighStereoPolicy.bluetoothHIDNames(from: records)
     }
 
-    static func uint(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
-        read(id, address(selector), as: UInt32(0))
+    static func uint(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector,
+                     scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> UInt32? {
+        var property = address(selector, scope: scope)
+        guard AudioObjectHasProperty(id, &property) else { return nil }
+        return read(id, property, as: UInt32(0))
+    }
+
+    private static func jackState(_ id: AudioObjectID, hasOutput: Bool, hasInput: Bool) -> Bool? {
+        if hasOutput, let connected = uint(id, kAudioDevicePropertyJackIsConnected, scope: kAudioDevicePropertyScopeOutput) {
+            return connected == 1
+        }
+        if hasInput, let connected = uint(id, kAudioDevicePropertyJackIsConnected, scope: kAudioDevicePropertyScopeInput) {
+            return connected == 1
+        }
+        return nil
+    }
+
+    private static func dataSourceName(_ id: AudioObjectID, sourceID: UInt32, scope: AudioObjectPropertyScope) -> String? {
+        var property = address(kAudioDevicePropertyDataSourceNameForIDCFString, scope: scope)
+        guard AudioObjectHasProperty(id, &property) else { return nil }
+        var inputID = sourceID
+        var outputName: Unmanaged<CFString>?
+        let status = withUnsafeMutablePointer(to: &inputID) { inputPtr in
+            withUnsafeMutablePointer(to: &outputName) { outputPtr in
+                var translation = AudioValueTranslation(
+                    mInputData: UnsafeMutableRawPointer(inputPtr),
+                    mInputDataSize: UInt32(MemoryLayout<UInt32>.size),
+                    mOutputData: UnsafeMutableRawPointer(outputPtr),
+                    mOutputDataSize: UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+                )
+                var size = UInt32(MemoryLayout<AudioValueTranslation>.size)
+                return AudioObjectGetPropertyData(id, &property, 0, nil, &size, &translation)
+            }
+        }
+        guard status == noErr, let result = outputName?.takeRetainedValue() else { return nil }
+        return result as String
     }
 
     static func address(_ selector: AudioObjectPropertySelector,

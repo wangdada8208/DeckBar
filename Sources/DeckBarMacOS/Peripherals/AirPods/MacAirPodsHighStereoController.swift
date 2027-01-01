@@ -17,11 +17,15 @@ final class MacAirPodsHighStereoController {
     private(set) var routingMode: MicrophoneInputRoutingMode
     private(set) var inputName: String?
     private(set) var headsetName: String?
+    private(set) var wiredHeadsetName: String?
+    var hasWiredHeadset: Bool { wiredHeadsetName != nil }
     private(set) var audioNames: [String] = []
     private(set) var routeFailed = false
     @ObservationIgnored private var sleeping = false
     @ObservationIgnored private var routeTask: Task<Void, Never>?
     @ObservationIgnored private var routeListeners: [AirPodsAudioListener] = []
+    @ObservationIgnored private var builtInListeners: [AirPodsAudioListener] = []
+    @ObservationIgnored private var observedBuiltInIDs: Set<AudioDeviceID> = []
 
     private(set) var preferences: AirPodsHighStereoPreferences
     private(set) var snapshot = AirPodsHighStereoSnapshot()
@@ -103,8 +107,36 @@ final class MacAirPodsHighStereoController {
 
     private func stopRouting() {
         routeListeners.removeAll()
+        builtInListeners.removeAll()
+        observedBuiltInIDs.removeAll()
         routeTask?.cancel()
         routeTask = nil
+    }
+
+    private func updateBuiltInListeners(for devices: [HAL.AudioDevice]) {
+        let builtInDevices = devices.filter(\.isBuiltIn)
+        let builtInIDs = Set(builtInDevices.map(\.id))
+        guard builtInIDs != observedBuiltInIDs else { return }
+        observedBuiltInIDs = builtInIDs
+        builtInListeners.removeAll()
+        for device in builtInDevices {
+            var candidates: [AudioObjectPropertyAddress] = []
+            if device.hasOutput {
+                candidates.append(HAL.address(kAudioDevicePropertyDataSource, scope: kAudioDevicePropertyScopeOutput))
+                candidates.append(HAL.address(kAudioDevicePropertyJackIsConnected, scope: kAudioDevicePropertyScopeOutput))
+            }
+            if device.hasInput {
+                candidates.append(HAL.address(kAudioDevicePropertyDataSource, scope: kAudioDevicePropertyScopeInput))
+                candidates.append(HAL.address(kAudioDevicePropertyJackIsConnected, scope: kAudioDevicePropertyScopeInput))
+            }
+            for var property in candidates where AudioObjectHasProperty(device.id, &property) {
+                if let listener = AirPodsAudioListener(device: device.id, property: property, queue: .main, onChange: { [weak self] in
+                    Task { @MainActor in self?.refreshRouting(debounce: true) }
+                }) {
+                    builtInListeners.append(listener)
+                }
+            }
+        }
     }
 
     func refreshRouting(debounce: Bool = false) {
@@ -115,23 +147,57 @@ final class MacAirPodsHighStereoController {
             guard !Task.isCancelled else { return }
             let devices = await Task.detached { HAL.audioDevices() }.value
             guard !Task.isCancelled, let self else { return }
+            self.updateBuiltInListeners(for: devices)
             let output = HAL.uint(HAL.system, kAudioHardwarePropertyDefaultOutputDevice)
-            let active = devices.first { $0.id == output && $0.isHeadset }?.name
+            let activeDevice = devices.first { $0.id == output && $0.isHeadset }
+            let active = activeDevice?.name
+            let hadWiredHeadset = self.hasWiredHeadset
             self.audioNames = devices.filter(\.isBluetooth).map(\.name)
+            self.wiredHeadsetName = (activeDevice?.isWiredHeadset == true ? activeDevice?.name : nil)
+                ?? devices.first(where: \.isWiredHeadset)?.name
             self.headsetName = active ?? devices.first(where: \.isHeadset)?.name
-            let inputs = devices.filter(\.hasInput).map {
-                AudioInputDeviceDescriptor(id: $0.id, name: $0.name,
-                                           isBuiltIn: $0.transport == kAudioDeviceTransportTypeBuiltIn,
-                                           isBluetoothHeadset: $0.isHeadset)
+
+            // On Macs whose 3.5mm jack exposes only an output device (TRS headphones
+            // without a distinct 'emic' external microphone input), mark the built-in
+            // microphone as the active jack's input fallback only while the built-in
+            // headphone is active so preferHeadset does not jump to an idle Bluetooth mic.
+            let builtInHeadsetActive = activeDevice?.isBuiltIn == true && activeDevice?.isWiredHeadset == true
+            let distinctBuiltInHeadsetInput = devices.first { $0.hasInput && $0.isBuiltIn && $0.isHeadset }
+            let fallbackBuiltInInput = builtInHeadsetActive && distinctBuiltInHeadsetInput == nil
+                ? devices.first { $0.hasInput && $0.isBuiltIn && !$0.isHeadset }
+                : nil
+
+            let inputs = devices.filter(\.hasInput).map { device in
+                AudioInputDeviceDescriptor(
+                    id: device.id,
+                    name: device.name,
+                    isBuiltIn: device.isBuiltIn,
+                    isHeadset: device.isHeadset || device.id == fallbackBuiltInInput?.id
+                )
+            }
+            let activeOutputID: UInt32?
+            if builtInHeadsetActive {
+                activeOutputID = distinctBuiltInHeadsetInput?.id ?? fallbackBuiltInInput?.id
+            } else {
+                activeOutputID = activeDevice.flatMap { dev in
+                    inputs.first(where: { $0.id == dev.id })?.id
+                }
             }
             let current = HAL.uint(HAL.system, kAudioHardwarePropertyDefaultInputDevice)
             self.routeFailed = false
-            if let target = self.routingMode.target(currentDefaultInputID: current, availableInputs: inputs,
-                                                    activeBluetoothOutput: active) {
+            if let target = self.routingMode.target(
+                currentDefaultInputID: current,
+                availableInputs: inputs,
+                activeHeadsetOutput: active,
+                activeHeadsetOutputID: activeOutputID
+            ) {
                 self.routeFailed = !HAL.setDefaultInput(target)
             }
             let actual = HAL.uint(HAL.system, kAudioHardwarePropertyDefaultInputDevice)
             self.inputName = inputs.first { $0.id == actual }?.name
+            if hadWiredHeadset != self.hasWiredHeadset, self.preferences.isEnabled {
+                self.configureEngine()
+            }
         }
     }
 
