@@ -120,7 +120,8 @@ final class DeckBarAppModel {
     @ObservationIgnored private var terminationPreparationTask: Task<Bool, Never>?
     @ObservationIgnored private let updateExitSequencer = UpdateExitSequencer()
     var isTerminationPreparationComplete: Bool { hasCompletedTerminationPreparation }
-    @ObservationIgnored private var publishInFlight = false
+    @ObservationIgnored private var publishTask: Task<Void, Never>?
+    @ObservationIgnored private var publishToken: UInt64 = 0
     @ObservationIgnored private var publishPending = false
     @ObservationIgnored private(set) var lastAppliedRevision: UInt64 = 0
     @ObservationIgnored private var usbCLastUpdatedAt: Date?
@@ -371,7 +372,9 @@ final class DeckBarAppModel {
         for task in feedbackTasks.values { task.cancel() }
         feedbackTasks.removeAll()
         telemetrySchedule = nil
-        publishInFlight = false
+        publishToken &+= 1
+        publishTask?.cancel()
+        publishTask = nil
         publishPending = false
         volumeMonitor?.stop()
         mouseScrollController?.stop()
@@ -1498,14 +1501,28 @@ final class DeckBarAppModel {
 
     func publishState() async {
         guard isRunning else { return }
-        guard !publishInFlight else {
+        while let existing = publishTask {
             publishPending = true
-            return
+            await existing.value
+            guard isRunning else { return }
+            if !publishPending { return }
         }
-        publishInFlight = true
-        defer { publishInFlight = false }
+        publishToken &+= 1
+        let token = publishToken
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            await self?.runPublishLoop(token: token)
+        }
+        publishTask = task
+        await task.value
+    }
 
-        while true {
+    private func runPublishLoop(token: UInt64) async {
+        defer {
+            if publishToken == token {
+                publishTask = nil
+            }
+        }
+        while isRunning {
             publishPending = false
             let snapshot = await coordinator.stateSnapshot()
             guard isRunning, snapshot.revision >= lastAppliedRevision else { return }

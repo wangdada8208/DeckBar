@@ -302,6 +302,7 @@ public actor DeckBarCoordinator {
             return nil
         }
         let installationStatus = await Task.detached { clamshellBackend.installHelper() }.value
+        clamshellRequestGeneration += 1
         _ = await evaluateClamshellSafety()
         return installationStatus
     }

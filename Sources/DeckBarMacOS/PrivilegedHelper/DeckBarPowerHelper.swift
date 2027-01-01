@@ -22,6 +22,13 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
     public typealias PmsetRunner = @Sendable (PmsetCommand) throws -> Void
     public typealias PmsetOutputRunner = @Sendable (PmsetCommand) throws -> String
 
+    struct LeaseRecord: Codable, Equatable, Sendable {
+        let previousDisableSleep: Bool
+        let armedAt: TimeInterval
+    }
+
+    static let defaultLeaseMarkerURL = URL(fileURLWithPath: "/var/db/com.deckbar.power-helper-lease.json")
+
     /// Bounded retries for a failed watchdog disarm before giving up and
     /// surfacing the real pmset state through `queryStatus`.
     static let watchdogRetryLimit = 5
@@ -29,27 +36,36 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
 
     private let pmsetRunner: PmsetRunner
     private let pmsetOutputRunner: PmsetOutputRunner
+    private let leaseMarkerURL: URL?
     private let watchdogQueue = DispatchQueue(label: "DeckBar.PowerHelper.Watchdog")
     private var watchdogTimer: DispatchSourceTimer?
     private var leaseExpiresAt: Date?
+    private var preArmDisableSleep = false
     private var watchdogRetryCount = 0
 
     public override init() {
         self.pmsetRunner = DeckBarPowerHelper.runPmsetCommand
         self.pmsetOutputRunner = DeckBarPowerHelper.runPmsetCommandCapturingOutput
+        self.leaseMarkerURL = Self.defaultLeaseMarkerURL
         super.init()
         clearOrphanedDisableSleepState()
     }
 
-    init(pmsetRunner: @escaping PmsetRunner) {
+    init(pmsetRunner: @escaping PmsetRunner, leaseMarkerURL: URL? = nil) {
         self.pmsetRunner = pmsetRunner
         self.pmsetOutputRunner = { _ in "" }
+        self.leaseMarkerURL = leaseMarkerURL
         super.init()
     }
 
-    init(pmsetRunner: @escaping PmsetRunner, pmsetOutputRunner: @escaping PmsetOutputRunner) {
+    init(
+        pmsetRunner: @escaping PmsetRunner,
+        pmsetOutputRunner: @escaping PmsetOutputRunner,
+        leaseMarkerURL: URL? = nil
+    ) {
         self.pmsetRunner = pmsetRunner
         self.pmsetOutputRunner = pmsetOutputRunner
+        self.leaseMarkerURL = leaseMarkerURL
         super.init()
         clearOrphanedDisableSleepState()
     }
@@ -73,10 +89,39 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
         }
         do {
             try watchdogQueue.sync {
-                try pmsetRunner(PmsetCommandPolicy.command(enabled: enabled))
-                watchdogRetryCount = 0
-                leaseExpiresAt = enabled ? Date().addingTimeInterval(TimeInterval(leaseSeconds)) : nil
-                scheduleWatchdog(at: leaseExpiresAt)
+                if enabled {
+                    let wasArmed = leaseExpiresAt != nil
+                    let previousDisableSleep: Bool
+                    if wasArmed {
+                        previousDisableSleep = preArmDisableSleep
+                    } else {
+                        let output = try? pmsetOutputRunner(PmsetCommandPolicy.readCommand())
+                        previousDisableSleep = output.flatMap(PmsetCommandPolicy.disableSleepValue(fromPmsetOutput:)) ?? false
+                        persistLeaseRecord(LeaseRecord(
+                            previousDisableSleep: previousDisableSleep,
+                            armedAt: Date().timeIntervalSince1970
+                        ))
+                    }
+                    do {
+                        try pmsetRunner(PmsetCommandPolicy.command(enabled: true))
+                    } catch {
+                        if !wasArmed {
+                            removeLeaseRecord()
+                        }
+                        throw error
+                    }
+                    preArmDisableSleep = previousDisableSleep
+                    watchdogRetryCount = 0
+                    leaseExpiresAt = Date().addingTimeInterval(TimeInterval(leaseSeconds))
+                    scheduleWatchdog(at: leaseExpiresAt)
+                } else {
+                    try pmsetRunner(PmsetCommandPolicy.command(enabled: false))
+                    watchdogRetryCount = 0
+                    leaseExpiresAt = nil
+                    preArmDisableSleep = false
+                    scheduleWatchdog(at: nil)
+                    removeLeaseRecord()
+                }
             }
             reply(true, nil)
         } catch {
@@ -128,10 +173,14 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
             return
         }
         do {
-            try pmsetRunner(PmsetCommandPolicy.command(enabled: false))
+            if !preArmDisableSleep {
+                try pmsetRunner(PmsetCommandPolicy.command(enabled: false))
+            }
             leaseExpiresAt = nil
+            preArmDisableSleep = false
             watchdogRetryCount = 0
             scheduleWatchdog(at: nil)
+            removeLeaseRecord()
         } catch {
             // Bounded retry: after the limit, drop the in-memory lease so
             // `queryStatus` stops claiming we are armed and the app can
@@ -140,6 +189,7 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
             watchdogRetryCount += 1
             if watchdogRetryCount >= Self.watchdogRetryLimit {
                 leaseExpiresAt = nil
+                preArmDisableSleep = false
                 watchdogRetryCount = 0
                 scheduleWatchdog(at: nil)
             } else {
@@ -148,19 +198,45 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
         }
     }
 
-    /// A previous helper instance may have died (crash, unload, app update)
-    /// with `disablesleep 1` still set system-wide and no watchdog watching
-    /// it. At startup this instance has no lease, so any active
-    /// `disablesleep` is by definition orphaned: reset it fail-safe.
     private func clearOrphanedDisableSleepState() {
+        guard let record = loadLeaseRecord() else { return }
+        guard !record.previousDisableSleep else {
+            removeLeaseRecord()
+            return
+        }
         do {
             let output = try pmsetOutputRunner(PmsetCommandPolicy.readCommand())
-            guard PmsetCommandPolicy.disableSleepValue(fromPmsetOutput: output) == true else { return }
-            try pmsetRunner(PmsetCommandPolicy.command(enabled: false))
+            if PmsetCommandPolicy.disableSleepValue(fromPmsetOutput: output) == true {
+                try pmsetRunner(PmsetCommandPolicy.command(enabled: false))
+            }
+            removeLeaseRecord()
         } catch {
-            // Best effort: a read failure must not wedge helper startup;
-            // the lease watchdog still bounds every future arm.
         }
+    }
+
+    private func loadLeaseRecord() -> LeaseRecord? {
+        guard let leaseMarkerURL,
+              let data = try? Data(contentsOf: leaseMarkerURL)
+        else { return nil }
+        return try? JSONDecoder().decode(LeaseRecord.self, from: data)
+    }
+
+    private func persistLeaseRecord(_ record: LeaseRecord) {
+        guard let leaseMarkerURL else { return }
+        do {
+            try FileManager.default.createDirectory(
+                at: leaseMarkerURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            let data = try JSONEncoder().encode(record)
+            try data.write(to: leaseMarkerURL, options: .atomic)
+        } catch {
+        }
+    }
+
+    private func removeLeaseRecord() {
+        guard let leaseMarkerURL else { return }
+        try? FileManager.default.removeItem(at: leaseMarkerURL)
     }
 
     private static func runPmsetCommand(command: PmsetCommand) throws {
