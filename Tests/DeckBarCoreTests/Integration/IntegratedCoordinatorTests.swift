@@ -91,9 +91,9 @@ final class IntegratedCoordinatorTests: XCTestCase {
         XCTAssertFalse(expired.clamshellRequested)
         XCTAssertEqual(writes, [true])
     }
-    private func baseSnapshot(temperature: Double = 50) -> SystemSnapshot {
+    private func baseSnapshot(temperature: Double? = 50, timestamp: Date = Date()) -> SystemSnapshot {
         SystemSnapshot(
-            timestamp: Date(),
+            timestamp: timestamp,
             cpuTotal: 0.2,
             cpuPerformanceCores: nil,
             cpuEfficiencyCores: nil,
@@ -567,6 +567,140 @@ final class IntegratedCoordinatorTests: XCTestCase {
         XCTAssertTrue(concurrentState.clamshellRequested)
         XCTAssertEqual(writes.last, true)
     }
+
+    func testConcurrentReenableAfterDisablePauseUsesLatestTemperatureForSafeAndOverheatCases() async {
+        for targetTemperature in [42.0, 95.0] {
+            let backend = ScriptedClamshellBackend()
+            let t0 = Date()
+            let telemetry = MockTelemetryBackend(snapshot: baseSnapshot(temperature: 42, timestamp: t0))
+            let coordinator = DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: telemetry,
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                clamshellBackend: backend
+            )
+
+            await coordinator.setClamshellEnabled(true)
+            var writes = await backend.writes
+            XCTAssertEqual(writes, [true])
+            let armedState = await coordinator.state
+            XCTAssertTrue(armedState.clamshellArmed)
+
+            let gateStarted = AsyncStream<Void>.makeStream()
+            let gateResume = AsyncStream<Void>.makeStream()
+            await backend.pauseNextRuntimeQuery(
+                nextRuntime: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false),
+                started: gateStarted.continuation,
+                resume: gateResume.stream
+            )
+            let offTask = Task { await coordinator.setClamshellEnabled(false) }
+            var startedIterator = gateStarted.stream.makeAsyncIterator()
+            _ = await startedIterator.next()
+            let oldState = await coordinator.state
+            XCTAssertTrue(oldState.clamshellArmed)
+            XCTAssertFalse(oldState.clamshellRequested)
+
+            await telemetry.setSnapshot(baseSnapshot(temperature: targetTemperature, timestamp: t0.addingTimeInterval(1)))
+            await coordinator.refreshTelemetry()
+            let onTask = Task { await coordinator.setClamshellEnabled(true) }
+            while !(await coordinator.state.clamshellRequested) {
+                await Task.yield()
+            }
+            gateResume.continuation.finish()
+            await offTask.value
+            await onTask.value
+
+            let finalState = await coordinator.state
+            writes = await backend.writes
+            if targetTemperature == 42.0 {
+                XCTAssertTrue(finalState.clamshellArmed)
+                XCTAssertTrue(finalState.clamshellRequested)
+                XCTAssertEqual(writes, [true, true])
+                XCTAssertEqual(finalState.clamshellSafetyExplanation, "安全条件满足，可以启用盒盖不休眠。")
+            } else {
+                XCTAssertFalse(finalState.clamshellArmed)
+                XCTAssertTrue(finalState.clamshellRequested)
+                XCTAssertEqual(writes, [true])
+                XCTAssertEqual(finalState.clamshellSafetyExplanation, "温度达到阈值，禁止启用盒盖不休眠。")
+                _ = await coordinator.evaluateClamshellSafety()
+                let recheckState = await coordinator.state
+                writes = await backend.writes
+                XCTAssertFalse(recheckState.clamshellArmed)
+                XCTAssertEqual(writes, [true])
+            }
+        }
+    }
+
+    func testInFlightTelemetryUpdatesOverrideStaleRequestTemperatureAndPreserveOverheatOnNilSensor() async {
+        do {
+            let backend = ScriptedClamshellBackend()
+            let t0 = Date()
+            let telemetry = MockTelemetryBackend(snapshot: baseSnapshot(temperature: 42, timestamp: t0))
+            let coordinator = DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: telemetry,
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                clamshellBackend: backend
+            )
+            await coordinator.refreshTelemetry()
+
+            let gateStarted = AsyncStream<Void>.makeStream()
+            let gateResume = AsyncStream<Void>.makeStream()
+            await backend.pauseNextRuntimeQuery(
+                nextRuntime: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false),
+                started: gateStarted.continuation,
+                resume: gateResume.stream
+            )
+            let enableTask = Task { await coordinator.setClamshellEnabled(true) }
+            var startedIterator = gateStarted.stream.makeAsyncIterator()
+            _ = await startedIterator.next()
+
+            await telemetry.setSnapshot(baseSnapshot(temperature: 95, timestamp: t0.addingTimeInterval(1)))
+            await coordinator.refreshTelemetry()
+            gateResume.continuation.finish()
+            await enableTask.value
+
+            let state = await coordinator.state
+            let writes = await backend.writes
+            XCTAssertFalse(state.clamshellArmed)
+            XCTAssertTrue(writes.isEmpty)
+            XCTAssertEqual(state.clamshellSafetyExplanation, "温度达到阈值，禁止启用盒盖不休眠。")
+        }
+
+        do {
+            let backend = ScriptedClamshellBackend()
+            let t0 = Date()
+            let telemetry = MockTelemetryBackend(snapshot: baseSnapshot(temperature: 95, timestamp: t0))
+            let coordinator = DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: telemetry,
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                clamshellBackend: backend
+            )
+
+            let gateStarted = AsyncStream<Void>.makeStream()
+            let gateResume = AsyncStream<Void>.makeStream()
+            await backend.pauseNextRuntimeQuery(
+                nextRuntime: ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false),
+                started: gateStarted.continuation,
+                resume: gateResume.stream
+            )
+            let enableTask = Task { await coordinator.setClamshellEnabled(true) }
+            var startedIterator = gateStarted.stream.makeAsyncIterator()
+            _ = await startedIterator.next()
+
+            await telemetry.setSnapshot(baseSnapshot(temperature: nil, timestamp: t0.addingTimeInterval(1)))
+            await coordinator.refreshTelemetry()
+            gateResume.continuation.finish()
+            await enableTask.value
+
+            let state = await coordinator.state
+            let writes = await backend.writes
+            XCTAssertFalse(state.clamshellArmed)
+            XCTAssertTrue(writes.isEmpty)
+            XCTAssertEqual(state.clamshellSafetyExplanation, "温度达到阈值，禁止启用盒盖不休眠。")
+        }
+    }
 }
 
 private actor ScriptedClamshellBackend: ClamshellBackend {
@@ -586,6 +720,15 @@ private actor ScriptedClamshellBackend: ClamshellBackend {
 
     func setRuntime(_ newValue: ClamshellHelperRuntimeStatus?) {
         runtime = newValue
+    }
+
+    func pauseNextRuntimeQuery(
+        nextRuntime: ClamshellHelperRuntimeStatus?,
+        started: AsyncStream<Void>.Continuation,
+        resume: AsyncStream<Void>
+    ) {
+        runtime = nextRuntime
+        pausedRuntimeGate = (started, resume)
     }
 
     func configureHeartbeat(

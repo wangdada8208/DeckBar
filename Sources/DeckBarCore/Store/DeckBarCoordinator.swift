@@ -19,9 +19,16 @@ public actor DeckBarCoordinator {
     private let agentQuotaHub: AgentQuotaHub?
     private let externalVolumeBackend: (any ExternalVolumeBackend)?
     private let bluetoothBatteryBackend: (any BluetoothBatteryBackend)?
+    private struct ClamshellTemperatureReading {
+        let celsius: Double
+        let timestamp: Date
+    }
+
     private var telemetryCaptureGeneration = 0
+    private var clamshellToggleGeneration = 0
     private var clamshellRequestGeneration = 0
     private var clamshellPendingUserEnableGeneration: Int?
+    private var clamshellRequestTemperature: (generation: Int, reading: ClamshellTemperatureReading)?
     private var clamshellSafetyTask: Task<ClamshellSafetyDecision?, Never>?
     private var clamshellTerminating = false
     private var clamshellRecoveryPending = false
@@ -281,25 +288,62 @@ public actor DeckBarCoordinator {
         return state.bluetoothPeripherals
     }
 
+    private func currentTelemetryTemperatureReading() -> ClamshellTemperatureReading? {
+        guard let telemetry = state.telemetry, let celsius = telemetry.cpuTempCelsius else {
+            return nil
+        }
+        return ClamshellTemperatureReading(celsius: celsius, timestamp: telemetry.timestamp)
+    }
+
+    private func newerTemperatureReading(
+        _ lhs: ClamshellTemperatureReading?,
+        _ rhs: ClamshellTemperatureReading?
+    ) -> ClamshellTemperatureReading? {
+        switch (lhs, rhs) {
+        case (nil, nil):
+            return nil
+        case (let reading?, nil), (nil, let reading?):
+            return reading
+        case (let left?, let right?):
+            return right.timestamp >= left.timestamp ? right : left
+        }
+    }
+
+    private func resolvedClamshellTemperature(
+        requestReading: ClamshellTemperatureReading?
+    ) -> Double? {
+        newerTemperatureReading(requestReading, currentTelemetryTemperatureReading())?.celsius
+    }
+
     public func setClamshellEnabled(_ enabled: Bool) async {
-        clamshellRequestGeneration += 1
-        let generation = clamshellRequestGeneration
-        var temperature = state.telemetry?.cpuTempCelsius
+        clamshellToggleGeneration += 1
+        let toggleGeneration = clamshellToggleGeneration
+        let priorReading = currentTelemetryTemperatureReading()
+        var capturedReading: ClamshellTemperatureReading?
         let hasFreshTemperature = state.telemetry.map {
             $0.cpuTempCelsius != nil && clock.now().timeIntervalSince($0.timestamp) < 15
         } ?? false
         if enabled, !hasFreshTemperature {
             // Idle sampling omits sensors. Check the temperature before requesting arming.
             let sample = try? await telemetryBackend.captureSnapshot(using: .backgroundTemperature, demand: .temperature)
-            guard generation == clamshellRequestGeneration else { return }
-            temperature = sample?.cpuTempCelsius ?? temperature
+            guard toggleGeneration == clamshellToggleGeneration else { return }
+            if let sample, let celsius = sample.cpuTempCelsius {
+                capturedReading = ClamshellTemperatureReading(celsius: celsius, timestamp: sample.timestamp)
+            }
             if let sample, state.telemetry.map({ $0.timestamp <= sample.timestamp }) ?? true {
                 state.telemetry = sample
             }
         }
+        clamshellRequestGeneration += 1
+        let generation = clamshellRequestGeneration
         state.clamshellRequested = enabled
         clamshellPendingUserEnableGeneration = enabled ? generation : nil
-        _ = await evaluateClamshellSafety(temperature: temperature)
+        let latestReading = newerTemperatureReading(
+            newerTemperatureReading(priorReading, currentTelemetryTemperatureReading()),
+            capturedReading
+        )
+        clamshellRequestTemperature = latestReading.map { (generation: generation, reading: $0) }
+        _ = await evaluateClamshellSafety()
     }
 
     @discardableResult
@@ -321,6 +365,8 @@ public actor DeckBarCoordinator {
         }
         let outcome = await Task.detached { clamshellBackend.installHelperOutcome() }.value
         clamshellRequestGeneration += 1
+        clamshellPendingUserEnableGeneration = nil
+        clamshellRequestTemperature = nil
         _ = await evaluateClamshellSafety()
         return outcome
     }
@@ -339,10 +385,6 @@ public actor DeckBarCoordinator {
 
     @discardableResult
     public func evaluateClamshellSafety(isAppTerminating: Bool = false) async -> ClamshellSafetyDecision? {
-        await evaluateClamshellSafety(temperature: nil, isAppTerminating: isAppTerminating)
-    }
-
-    private func evaluateClamshellSafety(temperature: Double?, isAppTerminating: Bool = false) async -> ClamshellSafetyDecision? {
         clamshellTerminating = clamshellTerminating || isAppTerminating
         if let task = clamshellSafetyTask {
             return await task.value
@@ -354,7 +396,7 @@ public actor DeckBarCoordinator {
             repeat {
                 generation = clamshellRequestGeneration
                 terminating = clamshellTerminating
-                decision = await applyClamshellSafety(temperature: temperature, terminating: terminating, generation: generation)
+                decision = await applyClamshellSafety(terminating: terminating, generation: generation)
             } while generation != clamshellRequestGeneration || terminating != clamshellTerminating
             clamshellSafetyTask = nil
             return decision
@@ -363,7 +405,7 @@ public actor DeckBarCoordinator {
         return await task.value
     }
 
-    private func applyClamshellSafety(temperature: Double?, terminating: Bool, generation: Int) async -> ClamshellSafetyDecision? {
+    private func applyClamshellSafety(terminating: Bool, generation: Int) async -> ClamshellSafetyDecision? {
         guard let clamshellBackend else {
             let message = DeckBarErrorFormatter.backendNotConfiguredMessage(for: .clamshell)
             state.clamshellError = message
@@ -407,7 +449,13 @@ public actor DeckBarCoordinator {
                 ?? clamshellRecoveryError
                 ?? DeckBarErrorFormatter.clamshellFailureMessage(nil, arming: false)
         }
-        let hasFreshUserEnable = !terminating && clamshellPendingUserEnableGeneration != nil && state.clamshellRequested
+        let requestTemperatureReading = clamshellRequestTemperature?.generation == generation
+            ? clamshellRequestTemperature?.reading
+            : nil
+        clamshellRequestTemperature = nil
+        let hasFreshUserEnable = !terminating
+            && clamshellPendingUserEnableGeneration == generation
+            && state.clamshellRequested
         clamshellPendingUserEnableGeneration = nil
         let watchdogDidExpire = state.clamshellArmed && actualArmed == false && !hasFreshUserEnable
         if let actualArmed { state.clamshellArmed = actualArmed }
@@ -419,7 +467,7 @@ public actor DeckBarCoordinator {
             currentlyArmed: state.clamshellArmed,
             isOnACPower: state.batteryStatus?.isOnACPower ?? false,
             batteryPercent: state.batteryStatus?.percentage?.value,
-            temperatureCelsius: temperature ?? state.telemetry?.cpuTempCelsius,
+            temperatureCelsius: resolvedClamshellTemperature(requestReading: requestTemperatureReading),
             isAppTerminating: terminating,
             watchdogDidExpire: watchdogDidExpire
         )
@@ -499,7 +547,7 @@ public actor DeckBarCoordinator {
                         currentlyArmed: false,
                         isOnACPower: state.batteryStatus?.isOnACPower ?? false,
                         batteryPercent: state.batteryStatus?.percentage?.value,
-                        temperatureCelsius: temperature ?? state.telemetry?.cpuTempCelsius,
+                        temperatureCelsius: resolvedClamshellTemperature(requestReading: requestTemperatureReading),
                         isAppTerminating: terminating,
                         watchdogDidExpire: true
                     )
