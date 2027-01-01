@@ -65,13 +65,26 @@ public enum DeckBarErrorFormatter {
         return "未能关闭合盖休眠保护，请重试检测或检查系统助手状态。"
     }
 
+    private static let serviceManagementErrorDomains: Set<String> = [
+        "SMAppServiceErrorDomain",
+        "kSMErrorDomainFramework",
+        "kSMErrorDomainLaunchd"
+    ]
+
     public static func isClamshellApprovalRequiredError(_ error: Error) -> Bool {
         let nsError = error as NSError
-        let lowerDescription = error.localizedDescription.lowercased()
-        return (nsError.domain == NSPOSIXErrorDomain && nsError.code == 1)
-            || (nsError.domain == "SMAppServiceErrorDomain" && nsError.code == 1)
-            || (nsError.domain == NSOSStatusErrorDomain && nsError.code == 1)
-            || lowerDescription.contains("operation not permitted")
+        if (nsError.domain == NSPOSIXErrorDomain || nsError.domain == NSOSStatusErrorDomain) && nsError.code == 1 {
+            return true
+        }
+        if serviceManagementErrorDomains.contains(nsError.domain) && (nsError.code == 1 || nsError.code == 11) {
+            return true
+        }
+        return error.localizedDescription.lowercased().contains("operation not permitted")
+    }
+
+    public static func isClamshellAlreadyRegisteredError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        return serviceManagementErrorDomains.contains(nsError.domain) && nsError.code == 12
     }
 
     public static func clamshellInstallFailureMessage(for error: Error) -> String {

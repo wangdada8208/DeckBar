@@ -34,9 +34,11 @@ public enum ClamshellHelperRegistration {
         switch initialStatus {
         case .ready:
             return ClamshellHelperInstallOutcome(status: .ready)
+        case .needsApproval:
+            return ClamshellHelperInstallOutcome(status: .needsApproval, requiresSystemApprovalGuide: true)
         case .unavailable(let message):
             return ClamshellHelperInstallOutcome(status: .unavailable(message), diagnosticMessage: message)
-        case .needsApproval, .notInstalled:
+        case .notInstalled:
             break
         }
 
@@ -59,11 +61,13 @@ public enum ClamshellHelperRegistration {
             case .ready:
                 return ClamshellHelperInstallOutcome(status: .ready)
             case .needsApproval:
-                if DeckBarErrorFormatter.isClamshellApprovalRequiredError(error) {
-                    return ClamshellHelperInstallOutcome(status: .needsApproval, requiresSystemApprovalGuide: true)
-                }
-                let message = formatError(error)
-                return ClamshellHelperInstallOutcome(status: .unavailable(message), diagnosticMessage: message)
+                let isExpected = DeckBarErrorFormatter.isClamshellApprovalRequiredError(error)
+                    || DeckBarErrorFormatter.isClamshellAlreadyRegisteredError(error)
+                return ClamshellHelperInstallOutcome(
+                    status: .needsApproval,
+                    requiresSystemApprovalGuide: true,
+                    diagnosticMessage: isExpected ? nil : formatError(error)
+                )
             case .notInstalled:
                 let message = formatError(error)
                 return ClamshellHelperInstallOutcome(

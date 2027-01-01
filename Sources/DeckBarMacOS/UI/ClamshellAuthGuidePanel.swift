@@ -48,10 +48,11 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
     private let repositionDelay: Duration
     private let enablesPanelWindow: Bool
     private let settingsWindowFrameProvider: @MainActor () -> ClamshellGuideRect?
-    private let visibleScreenFrameProvider: @MainActor () -> ClamshellGuideRect
+    private let visibleScreenFrameProvider: @MainActor (ClamshellGuideRect?) -> ClamshellGuideRect
 
     private var panel: NSPanel?
     private var hostingController: NSHostingController<ClamshellAuthGuideView>?
+    private var currentPanelWidth: CGFloat = ClamshellAuthGuideView.panelWidth
     private var sessionToken: UInt64 = 0
     private var pollTask: Task<Void, Never>?
     private var autoDismissTask: Task<Void, Never>?
@@ -72,7 +73,7 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
         repositionDelay: Duration = .milliseconds(700),
         enablesPanelWindow: Bool = true,
         settingsWindowFrameProvider: (@MainActor () -> ClamshellGuideRect?)? = nil,
-        visibleScreenFrameProvider: (@MainActor () -> ClamshellGuideRect)? = nil
+        visibleScreenFrameProvider: (@MainActor (ClamshellGuideRect?) -> ClamshellGuideRect)? = nil
     ) {
         self.checkStatus = checkStatus
         self.openSystemSettings = openSystemSettings
@@ -82,7 +83,7 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
         self.repositionDelay = repositionDelay
         self.enablesPanelWindow = enablesPanelWindow
         self.settingsWindowFrameProvider = settingsWindowFrameProvider ?? { Self.defaultSettingsWindowFrame() }
-        self.visibleScreenFrameProvider = visibleScreenFrameProvider ?? { Self.defaultVisibleScreenFrame(for: nil) }
+        self.visibleScreenFrameProvider = visibleScreenFrameProvider ?? { Self.defaultVisibleScreenFrame(for: $0) }
         super.init()
     }
 
@@ -207,15 +208,20 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
         repositionTask = nil
     }
 
-    private func ensurePanel() -> NSPanel {
-        if let panel { return panel }
-
-        let rootView = ClamshellAuthGuideView(
+    private func makeRootView(panelWidth: CGFloat) -> ClamshellAuthGuideView {
+        ClamshellAuthGuideView(
             state: state,
+            panelWidth: panelWidth,
             onOpenSettings: { [weak self] in self?.reopenSettings() },
             onRetry: { [weak self] in self?.retryNow() },
             onDismiss: { [weak self] in self?.dismiss() }
         )
+    }
+
+    private func ensurePanel() -> NSPanel {
+        if let panel { return panel }
+
+        let rootView = makeRootView(panelWidth: currentPanelWidth)
         let hosting = NSHostingController(rootView: rootView)
         hosting.sizingOptions = []
         hostingController = hosting
@@ -256,20 +262,23 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
         panel.orderFrontRegardless()
     }
 
-    private func measuredPanelSize() -> ClamshellGuideSize {
-        let width = Double(ClamshellAuthGuideView.panelWidth)
+    private func measuredPanelSize(width: CGFloat) -> ClamshellGuideSize {
         guard let hosting = hostingController else {
-            return ClamshellGuideSize(width: width, height: 320)
+            return ClamshellGuideSize(width: Double(width), height: 320)
         }
-        hosting.view.frame.size.width = ClamshellAuthGuideView.panelWidth
+        if abs(currentPanelWidth - width) > 0.5 {
+            currentPanelWidth = width
+            hosting.rootView = makeRootView(panelWidth: width)
+        }
+        hosting.view.frame.size.width = width
         hosting.view.layoutSubtreeIfNeeded()
         let fittedHeight = ceil(Double(hosting.view.fittingSize.height))
-        return ClamshellGuideSize(width: width, height: max(180, fittedHeight))
+        return ClamshellGuideSize(width: Double(width), height: max(180, fittedHeight))
     }
 
     private func updatePanelSize(preserveTopEdge: Bool) {
         guard let panel else { return }
-        let size = measuredPanelSize()
+        let size = measuredPanelSize(width: currentPanelWidth)
         let previousFrame = panel.frame
         let nextY = preserveTopEdge ? previousFrame.maxY - CGFloat(size.height) : previousFrame.origin.y
         let targetFrame = NSRect(
@@ -285,15 +294,23 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
 
     private func positionPanel() {
         guard let panel else { return }
-        let size = measuredPanelSize()
         let settingsFrame = settingsWindowFrameProvider()
-        let visibleFrame = settingsFrame.map { Self.defaultVisibleScreenFrame(for: $0) }
-            ?? visibleScreenFrameProvider()
-        let target = ClamshellGuideWindowLayout.frame(
-            panelSize: size,
+        let visibleFrame = visibleScreenFrameProvider(settingsFrame)
+        let defaultWidth = ClamshellAuthGuideView.panelWidth
+        let initialSize = measuredPanelSize(width: defaultWidth)
+        var target = ClamshellGuideWindowLayout.frame(
+            panelSize: initialSize,
             visibleFrame: visibleFrame,
             settingsWindowFrame: settingsFrame
         )
+        if abs(target.width - Double(defaultWidth)) > 0.5 {
+            let compactedSize = measuredPanelSize(width: CGFloat(target.width))
+            target = ClamshellGuideWindowLayout.frame(
+                panelSize: compactedSize,
+                visibleFrame: visibleFrame,
+                settingsWindowFrame: settingsFrame
+            )
+        }
         let nsRect = NSRect(x: target.x, y: target.y, width: target.width, height: target.height)
         isProgrammaticMove = true
         panel.setFrame(nsRect, display: true)
@@ -373,10 +390,12 @@ struct ClamshellAuthGuideView: View {
     private static let surfaceColor = Color(red: 0.10, green: 0.11, blue: 0.15)
 
     let state: ClamshellAuthGuideState
+    var panelWidth: CGFloat = ClamshellAuthGuideView.panelWidth
     let onOpenSettings: () -> Void
     let onRetry: () -> Void
     let onDismiss: () -> Void
 
+    private var isCompactWidth: Bool { panelWidth < 300 }
     private let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
 
     private var borderColor: Color {
@@ -417,8 +436,8 @@ struct ClamshellAuthGuideView: View {
 
             actionBar
         }
-        .padding(16)
-        .frame(width: Self.panelWidth, alignment: .leading)
+        .padding(isCompactWidth ? 12 : 16)
+        .frame(width: panelWidth, alignment: .leading)
         .background(Self.surfaceColor, in: shape)
         .overlay(
             shape.fill(
@@ -585,65 +604,88 @@ struct ClamshellAuthGuideView: View {
     }
 
     private var actionBar: some View {
-        HStack(spacing: 6) {
+        Group {
             if state.isReady {
-                Spacer()
-                Button(action: onDismiss) {
-                    Text("立即关闭")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .background(DeckBarTheme.green.opacity(0.85), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                .buttonStyle(.plain)
-            } else {
-                Button(action: onOpenSettings) {
-                    Text("再次打开系统设置")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(DeckBarTheme.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                .buttonStyle(.plain)
-
-                Button(action: onRetry) {
-                    HStack(spacing: 4) {
-                        if state.isChecking {
-                            ProgressView()
-                                .controlSize(.mini)
-                                .colorScheme(.dark)
-                        }
-                        Text("立即重试检测")
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+                HStack(spacing: 6) {
+                    Spacer()
+                    Button(action: onDismiss) {
+                        Text("立即关闭")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .background(DeckBarTheme.green.opacity(0.85), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.92))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
-                .disabled(state.isChecking)
-
-                Spacer(minLength: 0)
-
-                Button(action: onDismiss) {
-                    Text("关闭")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.74))
-                        .lineLimit(1)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            } else if isCompactWidth {
+                VStack(spacing: 6) {
+                    openSettingsButton(fullWidth: true)
+                    HStack(spacing: 6) {
+                        retryButton(fullWidth: true)
+                        dismissButton
+                    }
                 }
-                .buttonStyle(.plain)
+            } else {
+                HStack(spacing: 6) {
+                    openSettingsButton(fullWidth: false)
+                    retryButton(fullWidth: false)
+                    Spacer(minLength: 0)
+                    dismissButton
+                }
             }
         }
+    }
+
+    private func openSettingsButton(fullWidth: Bool) -> some View {
+        Button(action: onOpenSettings) {
+            Text("再次打开系统设置")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: fullWidth ? .infinity : nil)
+                .background(DeckBarTheme.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func retryButton(fullWidth: Bool) -> some View {
+        Button(action: onRetry) {
+            HStack(spacing: 4) {
+                if state.isChecking {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .colorScheme(.dark)
+                }
+                Text("立即重试检测")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Color.white.opacity(0.92))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .frame(maxWidth: fullWidth ? .infinity : nil)
+            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(state.isChecking)
+    }
+
+    private var dismissButton: some View {
+        Button(action: onDismiss) {
+            Text("关闭")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.74))
+                .lineLimit(1)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }
 #endif

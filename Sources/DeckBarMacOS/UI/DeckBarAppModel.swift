@@ -642,24 +642,35 @@ final class DeckBarAppModel {
                 return
             }
             await publishState()
-            switch outcome.status {
-            case .ready:
+            if outcome.status == .ready || clamshellHelperStatus == .ready {
                 errorMessage = nil
                 clamshellGuidePresenter?.dismiss()
-            case .needsApproval:
-                errorMessage = nil
-                openClamshellApprovalGuide(initialStatus: .needsApproval, diagnosticMessage: nil)
-            case .notInstalled:
-                if outcome.requiresSystemApprovalGuide {
-                    openClamshellApprovalGuide(initialStatus: .notInstalled, diagnosticMessage: outcome.diagnosticMessage)
-                }
-            case .unavailable(let message):
-                errorMessage = message
-                if outcome.requiresSystemApprovalGuide {
-                    openClamshellApprovalGuide(
-                        initialStatus: clamshellHelperStatus ?? .notInstalled,
-                        diagnosticMessage: message
-                    )
+            } else if outcome.status == .needsApproval || clamshellHelperStatus == .needsApproval {
+                errorMessage = outcome.diagnosticMessage
+                openClamshellApprovalGuide(
+                    initialStatus: .needsApproval,
+                    diagnosticMessage: outcome.diagnosticMessage
+                )
+            } else {
+                switch outcome.status {
+                case .notInstalled:
+                    if outcome.requiresSystemApprovalGuide {
+                        errorMessage = outcome.diagnosticMessage
+                        openClamshellApprovalGuide(
+                            initialStatus: .notInstalled,
+                            diagnosticMessage: outcome.diagnosticMessage
+                        )
+                    }
+                case .unavailable(let message):
+                    errorMessage = message
+                    if outcome.requiresSystemApprovalGuide {
+                        openClamshellApprovalGuide(
+                            initialStatus: clamshellHelperStatus ?? .notInstalled,
+                            diagnosticMessage: message
+                        )
+                    }
+                case .ready, .needsApproval:
+                    break
                 }
             }
         }

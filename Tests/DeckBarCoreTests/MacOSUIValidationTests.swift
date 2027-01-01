@@ -364,65 +364,235 @@ final class AppModelLifecycleTests: XCTestCase {
     }
 
     @MainActor
-    func testInstallClamshellHelperReregisterFailureShowsDiagnosticAndKeepsNeedsApproval() async throws {
+    func testInstallClamshellHelperGuideMatrixMatchesServiceManagementErrors() async throws {
         @MainActor
         final class RecordingGuidePresenter: ClamshellAuthGuidePresenting {
-            var presentCount = 0
+            var presentations: [(status: ClamshellHelperStatus, diagnostic: String?)] = []
+            var dismissCount = 0
             func present(initialStatus: ClamshellHelperStatus, diagnosticMessage: String?, bundlePath: String) {
-                presentCount += 1
+                presentations.append((initialStatus, diagnosticMessage))
             }
-            func dismiss() {}
+            func dismiss() {
+                dismissCount += 1
+            }
         }
 
-        final class FailingReregisterClamshellBackend: ClamshellBackend, @unchecked Sendable {
-            func helperStatus() -> ClamshellHelperStatus { .needsApproval }
+        final class MatrixClamshellBackend: ClamshellBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            private var currentStatus: ClamshellHelperStatus
+            private let postStatus: ClamshellHelperStatus
+            private let thrownError: NSError?
+            private var registerCalls = 0
+            private var installCalls = 0
+
+            init(initial: ClamshellHelperStatus, post: ClamshellHelperStatus, error: NSError?) {
+                self.currentStatus = initial
+                self.postStatus = post
+                self.thrownError = error
+            }
+
+            var recordedRegisterCalls: Int { lock.withLock { registerCalls } }
+            var recordedInstallCalls: Int { lock.withLock { installCalls } }
+
+            func helperStatus() -> ClamshellHelperStatus {
+                lock.withLock { currentStatus }
+            }
 
             func installHelper() -> ClamshellHelperStatus {
                 installHelperOutcome().status
             }
 
             func installHelperOutcome() -> ClamshellHelperInstallOutcome {
-                ClamshellHelperRegistration.installOutcome(
-                    status: { .needsApproval },
-                    register: { throw NSError(domain: NSPOSIXErrorDomain, code: 22, userInfo: nil) }
+                let outcome = ClamshellHelperRegistration.installOutcome(
+                    status: { self.lock.withLock { self.currentStatus } },
+                    register: {
+                        self.lock.withLock {
+                            self.registerCalls += 1
+                            self.currentStatus = self.postStatus
+                        }
+                        if let error = self.thrownError {
+                            throw error
+                        }
+                    }
                 )
+                lock.withLock { installCalls += 1 }
+                return outcome
             }
 
             func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) { (false, nil) }
             func disarmSafely() async -> Bool { true }
         }
 
-        let quotaHub = AgentQuotaHub(providers: [])
-        let guidePresenter = RecordingGuidePresenter()
-        var openedLoginItemsCount = 0
-        let model = DeckBarAppModel(
-            coordinator: DeckBarCoordinator(
-                displayBackend: MockDisplayBackend(displays: []),
-                telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
-                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
-                clamshellBackend: FailingReregisterClamshellBackend(),
-                agentQuotaHub: quotaHub
-            ),
-            agentQuotaHub: quotaHub,
-            quotaNotifier: UITestQuotaNotifier(),
-            openLoginItemsSettingsHandler: { openedLoginItemsCount += 1 },
-            clamshellGuidePresenter: guidePresenter
-        )
-        model.start()
-        defer { model.stop() }
-
-        model.installClamshellHelper()
-        for _ in 0..<50 where model.errorMessage == nil {
-            try await Task.sleep(for: .milliseconds(20))
+        struct CaseSpec {
+            let name: String
+            let initial: ClamshellHelperStatus
+            let post: ClamshellHelperStatus
+            let error: NSError?
+            let expectedSettingsOpens: Int
+            let expectedGuideOpens: Int
+            let expectedRegisterCalls: Int
+            let expectsErrorMessage: Bool
+            let expectedDismissCount: Int
         }
 
-        XCTAssertEqual(model.clamshellHelperStatus, .needsApproval)
-        XCTAssertEqual(openedLoginItemsCount, 0)
-        XCTAssertEqual(guidePresenter.presentCount, 0)
-        let message = try XCTUnwrap(model.errorMessage)
-        XCTAssertTrue(message.contains("22"))
-        XCTAssertTrue(message.contains("登录项与扩展"))
-        XCTAssertFalse(message.lowercased().contains("operation not permitted"))
+        let cases: [CaseSpec] = [
+            CaseSpec(
+                name: "needsApproval/sm11",
+                initial: .needsApproval,
+                post: .needsApproval,
+                error: NSError(domain: "SMAppServiceErrorDomain", code: 11, userInfo: nil),
+                expectedSettingsOpens: 1,
+                expectedGuideOpens: 1,
+                expectedRegisterCalls: 0,
+                expectsErrorMessage: false,
+                expectedDismissCount: 0
+            ),
+            CaseSpec(
+                name: "needsApproval/sm12",
+                initial: .needsApproval,
+                post: .needsApproval,
+                error: NSError(domain: "SMAppServiceErrorDomain", code: 12, userInfo: nil),
+                expectedSettingsOpens: 1,
+                expectedGuideOpens: 1,
+                expectedRegisterCalls: 0,
+                expectsErrorMessage: false,
+                expectedDismissCount: 0
+            ),
+            CaseSpec(
+                name: "notInstalled/sm11",
+                initial: .notInstalled,
+                post: .notInstalled,
+                error: NSError(domain: "SMAppServiceErrorDomain", code: 11, userInfo: nil),
+                expectedSettingsOpens: 1,
+                expectedGuideOpens: 1,
+                expectedRegisterCalls: 1,
+                expectsErrorMessage: true,
+                expectedDismissCount: 0
+            ),
+            CaseSpec(
+                name: "notInstalled/eperm",
+                initial: .notInstalled,
+                post: .notInstalled,
+                error: NSError(domain: NSPOSIXErrorDomain, code: 1, userInfo: nil),
+                expectedSettingsOpens: 1,
+                expectedGuideOpens: 1,
+                expectedRegisterCalls: 1,
+                expectsErrorMessage: true,
+                expectedDismissCount: 0
+            ),
+            CaseSpec(
+                name: "notInstalledToNeedsApproval/sm11",
+                initial: .notInstalled,
+                post: .needsApproval,
+                error: NSError(domain: "SMAppServiceErrorDomain", code: 11, userInfo: nil),
+                expectedSettingsOpens: 1,
+                expectedGuideOpens: 1,
+                expectedRegisterCalls: 1,
+                expectsErrorMessage: false,
+                expectedDismissCount: 0
+            ),
+            CaseSpec(
+                name: "notInstalledToNeedsApproval/sm12",
+                initial: .notInstalled,
+                post: .needsApproval,
+                error: NSError(domain: "SMAppServiceErrorDomain", code: 12, userInfo: nil),
+                expectedSettingsOpens: 1,
+                expectedGuideOpens: 1,
+                expectedRegisterCalls: 1,
+                expectsErrorMessage: false,
+                expectedDismissCount: 0
+            ),
+            CaseSpec(
+                name: "notInstalledToNeedsApproval/posix22",
+                initial: .notInstalled,
+                post: .needsApproval,
+                error: NSError(domain: NSPOSIXErrorDomain, code: 22, userInfo: nil),
+                expectedSettingsOpens: 1,
+                expectedGuideOpens: 1,
+                expectedRegisterCalls: 1,
+                expectsErrorMessage: true,
+                expectedDismissCount: 0
+            ),
+            CaseSpec(
+                name: "notInstalled/posix22",
+                initial: .notInstalled,
+                post: .notInstalled,
+                error: NSError(domain: NSPOSIXErrorDomain, code: 22, userInfo: nil),
+                expectedSettingsOpens: 0,
+                expectedGuideOpens: 0,
+                expectedRegisterCalls: 1,
+                expectsErrorMessage: true,
+                expectedDismissCount: 0
+            ),
+            CaseSpec(
+                name: "notInstalled/invalidSignature3",
+                initial: .notInstalled,
+                post: .notInstalled,
+                error: NSError(domain: "SMAppServiceErrorDomain", code: 3, userInfo: nil),
+                expectedSettingsOpens: 0,
+                expectedGuideOpens: 0,
+                expectedRegisterCalls: 1,
+                expectsErrorMessage: true,
+                expectedDismissCount: 0
+            ),
+            CaseSpec(
+                name: "ready",
+                initial: .ready,
+                post: .ready,
+                error: nil,
+                expectedSettingsOpens: 0,
+                expectedGuideOpens: 0,
+                expectedRegisterCalls: 0,
+                expectsErrorMessage: false,
+                expectedDismissCount: 1
+            )
+        ]
+
+        for spec in cases {
+            let quotaHub = AgentQuotaHub(providers: [])
+            let backend = MatrixClamshellBackend(initial: spec.initial, post: spec.post, error: spec.error)
+            let guidePresenter = RecordingGuidePresenter()
+            var openedLoginItemsCount = 0
+            let model = DeckBarAppModel(
+                coordinator: DeckBarCoordinator(
+                    displayBackend: MockDisplayBackend(displays: []),
+                    telemetryBackend: MockTelemetryBackend(snapshot: uiTestTelemetry),
+                    powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                    clamshellBackend: backend,
+                    agentQuotaHub: quotaHub
+                ),
+                agentQuotaHub: quotaHub,
+                quotaNotifier: UITestQuotaNotifier(),
+                openLoginItemsSettingsHandler: { openedLoginItemsCount += 1 },
+                clamshellGuidePresenter: guidePresenter
+            )
+            model.start()
+            model.installClamshellHelper()
+            for _ in 0..<50 where backend.recordedInstallCalls == 0 {
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            for _ in 0..<50 where (
+                openedLoginItemsCount != spec.expectedSettingsOpens
+                    || guidePresenter.presentations.count != spec.expectedGuideOpens
+                    || guidePresenter.dismissCount != spec.expectedDismissCount
+                    || (model.errorMessage != nil) != spec.expectsErrorMessage
+            ) {
+                try await Task.sleep(for: .milliseconds(15))
+            }
+
+            XCTAssertEqual(backend.recordedRegisterCalls, spec.expectedRegisterCalls, spec.name)
+            XCTAssertEqual(openedLoginItemsCount, spec.expectedSettingsOpens, spec.name)
+            XCTAssertEqual(guidePresenter.presentations.count, spec.expectedGuideOpens, spec.name)
+            XCTAssertEqual(guidePresenter.dismissCount, spec.expectedDismissCount, spec.name)
+            if spec.expectsErrorMessage {
+                let message = try XCTUnwrap(model.errorMessage, spec.name)
+                XCTAssertTrue(message.contains("登录项与扩展"), "\(spec.name): \(message)")
+                XCTAssertFalse(message.lowercased().contains("operation not permitted"), spec.name)
+            } else {
+                XCTAssertNil(model.errorMessage, spec.name)
+            }
+            model.stop()
+        }
     }
 }
 
@@ -1276,9 +1446,16 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
             ClamshellAuthGuideState(status: .ready)
         ]
 
-        for guideState in states {
+        let cases: [(ClamshellAuthGuideState, CGFloat)] = [
+            (states[0], ClamshellAuthGuideView.panelWidth),
+            (states[0], 264),
+            (states[1], ClamshellAuthGuideView.panelWidth)
+        ]
+
+        for (guideState, width) in cases {
             let view = ClamshellAuthGuideView(
                 state: guideState,
+                panelWidth: width,
                 onOpenSettings: {},
                 onRetry: {},
                 onDismiss: {}
@@ -1286,10 +1463,10 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
             .environment(\.colorScheme, .dark)
             let hosting = NSHostingView(rootView: view)
             hosting.appearance = try XCTUnwrap(NSAppearance(named: .darkAqua))
-            hosting.frame = NSRect(x: 0, y: 0, width: ClamshellAuthGuideView.panelWidth, height: 1)
+            hosting.frame = NSRect(x: 0, y: 0, width: width, height: 1)
             hosting.layoutSubtreeIfNeeded()
             let size = hosting.fittingSize
-            XCTAssertEqual(size.width, ClamshellAuthGuideView.panelWidth, accuracy: 0.5)
+            XCTAssertEqual(size.width, width, accuracy: 0.5)
             XCTAssertGreaterThan(size.height, 140)
             hosting.frame = NSRect(x: 0, y: 0, width: size.width, height: size.height)
             hosting.layoutSubtreeIfNeeded()
