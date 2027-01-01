@@ -33,7 +33,7 @@ final class PowerHelperLeaseTests: XCTestCase {
         private var writes: [String] = []
         private var nextReadErrors: [Error] = []
         private var overrideOutput: String?
-        private var nextWriteErrors: [Error] = []
+        private var nextWriteErrors: [(error: Error, applyBeforeThrowing: Bool, readErrorOnThrow: Error?)] = []
 
         init(initialDisableSleep: Bool = false) {
             self.disableSleep = initialDisableSleep
@@ -59,9 +59,20 @@ final class PowerHelperLeaseTests: XCTestCase {
             let value = command.arguments.last ?? ""
             lock.lock()
             if !nextWriteErrors.isEmpty {
-                let error = nextWriteErrors.removeFirst()
+                let entry = nextWriteErrors.removeFirst()
+                if entry.applyBeforeThrowing {
+                    writes.append(value)
+                    if value == "1" {
+                        disableSleep = true
+                    } else if value == "0" {
+                        disableSleep = false
+                    }
+                }
+                if let readError = entry.readErrorOnThrow {
+                    nextReadErrors.append(readError)
+                }
                 lock.unlock()
-                throw error
+                throw entry.error
             }
             writes.append(value)
             if value == "1" {
@@ -90,9 +101,9 @@ final class PowerHelperLeaseTests: XCTestCase {
             lock.unlock()
         }
 
-        func enqueueWriteError(_ error: Error) {
+        func enqueueWriteError(_ error: Error, applyBeforeThrowing: Bool = false, readErrorOnThrow: Error? = nil) {
             lock.lock()
-            nextWriteErrors.append(error)
+            nextWriteErrors.append((error: error, applyBeforeThrowing: applyBeforeThrowing, readErrorOnThrow: readErrorOnThrow))
             lock.unlock()
         }
 
@@ -128,6 +139,10 @@ final class PowerHelperLeaseTests: XCTestCase {
 
     private func queryRecoveryPending(_ helper: DeckBarPowerHelper) -> Bool {
         (queryStatusDict(helper)["recoveryPending"] as? NSNumber)?.boolValue ?? false
+    }
+
+    private func queryWatchdogArmed(_ helper: DeckBarPowerHelper) -> Bool {
+        (queryStatusDict(helper)["watchdogArmed"] as? NSNumber)?.boolValue ?? false
     }
 
     private func queryRecoveryError(_ helper: DeckBarPowerHelper) -> String? {
@@ -373,7 +388,6 @@ final class PowerHelperLeaseTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: rootDir) }
         try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
         let parentFile = rootDir.appendingPathComponent("not-a-dir")
-        try Data("x".utf8).write(to: parentFile)
         let markerURL = parentFile.appendingPathComponent("power-helper-lease.json")
 
         let system = SimulatedSystem(initialDisableSleep: false)
@@ -385,6 +399,7 @@ final class PowerHelperLeaseTests: XCTestCase {
         )
         XCTAssertFalse(queryRecoveryPending(helper))
 
+        try Data("x".utf8).write(to: parentFile)
         var armReply: (Bool, String?)?
         helper.setDisableSleep(true, leaseSeconds: 30) { armReply = ($0, $1) }
         XCTAssertEqual(armReply?.0, false)
@@ -767,6 +782,316 @@ final class PowerHelperLeaseTests: XCTestCase {
         XCTAssertEqual(secondIdleDisarm?.0, true)
         XCTAssertEqual(system.recordedWrites, ["1", "0"])
         XCTAssertTrue(system.currentDisableSleep)
+    }
+
+    func testArmPartialApplyRollsBackImmediatelyWhenReadbackAndRollbackSucceed() throws {
+        let markerURL = makeTempLeaseMarkerURL()
+        let system = SimulatedSystem(initialDisableSleep: false)
+        let helper = DeckBarPowerHelper(
+            pmsetRunner: { try system.run($0) },
+            pmsetOutputRunner: { _ in try system.read() },
+            leaseMarkerURL: markerURL,
+            recoveryRetryIntervalSeconds: 30
+        )
+
+        system.enqueueWriteError(DeckBarPowerHelperError.pmsetFailed(terminationStatus: 1), applyBeforeThrowing: true)
+        var armReply: (Bool, String?)?
+        helper.setDisableSleep(true, leaseSeconds: 30) { armReply = ($0, $1) }
+        XCTAssertEqual(armReply?.0, false)
+        assertLocalizedChinese(try XCTUnwrap(armReply?.1))
+        XCTAssertEqual(system.recordedWrites, ["1", "0"])
+        XCTAssertFalse(system.currentDisableSleep)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: markerURL.path))
+        XCTAssertFalse(queryRecoveryPending(helper))
+
+        var disarmReply: (Bool, String?)?
+        helper.setDisableSleep(false, leaseSeconds: 30) { disarmReply = ($0, $1) }
+        XCTAssertEqual(disarmReply?.0, true)
+        XCTAssertFalse(system.currentDisableSleep)
+
+        let restartSystem = SimulatedSystem(initialDisableSleep: false)
+        _ = DeckBarPowerHelper(
+            pmsetRunner: { try restartSystem.run($0) },
+            pmsetOutputRunner: { _ in try restartSystem.read() },
+            leaseMarkerURL: markerURL,
+            recoveryRetryIntervalSeconds: 30
+        )
+        XCTAssertEqual(restartSystem.recordedWrites, [])
+    }
+
+    func testArmPartialApplyWithReadbackFailurePreservesMarkerAndRecoversOnExplicitDisarmAndRestart() throws {
+        let disarmMarkerURL = makeTempLeaseMarkerURL()
+        let disarmSystem = SimulatedSystem(initialDisableSleep: false)
+        let disarmHelper = DeckBarPowerHelper(
+            pmsetRunner: { try disarmSystem.run($0) },
+            pmsetOutputRunner: { _ in try disarmSystem.read() },
+            leaseMarkerURL: disarmMarkerURL,
+            recoveryRetryIntervalSeconds: 30
+        )
+        disarmSystem.enqueueWriteError(
+            DeckBarPowerHelperError.pmsetFailed(terminationStatus: 1),
+            applyBeforeThrowing: true,
+            readErrorOnThrow: NSError(domain: NSPOSIXErrorDomain, code: Int(EIO), userInfo: nil)
+        )
+        var failedArm: (Bool, String?)?
+        disarmHelper.setDisableSleep(true, leaseSeconds: 30) { failedArm = ($0, $1) }
+        XCTAssertEqual(failedArm?.0, false)
+        assertLocalizedChinese(try XCTUnwrap(failedArm?.1))
+        XCTAssertEqual(disarmSystem.recordedWrites, ["1"])
+        XCTAssertTrue(disarmSystem.currentDisableSleep)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: disarmMarkerURL.path))
+        XCTAssertTrue(queryRecoveryPending(disarmHelper))
+        XCTAssertTrue(queryWatchdogArmed(disarmHelper))
+
+        var blockedArm: (Bool, String?)?
+        disarmHelper.setDisableSleep(true, leaseSeconds: 30) { blockedArm = ($0, $1) }
+        XCTAssertEqual(blockedArm?.0, false)
+        XCTAssertEqual(blockedArm?.1, DeckBarPowerHelperError.recoveryPending.localizedDescription)
+        var heartbeatResult: Bool?
+        disarmHelper.heartbeat(leaseSeconds: 30) { heartbeatResult = $0 }
+        XCTAssertEqual(heartbeatResult, false)
+
+        var disarmReply: (Bool, String?)?
+        disarmHelper.setDisableSleep(false, leaseSeconds: 30) { disarmReply = ($0, $1) }
+        XCTAssertEqual(disarmReply?.0, true)
+        XCTAssertNil(disarmReply?.1)
+        XCTAssertEqual(disarmSystem.recordedWrites, ["1", "0"])
+        XCTAssertFalse(disarmSystem.currentDisableSleep)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: disarmMarkerURL.path))
+        XCTAssertFalse(queryRecoveryPending(disarmHelper))
+
+        let restartMarkerURL = makeTempLeaseMarkerURL()
+        let restartSystem = SimulatedSystem(initialDisableSleep: false)
+        var firstInstance: DeckBarPowerHelper? = DeckBarPowerHelper(
+            pmsetRunner: { try restartSystem.run($0) },
+            pmsetOutputRunner: { _ in try restartSystem.read() },
+            leaseMarkerURL: restartMarkerURL,
+            recoveryRetryIntervalSeconds: 30
+        )
+        restartSystem.enqueueWriteError(
+            DeckBarPowerHelperError.pmsetFailed(terminationStatus: 1),
+            applyBeforeThrowing: true,
+            readErrorOnThrow: NSError(domain: NSPOSIXErrorDomain, code: Int(EIO), userInfo: nil)
+        )
+        firstInstance?.setDisableSleep(true, leaseSeconds: 30) { _, _ in }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: restartMarkerURL.path))
+        XCTAssertTrue(queryRecoveryPending(try XCTUnwrap(firstInstance)))
+        XCTAssertTrue(restartSystem.currentDisableSleep)
+        firstInstance = nil
+
+        let recoveredHelper = DeckBarPowerHelper(
+            pmsetRunner: { try restartSystem.run($0) },
+            pmsetOutputRunner: { _ in try restartSystem.read() },
+            leaseMarkerURL: restartMarkerURL,
+            recoveryRetryIntervalSeconds: 30
+        )
+        XCTAssertEqual(restartSystem.recordedWrites, ["1", "0"])
+        XCTAssertFalse(restartSystem.currentDisableSleep)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: restartMarkerURL.path))
+        XCTAssertFalse(queryRecoveryPending(recoveredHelper))
+
+        let cleanMarkerURL = makeTempLeaseMarkerURL()
+        let cleanSystem = SimulatedSystem(initialDisableSleep: false)
+        let cleanHelper = DeckBarPowerHelper(
+            pmsetRunner: { try cleanSystem.run($0) },
+            pmsetOutputRunner: { _ in try cleanSystem.read() },
+            leaseMarkerURL: cleanMarkerURL,
+            recoveryRetryIntervalSeconds: 30
+        )
+        cleanSystem.enqueueWriteError(DeckBarPowerHelperError.pmsetFailed(terminationStatus: 1), applyBeforeThrowing: false)
+        var cleanReply: (Bool, String?)?
+        cleanHelper.setDisableSleep(true, leaseSeconds: 30) { cleanReply = ($0, $1) }
+        XCTAssertEqual(cleanReply?.0, false)
+        XCTAssertEqual(cleanSystem.recordedWrites, [])
+        XCTAssertFalse(cleanSystem.currentDisableSleep)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cleanMarkerURL.path))
+        XCTAssertFalse(queryRecoveryPending(cleanHelper))
+    }
+
+    func testTemporarilyUnreadableLeaseMarkerBlocksRearmAndRecoversWhenReadable() throws {
+        try XCTSkipIf(geteuid() == 0, "POSIX permission checks require non-root user")
+
+        let explicitMarkerURL = makeTempLeaseMarkerURL()
+        let explicitDir = explicitMarkerURL.deletingLastPathComponent()
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: explicitDir.path)
+        }
+        let explicitSystem = SimulatedSystem(initialDisableSleep: false)
+        var firstExplicit: DeckBarPowerHelper? = DeckBarPowerHelper(
+            pmsetRunner: { try explicitSystem.run($0) },
+            pmsetOutputRunner: { _ in try explicitSystem.read() },
+            leaseMarkerURL: explicitMarkerURL,
+            recoveryRetryIntervalSeconds: 30
+        )
+        firstExplicit?.setDisableSleep(true, leaseSeconds: 30) { _, _ in }
+        XCTAssertEqual(explicitSystem.recordedWrites, ["1"])
+        firstExplicit = nil
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: explicitDir.path)
+        let explicitRecovered = DeckBarPowerHelper(
+            pmsetRunner: { try explicitSystem.run($0) },
+            pmsetOutputRunner: { _ in try explicitSystem.read() },
+            leaseMarkerURL: explicitMarkerURL,
+            recoveryRetryIntervalSeconds: 30
+        )
+        XCTAssertTrue(queryRecoveryPending(explicitRecovered))
+        XCTAssertTrue(queryWatchdogArmed(explicitRecovered))
+        XCTAssertFalse(queryEnabled(explicitRecovered))
+        var heartbeatResult: Bool?
+        explicitRecovered.heartbeat(leaseSeconds: 30) { heartbeatResult = $0 }
+        XCTAssertEqual(heartbeatResult, false)
+
+        var blockedArm: (Bool, String?)?
+        explicitRecovered.setDisableSleep(true, leaseSeconds: 30) { blockedArm = ($0, $1) }
+        XCTAssertEqual(blockedArm?.0, false)
+        assertLocalizedChinese(try XCTUnwrap(blockedArm?.1))
+        XCTAssertEqual(explicitSystem.recordedWrites, ["1"])
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: explicitDir.path)
+        var disarmReply: (Bool, String?)?
+        explicitRecovered.setDisableSleep(false, leaseSeconds: 30) { disarmReply = ($0, $1) }
+        XCTAssertEqual(disarmReply?.0, true)
+        XCTAssertNil(disarmReply?.1)
+        XCTAssertEqual(explicitSystem.recordedWrites, ["1", "0"])
+        XCTAssertFalse(explicitSystem.currentDisableSleep)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: explicitMarkerURL.path))
+        XCTAssertFalse(queryRecoveryPending(explicitRecovered))
+
+        let timerMarkerURL = makeTempLeaseMarkerURL()
+        let timerDir = timerMarkerURL.deletingLastPathComponent()
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: timerDir.path)
+        }
+        let timerSystem = SimulatedSystem(initialDisableSleep: false)
+        var firstTimer: DeckBarPowerHelper? = DeckBarPowerHelper(
+            pmsetRunner: { try timerSystem.run($0) },
+            pmsetOutputRunner: { _ in try timerSystem.read() },
+            leaseMarkerURL: timerMarkerURL,
+            recoveryRetryIntervalSeconds: 0.05
+        )
+        firstTimer?.setDisableSleep(true, leaseSeconds: 30) { _, _ in }
+        firstTimer = nil
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: timerDir.path)
+        let timerRecovered = DeckBarPowerHelper(
+            pmsetRunner: { try timerSystem.run($0) },
+            pmsetOutputRunner: { _ in try timerSystem.read() },
+            leaseMarkerURL: timerMarkerURL,
+            recoveryRetryIntervalSeconds: 0.05
+        )
+        XCTAssertTrue(queryRecoveryPending(timerRecovered))
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: timerDir.path)
+        XCTAssertTrue(waitUntil { !self.queryRecoveryPending(timerRecovered) })
+        XCTAssertEqual(timerSystem.recordedWrites, ["1", "0"])
+        XCTAssertFalse(timerSystem.currentDisableSleep)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: timerMarkerURL.path))
+
+        let dirMarkerURL = makeTempLeaseMarkerURL()
+        try FileManager.default.createDirectory(at: dirMarkerURL, withIntermediateDirectories: true)
+        let dirSystem = SimulatedSystem(initialDisableSleep: false)
+        let dirHelper = DeckBarPowerHelper(
+            pmsetRunner: { try dirSystem.run($0) },
+            pmsetOutputRunner: { _ in try dirSystem.read() },
+            leaseMarkerURL: dirMarkerURL,
+            recoveryRetryIntervalSeconds: 30
+        )
+        XCTAssertTrue(queryRecoveryPending(dirHelper))
+        var dirBlockedArm: (Bool, String?)?
+        dirHelper.setDisableSleep(true, leaseSeconds: 30) { dirBlockedArm = ($0, $1) }
+        XCTAssertEqual(dirBlockedArm?.0, false)
+        assertLocalizedChinese(try XCTUnwrap(dirBlockedArm?.1))
+        XCTAssertEqual(dirSystem.recordedWrites, [])
+    }
+
+    func testMarkerDeleteFailureRetriesCleanupOnlyAcrossExplicitDisarmTimerAndRestart() throws {
+        try XCTSkipIf(geteuid() == 0, "POSIX permission checks require non-root user")
+
+        func prepareDeleteFailure(retryInterval: TimeInterval) throws -> (DeckBarPowerHelper, SimulatedSystem, URL, URL) {
+            let markerURL = makeTempLeaseMarkerURL()
+            let dir = markerURL.deletingLastPathComponent()
+            addTeardownBlock {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+            }
+            let system = SimulatedSystem(initialDisableSleep: false)
+            let helper = DeckBarPowerHelper(
+                pmsetRunner: { try system.run($0) },
+                pmsetOutputRunner: { _ in try system.read() },
+                leaseMarkerURL: markerURL,
+                recoveryRetryIntervalSeconds: retryInterval
+            )
+            helper.setDisableSleep(true, leaseSeconds: 30) { _, _ in }
+            XCTAssertEqual(system.recordedWrites, ["1"])
+
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
+            var disarmReply: (Bool, String?)?
+            helper.setDisableSleep(false, leaseSeconds: 30) { disarmReply = ($0, $1) }
+            XCTAssertEqual(disarmReply?.0, false)
+            assertLocalizedChinese(try XCTUnwrap(disarmReply?.1))
+            XCTAssertEqual(system.recordedWrites, ["1", "0"])
+            XCTAssertFalse(system.currentDisableSleep)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: markerURL.path))
+            XCTAssertTrue(queryRecoveryPending(helper))
+            XCTAssertTrue(queryWatchdogArmed(helper))
+
+            var blockedArm: (Bool, String?)?
+            helper.setDisableSleep(true, leaseSeconds: 30) { blockedArm = ($0, $1) }
+            XCTAssertEqual(blockedArm?.0, false)
+            XCTAssertEqual(system.recordedWrites, ["1", "0"])
+            return (helper, system, markerURL, dir)
+        }
+
+        let (explicitHelper, explicitSystem, explicitMarker, explicitDir) = try prepareDeleteFailure(retryInterval: 30)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: explicitDir.path)
+        explicitSystem.setDisableSleep(true)
+        var explicitRetry: (Bool, String?)?
+        explicitHelper.setDisableSleep(false, leaseSeconds: 30) { explicitRetry = ($0, $1) }
+        XCTAssertEqual(explicitRetry?.0, true)
+        XCTAssertNil(explicitRetry?.1)
+        XCTAssertEqual(explicitSystem.recordedWrites, ["1", "0"])
+        XCTAssertTrue(explicitSystem.currentDisableSleep)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: explicitMarker.path))
+        XCTAssertFalse(queryRecoveryPending(explicitHelper))
+
+        let (timerHelper, timerSystem, timerMarker, timerDir) = try prepareDeleteFailure(retryInterval: 0.05)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: timerDir.path)
+        timerSystem.setDisableSleep(true)
+        XCTAssertTrue(waitUntil { !self.queryRecoveryPending(timerHelper) })
+        XCTAssertEqual(timerSystem.recordedWrites, ["1", "0"])
+        XCTAssertTrue(timerSystem.currentDisableSleep)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: timerMarker.path))
+
+        var restartResult: (DeckBarPowerHelper?, SimulatedSystem, URL, URL) = try prepareDeleteFailure(retryInterval: 30)
+        restartResult.0 = nil
+        let (_, restartSystem, restartMarker, restartDir) = restartResult
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: restartDir.path)
+        restartSystem.setDisableSleep(true)
+        let restartedAfterChmod = DeckBarPowerHelper(
+            pmsetRunner: { try restartSystem.run($0) },
+            pmsetOutputRunner: { _ in try restartSystem.read() },
+            leaseMarkerURL: restartMarker,
+            recoveryRetryIntervalSeconds: 30
+        )
+        XCTAssertFalse(queryRecoveryPending(restartedAfterChmod))
+        XCTAssertEqual(restartSystem.recordedWrites, ["1", "0"])
+        XCTAssertTrue(restartSystem.currentDisableSleep)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: restartMarker.path))
+
+        var stillLockedResult: (DeckBarPowerHelper?, SimulatedSystem, URL, URL) = try prepareDeleteFailure(retryInterval: 0.05)
+        stillLockedResult.0 = nil
+        let (_, stillLockedSystem, stillLockedMarker, stillLockedDir) = stillLockedResult
+        stillLockedSystem.setDisableSleep(true)
+        let restartedWhileLocked = DeckBarPowerHelper(
+            pmsetRunner: { try stillLockedSystem.run($0) },
+            pmsetOutputRunner: { _ in try stillLockedSystem.read() },
+            leaseMarkerURL: stillLockedMarker,
+            recoveryRetryIntervalSeconds: 0.05
+        )
+        XCTAssertTrue(queryRecoveryPending(restartedWhileLocked))
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stillLockedDir.path)
+        XCTAssertTrue(waitUntil { !self.queryRecoveryPending(restartedWhileLocked) })
+        XCTAssertEqual(stillLockedSystem.recordedWrites, ["1", "0"])
+        XCTAssertTrue(stillLockedSystem.currentDisableSleep)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stillLockedMarker.path))
     }
 }
 #endif

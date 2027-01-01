@@ -427,4 +427,76 @@ final class ClamshellHelperRegistrationTests: XCTestCase {
         let clearedState = await coordinator.state
         XCTAssertNil(clearedState.clamshellError)
     }
+
+    func testCoordinatorPreservesPendingRecoveryErrorWhenRuntimeStatusSampleIsMissing() async {
+        final class OptionalRecoveryStatusBackend: ClamshellBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            private var status: ClamshellHelperRuntimeStatus? = ClamshellHelperRuntimeStatus(
+                isSleepDisabled: false,
+                recoveryPending: true,
+                recoveryErrorMessage: "恢复仍在重试"
+            )
+
+            func setStatus(_ newStatus: ClamshellHelperRuntimeStatus?) {
+                lock.lock()
+                status = newStatus
+                lock.unlock()
+            }
+
+            func helperStatus() -> ClamshellHelperStatus { .ready }
+
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? {
+                lock.withLock { status }
+            }
+
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) {
+                (false, "恢复仍在重试")
+            }
+
+            func disarmSafely() async -> Bool { false }
+        }
+
+        let backend = OptionalRecoveryStatusBackend()
+        let coordinator = DeckBarCoordinator(
+            displayBackend: MockDisplayBackend(displays: []),
+            telemetryBackend: MockTelemetryBackend(snapshot: SystemSnapshot(
+                timestamp: Date(),
+                cpuTotal: 0.2,
+                cpuPerformanceCores: nil,
+                cpuEfficiencyCores: nil,
+                memoryUsedBytes: 1,
+                memoryTotalBytes: 2,
+                memoryPressure: .normal,
+                diskFreeBytes: 1,
+                diskReadBytesPerSec: 0,
+                diskWriteBytesPerSec: 0,
+                cpuTempCelsius: 45,
+                fanRpm: [],
+                systemPowerWatts: nil,
+                netDownBytesPerSec: 0,
+                netUpBytesPerSec: 0
+            )),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+            clamshellBackend: backend
+        )
+
+        _ = await coordinator.evaluateClamshellSafety()
+        let pendingState = await coordinator.state
+        XCTAssertEqual(pendingState.clamshellError, "恢复仍在重试")
+
+        backend.setStatus(nil)
+        _ = await coordinator.evaluateClamshellSafety()
+        let missingSampleState = await coordinator.state
+        XCTAssertEqual(missingSampleState.clamshellError, "恢复仍在重试")
+
+        await coordinator.clearClamshellError()
+        _ = await coordinator.evaluateClamshellSafety()
+        let restoredAfterClearState = await coordinator.state
+        XCTAssertEqual(restoredAfterClearState.clamshellError, "恢复仍在重试")
+
+        backend.setStatus(ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: false))
+        _ = await coordinator.evaluateClamshellSafety()
+        let clearedState = await coordinator.state
+        XCTAssertNil(clearedState.clamshellError)
+    }
 }

@@ -24,6 +24,7 @@ public actor DeckBarCoordinator {
     private var clamshellSafetyTask: Task<ClamshellSafetyDecision?, Never>?
     private var clamshellTerminating = false
     private var clamshellRecoveryPending = false
+    private var clamshellRecoveryError: String?
     private var displayRefreshGeneration = 0
     private var panelPolicyTask: Task<Void, Error>?
     private var panelSuppressionRequest: PanelSuppressionRequest?
@@ -344,16 +345,24 @@ public actor DeckBarCoordinator {
         guard generation == clamshellRequestGeneration, terminating == clamshellTerminating else { return nil }
         state.clamshellHelperStatus = status
         let actualArmed = runtimeStatus?.isSleepDisabled
-        let recoveryPending = runtimeStatus?.recoveryPending ?? false
-        if recoveryPending {
-            clamshellRecoveryPending = true
-            state.clamshellError = DeckBarErrorFormatter.clamshellFailureMessage(
-                runtimeStatus?.recoveryErrorMessage,
-                arming: false
-            )
+        if let runtimeStatus {
+            if runtimeStatus.recoveryPending {
+                let message = DeckBarErrorFormatter.clamshellFailureMessage(
+                    runtimeStatus.recoveryErrorMessage,
+                    arming: false
+                )
+                clamshellRecoveryPending = true
+                clamshellRecoveryError = message
+                state.clamshellError = message
+            } else if clamshellRecoveryPending {
+                clamshellRecoveryPending = false
+                clamshellRecoveryError = nil
+                state.clamshellError = nil
+            }
         } else if clamshellRecoveryPending {
-            clamshellRecoveryPending = false
-            state.clamshellError = nil
+            state.clamshellError = state.clamshellError
+                ?? clamshellRecoveryError
+                ?? DeckBarErrorFormatter.clamshellFailureMessage(nil, arming: false)
         }
         let watchdogDidExpire = state.clamshellArmed && actualArmed == false
         if let actualArmed { state.clamshellArmed = actualArmed }
@@ -379,12 +388,17 @@ public actor DeckBarCoordinator {
             // if renewal fails, fall through to the safety loop next pass.
             if state.clamshellArmed, state.clamshellRequested, !terminating,
                await clamshellBackend.heartbeatClamshellLease(leaseSeconds: 30) {
+                clamshellRecoveryPending = false
+                clamshellRecoveryError = nil
                 state.clamshellError = nil
             }
         case .arm:
             let result = await clamshellBackend.setDisableSleep(true, leaseSeconds: 30)
             state.clamshellArmed = result.success
-            if !result.success, generation == clamshellRequestGeneration {
+            if result.success {
+                clamshellRecoveryPending = false
+                clamshellRecoveryError = nil
+            } else if generation == clamshellRequestGeneration {
                 state.clamshellRequested = false
             }
             state.clamshellError = result.success
@@ -394,6 +408,8 @@ public actor DeckBarCoordinator {
             let result = await clamshellBackend.setDisableSleep(false, leaseSeconds: 30)
             if result.success {
                 state.clamshellArmed = false
+                clamshellRecoveryPending = false
+                clamshellRecoveryError = nil
                 if generation == clamshellRequestGeneration { state.clamshellRequested = false }
                 state.clamshellError = nil
             } else {

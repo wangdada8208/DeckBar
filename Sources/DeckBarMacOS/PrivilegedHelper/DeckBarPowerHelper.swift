@@ -8,6 +8,7 @@ public enum DeckBarPowerHelperError: Error, Equatable, Sendable {
     case pmsetFailed(terminationStatus: Int32)
     case unreadableDisableSleepState
     case leasePersistenceFailed
+    case leaseCleanupFailed
     case recoveryPending
 }
 
@@ -22,6 +23,8 @@ extension DeckBarPowerHelperError: LocalizedError {
             return "无法读取当前系统休眠设置，已拒绝启用合盖不休眠以避免覆盖外部电源配置。"
         case .leasePersistenceFailed:
             return "无法持久化合盖运行租约记录，已拒绝修改系统休眠设置。"
+        case .leaseCleanupFailed:
+            return "系统休眠设置已恢复，但清理合盖租约记录失败，正在自动重试。"
         case .recoveryPending:
             return "上次合盖休眠保护尚未完成恢复，正在重试还原系统休眠设置，请稍后重试。"
         }
@@ -32,19 +35,51 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
     public typealias PmsetRunner = @Sendable (PmsetCommand) throws -> Void
     public typealias PmsetOutputRunner = @Sendable (PmsetCommand) throws -> String
 
+    enum LeaseRecordPhase: String, Codable, Equatable, Sendable {
+        case armed
+        case released
+    }
+
     struct LeaseRecord: Codable, Equatable, Sendable {
         let previousDisableSleep: Bool
         let armedAt: TimeInterval
+        let phase: LeaseRecordPhase
+
+        init(
+            previousDisableSleep: Bool,
+            armedAt: TimeInterval,
+            phase: LeaseRecordPhase = .armed
+        ) {
+            self.previousDisableSleep = previousDisableSleep
+            self.armedAt = armedAt
+            self.phase = phase
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            previousDisableSleep = try container.decode(Bool.self, forKey: .previousDisableSleep)
+            armedAt = try container.decode(TimeInterval.self, forKey: .armedAt)
+            phase = try container.decodeIfPresent(LeaseRecordPhase.self, forKey: .phase) ?? .armed
+        }
+
+        var requiresDisableSleepRestore: Bool {
+            phase == .armed && !previousDisableSleep
+        }
+
+        func released() -> LeaseRecord {
+            LeaseRecord(previousDisableSleep: previousDisableSleep, armedAt: armedAt, phase: .released)
+        }
     }
 
     private enum PendingRecoveryKind: Equatable {
-        case restoreDisableSleep
+        case restoreDisableSleep(LeaseRecord)
+        case cleanupMarker(LeaseRecord)
         case unreadableMarker
     }
 
     private enum LeaseState: Equatable {
         case idle
-        case armed(previousDisableSleep: Bool, expiresAt: Date)
+        case armed(record: LeaseRecord, expiresAt: Date)
         case pendingRecovery(kind: PendingRecoveryKind, lastError: String)
     }
 
@@ -117,34 +152,32 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
                     switch leaseState {
                     case .pendingRecovery:
                         throw DeckBarPowerHelperError.recoveryPending
-                    case .armed(let previousDisableSleep, _):
+                    case .armed(let record, _):
                         try pmsetRunner(PmsetCommandPolicy.command(enabled: true))
                         let deadline = Date().addingTimeInterval(TimeInterval(leaseSeconds))
-                        leaseState = .armed(previousDisableSleep: previousDisableSleep, expiresAt: deadline)
+                        leaseState = .armed(record: record, expiresAt: deadline)
                         recoveryRetryCount = 0
                         scheduleTimer(at: deadline)
                     case .idle:
                         let previousDisableSleep = try readCurrentDisableSleepState()
-                        try persistLeaseRecord(LeaseRecord(
+                        let record = LeaseRecord(
                             previousDisableSleep: previousDisableSleep,
-                            armedAt: Date().timeIntervalSince1970
-                        ))
+                            armedAt: Date().timeIntervalSince1970,
+                            phase: .armed
+                        )
+                        try persistLeaseRecord(record)
                         do {
                             try pmsetRunner(PmsetCommandPolicy.command(enabled: true))
-                        } catch {
-                            if previousDisableSleep {
-                                try? removeLeaseRecord()
+                        } catch let armError {
+                            if !record.requiresDisableSleepRestore {
+                                try? cleanupReleasedMarker(for: record)
                             } else {
-                                do {
-                                    try removeLeaseRecord()
-                                } catch let removeError {
-                                    enterPendingRecovery(kind: .restoreDisableSleep, error: removeError)
-                                }
+                                try? restoreAndCleanupLease(record: record)
                             }
-                            throw error
+                            throw armError
                         }
                         let deadline = Date().addingTimeInterval(TimeInterval(leaseSeconds))
-                        leaseState = .armed(previousDisableSleep: previousDisableSleep, expiresAt: deadline)
+                        leaseState = .armed(record: record, expiresAt: deadline)
                         recoveryRetryCount = 0
                         scheduleTimer(at: deadline)
                     }
@@ -152,13 +185,8 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
                     switch leaseState {
                     case .idle:
                         return
-                    case .armed(let previousDisableSleep, _):
-                        do {
-                            try releaseOwnedLease(previousDisableSleep: previousDisableSleep)
-                        } catch {
-                            enterPendingRecovery(kind: .restoreDisableSleep, error: error)
-                            throw error
-                        }
+                    case .armed(let record, _):
+                        try releaseOwnedLease(record: record)
                     case .pendingRecovery:
                         try performPendingRecovery()
                     }
@@ -173,10 +201,10 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
     public func heartbeat(leaseSeconds: Int, reply: @escaping (Bool) -> Void) {
         let renewed = watchdogQueue.sync {
             guard ClamshellLeasePolicy.isValidLeaseSeconds(leaseSeconds),
-                  case .armed(let previousDisableSleep, _) = leaseState
+                  case .armed(let record, _) = leaseState
             else { return false }
             let deadline = Date().addingTimeInterval(TimeInterval(leaseSeconds))
-            leaseState = .armed(previousDisableSleep: previousDisableSleep, expiresAt: deadline)
+            leaseState = .armed(record: record, expiresAt: deadline)
             scheduleTimer(at: deadline)
             return true
         }
@@ -238,16 +266,12 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
         switch leaseState {
         case .idle:
             scheduleTimer(at: nil)
-        case .armed(let previousDisableSleep, let expiresAt):
+        case .armed(let record, let expiresAt):
             guard Date() >= expiresAt else {
                 scheduleTimer(at: expiresAt)
                 return
             }
-            do {
-                try releaseOwnedLease(previousDisableSleep: previousDisableSleep)
-            } catch {
-                enterPendingRecovery(kind: .restoreDisableSleep, error: error)
-            }
+            try? releaseOwnedLease(record: record)
         case .pendingRecovery:
             _ = attemptPendingRecovery()
         }
@@ -259,20 +283,48 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
         scheduleTimer(at: nil)
     }
 
-    private func releaseOwnedLease(previousDisableSleep: Bool) throws {
-        if previousDisableSleep {
-            try? removeLeaseRecord()
-            transitionToIdle()
+    private func releaseOwnedLease(record: LeaseRecord) throws {
+        if !record.requiresDisableSleepRestore {
+            try cleanupReleasedMarker(for: record)
             return
         }
-        try pmsetRunner(PmsetCommandPolicy.command(enabled: false))
-        try removeLeaseRecord()
-        transitionToIdle()
+        do {
+            try pmsetRunner(PmsetCommandPolicy.command(enabled: false))
+        } catch {
+            enterPendingRecovery(kind: .restoreDisableSleep(record), error: error)
+            throw error
+        }
+        try cleanupReleasedMarker(for: record)
+    }
+
+    private func restoreAndCleanupLease(record: LeaseRecord) throws {
+        do {
+            let currentDisableSleep = try readCurrentDisableSleepState()
+            if currentDisableSleep {
+                try pmsetRunner(PmsetCommandPolicy.command(enabled: false))
+            }
+        } catch {
+            enterPendingRecovery(kind: .restoreDisableSleep(record), error: error)
+            throw error
+        }
+        try cleanupReleasedMarker(for: record)
+    }
+
+    private func cleanupReleasedMarker(for record: LeaseRecord) throws {
+        do {
+            try removeLeaseRecord()
+            transitionToIdle()
+        } catch {
+            let releasedRecord = record.released()
+            persistReleasedLeaseRecordBestEffort(releasedRecord)
+            enterPendingRecovery(kind: .cleanupMarker(releasedRecord), error: error)
+            throw error
+        }
     }
 
     private func enterPendingRecovery(kind: PendingRecoveryKind, error: Error) {
         recoveryRetryCount += 1
-        leaseState = .pendingRecovery(kind: kind, lastError: Self.recoveryErrorMessage(for: error))
+        leaseState = .pendingRecovery(kind: kind, lastError: Self.recoveryErrorMessage(for: error, kind: kind))
         let delay = recoveryRetryCount <= Self.recoveryFastRetryLimit
             ? recoveryRetryIntervalSeconds
             : min(recoveryRetryIntervalSeconds * 10, Self.maximumRecoveryBackoffSeconds)
@@ -284,12 +336,12 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
         case .absent:
             return
         case .loaded(let record):
-            if record.previousDisableSleep {
-                try? removeLeaseRecord()
+            if !record.requiresDisableSleepRestore {
+                try? cleanupReleasedMarker(for: record)
                 return
             }
             leaseState = .pendingRecovery(
-                kind: .restoreDisableSleep,
+                kind: .restoreDisableSleep(record),
                 lastError: DeckBarPowerHelperError.recoveryPending.localizedDescription
             )
             _ = attemptPendingRecovery()
@@ -299,33 +351,27 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
     }
 
     private func performPendingRecovery() throws {
-        guard case .pendingRecovery(var kind, _) = leaseState else { return }
-        do {
-            if kind == .unreadableMarker {
-                switch loadLeaseRecord() {
-                case .absent:
-                    transitionToIdle()
+        guard case .pendingRecovery(let kind, _) = leaseState else { return }
+        switch kind {
+        case .unreadableMarker:
+            switch loadLeaseRecord() {
+            case .absent:
+                transitionToIdle()
+                return
+            case .readFailed(let readError):
+                enterPendingRecovery(kind: .unreadableMarker, error: readError)
+                throw readError
+            case .loaded(let record):
+                if !record.requiresDisableSleepRestore {
+                    try cleanupReleasedMarker(for: record)
                     return
-                case .loaded(let record):
-                    if record.previousDisableSleep {
-                        try? removeLeaseRecord()
-                        transitionToIdle()
-                        return
-                    }
-                    kind = .restoreDisableSleep
-                case .readFailed(let readError):
-                    throw readError
                 }
+                try restoreAndCleanupLease(record: record)
             }
-            let currentDisableSleep = try readCurrentDisableSleepState()
-            if currentDisableSleep {
-                try pmsetRunner(PmsetCommandPolicy.command(enabled: false))
-            }
-            try removeLeaseRecord()
-            transitionToIdle()
-        } catch {
-            enterPendingRecovery(kind: kind, error: error)
-            throw error
+        case .restoreDisableSleep(let record):
+            try restoreAndCleanupLease(record: record)
+        case .cleanupMarker(let record):
+            try cleanupReleasedMarker(for: record)
         }
     }
 
@@ -354,17 +400,32 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
 
     private func loadLeaseRecord() -> LeaseRecordLoadResult {
         guard let leaseMarkerURL else { return .absent }
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: leaseMarkerURL.path, isDirectory: &isDirectory),
-              !isDirectory.boolValue
-        else { return .absent }
         do {
             let data = try Data(contentsOf: leaseMarkerURL)
             let record = try JSONDecoder().decode(LeaseRecord.self, from: data)
             return .loaded(record)
         } catch {
+            if Self.isMissingFileError(error) {
+                return .absent
+            }
             return .readFailed(error)
         }
+    }
+
+    private static func isMissingFileError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSPOSIXErrorDomain {
+            return nsError.code == Int(ENOENT)
+        }
+        if nsError.domain == NSCocoaErrorDomain,
+           nsError.code == NSFileReadNoSuchFileError || nsError.code == NSFileNoSuchFileError {
+            if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError,
+               underlying.domain == NSPOSIXErrorDomain {
+                return underlying.code == Int(ENOENT)
+            }
+            return true
+        }
+        return false
     }
 
     private func persistLeaseRecord(_ record: LeaseRecord) throws {
@@ -381,30 +442,77 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
         }
     }
 
+    private func persistReleasedLeaseRecordBestEffort(_ record: LeaseRecord) {
+        guard let leaseMarkerURL else { return }
+        guard let data = try? JSONEncoder().encode(record) else { return }
+        do {
+            try data.write(to: leaseMarkerURL, options: .atomic)
+        } catch {
+            Self.overwriteFileInPlace(data, at: leaseMarkerURL)
+        }
+    }
+
+    private static func overwriteFileInPlace(_ data: Data, at url: URL) {
+        let fd = Darwin.open(url.path, O_WRONLY | O_NOFOLLOW)
+        guard fd >= 0 else { return }
+        defer { Darwin.close(fd) }
+        let wroteAll = data.withUnsafeBytes { rawBuffer -> Bool in
+            guard let baseAddress = rawBuffer.baseAddress else { return true }
+            var totalWritten = 0
+            while totalWritten < rawBuffer.count {
+                let written = Darwin.pwrite(
+                    fd,
+                    baseAddress.advanced(by: totalWritten),
+                    rawBuffer.count - totalWritten,
+                    off_t(totalWritten)
+                )
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    return false
+                }
+                if written == 0 {
+                    return false
+                }
+                totalWritten += written
+            }
+            return true
+        }
+        guard wroteAll else { return }
+        guard Darwin.ftruncate(fd, off_t(data.count)) == 0 else { return }
+        _ = Darwin.fsync(fd)
+    }
+
     private func removeLeaseRecord() throws {
         guard let leaseMarkerURL else { return }
         do {
             try FileManager.default.removeItem(at: leaseMarkerURL)
         } catch {
-            let nsError = error as NSError
-            if (nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileNoSuchFileError)
-                || (nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOENT)) {
+            if Self.isMissingFileError(error) {
                 return
             }
-            throw DeckBarPowerHelperError.leasePersistenceFailed
+            throw DeckBarPowerHelperError.leaseCleanupFailed
         }
     }
 
-    private static func recoveryErrorMessage(for error: Error) -> String {
-        switch error as? DeckBarPowerHelperError {
-        case .unreadableDisableSleepState:
-            return "上次合盖休眠保护尚未完成恢复：无法读取当前系统休眠设置，正在自动重试。"
-        case .pmsetFailed(let code):
-            return "上次合盖休眠保护尚未完成恢复（pmset 退出码 \(code)），正在自动重试。"
-        case .leasePersistenceFailed:
-            return "上次合盖休眠保护尚未完成恢复：租约记录读写失败，正在自动重试。"
-        default:
-            return "上次合盖休眠保护尚未完成恢复，正在自动重试还原系统休眠设置。"
+    private static func recoveryErrorMessage(for error: Error, kind: PendingRecoveryKind) -> String {
+        switch kind {
+        case .cleanupMarker:
+            return "系统休眠设置已恢复，但清理合盖租约记录失败，正在自动重试。"
+        case .unreadableMarker:
+            return "上次合盖休眠保护尚未完成恢复：无法读取租约记录，正在自动重试。"
+        case .restoreDisableSleep:
+            switch error as? DeckBarPowerHelperError {
+            case .unreadableDisableSleepState:
+                return "上次合盖休眠保护尚未完成恢复：无法读取当前系统休眠设置，正在自动重试。"
+            case .pmsetFailed(let code):
+                return "上次合盖休眠保护尚未完成恢复（pmset 退出码 \(code)），正在自动重试。"
+            case .leasePersistenceFailed:
+                return "上次合盖休眠保护尚未完成恢复：租约记录读写失败，正在自动重试。"
+            case .leaseCleanupFailed:
+                return "系统休眠设置已恢复，但清理合盖租约记录失败，正在自动重试。"
+            default:
+                return "上次合盖休眠保护尚未完成恢复，正在自动重试还原系统休眠设置。"
+            }
         }
     }
 
