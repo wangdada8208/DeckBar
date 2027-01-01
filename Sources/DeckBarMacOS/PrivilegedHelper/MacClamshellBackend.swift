@@ -37,8 +37,21 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
     }
 
     public func helperStatus() -> ClamshellHelperStatus {
+        Self.mapServiceStatus(SMAppService.daemon(plistName: plistName).status)
+    }
+
+    public func installHelper() -> ClamshellHelperStatus {
         let service = SMAppService.daemon(plistName: plistName)
-        switch service.status {
+        return ClamshellHelperRegistration.install(
+            status: { Self.mapServiceStatus(service.status) },
+            register: { try service.register() },
+            unregister: { try service.unregister() },
+            formatError: { DeckBarErrorFormatter.clamshellInstallFailureMessage(for: $0) }
+        )
+    }
+
+    private static func mapServiceStatus(_ status: SMAppService.Status) -> ClamshellHelperStatus {
+        switch status {
         case .notRegistered:
             return .notInstalled
         case .requiresApproval:
@@ -50,16 +63,6 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
         @unknown default:
             return .unavailable("未知的特权助手状态。")
         }
-    }
-
-    public func installHelper() -> ClamshellHelperStatus {
-        let service = SMAppService.daemon(plistName: plistName)
-        do {
-            try service.register()
-        } catch {
-            return .unavailable(error.localizedDescription)
-        }
-        return helperStatus()
     }
 
     public func setDisableSleep(_ enabled: Bool, leaseSeconds: Int = 30) async -> (success: Bool, errorMessage: String?) {

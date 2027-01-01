@@ -839,7 +839,7 @@ private struct ClamshellHelpPanel: View {
                     .help("关闭提示")
                 }
 
-                Text(model.clamshellError ?? "插电并接外接屏时，macOS 原生支持合盖运行。不插电合盖需要授权 DeckBar 特权助手。")
+                Text(statusDetail)
                     .deckBarSecondaryCaption2()
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -847,7 +847,10 @@ private struct ClamshellHelpPanel: View {
                     helpButton(title: "重试检测", systemImage: DeckBarSymbols.refresh) {
                         model.retryClamshellHelperDetection()
                     }
-                    helpButton(title: "安装助手", systemImage: DeckBarSymbols.verified) {
+                    helpButton(
+                        title: model.clamshellHelperStatus == .needsApproval ? "重新注册" : "安装助手",
+                        systemImage: DeckBarSymbols.verified
+                    ) {
                         model.installClamshellHelper()
                     }
                     helpButton(title: "登录项设置", systemImage: DeckBarSymbols.settings) {
@@ -859,6 +862,16 @@ private struct ClamshellHelpPanel: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .deckBarGlass(in: RoundedRectangle(cornerRadius: 17, style: .continuous), tint: DeckBarTheme.violet)
+    }
+
+    private var statusDetail: String {
+        if let clamshellError = model.clamshellError {
+            return clamshellError
+        }
+        if model.clamshellHelperStatus == .needsApproval {
+            return "请在“系统设置 → 通用 → 登录项与扩展 → 允许在后台”中开启 DeckBar，然后点按“重试检测”。"
+        }
+        return "插电并接外接屏时，macOS 原生支持合盖运行。不插电合盖需要授权 DeckBar 特权助手。"
     }
 
     private var statusTitle: String {

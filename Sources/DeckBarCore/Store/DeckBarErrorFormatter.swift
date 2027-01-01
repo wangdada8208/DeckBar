@@ -65,6 +65,19 @@ public enum DeckBarErrorFormatter {
         return "未能关闭合盖休眠保护，请重试检测或检查系统助手状态。"
     }
 
+    public static func clamshellInstallFailureMessage(for error: Error) -> String {
+        let nsError = error as NSError
+        let lowerDescription = error.localizedDescription.lowercased()
+        let isPermissionDenied = (nsError.domain == NSPOSIXErrorDomain && nsError.code == 1)
+            || (nsError.domain == "SMAppServiceErrorDomain" && nsError.code == 1)
+            || (nsError.domain == NSOSStatusErrorDomain && nsError.code == 1)
+            || lowerDescription.contains("operation not permitted")
+        if isPermissionDenied {
+            return "系统未允许注册合盖运行助手。请确认 DeckBar 位于“应用程序”目录，并在“系统设置 → 通用 → 登录项与扩展 → 允许在后台”中开启 DeckBar；如曾覆盖安装旧版，请重启或重置后台项后重试。"
+        }
+        return message(for: error, domain: .clamshell)
+    }
+
     public static func fallbackMessage(for domain: Domain) -> String {
         switch domain {
         case .display:

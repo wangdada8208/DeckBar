@@ -83,6 +83,7 @@ final class DeckBarAppModel {
     private let quotaNotifier: any QuotaAlertSending
     private let coordinator: DeckBarCoordinator
     private let startupDisplayBackend: MacDisplayBackend?
+    private let openLoginItemsSettingsHandler: @MainActor () -> Void
     private let updateService: AppUpdaterService
     private let enablesLiveHardwareMonitors: Bool
     private let polling = MacPollingScheduler()
@@ -239,10 +240,12 @@ final class DeckBarAppModel {
         startupDisplayBackend: MacDisplayBackend? = nil,
         enablesLiveHardwareMonitors: Bool = false,
         processInspector: (any ProcessInspecting)? = nil,
-        licenseController: MacLicenseController? = nil
+        licenseController: MacLicenseController? = nil,
+        openLoginItemsSettingsHandler: (@MainActor () -> Void)? = nil
     ) {
         self.coordinator = coordinator
         self.startupDisplayBackend = startupDisplayBackend
+        self.openLoginItemsSettingsHandler = openLoginItemsSettingsHandler ?? { SMAppService.openSystemSettingsLoginItems() }
         self.agentQuotaHub = agentQuotaHub
         self.quotaNotifier = quotaNotifier
         self.updateService = updateService ?? Self.makeDefaultUpdateService()
@@ -607,14 +610,22 @@ final class DeckBarAppModel {
         spawn {
             let result = await coordinator.installClamshellHelper()
             await publishState()
-            if case .unavailable(let message) = result {
+            switch result {
+            case .ready:
+                errorMessage = nil
+            case .needsApproval:
+                errorMessage = nil
+                openLoginItemsSettings()
+            case .unavailable(let message):
                 errorMessage = message
+            case .notInstalled, .none:
+                break
             }
         }
     }
 
     func openLoginItemsSettings() {
-        SMAppService.openSystemSettingsLoginItems()
+        openLoginItemsSettingsHandler()
     }
 
     func refreshUsbCPorts() {

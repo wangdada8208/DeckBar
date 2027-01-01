@@ -68,6 +68,8 @@ final class PmsetCommandPolicyTests: XCTestCase {
     func testDisableSleepValueParsesPmsetOutput() {
         XCTAssertEqual(PmsetCommandPolicy.disableSleepValue(fromPmsetOutput: "System-wide power settings:\n standby              1\ndisablesleep             1\n"), true)
         XCTAssertEqual(PmsetCommandPolicy.disableSleepValue(fromPmsetOutput: "disablesleep\t0\n"), false)
+        XCTAssertEqual(PmsetCommandPolicy.disableSleepValue(fromPmsetOutput: "System-wide power settings:\n SleepDisabled\t\t0\nCurrently in use:\n standby              1\n"), false)
+        XCTAssertEqual(PmsetCommandPolicy.disableSleepValue(fromPmsetOutput: "System-wide power settings:\n SleepDisabled\t\t1\n"), true)
     }
 
     func testDisableSleepValueIsNilWhenMissingOrMalformed() {
