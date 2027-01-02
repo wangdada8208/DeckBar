@@ -752,9 +752,9 @@ final class AppModelLifecycleTests: XCTestCase {
 
 final class MacAppVersionInfoTests: XCTestCase {
     func testSwiftPackageVersionFallbackMatchesRelease() {
-        XCTAssertEqual(MacAppVersionInfo.shortVersion, "0.13.9")
-        XCTAssertEqual(MacAppVersionInfo.buildNumber, "23")
-        XCTAssertEqual(MacAppVersionInfo.semanticVersion, SemanticVersion(major: 0, minor: 13, patch: 9))
+        XCTAssertEqual(MacAppVersionInfo.shortVersion, "0.13.10")
+        XCTAssertEqual(MacAppVersionInfo.buildNumber, "24")
+        XCTAssertEqual(MacAppVersionInfo.semanticVersion, SemanticVersion(major: 0, minor: 13, patch: 10))
     }
 }
 
