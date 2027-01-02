@@ -7,6 +7,20 @@ import Foundation
 import Network
 import ServiceManagement
 
+private struct SystemLaunchAtLoginController: LaunchAtLoginControlling {
+    var isEnabled: Bool {
+        SMAppService.mainApp.status == .enabled
+    }
+
+    func register() throws {
+        try SMAppService.mainApp.register()
+    }
+
+    func unregister() throws {
+        try SMAppService.mainApp.unregister()
+    }
+}
+
 @MainActor @Observable
 final class DeckBarAppModel {
     struct TelemetryPresentation: Equatable {
@@ -72,7 +86,7 @@ final class DeckBarAppModel {
     private(set) var dismissedUpdateTagName: String?
     var hasCompletedOnboarding: Bool {
         didSet {
-            UserDefaults.standard.set(hasCompletedOnboarding, forKey: "app.hasCompletedOnboarding")
+            userDefaults.set(hasCompletedOnboarding, forKey: "app.hasCompletedOnboarding")
             onboardingStep = 0
             if hasCompletedOnboarding, popoverSurface == .onboarding {
                 setPopoverSurface(.main)
@@ -98,6 +112,11 @@ final class DeckBarAppModel {
     @ObservationIgnored private var clamshellGuidePresenter: (any ClamshellAuthGuidePresenting)?
     @ObservationIgnored private var clamshellInstallErrorMessage: String?
     @ObservationIgnored private let appBundlePath: String
+    private let launchAtLoginController: any LaunchAtLoginControlling
+    private let isPackagedAppEnvironment: Bool
+    private let userDefaults: UserDefaults
+    private let finishUpdateInstallationHandler: (@Sendable () async -> Void)?
+    private var lastUpdateCheckWasManual = false
     private let updateService: AppUpdaterService
     private let enablesLiveHardwareMonitors: Bool
     private let powerScheduleInterval: Duration
@@ -110,6 +129,7 @@ final class DeckBarAppModel {
     var isSamplingSuspended: Bool { samplingSuspended }
     var activePollingJobs: Set<MacPollingScheduler.Job> { polling.scheduledJobs }
     func pollingTolerance(for job: MacPollingScheduler.Job) -> Duration? { polling.tolerance(for: job) }
+    func pollingInterval(for job: MacPollingScheduler.Job) -> Duration? { polling.interval(for: job) }
     private var reducedSampling: Bool {
         let process = ProcessInfo.processInfo
         return process.isLowPowerModeEnabled || process.thermalState == .serious || process.thermalState == .critical
@@ -285,7 +305,7 @@ final class DeckBarAppModel {
             ),
             agentQuotaHub: quotaHub,
             quotaNotifier: notifier,
-            updateService: Self.makeDefaultUpdateService(),
+            updateService: Self.makeDefaultUpdateService(persistsFailureBackoff: true),
             startupDisplayBackend: displayBackend,
             enablesLiveHardwareMonitors: true
         )
@@ -303,15 +323,28 @@ final class DeckBarAppModel {
         openLoginItemsSettingsHandler: (@MainActor () -> Void)? = nil,
         clamshellGuidePresenter: (any ClamshellAuthGuidePresenting)? = nil,
         appBundlePath: String? = nil,
-        powerScheduleInterval: Duration = .seconds(10)
+        powerScheduleInterval: Duration = .seconds(10),
+        launchAtLoginController: (any LaunchAtLoginControlling)? = nil,
+        isPackagedAppEnvironment: Bool? = nil,
+        userDefaults: UserDefaults = .standard,
+        finishUpdateInstallationHandler: (@Sendable () async -> Void)? = nil
     ) {
         self.coordinator = coordinator
         self.startupDisplayBackend = startupDisplayBackend
         self.openLoginItemsSettingsHandler = openLoginItemsSettingsHandler ?? { SMAppService.openSystemSettingsLoginItems() }
-        self.appBundlePath = appBundlePath ?? Bundle.main.bundlePath
+        let resolvedBundlePath = appBundlePath ?? Bundle.main.bundlePath
+        self.appBundlePath = resolvedBundlePath
+        let resolvedLaunchAtLoginController = launchAtLoginController ?? SystemLaunchAtLoginController()
+        self.launchAtLoginController = resolvedLaunchAtLoginController
+        self.isPackagedAppEnvironment = isPackagedAppEnvironment ?? LaunchAtLoginPolicy.isPackagedAppEnvironment(
+            bundlePath: resolvedBundlePath,
+            bundleIdentifier: Bundle.main.bundleIdentifier
+        )
+        self.userDefaults = userDefaults
+        self.finishUpdateInstallationHandler = finishUpdateInstallationHandler
         self.agentQuotaHub = agentQuotaHub
         self.quotaNotifier = quotaNotifier
-        self.updateService = updateService ?? Self.makeDefaultUpdateService()
+        self.updateService = updateService ?? Self.makeDefaultUpdateService(persistsFailureBackoff: enablesLiveHardwareMonitors)
         self.enablesLiveHardwareMonitors = enablesLiveHardwareMonitors
         self.powerScheduleInterval = powerScheduleInterval
         let resolvedLicenseController = licenseController ?? MacLicenseController()
@@ -323,8 +356,8 @@ final class DeckBarAppModel {
         )
         let resolvedInspector = processInspector ?? (enablesLiveHardwareMonitors ? MacProcessInspector() : NoopProcessInspector())
         processDrilldown = SystemProcessDrilldownController(inspector: resolvedInspector)
-        let defaults = UserDefaults.standard
-        launchAtLogin = SMAppService.mainApp.status == .enabled
+        let defaults = userDefaults
+        launchAtLogin = resolvedLaunchAtLoginController.isEnabled
         showsMenuBarSummary = defaults.object(forKey: "menuBar.showsSummary") as? Bool ?? true
         menuBarShowsIcon = defaults.bool(forKey: "menuBar.showsIcon")
         let defaultMetrics: Set<MenuBarMetric> = resolvedLicenseController.isUnlocked(.agentQuota)
@@ -437,6 +470,7 @@ final class DeckBarAppModel {
 
     func start() {
         guard !isRunning else { return }
+        applyDefaultLaunchAtLoginIfNeeded()
         trackBackgroundTask(initialLoadTask)
         initialLoadTask = nil
         isRunning = true
@@ -606,6 +640,9 @@ final class DeckBarAppModel {
         processDrilldown.setPopoverVisible(visible && !samplingSuspended)
         refreshSchedules()
         refreshVisibleTab()
+        if !visible {
+            schedulePendingSilentUpdateCommitIfSafe()
+        }
     }
 
     func setProcessCategory(_ category: SystemMetricCategory?) {
@@ -873,7 +910,7 @@ final class DeckBarAppModel {
     }
 
     private func persistBool(_ value: Bool, key: String) {
-        UserDefaults.standard.set(value, forKey: key)
+        userDefaults.set(value, forKey: key)
     }
 
     /// Shared bool-setter core: no-op when unchanged, otherwise assign via
@@ -907,7 +944,7 @@ final class DeckBarAppModel {
         let clamped = MouseScrollSettings.clampStrength(strength)
         guard abs(mouseScrollSettings.smoothScrollStrength - clamped) > 0.001 else { return }
         mouseScrollSettings.smoothScrollStrength = clamped
-        UserDefaults.standard.set(clamped, forKey: "mouseScroll.smoothStrength")
+        userDefaults.set(clamped, forKey: "mouseScroll.smoothStrength")
         applyMouseScrollConfiguration()
     }
 
@@ -1011,17 +1048,41 @@ final class DeckBarAppModel {
         } while force && !Task.isCancelled
     }
 
+    private func applyDefaultLaunchAtLoginIfNeeded() {
+        let decision = LaunchAtLoginPolicy.firstLaunchDecision(
+            isPackagedAppEnvironment: isPackagedAppEnvironment,
+            defaultAlreadyApplied: userDefaults.bool(forKey: LaunchAtLoginPolicy.defaultAppliedKey),
+            hasCompletedOnboarding: hasCompletedOnboarding,
+            isCurrentlyEnabled: launchAtLoginController.isEnabled
+        )
+        switch decision {
+        case .skip:
+            break
+        case .markAppliedOnly:
+            userDefaults.set(true, forKey: LaunchAtLoginPolicy.defaultAppliedKey)
+        case .registerAndMarkApplied:
+            try? launchAtLoginController.register()
+            userDefaults.set(true, forKey: LaunchAtLoginPolicy.defaultAppliedKey)
+        }
+        launchAtLogin = launchAtLoginController.isEnabled
+    }
+
+    func refreshLaunchAtLoginStatus() {
+        launchAtLogin = launchAtLoginController.isEnabled
+    }
+
     func toggleLaunchAtLogin(_ enabled: Bool) {
+        userDefaults.set(true, forKey: LaunchAtLoginPolicy.defaultAppliedKey)
         do {
             if enabled {
-                try SMAppService.mainApp.register()
+                try launchAtLoginController.register()
             } else {
-                try SMAppService.mainApp.unregister()
+                try launchAtLoginController.unregister()
             }
         } catch {
             errorMessage = error.localizedDescription
         }
-        launchAtLogin = SMAppService.mainApp.status == .enabled
+        launchAtLogin = launchAtLoginController.isEnabled
     }
 
     func setShowsMenuBarSummary(_ enabled: Bool) {
@@ -1121,9 +1182,21 @@ final class DeckBarAppModel {
 
     func installAvailableUpdate() {
         spawn {
-            _ = await updateService.installAvailableUpdate()
-            updateAuthSource = await updateService.authenticationSource
+            _ = await self.performManualInstallAvailableUpdate()
         }
+    }
+
+    @discardableResult
+    func performManualInstallAvailableUpdate() async -> Bool {
+        await updateConfigurationTask?.value
+        lastUpdateCheckWasManual = true
+        let installed = await updateService.installAvailableUpdate()
+        let latest = await updateService.state
+        if isRunning {
+            updateState = latest
+        }
+        updateAuthSource = await updateService.authenticationSource
+        return installed
     }
 
     func refreshUpdateAuthenticationStatus() {
@@ -1136,7 +1209,12 @@ final class DeckBarAppModel {
     func setAutoCheckUpdates(_ enabled: Bool) {
         applyBool(enabled, isEnabled: { self.autoCheckUpdates }, set: { self.autoCheckUpdates = $0 }, key: "updates.autoCheckEnabled") {
             self.updateAutoCheckSchedule()
-            self.spawn { await self.updateService.setAutoCheckEnabled(enabled) }
+            self.spawn {
+                await self.updateService.setAutoCheckEnabled(enabled)
+                if enabled {
+                    self.schedulePendingSilentUpdateCommitIfSafe()
+                }
+            }
         }
     }
 
@@ -1166,16 +1244,25 @@ final class DeckBarAppModel {
     func dismissUpdateBanner() {
         guard case .available(let update) = updateState else { return }
         dismissedUpdateTagName = update.tagName
-        UserDefaults.standard.set(update.tagName, forKey: "updates.dismissedTagName")
+        userDefaults.set(update.tagName, forKey: "updates.dismissedTagName")
+    }
+
+    var silentUpdateGuardState: SilentUpdateGuardState {
+        SilentUpdateGuardState(
+            isPopoverOpen: isPopoverOpen,
+            isBuiltInBlackoutActive: externalOnlyModeRequested || latestState.builtInPanelSuppression != .none,
+            isClamshellActive: clamshellArmed || clamshellRequested
+        )
     }
 
     var shouldShowUpdateBanner: Bool {
+        guard lastUpdateCheckWasManual else { return false }
         switch updateState {
         case .available(let update):
             return update.tagName != dismissedUpdateTagName
         case .downloading, .verifying, .installing:
             return true
-        case .idle, .checking, .upToDate, .failed:
+        case .idle, .checking, .upToDate, .readyToInstall, .failed:
             return false
         }
     }
@@ -1236,12 +1323,13 @@ final class DeckBarAppModel {
     }
 
 
-    private static func makeDefaultUpdateService() -> AppUpdaterService {
+    private static func makeDefaultUpdateService(persistsFailureBackoff: Bool) -> AppUpdaterService {
         AppUpdaterService(
             currentVersion: MacAppVersionInfo.semanticVersion,
             networkBackend: MacUpdateNetworkBackend(),
             installerBackend: MacUpdateInstallerBackend(),
-            authProvider: MacUpdateAuthProvider()
+            authProvider: MacUpdateAuthProvider(),
+            failedSilentVersionStore: persistsFailureBackoff ? UserDefaultsSilentUpdateFailureStore() : nil
         )
     }
 
@@ -1250,12 +1338,16 @@ final class DeckBarAppModel {
         await updateService.setStateObserver { [weak self] newState in
             Task { @MainActor in
                 guard let self, self.isRunning else { return }
-                self.updateState = newState
+                self.handleObservedUpdateState(newState)
             }
         }
-        await updateService.setFinishInstallationHandler { [weak self] in
-            guard let self else { return }
-            await self.beginUpdateTermination()
+        if let finishUpdateInstallationHandler {
+            await updateService.setFinishInstallationHandler(finishUpdateInstallationHandler)
+        } else {
+            await updateService.setFinishInstallationHandler { [weak self] in
+                guard let self else { return }
+                await self.beginUpdateTermination()
+            }
         }
         // No eager refreshAuthentication() here: the service resolves the
         // keychain/`gh` credential lazily on first networking (check/install),
@@ -1263,8 +1355,60 @@ final class DeckBarAppModel {
         // check would immediately repeat. Settings refreshes on appear.
     }
 
-    private func performUpdateCheck(manual: Bool) async {
-        _ = await updateService.checkForUpdates(manual: manual)
+    private func handleObservedUpdateState(_ newState: UpdateState) {
+        updateState = newState
+        if case .readyToInstall = newState {
+            schedulePendingSilentUpdateCommitIfSafe()
+        }
+    }
+
+    private func canCommitSilentUpdateNow() -> Bool {
+        isRunning && autoCheckUpdates && silentUpdateGuardState.isSafeToInstallAndRestart
+    }
+
+    @discardableResult
+    func commitPendingSilentUpdateIfSafe() async -> Bool {
+        await updateConfigurationTask?.value
+        guard canCommitSilentUpdateNow() else { return false }
+        let committed = await updateService.commitPendingSilentUpdateIfSafe(
+            isSafeToInstall: { [weak self] in
+                await MainActor.run {
+                    self?.canCommitSilentUpdateNow() ?? false
+                }
+            }
+        )
+        let latest = await updateService.state
+        if isRunning {
+            updateState = latest
+        }
+        return committed
+    }
+
+    private func schedulePendingSilentUpdateCommitIfSafe() {
+        guard canCommitSilentUpdateNow(), case .readyToInstall = updateState else { return }
+        spawn {
+            _ = await self.commitPendingSilentUpdateIfSafe()
+        }
+    }
+
+    func performUpdateCheck(manual: Bool) async {
+        await updateConfigurationTask?.value
+        lastUpdateCheckWasManual = manual
+        if manual {
+            _ = await updateService.checkForUpdates(manual: true)
+        } else {
+            _ = await updateService.performAutomaticUpdate(
+                isSafeToInstall: { [weak self] in
+                    await MainActor.run {
+                        self?.canCommitSilentUpdateNow() ?? false
+                    }
+                }
+            )
+        }
+        let latest = await updateService.state
+        if isRunning {
+            updateState = latest
+        }
         updateAuthSource = await updateService.authenticationSource
     }
 
@@ -1566,10 +1710,11 @@ final class DeckBarAppModel {
         if polling.scheduledJobs.contains(.updates) { return }
         let now = ContinuousClock.now
         let delay = nextUpdateCheck.map { max(.zero, now.duration(to: $0)) } ?? .seconds(5)
-        polling.schedule(.updates, every: .seconds(21_600), tolerance: .seconds(900), firstDelay: delay) { [weak self] in
+        let intervalSeconds = Int64(AppUpdateConfig.defaultCheckIntervalSeconds)
+        polling.schedule(.updates, every: .seconds(intervalSeconds), tolerance: .seconds(1_800), firstDelay: delay) { [weak self] in
             guard let self else { return }
             await self.performUpdateCheck(manual: false)
-            self.nextUpdateCheck = ContinuousClock.now + .seconds(21_600)
+            self.nextUpdateCheck = ContinuousClock.now + .seconds(intervalSeconds)
         }
     }
 
@@ -1794,6 +1939,9 @@ final class DeckBarAppModel {
                 || oldState.clamshellArmed != newState.clamshellArmed || oldState.powerKeep != newState.powerKeep {
                 updateTelemetrySchedule()
                 updatePowerSchedule()
+            }
+            if case .readyToInstall = updateState, canCommitSilentUpdateNow() {
+                schedulePendingSilentUpdateCommitIfSafe()
             }
             guard publishPending, isRunning else { return }
         }

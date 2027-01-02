@@ -32,6 +32,7 @@ struct SettingsView: View {
             .scrollIndicators(.hidden)
         }
         .onAppear {
+            model.refreshLaunchAtLoginStatus()
             model.refreshUpdateAuthenticationStatus()
         }
     }
@@ -144,7 +145,7 @@ struct SettingsView: View {
         SettingsSection(title: "启动", systemImage: DeckBarSymbols.power, color: DeckBarTheme.green) {
             DeckBarSettingToggle(
                 title: "开机自动启动",
-                detail: "登录这台 Mac 后自动打开 DeckBar。",
+                detail: "登录这台 Mac 后自动打开 DeckBar（首次安装默认开启，可随时关闭）。",
                 isOn: Binding(get: { model.launchAtLogin }, set: { model.toggleLaunchAtLogin($0) })
             )
         }
@@ -244,7 +245,7 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(isCheckingForUpdates)
+                    .disabled(isUpdateBusy)
                 }
 
                 HStack(alignment: .top, spacing: 7) {
@@ -278,6 +279,26 @@ struct SettingsView: View {
                             .lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                } else if case .readyToInstall(let update) = model.updateState {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Divider()
+                            .opacity(0.35)
+                        HStack {
+                            Text("新版本 v\(update.version) 已就绪")
+                                .font(.subheadline.weight(.bold))
+                            Spacer()
+                            Button("立即安装并重启") {
+                                model.installAvailableUpdate()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .tint(DeckBarTheme.accent)
+                        }
+                        Text(update.releaseNotes.isEmpty ? "暂无更新说明。" : update.releaseNotes)
+                            .deckBarSecondaryCaption()
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
 
                 if case .downloading(_, let progress) = model.updateState {
@@ -298,8 +319,8 @@ struct SettingsView: View {
                     .opacity(0.35)
 
                 DeckBarSettingToggle(
-                    title: "启动时自动检查更新",
-                    detail: "每 6 小时安静检查一次。",
+                    title: "自动检查并静默更新",
+                    detail: "每 24 小时自动检查并更新，空闲时静默安装重启。",
                     isOn: Binding(get: { model.autoCheckUpdates }, set: { model.setAutoCheckUpdates($0) })
                 )
 
@@ -354,9 +375,13 @@ struct SettingsView: View {
         showsTokenEditor = false
     }
 
-    private var isCheckingForUpdates: Bool {
-        if case .checking = model.updateState { return true }
-        return false
+    private var isUpdateBusy: Bool {
+        switch model.updateState {
+        case .checking, .downloading, .verifying, .installing:
+            return true
+        case .idle, .upToDate, .available, .readyToInstall, .failed:
+            return false
+        }
     }
 
     private func inProgressRow(text: String) -> some View {
@@ -377,6 +402,7 @@ struct SettingsView: View {
         case .available: DeckBarSymbols.updateAvailable
         case .downloading: DeckBarSymbols.download
         case .verifying: DeckBarSymbols.verified
+        case .readyToInstall: DeckBarSymbols.verified
         case .installing: DeckBarSymbols.updateInProgress
         case .failed: DeckBarSymbols.warningFill
         }
@@ -384,7 +410,7 @@ struct SettingsView: View {
 
     private var updateStatusColor: Color {
         switch model.updateState {
-        case .upToDate: DeckBarTheme.green
+        case .upToDate, .readyToInstall: DeckBarTheme.green
         case .available, .downloading, .verifying, .installing: DeckBarTheme.accent
         case .failed: DeckBarTheme.amber
         case .idle, .checking: .secondary
@@ -405,6 +431,8 @@ struct SettingsView: View {
             return "正在下载更新，已完成 \(Int((progress * 100).rounded()))%。"
         case .verifying:
             return "正在校验文件完整性。"
+        case .readyToInstall(let update):
+            return "新版本 v\(update.version) 已准备就绪，将在空闲时自动安装并重启。"
         case .installing:
             return "正在安装并准备重启。"
         case .failed(let message):
