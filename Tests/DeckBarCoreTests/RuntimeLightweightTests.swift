@@ -213,7 +213,7 @@ private actor CountingProcessInspector: ProcessInspecting {
 }
 
 @MainActor
-private func withSavedDefaults<T>(_ keys: [String], body: () async throws -> T) async rethrows -> T {
+private func withSavedDefaults(_ keys: [String], body: @MainActor () async throws -> Void) async rethrows {
     let defaults = UserDefaults.standard
     let saved = Dictionary(uniqueKeysWithValues: keys.map { ($0, defaults.object(forKey: $0)) })
     defer {
@@ -225,7 +225,7 @@ private func withSavedDefaults<T>(_ keys: [String], body: () async throws -> T) 
             }
         }
     }
-    return try await body()
+    try await body()
 }
 
 final class MacRuntimeLightweightTests: XCTestCase {
@@ -245,7 +245,7 @@ final class MacRuntimeLightweightTests: XCTestCase {
             coordinator: DeckBarCoordinator(
                 displayBackend: MockDisplayBackend(displays: []),
                 telemetryBackend: MockTelemetryBackend(snapshot: makeSnapshot(cpu: 0.2, netDown: 1000)),
-                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: 80, isCharging: false, isOnACPower: true)),
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: BatteryPercentage(clamping: 80), isCharging: false, isOnACPower: true)),
                 agentQuotaHub: quotaHub
             ),
             agentQuotaHub: quotaHub,
@@ -338,7 +338,7 @@ final class MacRuntimeLightweightTests: XCTestCase {
             let coordinator = DeckBarCoordinator(
                 displayBackend: MockDisplayBackend(displays: []),
                 telemetryBackend: MockTelemetryBackend(snapshot: makeSnapshot(cpu: 0.2, netDown: 0)),
-                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: 80, isCharging: false, isOnACPower: true)),
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: BatteryPercentage(clamping: 80), isCharging: false, isOnACPower: true)),
                 agentQuotaHub: quotaHub
             )
             let model = DeckBarAppModel(
@@ -419,7 +419,7 @@ final class MacRuntimeLightweightTests: XCTestCase {
         let coordinator = DeckBarCoordinator(
             displayBackend: MockDisplayBackend(displays: []),
             telemetryBackend: telemetry,
-            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: 80, isCharging: false, isOnACPower: true)),
+            powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: BatteryPercentage(clamping: 80), isCharging: false, isOnACPower: true)),
             agentQuotaHub: quotaHub
         )
         let model = DeckBarAppModel(
