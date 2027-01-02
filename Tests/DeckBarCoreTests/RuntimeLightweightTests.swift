@@ -228,6 +228,12 @@ private func withSavedDefaults(_ keys: [String], body: @MainActor () async throw
     try await body()
 }
 
+private struct StubClamshellBackend: ClamshellBackend {
+    func helperStatus() -> ClamshellHelperStatus { .notInstalled }
+    func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) { (false, nil) }
+    func disarmSafely() async -> Bool { true }
+}
+
 final class MacRuntimeLightweightTests: XCTestCase {
     @MainActor
     func testMenuBarControllerDelaysPopoverUnloadCancelsOnReopenAndPreservesState() async throws {
@@ -246,6 +252,7 @@ final class MacRuntimeLightweightTests: XCTestCase {
                 displayBackend: MockDisplayBackend(displays: []),
                 telemetryBackend: MockTelemetryBackend(snapshot: makeSnapshot(cpu: 0.2, netDown: 1000)),
                 powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: BatteryPercentage(clamping: 80), isCharging: false, isOnACPower: true)),
+                clamshellBackend: StubClamshellBackend(),
                 agentQuotaHub: quotaHub
             ),
             agentQuotaHub: quotaHub,
@@ -414,6 +421,7 @@ final class MacRuntimeLightweightTests: XCTestCase {
 
     @MainActor
     func testAppModelAndStatusViewSkipRedrawsForUnchangedFormattedValues() async throws {
+        _ = NSApplication.shared
         let quotaHub = AgentQuotaHub(providers: [])
         let telemetry = MockTelemetryBackend(snapshot: makeSnapshot(cpu: 0.251, netDown: 1510))
         let coordinator = DeckBarCoordinator(
@@ -429,32 +437,39 @@ final class MacRuntimeLightweightTests: XCTestCase {
         )
         model.showsMenuBarSummary = true
         model.enabledMenuBarMetrics = [.cpu, .network]
-        model.start()
-        defer { model.stop() }
 
         let statusView = MenuBarStatusView(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
         var menuBarChanges = 0
+        var applyResults: [Bool] = []
         model.onMenuBarChange = {
             menuBarChanges += 1
-            _ = statusView.apply(model.menuBarVisualSnapshot(for: model.effectiveEnabledMenuBarMetrics, showsIcon: false))
+            applyResults.append(statusView.apply(model.menuBarVisualSnapshot(for: model.effectiveEnabledMenuBarMetrics, showsIcon: false)))
         }
+        model.start()
+        defer { model.stop() }
 
         await coordinator.refreshTelemetry()
         await model.publishState()
         XCTAssertEqual(menuBarChanges, 1)
+        XCTAssertEqual(applyResults, [true])
         statusView.needsDisplay = false
 
         await telemetry.setSnapshot(makeSnapshot(cpu: 0.254, netDown: 1540))
         await coordinator.refreshTelemetry()
         await model.publishState()
         XCTAssertEqual(menuBarChanges, 1)
+        XCTAssertEqual(applyResults, [true])
         XCTAssertFalse(statusView.needsDisplay)
 
         await telemetry.setSnapshot(makeSnapshot(cpu: 0.264, netDown: 1540))
         await coordinator.refreshTelemetry()
         await model.publishState()
         XCTAssertEqual(menuBarChanges, 2)
-        XCTAssertTrue(statusView.needsDisplay)
+        XCTAssertEqual(applyResults, [true, true])
+
+        statusView.needsDisplay = false
+        XCTAssertFalse(statusView.apply(model.menuBarVisualSnapshot(for: model.effectiveEnabledMenuBarMetrics, showsIcon: false)))
+        XCTAssertFalse(statusView.needsDisplay)
     }
 
     @MainActor
