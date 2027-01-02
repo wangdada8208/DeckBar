@@ -3,9 +3,10 @@ import Foundation
 public struct AppUpdateConfig: Equatable, Sendable, Codable {
     public static let defaultWebsiteManifestURL = "https://deckbar.wangdada8208.xyz/api/updates/latest.json"
     public static let manifestURLEnvironmentKey = "DECKBAR_UPDATE_MANIFEST_URL"
+    public static let defaultCheckIntervalSeconds: TimeInterval = 86_400
 
     public var autoCheckEnabled: Bool = true
-    public var checkIntervalSeconds: TimeInterval = 21_600
+    public var checkIntervalSeconds: TimeInterval = AppUpdateConfig.defaultCheckIntervalSeconds
     public var manifestURL: String? = AppUpdateConfig.defaultWebsiteManifestURL
 
     public func resolvedManifestURL(
@@ -144,8 +145,61 @@ public enum UpdateState: Equatable, Sendable {
     case available(AvailableUpdate)
     case downloading(version: SemanticVersion, progress: Double)
     case verifying(version: SemanticVersion)
+    case readyToInstall(AvailableUpdate)
     case installing(version: SemanticVersion)
     case failed(message: String)
+}
+
+public struct SilentUpdateGuardState: Equatable, Sendable {
+    public var isPopoverOpen: Bool
+    public var isBuiltInBlackoutActive: Bool
+    public var isClamshellActive: Bool
+
+    public init(
+        isPopoverOpen: Bool = false,
+        isBuiltInBlackoutActive: Bool = false,
+        isClamshellActive: Bool = false
+    ) {
+        self.isPopoverOpen = isPopoverOpen
+        self.isBuiltInBlackoutActive = isBuiltInBlackoutActive
+        self.isClamshellActive = isClamshellActive
+    }
+
+    public var isSafeToInstallAndRestart: Bool {
+        !isPopoverOpen && !isBuiltInBlackoutActive && !isClamshellActive
+    }
+}
+
+public protocol SilentUpdateFailureStore: Sendable {
+    func loadFailedVersion() -> SemanticVersion?
+    func saveFailedVersion(_ version: SemanticVersion?)
+}
+
+public struct UserDefaultsSilentUpdateFailureStore: SilentUpdateFailureStore {
+    public static let defaultKey = "updates.failedSilentInstallVersion"
+    private let suiteName: String?
+    private let key: String
+
+    public init(suiteName: String? = nil, key: String = defaultKey) {
+        self.suiteName = suiteName
+        self.key = key
+    }
+
+    private var defaults: UserDefaults {
+        suiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+    }
+
+    public func loadFailedVersion() -> SemanticVersion? {
+        defaults.string(forKey: key).flatMap(SemanticVersion.init(parsing:))
+    }
+
+    public func saveFailedVersion(_ version: SemanticVersion?) {
+        if let version {
+            defaults.set(version.description, forKey: key)
+        } else {
+            defaults.removeObject(forKey: key)
+        }
+    }
 }
 
 public enum UpdateAuthSource: String, Equatable, Sendable, Codable {

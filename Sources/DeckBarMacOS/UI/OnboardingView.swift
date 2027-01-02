@@ -30,6 +30,9 @@ struct OnboardingView: View {
             bottomBar
                 .padding(.top, 10)
         }
+        .onAppear {
+            model.refreshLaunchAtLoginStatus()
+        }
     }
 
     private var topBar: some View {
@@ -97,7 +100,7 @@ struct OnboardingView: View {
                 DeckBarCard {
                     HStack(spacing: 10) {
                         DeckBarIconBadge(systemImage: DeckBarSymbols.power, color: DeckBarTheme.green, size: 30)
-                        DeckBarTextPair(title: "开机自动启动", detail: "登录 Mac 后自动常驻菜单栏。", prominent: true)
+                        DeckBarTextPair(title: "开机自动启动", detail: "首次安装默认开启，登录 Mac 后自动常驻菜单栏，可随时关闭。", prominent: true)
                         Spacer()
                         DeckBarSwitch(isOn: Binding(get: { model.launchAtLogin }, set: { model.toggleLaunchAtLogin($0) }))
                     }
