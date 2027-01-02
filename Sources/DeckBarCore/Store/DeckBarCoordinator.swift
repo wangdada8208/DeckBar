@@ -37,6 +37,7 @@ public actor DeckBarCoordinator {
     private var clamshellRecoveryPending = false
     private var clamshellRecoveryError: String?
     private var clamshellDisarmErrorPendingClear: String?
+    private var hasAttemptedUnresponsiveHelperRepair = false
     private var latestClamshellGuideCheck: ClamshellAuthGuideCheckResult?
     public var latestClamshellHelperCheck: ClamshellAuthGuideCheckResult? { latestClamshellGuideCheck }
     private var displayRefreshGeneration = 0
@@ -379,16 +380,29 @@ public actor DeckBarCoordinator {
             )
             return nil
         }
-        let outcome = await Task.detached { clamshellBackend.installHelperOutcome() }.value
+        var outcome = await Task.detached { clamshellBackend.installHelperOutcome() }.value
+        if outcome.status == .ready, !state.clamshellArmed, !clamshellRecoveryPending {
+            let runtime = await clamshellBackend.helperRuntimeStatus()
+            if runtime == nil, let repaired = await clamshellBackend.repairUnresponsiveHelper() {
+                hasAttemptedUnresponsiveHelperRepair = true
+                outcome = repaired
+            }
+        }
         clamshellRequestGeneration += 1
         clamshellPendingUserEnableGeneration = nil
         _ = await evaluateClamshellSafety()
+        if latestClamshellGuideCheck?.isReady == true {
+            state.clamshellError = nil
+        }
         return outcome
     }
 
-    public func checkClamshellHelperHealth() async -> ClamshellAuthGuideCheckResult {
+    public func checkClamshellHelperHealth(allowUnresponsiveRepair: Bool = false) async -> ClamshellAuthGuideCheckResult {
         if let inFlight = clamshellSafetyTask {
             _ = await inFlight.value
+        }
+        if allowUnresponsiveRepair && !clamshellTerminating {
+            hasAttemptedUnresponsiveHelperRepair = false
         }
         _ = await evaluateClamshellSafety()
         return latestClamshellGuideCheck ?? ClamshellAuthGuideCheckResult.evaluate(
@@ -431,9 +445,29 @@ public actor DeckBarCoordinator {
             )
             return nil
         }
-        let status = await Task.detached { clamshellBackend.helperStatus() }.value
-        let runtimeStatus = status == .ready ? await clamshellBackend.helperRuntimeStatus() : nil
+        var status = await Task.detached { clamshellBackend.helperStatus() }.value
+        var runtimeStatus = status == .ready ? await clamshellBackend.helperRuntimeStatus() : nil
         guard generation == clamshellRequestGeneration, terminating == clamshellTerminating else { return nil }
+        var didRepairUnresponsiveHelper = false
+        if status != .ready || runtimeStatus != nil {
+            hasAttemptedUnresponsiveHelperRepair = false
+        } else if !terminating, !state.clamshellArmed, !clamshellRecoveryPending, !hasAttemptedUnresponsiveHelperRepair {
+            hasAttemptedUnresponsiveHelperRepair = true
+            if let repaired = await clamshellBackend.repairUnresponsiveHelper() {
+                guard generation == clamshellRequestGeneration, terminating == clamshellTerminating else { return nil }
+                status = repaired.status
+                if status == .ready {
+                    runtimeStatus = await clamshellBackend.helperRuntimeStatus()
+                    guard generation == clamshellRequestGeneration, terminating == clamshellTerminating else { return nil }
+                    if runtimeStatus != nil {
+                        hasAttemptedUnresponsiveHelperRepair = false
+                        didRepairUnresponsiveHelper = true
+                    }
+                } else {
+                    hasAttemptedUnresponsiveHelperRepair = false
+                }
+            }
+        }
         state.clamshellHelperStatus = status
         let actualArmed = runtimeStatus?.isSleepDisabled
         if let runtimeStatus {
@@ -447,6 +481,10 @@ public actor DeckBarCoordinator {
                 clamshellDisarmErrorPendingClear = nil
                 state.clamshellError = message
             } else {
+                if didRepairUnresponsiveHelper {
+                    clamshellDisarmErrorPendingClear = nil
+                    state.clamshellError = nil
+                }
                 if clamshellRecoveryPending {
                     clamshellRecoveryPending = false
                     clamshellRecoveryError = nil

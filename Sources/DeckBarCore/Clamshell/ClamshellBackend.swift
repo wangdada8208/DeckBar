@@ -8,6 +8,7 @@ public protocol ClamshellBackend: Sendable {
     func disarmSafely() async -> Bool
     func isSleepDisabled() async -> Bool?
     func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus?
+    func repairUnresponsiveHelper() async -> ClamshellHelperInstallOutcome?
     /// Renews the helper-side lease while sleep-disable stays armed.
     /// Default implementation refuses, which keeps lease-less backends
     /// failing closed through the coordinator's safety loop.
@@ -21,6 +22,8 @@ public extension ClamshellBackend {
         guard let isSleepDisabled = await isSleepDisabled() else { return nil }
         return ClamshellHelperRuntimeStatus(isSleepDisabled: isSleepDisabled)
     }
+
+    func repairUnresponsiveHelper() async -> ClamshellHelperInstallOutcome? { nil }
 
     func heartbeatClamshellLease(leaseSeconds: Int) async -> Bool { false }
 

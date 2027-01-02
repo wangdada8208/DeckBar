@@ -44,6 +44,41 @@ public enum ClamshellGuideDiagnostics {
         }
         return nil
     }
+
+    public static func showsSeparateDiagnosticBanner(
+        isReady: Bool,
+        isApprovedAwaitingRuntime: Bool,
+        diagnosticMessage: String?
+    ) -> Bool {
+        guard !isReady, !isApprovedAwaitingRuntime else { return false }
+        guard let trimmed = diagnosticMessage?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            return false
+        }
+        return !trimmed.isEmpty
+    }
+
+    public static func approvedRuntimeDetailMessage(
+        runtimeHealth: ClamshellHelperRuntimeHealth,
+        diagnosticMessage: String?
+    ) -> String {
+        let trimmedDiagnostic = diagnosticMessage?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if case .recovering(let recoveryMessage) = runtimeHealth {
+            if let trimmedDiagnostic, !trimmedDiagnostic.isEmpty {
+                return trimmedDiagnostic
+            }
+            let trimmedRecovery = recoveryMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedRecovery.isEmpty {
+                return trimmedRecovery
+            }
+            return "助手正在重试恢复上次合盖休眠设置，恢复完成前无法启用合盖运行。完成后本指引将自动收起。"
+        }
+        if let trimmedDiagnostic,
+           !trimmedDiagnostic.isEmpty,
+           trimmedDiagnostic != DeckBarErrorFormatter.clamshellApprovedUnresponsiveMessage {
+            return trimmedDiagnostic
+        }
+        return "助手暂时没有响应状态查询，请稍候等待系统拉起，或点击“立即重试检测”。"
+    }
 }
 
 public enum ClamshellGuideActionBarLayout: Equatable, Sendable {
