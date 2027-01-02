@@ -54,7 +54,7 @@ public struct QuotaAlertEvaluator: Equatable, Sendable {
         guard !deliveredKeys.contains(key) else { return nil }
         deliveredKeys.insert(key)
         // Bound growth: older cycles' keys become unreachable once prune runs.
-        pruneExpiredKeys(now: now, currentResetsAt: snapshot.resetsAt)
+        pruneExpiredKeys(providerID: snapshot.id, now: now, currentResetsAt: snapshot.resetsAt)
 
         let title = level == .critical ? "\(snapshot.displayName) 额度即将耗尽" : "\(snapshot.displayName) 额度偏低"
         var bodyParts = ["剩余 \(QuotaFormatting.percentString(percent))"]
@@ -80,17 +80,17 @@ public struct QuotaAlertEvaluator: Equatable, Sendable {
         return "resetday-\(Int(now.timeIntervalSince1970 / 86_400))"
     }
 
-    private mutating func pruneExpiredKeys(now: Date, currentResetsAt: Date?) {
+    private mutating func pruneExpiredKeys(providerID: String, now: Date, currentResetsAt: Date?) {
         let nowBucket = Int(now.timeIntervalSince1970 / 21_600)
         let currentBucket = currentResetsAt.map { Int($0.timeIntervalSince1970 / 21_600) }
         let dayBucket = Int(now.timeIntervalSince1970 / 86_400)
+        let providerPrefix = "\(providerID)|"
         deliveredKeys = deliveredKeys.filter { key in
             guard let bucket = Int(key.split(separator: "-").last ?? "") else { return true }
             if key.contains("resetday-") {
                 return bucket >= dayBucket - 1
             }
-            if let currentBucket {
-                // Keep the current and previous bucket so warning->critical in one cycle still dedupes.
+            if key.hasPrefix(providerPrefix), let currentBucket {
                 return bucket >= currentBucket - 1
             }
             return bucket >= nowBucket - 1

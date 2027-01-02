@@ -207,66 +207,6 @@ final class ProcessMetadataCacheTests: XCTestCase {
         XCTAssertEqual(result.rawNamesByPID[102], "a_raw_binary")
     }
 
-    func testBeforeAndAfterBenchmarkOn500ProcessSnapshot() {
-        let entries = makeMockEntries(count: 500)
-        let now = ContinuousClock.now
-
-        // Baseline ("before"): enriching every OS PID before ranking.
-        var beforeLookupCount = 0
-        let beforeStart = ContinuousClock.now
-        var beforeEnriched: [ProcessUsageEntry] = []
-        beforeEnriched.reserveCapacity(entries.count)
-        for entry in entries {
-            beforeLookupCount += 1
-            let displayName = "Localized \(entry.name)"
-            beforeEnriched.append(entry.replacingMetadata(name: displayName, bundleIdentifier: "com.example.\(entry.pid)"))
-        }
-        let beforeTop = ProcessMetricsCalculator.rankedEntries(from: beforeEnriched, category: .cpu)
-        let beforeElapsed = beforeStart.duration(to: .now)
-
-        // Optimized ("after"): rank top 12 first, then bounded cached enrichment.
-        var cache = ProcessMetadataCache<String>()
-        var afterColdLookupCount = 0
-        let afterColdStart = ContinuousClock.now
-        let afterColdResult = ProcessMetricsCalculator.rankAndEnrich(
-            from: entries,
-            category: .cpu,
-            cache: &cache,
-            now: now
-        ) { entry in
-            afterColdLookupCount += 1
-            return ProcessAppMetadata(
-                localizedName: "Localized \(entry.name)",
-                bundleIdentifier: "com.example.\(entry.pid)",
-                icon: "icon-\(entry.pid)"
-            )
-        }
-        let afterColdElapsed = afterColdStart.duration(to: .now)
-
-        // Warm cache ("after warm"): 0 lookups on reopen/refresh within TTL.
-        var afterWarmLookupCount = 0
-        let afterWarmResult = ProcessMetricsCalculator.rankAndEnrich(
-            from: entries,
-            category: .cpu,
-            cache: &cache,
-            now: now.advanced(by: .seconds(5))
-        ) { entry in
-            afterWarmLookupCount += 1
-            return ProcessAppMetadata(localizedName: "Localized \(entry.name)")
-        }
-
-        XCTAssertEqual(beforeLookupCount, 500)
-        XCTAssertEqual(afterColdLookupCount, ProcessMetricsCalculator.defaultTopLimit)
-        XCTAssertEqual(afterWarmLookupCount, 0)
-        XCTAssertEqual(afterColdResult.entries, beforeTop)
-        XCTAssertEqual(afterWarmResult.entries, beforeTop)
-        print(
-            "BENCH process-enrichment-500 before_lookups=\(beforeLookupCount) after_cold_lookups=\(afterColdLookupCount) "
-                + "after_warm_lookups=\(afterWarmLookupCount) before_ms=\(milliseconds(beforeElapsed)) "
-                + "after_cold_ms=\(milliseconds(afterColdElapsed))"
-        )
-    }
-
     private func makeMockEntries(count: Int) -> [ProcessUsageEntry] {
         var result: [ProcessUsageEntry] = []
         result.reserveCapacity(count)

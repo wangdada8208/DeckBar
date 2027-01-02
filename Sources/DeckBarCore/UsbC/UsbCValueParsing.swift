@@ -310,24 +310,22 @@ public enum UsbCPhysicalPortKey {
 
     private static func trailingPortNumber(in value: String) -> Int? {
         let lowercased = value.lowercased()
-        guard lowercased.contains("port") else { return nil }
-        var digits = ""
-        var foundPort = false
-        for character in lowercased {
-            if !foundPort {
-                let current = String(character)
-                if current == "p" {
-                    foundPort = true
-                }
-                continue
+        var searchEnd = lowercased.endIndex
+        while let range = lowercased.range(of: "port", options: .backwards, range: lowercased.startIndex..<searchEnd) {
+            var idx = range.upperBound
+            while idx < lowercased.endIndex && !lowercased[idx].isNumber {
+                idx = lowercased.index(after: idx)
             }
-            if character.isNumber {
-                digits.append(character)
-            } else if !digits.isEmpty {
-                break
+            let digitStart = idx
+            while idx < lowercased.endIndex && lowercased[idx].isNumber {
+                idx = lowercased.index(after: idx)
             }
+            if digitStart < idx, let number = Int(lowercased[digitStart..<idx]) {
+                return number
+            }
+            searchEnd = range.lowerBound
         }
-        return Int(digits)
+        return nil
     }
 
     private static func parseInteger(_ value: String) -> Int? {

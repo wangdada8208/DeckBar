@@ -19,7 +19,9 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         let backend = MacUpdateInstallerBackend(
             openCommandForTesting: "/usr/bin/true",
             replacementExecutable: replacementExecutable,
-            signaturePolicy: .allowAdHocForTesting
+            signaturePolicy: .allowAdHocForTesting,
+            settleDelaySeconds: 0,
+            backupCleanupDelaySeconds: 0
         )
         let sourceAppURL = rootURL.appendingPathComponent("source/DeckBar.app", isDirectory: true)
         try await makeFakeApp(at: sourceAppURL, marker: "new-version")
@@ -108,7 +110,9 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         let rollbackScriptURL = rootURL.appendingPathComponent("rollback-test.sh")
         let rollbackScript = MacUpdateInstallerBackend.replacementShellScript(
             openCommand: "/usr/bin/true",
-            simulateIncomingRemovalForRollbackTest: true
+            simulateIncomingRemovalForRollbackTest: true,
+            settleDelaySeconds: 0,
+            backupCleanupDelaySeconds: 0
         )
         XCTAssertTrue(rollbackScript.contains("app pid $pid exited after ${wait_count}s"))
         try rollbackScript.write(to: rollbackScriptURL, atomically: true, encoding: .utf8)
@@ -200,7 +204,9 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         let backend = MacUpdateInstallerBackend(
             openCommandForTesting: "/usr/bin/true",
             replacementExecutable: replacementExecutable,
-            signaturePolicy: .allowAdHocForTesting
+            signaturePolicy: .allowAdHocForTesting,
+            settleDelaySeconds: 0,
+            backupCleanupDelaySeconds: 0
         )
 
         enum Mutation {
@@ -365,7 +371,9 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         let backend = MacUpdateInstallerBackend(
             openCommandForTesting: "/usr/bin/true",
             replacementExecutable: replacementExecutable,
-            signaturePolicy: .allowAdHocForTesting
+            signaturePolicy: .allowAdHocForTesting,
+            settleDelaySeconds: 0,
+            backupCleanupDelaySeconds: 0
         )
         let sourceAppURL = rootURL.appendingPathComponent("source/DeckBar.app", isDirectory: true)
         try await makeFakeApp(at: sourceAppURL, marker: "quarantine-check")
@@ -512,6 +520,30 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         """
     }
 
+    private final class LockedURLCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var url: URL?
+        func get() -> URL? { lock.withLock { url } }
+        func set(_ newURL: URL) { lock.withLock { url = newURL } }
+    }
+
+    private static let cachedDummyBinary = LockedURLCache()
+
+    private func sharedDummyBinary() async throws -> URL {
+        let fileManager = FileManager.default
+        if let existing = Self.cachedDummyBinary.get(), fileManager.isExecutableFile(atPath: existing.path) {
+            return existing
+        }
+        let dir = fileManager.temporaryDirectory.appendingPathComponent("DeckBarInstallerDummy-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        let sourceURL = dir.appendingPathComponent("main.c")
+        let binaryURL = dir.appendingPathComponent("DeckBarBin")
+        try "int main() { return 0; }\n".write(to: sourceURL, atomically: true, encoding: .utf8)
+        try await runCommand("/usr/bin/clang", [sourceURL.path, "-o", binaryURL.path])
+        Self.cachedDummyBinary.set(binaryURL)
+        return binaryURL
+    }
+
     private func makeFakeApp(at appURL: URL, marker: String) async throws {
         let fileManager = FileManager.default
         let macOSDirectory = appURL.appendingPathComponent("Contents/MacOS", isDirectory: true)
@@ -538,13 +570,12 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         """
         try plist.write(to: appURL.appendingPathComponent("Contents/Info.plist"), atomically: true, encoding: .utf8)
 
-        let sourceURL = appURL.appendingPathComponent("Contents/Resources/main.c")
-        try "int main() { return 0; }\n".write(to: sourceURL, atomically: true, encoding: .utf8)
+        let dummyBinary = try await sharedDummyBinary()
         let executableURL = macOSDirectory.appendingPathComponent("DeckBar")
-        try await runCommand("/usr/bin/clang", [sourceURL.path, "-o", executableURL.path])
+        try fileManager.copyItem(at: dummyBinary, to: executableURL)
 
         let helperURL = appURL.appendingPathComponent(UpdateInstallPlanner.expectedHelperRelativePath)
-        try fileManager.copyItem(at: executableURL, to: helperURL)
+        try fileManager.copyItem(at: dummyBinary, to: helperURL)
         try makeHelperPlist(
             label: UpdateInstallPlanner.expectedHelperBundleIdentifier,
             bundleProgram: UpdateInstallPlanner.expectedHelperRelativePath,

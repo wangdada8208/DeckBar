@@ -67,10 +67,6 @@ final class MacClipboardMonitor {
         }
     }
 
-    var isPollingActive: Bool {
-        pollTask != nil
-    }
-
     func stop() {
         stopPolling()
         cleanupRetry?.cancel()

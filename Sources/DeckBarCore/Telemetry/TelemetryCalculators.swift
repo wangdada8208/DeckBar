@@ -61,8 +61,15 @@ public enum CPUUsageCalculator {
         var efficiencyBusyDelta: UInt64 = 0
         var efficiencyDelta: UInt64 = 0
 
-        for currentCore in current {
-            guard let previousCore = previous.first(where: { $0.coreID == currentCore.coreID }) else { continue }
+        for (index, currentCore) in current.enumerated() {
+            let previousCore: CPUCoreTicks
+            if index < previous.count && previous[index].coreID == currentCore.coreID {
+                previousCore = previous[index]
+            } else if let matched = previous.first(where: { $0.coreID == currentCore.coreID }) {
+                previousCore = matched
+            } else {
+                continue
+            }
             let deltaBusy: UInt64
             let deltaTotal: UInt64
             if wrapping32BitCounters {

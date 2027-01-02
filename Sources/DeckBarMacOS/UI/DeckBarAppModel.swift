@@ -1035,12 +1035,12 @@ final class DeckBarAppModel {
                 return
             }
             needsForcedQuotaRefresh = false
-            let beforeCount = latestState.quotaAlerts.count
             _ = await coordinator.refreshAgentQuota(force: force)
             guard isFeatureUnlocked(.agentQuota) else { return }
+            let newAlerts = await coordinator.drainQuotaAlerts()
             quotaLastUpdatedAt = Date()
             await publishState()
-            for alert in latestState.quotaAlerts.dropFirst(beforeCount) {
+            for alert in newAlerts {
                 guard isFeatureUnlocked(.agentQuota) else { return }
                 _ = await quotaNotifier.send(alert)
             }

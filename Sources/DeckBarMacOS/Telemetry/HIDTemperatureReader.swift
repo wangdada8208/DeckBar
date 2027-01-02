@@ -39,7 +39,6 @@ final class HIDTemperatureReader: @unchecked Sendable {
         guard let services = copyServices(client)?.takeRetainedValue() else { return nil }
 
         var cpuLikeTemperatures: [Double] = []
-        var allTemperatures: [Double] = []
         let count = CFArrayGetCount(services)
         for index in 0..<count {
             guard let opaqueService = CFArrayGetValueAtIndex(services, index) else { continue }
@@ -52,7 +51,6 @@ final class HIDTemperatureReader: @unchecked Sendable {
             releaseOpaqueObject(event)
             guard value.isFinite, value > 0, value < 150 else { continue }
 
-            allTemperatures.append(value)
             if name.hasPrefix("pACC MTR Temp Sensor")
                 || name.hasPrefix("PMGR SOC Die Temp")
                 || name.hasPrefix("PMU tdie") {

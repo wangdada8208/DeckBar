@@ -57,14 +57,32 @@ public struct ClipboardEntry: Identifiable, Equatable, Sendable, Codable {
     public static func makePreviewText(for content: ClipboardEntryContent) -> String {
         switch content {
         case .text(let text):
-            let collapsed = text
-                .components(separatedBy: .whitespacesAndNewlines)
-                .filter { !$0.isEmpty }
-                .joined(separator: " ")
-            if collapsed.count <= 160 {
-                return collapsed
+            var result = ""
+            result.reserveCapacity(160)
+            var count = 0
+            var pendingSpace = false
+            for character in text {
+                if character.isWhitespace || character.isNewline {
+                    if count > 0 {
+                        pendingSpace = true
+                    }
+                    continue
+                }
+                if pendingSpace {
+                    if count == 160 {
+                        return String(result.prefix(159)) + "…"
+                    }
+                    result.append(" ")
+                    count += 1
+                    pendingSpace = false
+                }
+                if count == 160 {
+                    return String(result.prefix(159)) + "…"
+                }
+                result.append(character)
+                count += 1
             }
-            return String(collapsed.prefix(159)) + "…"
+            return result
         case .image(_, let width, let height, let byteSize):
             let sizeText = ExternalVolumePolicy.formatCapacity(UInt64(max(0, byteSize)))
             if width > 0, height > 0 {

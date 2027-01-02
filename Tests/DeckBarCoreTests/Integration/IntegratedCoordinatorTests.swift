@@ -257,7 +257,7 @@ final class IntegratedCoordinatorTests: XCTestCase {
         let afterBrightness = await coordinator.stateRevision
         XCTAssertGreaterThan(afterBrightness, afterPower)
         let snapshot = await coordinator.stateSnapshot()
-        XCTAssertEqual(snapshot.revision, afterBrightness >= snapshot.revision ? snapshot.revision : snapshot.revision)
+        XCTAssertEqual(snapshot.revision, afterBrightness)
         XCTAssertEqual(snapshot.state.displays.first?.brightness, NormalizedLevel(0.9))
     }
 

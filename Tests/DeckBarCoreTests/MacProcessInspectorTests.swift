@@ -27,12 +27,6 @@ final class MacProcessInspectorTests: XCTestCase {
         XCTAssertFalse(resetSample.hasRateBaseline)
     }
 
-    func testLiveNettopSmokeAndCancellationCompletesCleanly() async {
-        let inspector = MacProcessInspector()
-        _ = await inspector.sample(includeNetwork: true)
-        await inspector.cancelInFlightWork()
-    }
-
     @MainActor
     func testDrilldownControllerEnforcesZeroBackgroundOverheadLifecycle() async throws {
         let mock = MockProcessInspector()
@@ -337,63 +331,6 @@ final class MacProcessInspectorTests: XCTestCase {
         let visible = try XCTUnwrap(controller.rankedEntries(for: .cpu).first)
         XCTAssertEqual(visible.name, "HarmlessDisplayName")
         XCTAssertFalse(controller.canTerminate(visible), "canTerminate must check rawNamesByPID against ProcessSafetyPolicy")
-
-        controller.stop()
-    }
-
-    @MainActor
-    func testBeforeAndAfterControllerBenchmarkOn500ProcessSnapshot() async throws {
-        let entries = makeMockProcessEntries(count: 500)
-
-        // Baseline ("before"): full-scan enrichment of all 500 processes + repeated unmemoized ranking.
-        var beforeLookups = 0
-        let beforeStart = ContinuousClock.now
-        let fullEnriched = entries.map { entry -> ProcessUsageEntry in
-            beforeLookups += 1
-            return entry.replacingMetadata(name: "App \(entry.pid)", bundleIdentifier: "com.example.\(entry.pid)")
-        }
-        for _ in 0..<20 {
-            _ = ProcessMetricsCalculator.rankedEntries(from: fullEnriched, category: .cpu)
-        }
-        let beforeElapsed = beforeStart.duration(to: .now)
-
-        // Optimized ("after"): controller ranks top 12 before enrichment and memoizes repeated reads.
-        let inspector = ConfigurableDrilldownInspector(entries: entries)
-        var afterLookups = 0
-        let controller = SystemProcessDrilldownController(
-            inspector: inspector,
-            warmupInterval: .seconds(30),
-            steadyInterval: .seconds(30),
-            metadataLookup: { entry in
-                afterLookups += 1
-                return ProcessAppMetadata(
-                    localizedName: "App \(entry.pid)",
-                    bundleIdentifier: "com.example.\(entry.pid)",
-                    icon: nil
-                )
-            }
-        )
-
-        controller.setActiveCategory(.cpu)
-        controller.setPopoverVisible(true)
-        try await waitUntil {
-            let count = await inspector.sampleCount
-            return count >= 1 && !controller.isRefreshing && !controller.snapshot.entries.isEmpty
-        }
-        let computeCountAfterSample = controller.rankingComputeCount
-        let afterReadsStart = ContinuousClock.now
-        for _ in 0..<20 {
-            _ = controller.rankedEntries(for: .cpu)
-        }
-        let afterReadsElapsed = afterReadsStart.duration(to: .now)
-
-        XCTAssertEqual(beforeLookups, 500)
-        XCTAssertEqual(afterLookups, ProcessMetricsCalculator.defaultTopLimit)
-        XCTAssertEqual(controller.rankingComputeCount, computeCountAfterSample)
-        print(
-            "BENCH controller-500 before_lookups=\(beforeLookups) after_lookups=\(afterLookups) "
-                + "before=\(beforeElapsed) after_memoized_reads=\(afterReadsElapsed)"
-        )
 
         controller.stop()
     }

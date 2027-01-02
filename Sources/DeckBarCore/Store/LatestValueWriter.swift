@@ -1,8 +1,10 @@
-/// Allows one hardware write per control to run, with one replaceable value behind it.
+import Foundation
+
 @MainActor
 public final class LatestValueWriter<Key: Hashable & Sendable, Value: Equatable & Sendable> {
     private var pending: [Key: Value] = [:]
     private var workers: [Key: Task<Void, Never>] = [:]
+    private var idleWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
     public init() {}
 
@@ -21,20 +23,44 @@ public final class LatestValueWriter<Key: Hashable & Sendable, Value: Equatable 
             }
             workers[key] = nil
             didDrain(key)
+            if workers.isEmpty {
+                resumeIdleWaiters()
+            }
         }
     }
 
     public func waitUntilIdle(timeout: Duration = .seconds(2)) async {
-        // `Task.value` cannot be raced with a timeout inside a structured
-        // task group (the group waits for every child). Instead, observe
-        // worker registration disappearing (set to nil on drain) with a
-        // bounded poll, and give up at the deadline so a hung hardware
-        // write never blocks termination forever.
-        let deadline = ContinuousClock.now + timeout
-        while !workers.isEmpty {
-            let remaining = ContinuousClock.now.duration(to: deadline)
-            guard remaining > .zero else { return }
-            try? await Task.sleep(for: min(remaining, .milliseconds(10)))
+        guard !workers.isEmpty, timeout > .zero, !Task.isCancelled else { return }
+        let waiterID = UUID()
+        let timeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: timeout)
+            self?.resumeIdleWaiter(id: waiterID)
+        }
+        defer { timeoutTask.cancel() }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                if workers.isEmpty || Task.isCancelled {
+                    continuation.resume()
+                    return
+                }
+                idleWaiters[waiterID] = continuation
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.resumeIdleWaiter(id: waiterID)
+            }
+        }
+    }
+
+    private func resumeIdleWaiter(id: UUID) {
+        idleWaiters.removeValue(forKey: id)?.resume()
+    }
+
+    private func resumeIdleWaiters() {
+        let waiters = idleWaiters
+        idleWaiters.removeAll(keepingCapacity: false)
+        for continuation in waiters.values {
+            continuation.resume()
         }
     }
 }

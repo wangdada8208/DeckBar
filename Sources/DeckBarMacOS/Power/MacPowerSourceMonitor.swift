@@ -7,19 +7,28 @@ final class MacPowerSourceMonitor {
     private let onChange: @MainActor () -> Void
     private var registration: Registration?
 
-    private final class Registration {
-        let source: CFRunLoopSource
-        /// Strongly held so the C callback context can never dangle:
-        /// the source stays invalidated (in `deinit`) only after this
-        /// reference is gone, and `stop()` drops it synchronously.
-        let monitor: MacPowerSourceMonitor
+    private final class CallbackBox: @unchecked Sendable {
+        weak var monitor: MacPowerSourceMonitor?
 
-        init(_ source: CFRunLoopSource, monitor: MacPowerSourceMonitor) {
-            self.source = source
+        init(_ monitor: MacPowerSourceMonitor) {
             self.monitor = monitor
         }
+    }
 
-        deinit { CFRunLoopSourceInvalidate(source) }
+    private final class Registration {
+        let source: CFRunLoopSource
+        let box: CallbackBox
+
+        init(_ source: CFRunLoopSource, box: CallbackBox) {
+            self.source = source
+            self.box = box
+        }
+
+        deinit {
+            CFRunLoopSourceInvalidate(source)
+            let box = self.box
+            DispatchQueue.main.async { _ = box }
+        }
     }
 
     init(onChange: @escaping @MainActor () -> Void) {
@@ -27,15 +36,17 @@ final class MacPowerSourceMonitor {
     }
 
     func start() {
-        guard registration == nil, let handle = IOPSNotificationCreateRunLoopSource({ context in
+        guard registration == nil else { return }
+        let box = CallbackBox(self)
+        guard let handle = IOPSNotificationCreateRunLoopSource({ context in
             guard let context else { return }
-            let monitor = Unmanaged<MacPowerSourceMonitor>.fromOpaque(context).takeUnretainedValue()
+            let box = Unmanaged<CallbackBox>.fromOpaque(context).takeUnretainedValue()
             MainActor.assumeIsolated {
-                monitor.onChange()
+                box.monitor?.onChange()
             }
-        }, Unmanaged.passUnretained(self).toOpaque()) else { return }
+        }, Unmanaged.passUnretained(box).toOpaque()) else { return }
         let source = handle.takeRetainedValue()
-        registration = Registration(source, monitor: self)
+        registration = Registration(source, box: box)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
     }
 
