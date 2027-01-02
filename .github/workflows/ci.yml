@@ -120,6 +120,26 @@ jobs:
           test -x "$HELPER_BIN"
           plutil -lint dist/DeckBar.app/Contents/Info.plist
           plutil -lint "$HELPER_PLIST"
+          echo "=== AppIcon.icns round-trip & NSImage decode check ==="
+          ROUNDTRIP_ICONSET="$RUNNER_TEMP/AppIcon-roundtrip.iconset"
+          rm -rf "$ROUNDTRIP_ICONSET"
+          iconutil -c iconset "$ICNS_FILE" -o "$ROUNDTRIP_ICONSET"
+          ROUNDTRIP_COUNT="$(find "$ROUNDTRIP_ICONSET" -name '*.png' | wc -l | tr -d ' ')"
+          echo "iconutil round-trip extracted ${ROUNDTRIP_COUNT} PNG slices"
+          test "$ROUNDTRIP_COUNT" -ge 10
+          rm -rf "$ROUNDTRIP_ICONSET"
+          swift -e '
+          import AppKit
+          let path = CommandLine.arguments[1]
+          guard let img = NSImage(contentsOfFile: path) else { fatalError("NSImage failed to load \(path)") }
+          precondition(img.representations.count >= 8, "Expected >=8 representations, got \(img.representations.count)")
+          for rep in img.representations {
+              guard let cg = rep.cgImage(forProposedRect: nil, context: nil, hints: nil), cg.width > 0, cg.height > 0 else {
+                  fatalError("Failed to decode CGImage for representation \(rep)")
+              }
+          }
+          print("NSImage/CGImage verified \(img.representations.count) representations in \(path)")
+          ' "$ICNS_FILE"
           echo "=== com.deckbar.power-helper linked libraries ==="
           HELPER_LIBS="$(otool -L "$HELPER_BIN")"
           printf '%s\n' "$HELPER_LIBS"
@@ -128,8 +148,8 @@ jobs:
             exit 1
           fi
           echo "=== XPC protocol metadata check ==="
-          strings "$HELPER_BIN" | grep -q 'DeckBarClamshellHelperProtocol'
-          strings "$APP_BIN" | grep -q 'DeckBarClamshellHelperProtocol'
+          strings "$HELPER_BIN" | grep -F 'DeckBarClamshellHelperProtocol' >/dev/null
+          strings "$APP_BIN" | grep -F 'DeckBarClamshellHelperProtocol' >/dev/null
           echo "DeckBarClamshellHelperProtocol present in both DeckBar and com.deckbar.power-helper"
           echo "=== Bundle & ZIP byte measurements ==="
           CI_ZIP="$RUNNER_TEMP/DeckBar-ci.zip"
@@ -286,6 +306,26 @@ jobs:
           test -x "$HELPER_BIN"
           plutil -lint dist/DeckBar.app/Contents/Info.plist
           plutil -lint "$HELPER_PLIST"
+          echo "=== AppIcon.icns round-trip & NSImage decode check ==="
+          ROUNDTRIP_ICONSET="$RUNNER_TEMP/AppIcon-roundtrip.iconset"
+          rm -rf "$ROUNDTRIP_ICONSET"
+          iconutil -c iconset "$ICNS_FILE" -o "$ROUNDTRIP_ICONSET"
+          ROUNDTRIP_COUNT="$(find "$ROUNDTRIP_ICONSET" -name '*.png' | wc -l | tr -d ' ')"
+          echo "iconutil round-trip extracted ${ROUNDTRIP_COUNT} PNG slices"
+          test "$ROUNDTRIP_COUNT" -ge 10
+          rm -rf "$ROUNDTRIP_ICONSET"
+          swift -e '
+          import AppKit
+          let path = CommandLine.arguments[1]
+          guard let img = NSImage(contentsOfFile: path) else { fatalError("NSImage failed to load \(path)") }
+          precondition(img.representations.count >= 8, "Expected >=8 representations, got \(img.representations.count)")
+          for rep in img.representations {
+              guard let cg = rep.cgImage(forProposedRect: nil, context: nil, hints: nil), cg.width > 0, cg.height > 0 else {
+                  fatalError("Failed to decode CGImage for representation \(rep)")
+              }
+          }
+          print("NSImage/CGImage verified \(img.representations.count) representations in \(path)")
+          ' "$ICNS_FILE"
           echo "=== com.deckbar.power-helper linked libraries ==="
           HELPER_LIBS="$(otool -L "$HELPER_BIN")"
           printf '%s\n' "$HELPER_LIBS"
@@ -294,8 +334,8 @@ jobs:
             exit 1
           fi
           echo "=== XPC protocol metadata check ==="
-          strings "$HELPER_BIN" | grep -q 'DeckBarClamshellHelperProtocol'
-          strings "$APP_BIN" | grep -q 'DeckBarClamshellHelperProtocol'
+          strings "$HELPER_BIN" | grep -F 'DeckBarClamshellHelperProtocol' >/dev/null
+          strings "$APP_BIN" | grep -F 'DeckBarClamshellHelperProtocol' >/dev/null
           echo "DeckBarClamshellHelperProtocol present in both DeckBar and com.deckbar.power-helper"
           echo "=== Bundle & ZIP byte measurements ==="
           CI_ZIP="$RUNNER_TEMP/DeckBar-ci.zip"

@@ -120,6 +120,71 @@ fi
 
 if [[ -d "$ICONSET_PREBUILT" && -n "$ICONSET_EXPECTED_SHA" && "$ICONSET_EXPECTED_SHA" == "$ICON_SOURCE_SHA" ]]; then
   iconutil -c icns "$ICONSET_PREBUILT" -o "$APP_PATH/Contents/Resources/AppIcon.icns"
+  python3 - "$APP_PATH/Contents/Resources/AppIcon.icns" "$ICONSET_PREBUILT" <<'PYEOF'
+import os, pathlib, struct, sys, tempfile
+
+icns_path = pathlib.Path(sys.argv[1])
+iconset_dir = pathlib.Path(sys.argv[2])
+png_sig = b"\x89PNG\r\n\x1a\n"
+chunk_to_file = {
+    b"ic11": "icon_16x16@2x.png",
+    b"ic12": "icon_32x32@2x.png",
+    b"ic07": "icon_128x128.png",
+    b"ic13": "icon_128x128@2x.png",
+    b"ic08": "icon_256x256.png",
+    b"ic14": "icon_256x256@2x.png",
+    b"ic09": "icon_512x512.png",
+    b"ic10": "icon_512x512@2x.png",
+}
+
+raw = icns_path.read_bytes()
+if len(raw) < 8 or raw[:4] != b"icns":
+    raise SystemExit(f"error: invalid icns header in {icns_path}")
+
+chunks = []
+pos = 8
+total_declared = struct.unpack("!I", raw[4:8])[0]
+if total_declared != len(raw):
+    raise SystemExit(f"error: icns length mismatch ({total_declared} != {len(raw)})")
+
+while pos < len(raw):
+    if pos + 8 > len(raw):
+        raise SystemExit("error: truncated icns chunk header")
+    kind, length = struct.unpack("!4sI", raw[pos:pos + 8])
+    if length < 8 or pos + length > len(raw):
+        raise SystemExit(f"error: invalid icns chunk length for {kind!r}")
+    payload = raw[pos + 8:pos + length]
+    if kind in chunk_to_file:
+        candidate = iconset_dir / chunk_to_file[kind]
+        if candidate.is_file():
+            rep = candidate.read_bytes()
+            if rep.startswith(png_sig) and len(rep) < len(payload):
+                payload = rep
+    chunks.append((kind, payload))
+    pos += length
+
+has_toc = any(kind == b"TOC " for kind, _ in chunks)
+if has_toc:
+    toc_payload = b"".join(
+        struct.pack("!4sI", kind, 8 + len(payload))
+        for kind, payload in chunks
+        if kind != b"TOC "
+    )
+    chunks = [(kind, toc_payload if kind == b"TOC " else payload) for kind, payload in chunks]
+
+body = b"".join(struct.pack("!4sI", kind, 8 + len(payload)) + payload for kind, payload in chunks)
+out = b"icns" + struct.pack("!I", 8 + len(body)) + body
+
+fd, tmp_name = tempfile.mkstemp(dir=icns_path.parent, prefix=".AppIcon.", suffix=".icns")
+try:
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(out)
+    os.replace(tmp_name, icns_path)
+except Exception:
+    if os.path.exists(tmp_name):
+        os.unlink(tmp_name)
+    raise
+PYEOF
 else
   echo "warning: pre-optimized assets/AppIcon.iconset missing or out of sync; falling back to sips" >&2
   if ! command -v sips >/dev/null 2>&1; then
