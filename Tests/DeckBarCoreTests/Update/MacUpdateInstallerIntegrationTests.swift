@@ -520,11 +520,18 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         """
     }
 
-    private static var cachedDummyBinaryURL: URL?
+    private final class LockedURLCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var url: URL?
+        func get() -> URL? { lock.withLock { url } }
+        func set(_ newURL: URL) { lock.withLock { url = newURL } }
+    }
+
+    private static let cachedDummyBinary = LockedURLCache()
 
     private func sharedDummyBinary() async throws -> URL {
         let fileManager = FileManager.default
-        if let existing = Self.cachedDummyBinaryURL, fileManager.isExecutableFile(atPath: existing.path) {
+        if let existing = Self.cachedDummyBinary.get(), fileManager.isExecutableFile(atPath: existing.path) {
             return existing
         }
         let dir = fileManager.temporaryDirectory.appendingPathComponent("DeckBarInstallerDummy-\(UUID().uuidString)", isDirectory: true)
@@ -533,7 +540,7 @@ final class MacUpdateInstallerIntegrationTests: XCTestCase {
         let binaryURL = dir.appendingPathComponent("DeckBarBin")
         try "int main() { return 0; }\n".write(to: sourceURL, atomically: true, encoding: .utf8)
         try await runCommand("/usr/bin/clang", [sourceURL.path, "-o", binaryURL.path])
-        Self.cachedDummyBinaryURL = binaryURL
+        Self.cachedDummyBinary.set(binaryURL)
         return binaryURL
     }
 

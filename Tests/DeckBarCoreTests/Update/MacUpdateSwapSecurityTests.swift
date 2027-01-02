@@ -465,11 +465,18 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
         XCTAssertEqual(signApp.terminationStatus, 0)
     }
 
-    private static var cachedDummyBinaryURL: URL?
+    private final class LockedURLCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var url: URL?
+        func get() -> URL? { lock.withLock { url } }
+        func set(_ newURL: URL) { lock.withLock { url = newURL } }
+    }
+
+    private static let cachedDummyBinary = LockedURLCache()
 
     private func sharedDummyBinary() async throws -> URL {
         let fm = FileManager.default
-        if let existing = Self.cachedDummyBinaryURL, fm.isExecutableFile(atPath: existing.path) {
+        if let existing = Self.cachedDummyBinary.get(), fm.isExecutableFile(atPath: existing.path) {
             return existing
         }
         let dir = fm.temporaryDirectory.appendingPathComponent("DeckBarSwapDummy-\(UUID().uuidString)", isDirectory: true)
@@ -483,7 +490,7 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
             timeout: .seconds(30)
         )
         XCTAssertEqual(compile.terminationStatus, 0)
-        Self.cachedDummyBinaryURL = binaryURL
+        Self.cachedDummyBinary.set(binaryURL)
         return binaryURL
     }
 
