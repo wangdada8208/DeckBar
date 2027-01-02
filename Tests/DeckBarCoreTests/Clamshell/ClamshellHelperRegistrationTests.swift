@@ -1261,6 +1261,307 @@ final class ClamshellHelperRegistrationTests: XCTestCase {
         XCTAssertEqual(healthyBackend.totalRepairCalls, 0)
     }
 
+    func testCoordinatorManualInstallRepairDoesNotUnregisterFreshlyArmedHelper() async {
+        final class Latch: @unchecked Sendable {
+            private let lock = NSLock()
+            private var fired = false
+            private var waiters: [CheckedContinuation<Void, Never>] = []
+
+            func signal() {
+                let pending: [CheckedContinuation<Void, Never>]
+                lock.lock()
+                if fired {
+                    pending = []
+                } else {
+                    fired = true
+                    pending = waiters
+                    waiters.removeAll()
+                }
+                lock.unlock()
+                for waiter in pending { waiter.resume() }
+            }
+
+            func wait() async {
+                await withCheckedContinuation { continuation in
+                    lock.lock()
+                    if fired {
+                        lock.unlock()
+                        continuation.resume()
+                    } else {
+                        waiters.append(continuation)
+                        lock.unlock()
+                    }
+                }
+            }
+        }
+
+        final class ControllableBackend: ClamshellBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            var armed = false
+            var repairCalls = 0
+            var runtimeCalls = 0
+            var returnNilRuntime = false
+
+            var gateFirstRuntime = false
+            let firstRuntimeEntered = Latch()
+            let releaseFirstRuntime = Latch()
+
+            var gateEnable = false
+            let enableEntered = Latch()
+            let releaseEnable = Latch()
+
+            var gateInstall = false
+            let installEntered = Latch()
+            let releaseInstall = Latch()
+            let installCompleted = Latch()
+
+            func helperStatus() -> ClamshellHelperStatus { .ready }
+
+            func installHelperOutcome() -> ClamshellHelperInstallOutcome {
+                let shouldGate = lock.withLock { gateInstall }
+                if shouldGate {
+                    installEntered.signal()
+                    let sem = DispatchSemaphore(value: 0)
+                    Task {
+                        await releaseInstall.wait()
+                        sem.signal()
+                    }
+                    _ = sem.wait(timeout: .now() + 5)
+                }
+                installCompleted.signal()
+                return ClamshellHelperInstallOutcome(status: .ready)
+            }
+
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? {
+                let (shouldGate, shouldReturnNil, isArmed) = lock.withLock {
+                    runtimeCalls += 1
+                    let gate = gateFirstRuntime && runtimeCalls == 1
+                    return (gate, returnNilRuntime, armed)
+                }
+                if shouldGate {
+                    firstRuntimeEntered.signal()
+                    await releaseFirstRuntime.wait()
+                    return nil
+                }
+                if shouldReturnNil { return nil }
+                return ClamshellHelperRuntimeStatus(isSleepDisabled: isArmed, recoveryPending: false)
+            }
+
+            func repairUnresponsiveHelper() async -> ClamshellHelperInstallOutcome? {
+                lock.withLock { repairCalls += 1 }
+                return ClamshellHelperInstallOutcome(status: .ready)
+            }
+
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) {
+                let shouldGate = lock.withLock { enabled && gateEnable }
+                if shouldGate {
+                    enableEntered.signal()
+                    await releaseEnable.wait()
+                }
+                lock.withLock { armed = enabled }
+                return (true, nil)
+            }
+
+            func heartbeatClamshellLease(leaseSeconds: Int) async -> Bool {
+                lock.withLock { armed }
+            }
+
+            func disarmSafely() async -> Bool { true }
+
+            func setReturnNilRuntime(_ value: Bool) {
+                lock.withLock { returnNilRuntime = value }
+            }
+
+            var snapshot: (armed: Bool, repairCalls: Int) {
+                lock.withLock { (armed, repairCalls) }
+            }
+        }
+
+        func makeCoordinator(_ backend: ControllableBackend) -> DeckBarCoordinator {
+            let freshSnapshot = SystemSnapshot(
+                timestamp: Date(),
+                cpuTotal: 0.2,
+                cpuPerformanceCores: nil,
+                cpuEfficiencyCores: nil,
+                memoryUsedBytes: 1,
+                memoryTotalBytes: 2,
+                memoryPressure: .normal,
+                diskFreeBytes: 1,
+                diskReadBytesPerSec: 0,
+                diskWriteBytesPerSec: 0,
+                cpuTempCelsius: 45,
+                fanRpm: [],
+                systemPowerWatts: nil,
+                netDownBytesPerSec: 0,
+                netUpBytesPerSec: 0
+            )
+            var initialState = DeckBarState()
+            initialState.telemetry = freshSnapshot
+            return DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: MockTelemetryBackend(snapshot: freshSnapshot),
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                clamshellBackend: backend,
+                initialState: initialState
+            )
+        }
+
+        let backendA = ControllableBackend()
+        backendA.gateFirstRuntime = true
+        let coordinatorA = makeCoordinator(backendA)
+        let installA = Task { await coordinatorA.installClamshellHelperOutcome() }
+        await backendA.firstRuntimeEntered.wait()
+
+        let enableA = Task { await coordinatorA.setClamshellEnabled(true) }
+        for _ in 0..<100 {
+            if await coordinatorA.state.clamshellRequested { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let requestedA = await coordinatorA.state.clamshellRequested
+        XCTAssertTrue(requestedA)
+        backendA.releaseFirstRuntime.signal()
+        _ = await installA.value
+        await enableA.value
+        let stateA = await coordinatorA.state
+        XCTAssertEqual(backendA.snapshot.repairCalls, 0)
+        XCTAssertTrue(backendA.snapshot.armed)
+        XCTAssertTrue(stateA.clamshellArmed)
+        XCTAssertTrue(stateA.clamshellRequested)
+
+        let backendB = ControllableBackend()
+        backendB.gateEnable = true
+        let coordinatorB = makeCoordinator(backendB)
+        let enableB = Task { await coordinatorB.setClamshellEnabled(true) }
+        await backendB.enableEntered.wait()
+
+        let installB = Task { await coordinatorB.installClamshellHelperOutcome() }
+        await backendB.installCompleted.wait()
+        backendB.setReturnNilRuntime(true)
+        backendB.releaseEnable.signal()
+        await enableB.value
+        _ = await installB.value
+        let stateB = await coordinatorB.state
+        XCTAssertEqual(backendB.snapshot.repairCalls, 0)
+        XCTAssertTrue(backendB.snapshot.armed)
+        XCTAssertTrue(stateB.clamshellArmed)
+        XCTAssertTrue(stateB.clamshellRequested)
+
+        let backendC = ControllableBackend()
+        backendC.gateInstall = true
+        let coordinatorC = makeCoordinator(backendC)
+        let installC = Task { await coordinatorC.installClamshellHelperOutcome() }
+        await backendC.installEntered.wait()
+
+        await coordinatorC.setClamshellEnabled(true)
+        let armedMidC = await coordinatorC.state.clamshellArmed
+        XCTAssertTrue(armedMidC)
+        backendC.setReturnNilRuntime(true)
+        backendC.releaseInstall.signal()
+        _ = await installC.value
+        let stateC = await coordinatorC.state
+        XCTAssertEqual(backendC.snapshot.repairCalls, 0)
+        XCTAssertTrue(backendC.snapshot.armed)
+        XCTAssertTrue(stateC.clamshellArmed)
+        XCTAssertTrue(stateC.clamshellRequested)
+    }
+
+    func testCoordinatorSurfacesRepairDiagnosticOnManualRetryWhilePreservingRecoveryPriority() async {
+        final class DiagnosticRepairBackend: ClamshellBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            var runtime: ClamshellHelperRuntimeStatus? = nil
+            var repairCalls = 0
+            let repairOutcome: ClamshellHelperInstallOutcome
+
+            init(repairOutcome: ClamshellHelperInstallOutcome) {
+                self.repairOutcome = repairOutcome
+            }
+
+            func setRuntime(_ value: ClamshellHelperRuntimeStatus?) {
+                lock.withLock { runtime = value }
+            }
+
+            func helperStatus() -> ClamshellHelperStatus { .ready }
+            func helperRuntimeStatus() async -> ClamshellHelperRuntimeStatus? { lock.withLock { runtime } }
+            func installHelperOutcome() -> ClamshellHelperInstallOutcome { ClamshellHelperInstallOutcome(status: .ready) }
+
+            func repairUnresponsiveHelper() async -> ClamshellHelperInstallOutcome? {
+                lock.withLock {
+                    repairCalls += 1
+                    return repairOutcome
+                }
+            }
+
+            func setDisableSleep(_ enabled: Bool, leaseSeconds: Int) async -> (success: Bool, errorMessage: String?) { (false, nil) }
+            func disarmSafely() async -> Bool { true }
+            var totalRepairCalls: Int { lock.withLock { repairCalls } }
+        }
+
+        func makeCoordinator(_ backend: DiagnosticRepairBackend) -> DeckBarCoordinator {
+            DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: MockTelemetryBackend(snapshot: SystemSnapshot(
+                    timestamp: Date(),
+                    cpuTotal: 0.2,
+                    cpuPerformanceCores: nil,
+                    cpuEfficiencyCores: nil,
+                    memoryUsedBytes: 1,
+                    memoryTotalBytes: 2,
+                    memoryPressure: .normal,
+                    diskFreeBytes: 1,
+                    diskReadBytesPerSec: 0,
+                    diskWriteBytesPerSec: 0,
+                    cpuTempCelsius: 45,
+                    fanRpm: [],
+                    systemPowerWatts: nil,
+                    netDownBytesPerSec: 0,
+                    netUpBytesPerSec: 0
+                )),
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: nil, isCharging: false, isOnACPower: true)),
+                clamshellBackend: backend
+            )
+        }
+
+        let posixDiagnostic = "安装特权助手失败（POSIX 错误 22：无效参数）。"
+        let backend = DiagnosticRepairBackend(
+            repairOutcome: ClamshellHelperInstallOutcome(status: .ready, diagnosticMessage: posixDiagnostic)
+        )
+        let coordinator = makeCoordinator(backend)
+
+        let manualCheck = await coordinator.checkClamshellHelperHealth(allowUnresponsiveRepair: true)
+        XCTAssertEqual(manualCheck.registrationStatus, .ready)
+        XCTAssertEqual(manualCheck.runtimeHealth, .unresponsive)
+        XCTAssertEqual(manualCheck.diagnosticMessage, posixDiagnostic)
+        XCTAssertEqual(
+            ClamshellGuideDiagnostics.approvedRuntimeDetailMessage(
+                runtimeHealth: manualCheck.runtimeHealth,
+                diagnosticMessage: manualCheck.diagnosticMessage
+            ),
+            posixDiagnostic
+        )
+
+        let installOutcome = await coordinator.installClamshellHelperOutcome()
+        XCTAssertEqual(installOutcome?.diagnosticMessage, posixDiagnostic)
+        let latestCheck = await coordinator.latestClamshellHelperCheck
+        XCTAssertEqual(latestCheck?.diagnosticMessage, posixDiagnostic)
+
+        let recoveryBackend = DiagnosticRepairBackend(
+            repairOutcome: ClamshellHelperInstallOutcome(status: .ready, diagnosticMessage: posixDiagnostic)
+        )
+        recoveryBackend.setRuntime(
+            ClamshellHelperRuntimeStatus(isSleepDisabled: false, recoveryPending: true, recoveryErrorMessage: "恢复中")
+        )
+        let recoveryCoordinator = makeCoordinator(recoveryBackend)
+        let initialRecoveryCheck = await recoveryCoordinator.checkClamshellHelperHealth()
+        let expectedRecoveryMessage = initialRecoveryCheck.diagnosticMessage
+        XCTAssertNotNil(expectedRecoveryMessage)
+        XCTAssertNotEqual(expectedRecoveryMessage, posixDiagnostic)
+
+        recoveryBackend.setRuntime(nil)
+        let retryRecoveryCheck = await recoveryCoordinator.checkClamshellHelperHealth(allowUnresponsiveRepair: true)
+        XCTAssertEqual(recoveryBackend.totalRepairCalls, 0)
+        XCTAssertEqual(retryRecoveryCheck.diagnosticMessage, expectedRecoveryMessage)
+    }
+
     private func tryUnwrapMessage(_ value: String?, file: StaticString = #filePath, line: UInt = #line) -> String {
         guard let value else {
             XCTFail("Expected diagnostic message", file: file, line: line)

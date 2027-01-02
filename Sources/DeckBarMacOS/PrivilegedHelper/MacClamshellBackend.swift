@@ -56,12 +56,15 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
     }
 
     public func repairUnresponsiveHelper() async -> ClamshellHelperInstallOutcome? {
-        let task: Task<ClamshellHelperInstallOutcome, Never>
-        connectionLock.lock()
-        if let existing = activeRepairTask {
-            task = existing
-            connectionLock.unlock()
-        } else {
+        let task = activeOrNewRepairTask()
+        return await task.value
+    }
+
+    private func activeOrNewRepairTask() -> Task<ClamshellHelperInstallOutcome, Never> {
+        connectionLock.withLock {
+            if let existing = activeRepairTask {
+                return existing
+            }
             repairGeneration &+= 1
             let generation = repairGeneration
             let newTask = Task { [weak self] () -> ClamshellHelperInstallOutcome in
@@ -73,10 +76,8 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
                 return outcome
             }
             activeRepairTask = newTask
-            task = newTask
-            connectionLock.unlock()
+            return newTask
         }
-        return await task.value
     }
 
     private func performHelperRepair() async -> ClamshellHelperInstallOutcome {

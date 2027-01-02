@@ -38,6 +38,8 @@ public actor DeckBarCoordinator {
     private var clamshellRecoveryError: String?
     private var clamshellDisarmErrorPendingClear: String?
     private var hasAttemptedUnresponsiveHelperRepair = false
+    private var clamshellRepairAttemptSequence: UInt64 = 0
+    private var lastUnresponsiveHelperRepairOutcome: ClamshellHelperInstallOutcome?
     private var latestClamshellGuideCheck: ClamshellAuthGuideCheckResult?
     public var latestClamshellHelperCheck: ClamshellAuthGuideCheckResult? { latestClamshellGuideCheck }
     private var displayRefreshGeneration = 0
@@ -381,16 +383,22 @@ public actor DeckBarCoordinator {
             return nil
         }
         var outcome = await Task.detached { clamshellBackend.installHelperOutcome() }.value
-        if outcome.status == .ready, !state.clamshellArmed, !clamshellRecoveryPending {
-            let runtime = await clamshellBackend.helperRuntimeStatus()
-            if runtime == nil, let repaired = await clamshellBackend.repairUnresponsiveHelper() {
-                hasAttemptedUnresponsiveHelperRepair = true
-                outcome = repaired
-            }
+        let repairSequenceBefore = clamshellRepairAttemptSequence
+        if outcome.status == .ready, !clamshellTerminating, !state.clamshellArmed, !clamshellRecoveryPending {
+            hasAttemptedUnresponsiveHelperRepair = false
         }
         clamshellRequestGeneration += 1
         clamshellPendingUserEnableGeneration = nil
         _ = await evaluateClamshellSafety()
+        if outcome.status == .ready,
+           clamshellRepairAttemptSequence != repairSequenceBefore,
+           let repaired = lastUnresponsiveHelperRepairOutcome {
+            if latestClamshellGuideCheck?.isReady == true, repaired.status == .ready {
+                outcome = ClamshellHelperInstallOutcome(status: .ready)
+            } else {
+                outcome = repaired
+            }
+        }
         if latestClamshellGuideCheck?.isReady == true {
             state.clamshellError = nil
         }
@@ -401,7 +409,7 @@ public actor DeckBarCoordinator {
         if let inFlight = clamshellSafetyTask {
             _ = await inFlight.value
         }
-        if allowUnresponsiveRepair && !clamshellTerminating {
+        if allowUnresponsiveRepair, !clamshellTerminating, !state.clamshellArmed, !clamshellRecoveryPending {
             hasAttemptedUnresponsiveHelperRepair = false
         }
         _ = await evaluateClamshellSafety()
@@ -449,19 +457,24 @@ public actor DeckBarCoordinator {
         var runtimeStatus = status == .ready ? await clamshellBackend.helperRuntimeStatus() : nil
         guard generation == clamshellRequestGeneration, terminating == clamshellTerminating else { return nil }
         var didRepairUnresponsiveHelper = false
+        var repairDiagnosticMessage: String?
         if status != .ready || runtimeStatus != nil {
             hasAttemptedUnresponsiveHelperRepair = false
         } else if !terminating, !state.clamshellArmed, !clamshellRecoveryPending, !hasAttemptedUnresponsiveHelperRepair {
             hasAttemptedUnresponsiveHelperRepair = true
             if let repaired = await clamshellBackend.repairUnresponsiveHelper() {
+                clamshellRepairAttemptSequence &+= 1
+                lastUnresponsiveHelperRepairOutcome = repaired
                 guard generation == clamshellRequestGeneration, terminating == clamshellTerminating else { return nil }
                 status = repaired.status
+                repairDiagnosticMessage = repaired.diagnosticMessage
                 if status == .ready {
                     runtimeStatus = await clamshellBackend.helperRuntimeStatus()
                     guard generation == clamshellRequestGeneration, terminating == clamshellTerminating else { return nil }
                     if runtimeStatus != nil {
                         hasAttemptedUnresponsiveHelperRepair = false
                         didRepairUnresponsiveHelper = true
+                        repairDiagnosticMessage = nil
                     }
                 } else {
                     hasAttemptedUnresponsiveHelperRepair = false
@@ -712,7 +725,7 @@ public actor DeckBarCoordinator {
         if clamshellRecoveryPending {
             checkError = state.clamshellError ?? clamshellRecoveryError
         } else if effectiveRuntimeStatus == nil {
-            checkError = clamshellDisarmErrorPendingClear
+            checkError = clamshellDisarmErrorPendingClear ?? repairDiagnosticMessage
         } else {
             checkError = nil
         }
