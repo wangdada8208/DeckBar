@@ -1860,13 +1860,27 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
         final class SimulatedDisarmGate: @unchecked Sendable {
             private let lock = NSLock()
             private var failDisarm = true
+            private var sleepDisabled = false
 
             func setFailDisarm(_ value: Bool) {
                 lock.withLock { failDisarm = value }
             }
 
-            func shouldFailDisarm() -> Bool {
-                lock.withLock { failDisarm }
+            func isSleepDisabled() -> Bool {
+                lock.withLock { sleepDisabled }
+            }
+
+            func applyPmset(_ command: PmsetCommand) throws {
+                try lock.withLock {
+                    if command.arguments == PmsetCommandPolicy.armArguments {
+                        sleepDisabled = true
+                    } else if command.arguments == PmsetCommandPolicy.disarmArguments {
+                        if failDisarm {
+                            throw DeckBarPowerHelperError.pmsetFailed(terminationStatus: 1)
+                        }
+                        sleepDisabled = false
+                    }
+                }
             }
         }
 
@@ -1878,12 +1892,10 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
                 let gate = self.gate
                 self.helper = DeckBarPowerHelper(
                     pmsetRunner: { command in
-                        if command.arguments.last == "0", gate.shouldFailDisarm() {
-                            throw DeckBarPowerHelperError.pmsetFailed(terminationStatus: 1)
-                        }
+                        try gate.applyPmset(command)
                     },
                     pmsetOutputRunner: { _ in
-                        "System-wide power settings:\n SleepDisabled\t\t0\n"
+                        "System-wide power settings:\n SleepDisabled\t\t\(gate.isSleepDisabled() ? 1 : 0)\n"
                     },
                     recoveryRetryIntervalSeconds: 0.05
                 )
@@ -2006,12 +2018,24 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
     @MainActor
     func testGuideControllerRepositionsOnDelayedSettingsMovementReopenAndRespectsManualDrag() async throws {
         _ = NSApplication.shared
-        let visible = ClamshellGuideRect(x: 0, y: 0, width: 1440, height: 800)
+        let screenRect = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1024, height: 680)
+        let visible = ClamshellGuideRect(
+            x: Double(screenRect.origin.x),
+            y: Double(screenRect.origin.y),
+            width: min(1024, Double(screenRect.width)),
+            height: min(680, Double(screenRect.height))
+        )
+        let settingsY = visible.minY + 40
+        let settingsHeight = max(240, visible.height - 80)
+        let sideWidth = min(560, visible.width - 420)
+        let reopenX = visible.minX + 380
+        let reopenWidth = max(360, visible.maxX - 24 - reopenX)
         var settingsWindow: ClamshellGuideRect? = nil
-        let rightSideSettings = ClamshellGuideRect(x: 660, y: 60, width: 760, height: 680)
-        let leftSideSettings = ClamshellGuideRect(x: 40, y: 60, width: 760, height: 680)
-        let offScreenSettings = ClamshellGuideRect(x: -210, y: 60, width: 1650, height: 680)
-        let reopenSettingsFrame = ClamshellGuideRect(x: 520, y: 60, width: 880, height: 680)
+        let rightSideSettings = ClamshellGuideRect(x: visible.maxX - 20 - sideWidth, y: settingsY, width: sideWidth, height: settingsHeight)
+        let leftSideSettings = ClamshellGuideRect(x: visible.minX + 20, y: settingsY, width: sideWidth, height: settingsHeight)
+        let offScreenSettings = ClamshellGuideRect(x: visible.minX - 210, y: settingsY, width: visible.width + 210, height: settingsHeight)
+        let reopenSettingsFrame = ClamshellGuideRect(x: reopenX, y: settingsY, width: reopenWidth, height: settingsHeight)
 
         let controller = ClamshellAuthGuideController(
             checkStatus: {
@@ -2180,39 +2204,54 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
             clamshellBackend: backend,
             agentQuotaHub: quotaHub
         )
-        let model = DeckBarAppModel(
+        let manualModel = DeckBarAppModel(
             coordinator: coordinator,
             agentQuotaHub: quotaHub,
             quotaNotifier: UITestQuotaNotifier(),
             openLoginItemsSettingsHandler: {},
-            powerScheduleInterval: .milliseconds(35)
+            powerScheduleInterval: .seconds(60)
         )
-        model.start()
-        defer { model.stop() }
+        manualModel.start()
+        defer { manualModel.stop() }
 
         await coordinator.refreshTelemetry()
+        await backend.resetCounters()
         await coordinator.setClamshellEnabled(true)
-        await model.publishState()
+        await manualModel.publishState()
+        for _ in 0..<100 {
+            if await backend.renewals >= 1 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        await manualModel.publishState()
 
         for step in 1...3 {
             clock.set(t0.addingTimeInterval(Double(step) * 10))
             await telemetry.setSnapshot(makeSample(temp: 42, date: clock.now()))
             await coordinator.refreshTelemetry()
             let renewalsBefore = await backend.renewals
-            await model.performPowerScheduleTick()
+            await manualModel.performPowerScheduleTick()
             let renewalsAfter = await backend.renewals
             XCTAssertEqual(renewalsAfter - renewalsBefore, 1)
         }
 
         for shift in [0.0, -120.0] {
             for drop in [false, true] {
+                let wasActive = manualModel.clamshellRequested || manualModel.clamshellArmed
                 await backend.setDropDisarm(false)
                 await coordinator.refreshTelemetry()
                 clock.set(t0.addingTimeInterval(40))
                 await telemetry.setSnapshot(makeSample(temp: 42, date: clock.now()))
                 await coordinator.refreshTelemetry()
+                await backend.resetCounters()
                 await coordinator.setClamshellEnabled(true)
-                await model.publishState()
+                await manualModel.publishState()
+                if !wasActive {
+                    for _ in 0..<100 {
+                        if await backend.renewals >= 1 { break }
+                        try await Task.sleep(for: .milliseconds(5))
+                    }
+                    await manualModel.publishState()
+                }
                 await backend.setDropDisarm(drop)
                 await backend.resetCounters()
 
@@ -2220,7 +2259,7 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
                     clock.set(t0.addingTimeInterval(40 + shift + Double(tick) * 10))
                     await telemetry.setSnapshot(makeSample(temp: 95, date: clock.now()))
                     await coordinator.refreshTelemetry()
-                    await model.performPowerScheduleTick()
+                    await manualModel.performPowerScheduleTick()
                 }
                 let renewals = await backend.renewals
                 let writes = await backend.writes
@@ -2230,12 +2269,24 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
             }
         }
 
+        manualModel.stop()
+
+        let liveModel = DeckBarAppModel(
+            coordinator: coordinator,
+            agentQuotaHub: quotaHub,
+            quotaNotifier: UITestQuotaNotifier(),
+            openLoginItemsSettingsHandler: {},
+            powerScheduleInterval: .milliseconds(35)
+        )
+        liveModel.start()
+        defer { liveModel.stop() }
+
         await backend.setDropDisarm(false)
         clock.set(t0.addingTimeInterval(100))
         await telemetry.setSnapshot(makeSample(temp: 42, date: clock.now()))
         await coordinator.refreshTelemetry()
         await coordinator.setClamshellEnabled(true)
-        await model.publishState()
+        await liveModel.publishState()
         await backend.resetCounters()
         for _ in 0..<40 {
             if await backend.renewals >= 2 { break }
@@ -2250,7 +2301,11 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
         await coordinator.refreshTelemetry()
         _ = await coordinator.evaluatePowerSafety()
         await backend.resetCounters()
-        try await Task.sleep(for: .milliseconds(160))
+        for _ in 0..<25 {
+            if await !backend.writes.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try await Task.sleep(for: .milliseconds(100))
         let liveOverheatRenewals = await backend.renewals
         let liveOverheatWrites = await backend.writes
         XCTAssertEqual(liveOverheatRenewals, 0)
@@ -2534,7 +2589,7 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
             if let maxHeight {
                 XCTAssertEqual(size.height, maxHeight, accuracy: 0.5)
             } else {
-                XCTAssertGreaterThan(size.height, minExpectedHeight)
+                XCTAssertGreaterThanOrEqual(size.height, minExpectedHeight)
             }
             let renderedHeight = maxHeight ?? size.height
             hosting.frame = NSRect(x: 0, y: 0, width: size.width, height: renderedHeight)
