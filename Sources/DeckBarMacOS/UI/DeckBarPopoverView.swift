@@ -917,7 +917,7 @@ private struct ClamshellHelpPanel: View {
                         model.retryClamshellHelperDetection()
                     }
                     helpButton(
-                        title: model.clamshellHelperStatus == .needsApproval ? "重新注册" : "安装助手",
+                        title: helperActionTitle,
                         systemImage: DeckBarSymbols.verified
                     ) {
                         model.installClamshellHelper()
@@ -941,6 +941,17 @@ private struct ClamshellHelpPanel: View {
             return "请在“系统设置 → 通用 → 登录项与扩展 → 允许在后台”中开启 DeckBar，然后点按“重试检测”。"
         }
         return "插电并接外接屏时，macOS 原生支持合盖运行。不插电合盖需要授权 DeckBar 特权助手。"
+    }
+
+    private var helperActionTitle: String {
+        switch model.clamshellHelperStatus {
+        case .needsApproval:
+            return "重新注册"
+        case .ready:
+            return "修复助手"
+        case .notInstalled, .unavailable, .none:
+            return "安装助手"
+        }
     }
 
     private var statusTitle: String {

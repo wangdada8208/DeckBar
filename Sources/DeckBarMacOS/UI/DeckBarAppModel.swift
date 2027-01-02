@@ -326,6 +326,15 @@ final class DeckBarAppModel {
                 }
                 return await self.checkClamshellGuideStatus()
             },
+            manualRetryCheckStatus: { [weak self] in
+                guard let self else {
+                    return ClamshellAuthGuideCheckResult(
+                        registrationStatus: .notInstalled,
+                        runtimeHealth: .notApplicable
+                    )
+                }
+                return await self.checkClamshellGuideStatus(allowUnresponsiveRepair: true)
+            },
             openSystemSettings: { [weak self] in
                 self?.openLoginItemsSettings()
             },
@@ -339,8 +348,8 @@ final class DeckBarAppModel {
         )
     }
 
-    func checkClamshellGuideStatus() async -> ClamshellAuthGuideCheckResult {
-        let result = await coordinator.checkClamshellHelperHealth()
+    func checkClamshellGuideStatus(allowUnresponsiveRepair: Bool = false) async -> ClamshellAuthGuideCheckResult {
+        let result = await coordinator.checkClamshellHelperHealth(allowUnresponsiveRepair: allowUnresponsiveRepair)
         await publishState()
         return result
     }
@@ -682,7 +691,7 @@ final class DeckBarAppModel {
     }
 
     func retryClamshellHelperDetection() {
-        runCoordinatorAction { _ = await self.coordinator.evaluateClamshellSafety() }
+        runCoordinatorAction { _ = await self.coordinator.checkClamshellHelperHealth(allowUnresponsiveRepair: true) }
     }
 
     func installClamshellHelper() {
@@ -699,7 +708,7 @@ final class DeckBarAppModel {
                     clamshellGuidePresenter?.dismiss()
                 } else if clamshellError == nil {
                     setClamshellInstallError(
-                        healthCheck?.diagnosticMessage ?? DeckBarErrorFormatter.clamshellApprovedUnresponsiveMessage
+                        outcome.diagnosticMessage ?? healthCheck?.diagnosticMessage ?? DeckBarErrorFormatter.clamshellApprovedUnresponsiveMessage
                     )
                 } else {
                     clearClamshellInstallErrorIfOwned()

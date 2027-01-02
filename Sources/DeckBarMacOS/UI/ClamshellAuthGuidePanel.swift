@@ -68,6 +68,7 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
     let state = ClamshellAuthGuideState()
 
     private let checkStatus: @MainActor () async -> ClamshellAuthGuideCheckResult
+    private let manualRetryCheckStatus: (@MainActor () async -> ClamshellAuthGuideCheckResult)?
     private let openSystemSettings: @MainActor () -> Void
     private let onReadyDetected: @MainActor () -> Void
     private let pollInterval: Duration
@@ -110,6 +111,7 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
 
     init(
         checkStatus: @escaping @MainActor () async -> ClamshellAuthGuideCheckResult,
+        manualRetryCheckStatus: (@MainActor () async -> ClamshellAuthGuideCheckResult)? = nil,
         openSystemSettings: @escaping @MainActor () -> Void,
         onReadyDetected: @escaping @MainActor () -> Void,
         pollInterval: Duration = .milliseconds(1500),
@@ -120,6 +122,7 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
         visibleScreenFrameProvider: (@MainActor (ClamshellGuideRect?) -> ClamshellGuideRect)? = nil
     ) {
         self.checkStatus = checkStatus
+        self.manualRetryCheckStatus = manualRetryCheckStatus
         self.openSystemSettings = openSystemSettings
         self.onReadyDetected = onReadyDetected
         self.pollInterval = pollInterval
@@ -181,7 +184,7 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
         let token = sessionToken
         guard state.isPresented, !state.isReady else { return }
         Task { @MainActor [weak self] in
-            await self?.performStatusCheck(token: token)
+            await self?.performStatusCheck(token: token, isManualRetry: true)
         }
     }
 
@@ -272,7 +275,7 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
         }
     }
 
-    private func performStatusCheck(token: UInt64) async {
+    private func performStatusCheck(token: UInt64, isManualRetry: Bool = false) async {
         guard sessionToken == token, state.isPresented, !state.isReady, !isCheckingInFlight else { return }
         isCheckingInFlight = true
         state.isChecking = true
@@ -283,7 +286,7 @@ final class ClamshellAuthGuideController: NSObject, ClamshellAuthGuidePresenting
             isCheckingInFlight = false
         }
 
-        let result = await checkStatus()
+        let result = isManualRetry ? await (manualRetryCheckStatus ?? checkStatus)() : await checkStatus()
         guard sessionToken == token, state.isPresented else { return }
         state.status = result.registrationStatus
         state.runtimeHealth = result.runtimeHealth
@@ -1085,7 +1088,11 @@ struct ClamshellAuthGuideView: View {
                 )
             }
 
-            if !state.isReady, let diagnostic = state.diagnosticMessage {
+            if ClamshellGuideDiagnostics.showsSeparateDiagnosticBanner(
+                isReady: state.isReady,
+                isApprovedAwaitingRuntime: state.isApprovedAwaitingRuntime,
+                diagnosticMessage: state.diagnosticMessage
+            ), let diagnostic = state.diagnosticMessage {
                 calloutBanner(
                     text: diagnostic,
                     tint: DeckBarTheme.amber,
@@ -1254,9 +1261,10 @@ struct ClamshellAuthGuideView: View {
                 Text("系统已批准，无需重复授权")
                     .font(.system(size: 12.5, weight: .bold))
                     .foregroundStyle(Color.white.opacity(0.96))
-                Text(isRecovering
-                     ? "助手正在重试恢复上次合盖休眠设置，恢复完成前无法启用合盖运行。完成后本指引将自动收起。"
-                     : "助手暂时没有响应状态查询，请稍候等待系统拉起，或点击“立即重试检测”。")
+                Text(ClamshellGuideDiagnostics.approvedRuntimeDetailMessage(
+                    runtimeHealth: state.runtimeHealth,
+                    diagnosticMessage: state.diagnosticMessage
+                ))
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.white.opacity(0.78))
                     .lineSpacing(2)

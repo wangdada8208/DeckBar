@@ -1501,6 +1501,50 @@ final class ClamshellAuthGuideControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testRetryNowInvokesManualRetryCheckStatusWhilePollingUsesCheckStatus() async throws {
+        var pollChecks = 0
+        var manualChecks = 0
+        let controller = ClamshellAuthGuideController(
+            checkStatus: {
+                pollChecks += 1
+                return ClamshellAuthGuideCheckResult(
+                    registrationStatus: .ready,
+                    runtimeHealth: .unresponsive,
+                    diagnosticMessage: DeckBarErrorFormatter.clamshellApprovedUnresponsiveMessage
+                )
+            },
+            manualRetryCheckStatus: {
+                manualChecks += 1
+                return ClamshellAuthGuideCheckResult(
+                    registrationStatus: .ready,
+                    runtimeHealth: .healthy
+                )
+            },
+            openSystemSettings: {},
+            onReadyDetected: {},
+            pollInterval: .milliseconds(30),
+            readyAutoDismissDelay: .milliseconds(250),
+            repositionDelay: .milliseconds(500),
+            enablesPanelWindow: false
+        )
+
+        controller.present(initialStatus: .ready, diagnosticMessage: nil, bundlePath: "/Applications/DeckBar.app")
+        for _ in 0..<50 where pollChecks == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertGreaterThanOrEqual(pollChecks, 1)
+        XCTAssertEqual(manualChecks, 0)
+
+        controller.retryNow()
+        for _ in 0..<50 where !controller.state.isReady {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(manualChecks, 1)
+        XCTAssertTrue(controller.state.isReady)
+        controller.dismiss()
+    }
+
+    @MainActor
     func testDismissAndRepresentCancelPreviousPollingWithoutLeak() async throws {
         var checkCount = 0
         let controller = ClamshellAuthGuideController(

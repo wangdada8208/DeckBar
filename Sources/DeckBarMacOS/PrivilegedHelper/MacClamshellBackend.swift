@@ -23,6 +23,8 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
     // only on timeout/error (wedged helper) and rebuilt lazily.
     private let connectionLock = NSLock()
     private var sharedConnection: NSXPCConnection?
+    private var repairGeneration: UInt64 = 0
+    private var activeRepairTask: Task<ClamshellHelperInstallOutcome, Never>?
 
     public init(
         plistName: String = "com.deckbar.power-helper.plist",
@@ -51,6 +53,71 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
             register: { try service.register() },
             formatError: { DeckBarErrorFormatter.clamshellInstallFailureMessage(for: $0) }
         )
+    }
+
+    public func repairUnresponsiveHelper() async -> ClamshellHelperInstallOutcome? {
+        let task = activeOrNewRepairTask()
+        return await task.value
+    }
+
+    private func activeOrNewRepairTask() -> Task<ClamshellHelperInstallOutcome, Never> {
+        connectionLock.withLock {
+            if let existing = activeRepairTask {
+                return existing
+            }
+            repairGeneration &+= 1
+            let generation = repairGeneration
+            let newTask = Task { [weak self] () -> ClamshellHelperInstallOutcome in
+                guard let self else {
+                    return ClamshellHelperInstallOutcome(status: .ready)
+                }
+                let outcome = await self.performHelperRepair()
+                self.clearActiveRepairTask(generation: generation)
+                return outcome
+            }
+            activeRepairTask = newTask
+            return newTask
+        }
+    }
+
+    private func performHelperRepair() async -> ClamshellHelperInstallOutcome {
+        let plistName = self.plistName
+        invalidateCurrentSharedConnection()
+        let outcome = await ClamshellHelperRegistration.repairApprovedHelper(
+            status: { Self.mapServiceStatus(SMAppService.daemon(plistName: plistName).status) },
+            unregister: {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    SMAppService.daemon(plistName: plistName).unregister { error in
+                        if let error {
+                            continuation.resume(throwing: error)
+                        } else {
+                            continuation.resume()
+                        }
+                    }
+                }
+            },
+            waitAfterUnregister: {
+                for _ in 0..<10 {
+                    if SMAppService.daemon(plistName: plistName).status != .enabled {
+                        break
+                    }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                try? await Task.sleep(for: .milliseconds(150))
+            },
+            register: { try SMAppService.daemon(plistName: plistName).register() },
+            formatError: { DeckBarErrorFormatter.clamshellInstallFailureMessage(for: $0) }
+        )
+        invalidateCurrentSharedConnection()
+        return outcome
+    }
+
+    private func clearActiveRepairTask(generation: UInt64) {
+        connectionLock.lock()
+        if repairGeneration == generation {
+            activeRepairTask = nil
+        }
+        connectionLock.unlock()
     }
 
     private static func mapServiceStatus(_ status: SMAppService.Status) -> ClamshellHelperStatus {
@@ -151,6 +218,14 @@ public final class MacClamshellBackend: ClamshellBackend, @unchecked Sendable {
     /// Drops the shared connection (timeout/error only) so the next
     /// round-trip rebuilds it. Identity-checked: a stale timeout from a
     /// replaced connection must not tear down its successor.
+    private func invalidateCurrentSharedConnection() {
+        connectionLock.lock()
+        let current = sharedConnection
+        sharedConnection = nil
+        connectionLock.unlock()
+        current?.invalidate()
+    }
+
     private func invalidateSharedConnection(_ suspect: NSXPCConnection) {
         connectionLock.lock()
         let shouldInvalidate = sharedConnection === suspect
