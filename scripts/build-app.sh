@@ -32,7 +32,10 @@ SIGN_IDENTITY="${DECKBAR_SIGN_IDENTITY:--}"
 SIGN_IDENTITY="${SIGN_IDENTITY#"${SIGN_IDENTITY%%[![:space:]]*}"}"
 SIGN_IDENTITY="${SIGN_IDENTITY%"${SIGN_IDENTITY##*[![:space:]]}"}"
 
-SWIFT_BUILD_ARGS=()
+SWIFT_BUILD_ARGS=(
+  -Xswiftc -Osize
+  -Xlinker -dead_strip
+)
 if [[ "${DECKBAR_OFFICIAL_DISTRIBUTION:-0}" == "1" || "$SIGN_IDENTITY" == Developer\ ID\ Application:* ]]; then
   SWIFT_BUILD_ARGS+=(-Xswiftc -DDECKBAR_OFFICIAL_DISTRIBUTION)
   echo "Building with DECKBAR_OFFICIAL_DISTRIBUTION enabled (source-build license bypass compiled out)"
@@ -88,28 +91,58 @@ else
   exit 1
 fi
 
+APP_BIN="$APP_PATH/Contents/MacOS/DeckBar"
+HELPER_BIN="$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
+APP_BYTES_BEFORE_STRIP="$(wc -c < "$APP_BIN" | tr -d ' ')"
+HELPER_BYTES_BEFORE_STRIP="$(wc -c < "$HELPER_BIN" | tr -d ' ')"
+strip -x "$APP_BIN"
+strip -x "$HELPER_BIN"
+APP_BYTES_AFTER_STRIP="$(wc -c < "$APP_BIN" | tr -d ' ')"
+HELPER_BYTES_AFTER_STRIP="$(wc -c < "$HELPER_BIN" | tr -d ' ')"
+
 ICON_SOURCE="$ROOT_DIR/assets/AppIcon.png"
+ICONSET_PREBUILT="$ROOT_DIR/assets/AppIcon.iconset"
+ICONSET_SHA_FILE="$ROOT_DIR/assets/AppIcon.iconset.sha256"
 if [[ ! -f "$ICON_SOURCE" ]]; then
   echo "error: icon source not found at $ICON_SOURCE" >&2
   exit 1
 fi
-if ! command -v sips >/dev/null 2>&1 || ! command -v iconutil >/dev/null 2>&1; then
-  echo "error: sips and iconutil are required to build AppIcon.icns" >&2
+if ! command -v iconutil >/dev/null 2>&1; then
+  echo "error: iconutil is required to build AppIcon.icns" >&2
   exit 1
 fi
 
-TMP_BASE="${TMPDIR:-/tmp}"
-TMP_BASE="${TMP_BASE%/}"
-ICON_WORK_DIR="$(mktemp -d "$TMP_BASE/deckbar-icon.XXXXXX")"
-trap 'rm -rf "$ICON_WORK_DIR"' EXIT
-ICONSET_DIR="$ICON_WORK_DIR/AppIcon.iconset"
-mkdir -p "$ICONSET_DIR"
-for size in 16 32 128 256 512; do
-  retina_size=$((size * 2))
-  sips -z "$size" "$size" "$ICON_SOURCE" --out "$ICONSET_DIR/icon_${size}x${size}.png" >/dev/null
-  sips -z "$retina_size" "$retina_size" "$ICON_SOURCE" --out "$ICONSET_DIR/icon_${size}x${size}@2x.png" >/dev/null
-done
-iconutil -c icns "$ICONSET_DIR" -o "$APP_PATH/Contents/Resources/AppIcon.icns"
+ICON_SOURCE_SHA="$(shasum -a 256 "$ICON_SOURCE" | awk '{print $1}')"
+ICONSET_EXPECTED_SHA=""
+if [[ -f "$ICONSET_SHA_FILE" ]]; then
+  ICONSET_EXPECTED_SHA="$(awk '{print $1}' "$ICONSET_SHA_FILE" | head -1)"
+fi
+
+if [[ -d "$ICONSET_PREBUILT" && -n "$ICONSET_EXPECTED_SHA" && "$ICONSET_EXPECTED_SHA" == "$ICON_SOURCE_SHA" ]]; then
+  iconutil -c icns "$ICONSET_PREBUILT" -o "$APP_PATH/Contents/Resources/AppIcon.icns"
+else
+  echo "warning: pre-optimized assets/AppIcon.iconset missing or out of sync; falling back to sips" >&2
+  if ! command -v sips >/dev/null 2>&1; then
+    echo "error: sips is required to build AppIcon.icns fallback" >&2
+    exit 1
+  fi
+  TMP_BASE="${TMPDIR:-/tmp}"
+  TMP_BASE="${TMP_BASE%/}"
+  ICON_WORK_DIR="$(mktemp -d "$TMP_BASE/deckbar-icon.XXXXXX")"
+  trap 'rm -rf "$ICON_WORK_DIR"' EXIT
+  ICONSET_DIR="$ICON_WORK_DIR/AppIcon.iconset"
+  mkdir -p "$ICONSET_DIR"
+  for size in 16 32 128 256 512; do
+    retina_size=$((size * 2))
+    sips -z "$size" "$size" "$ICON_SOURCE" --out "$ICONSET_DIR/icon_${size}x${size}.png" >/dev/null
+    if [[ "$retina_size" -eq 1024 ]]; then
+      cp "$ICON_SOURCE" "$ICONSET_DIR/icon_${size}x${size}@2x.png"
+    else
+      sips -z "$retina_size" "$retina_size" "$ICON_SOURCE" --out "$ICONSET_DIR/icon_${size}x${size}@2x.png" >/dev/null
+    fi
+  done
+  iconutil -c icns "$ICONSET_DIR" -o "$APP_PATH/Contents/Resources/AppIcon.icns"
+fi
 
 cat > "$APP_PATH/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -250,3 +283,13 @@ else
   codesign --verify --strict --verbose=2 "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
   echo "Built and ad-hoc signed $APP_PATH"
 fi
+
+ICNS_BYTES="$(wc -c < "$APP_PATH/Contents/Resources/AppIcon.icns" | tr -d ' ')"
+APP_SIGNED_BYTES="$(wc -c < "$APP_PATH/Contents/MacOS/DeckBar" | tr -d ' ')"
+HELPER_SIGNED_BYTES="$(wc -c < "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper" | tr -d ' ')"
+TOTAL_BUNDLE_BYTES="$(python3 -c 'import pathlib, sys; print(sum(p.stat().st_size for p in pathlib.Path(sys.argv[1]).rglob("*") if p.is_file() and not p.is_symlink()))' "$APP_PATH")"
+echo "Bundle size summary ($APP_PATH):"
+echo "  DeckBar:                  before_strip=${APP_BYTES_BEFORE_STRIP} after_strip=${APP_BYTES_AFTER_STRIP} signed=${APP_SIGNED_BYTES}"
+echo "  com.deckbar.power-helper: before_strip=${HELPER_BYTES_BEFORE_STRIP} after_strip=${HELPER_BYTES_AFTER_STRIP} signed=${HELPER_SIGNED_BYTES}"
+echo "  AppIcon.icns:             ${ICNS_BYTES}"
+echo "  total_uncompressed_bytes: ${TOTAL_BUNDLE_BYTES}"

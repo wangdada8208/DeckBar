@@ -112,8 +112,40 @@ jobs:
         run: scripts/build-app.sh
       - name: Verify app bundle
         run: |
-          test -x dist/DeckBar.app/Contents/MacOS/DeckBar
+          APP_BIN="dist/DeckBar.app/Contents/MacOS/DeckBar"
+          HELPER_BIN="dist/DeckBar.app/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
+          HELPER_PLIST="dist/DeckBar.app/Contents/Library/LaunchDaemons/com.deckbar.power-helper.plist"
+          ICNS_FILE="dist/DeckBar.app/Contents/Resources/AppIcon.icns"
+          test -x "$APP_BIN"
+          test -x "$HELPER_BIN"
           plutil -lint dist/DeckBar.app/Contents/Info.plist
+          plutil -lint "$HELPER_PLIST"
+          echo "=== com.deckbar.power-helper linked libraries ==="
+          HELPER_LIBS="$(otool -L "$HELPER_BIN")"
+          printf '%s\n' "$HELPER_LIBS"
+          if printf '%s\n' "$HELPER_LIBS" | grep -E 'AppKit|SwiftUI'; then
+            echo "error: com.deckbar.power-helper must not link AppKit or SwiftUI" >&2
+            exit 1
+          fi
+          echo "=== XPC protocol metadata check ==="
+          strings "$HELPER_BIN" | grep -q 'DeckBarClamshellHelperProtocol'
+          strings "$APP_BIN" | grep -q 'DeckBarClamshellHelperProtocol'
+          echo "DeckBarClamshellHelperProtocol present in both DeckBar and com.deckbar.power-helper"
+          echo "=== Bundle & ZIP byte measurements ==="
+          CI_ZIP="$RUNNER_TEMP/DeckBar-ci.zip"
+          rm -f "$CI_ZIP"
+          ditto -c -k --sequesterRsrc --keepParent dist/DeckBar.app "$CI_ZIP"
+          APP_BYTES="$(wc -c < "$APP_BIN" | tr -d ' ')"
+          HELPER_BYTES="$(wc -c < "$HELPER_BIN" | tr -d ' ')"
+          ICNS_BYTES="$(wc -c < "$ICNS_FILE" | tr -d ' ')"
+          TOTAL_BYTES="$(python3 -c 'import pathlib; print(sum(p.stat().st_size for p in pathlib.Path("dist/DeckBar.app").rglob("*") if p.is_file() and not p.is_symlink()))')"
+          ZIP_BYTES="$(wc -c < "$CI_ZIP" | tr -d ' ')"
+          rm -f "$CI_ZIP"
+          echo "DeckBar_bytes=$APP_BYTES"
+          echo "power_helper_bytes=$HELPER_BYTES"
+          echo "AppIcon_icns_bytes=$ICNS_BYTES"
+          echo "total_uncompressed_bytes=$TOTAL_BYTES"
+          echo "zip_bytes=$ZIP_BYTES"
 
   macos-runner-fallback-check:
     name: Check macos-15 runner acquisition
@@ -246,8 +278,40 @@ jobs:
         run: scripts/build-app.sh
       - name: Verify app bundle
         run: |
-          test -x dist/DeckBar.app/Contents/MacOS/DeckBar
+          APP_BIN="dist/DeckBar.app/Contents/MacOS/DeckBar"
+          HELPER_BIN="dist/DeckBar.app/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
+          HELPER_PLIST="dist/DeckBar.app/Contents/Library/LaunchDaemons/com.deckbar.power-helper.plist"
+          ICNS_FILE="dist/DeckBar.app/Contents/Resources/AppIcon.icns"
+          test -x "$APP_BIN"
+          test -x "$HELPER_BIN"
           plutil -lint dist/DeckBar.app/Contents/Info.plist
+          plutil -lint "$HELPER_PLIST"
+          echo "=== com.deckbar.power-helper linked libraries ==="
+          HELPER_LIBS="$(otool -L "$HELPER_BIN")"
+          printf '%s\n' "$HELPER_LIBS"
+          if printf '%s\n' "$HELPER_LIBS" | grep -E 'AppKit|SwiftUI'; then
+            echo "error: com.deckbar.power-helper must not link AppKit or SwiftUI" >&2
+            exit 1
+          fi
+          echo "=== XPC protocol metadata check ==="
+          strings "$HELPER_BIN" | grep -q 'DeckBarClamshellHelperProtocol'
+          strings "$APP_BIN" | grep -q 'DeckBarClamshellHelperProtocol'
+          echo "DeckBarClamshellHelperProtocol present in both DeckBar and com.deckbar.power-helper"
+          echo "=== Bundle & ZIP byte measurements ==="
+          CI_ZIP="$RUNNER_TEMP/DeckBar-ci.zip"
+          rm -f "$CI_ZIP"
+          ditto -c -k --sequesterRsrc --keepParent dist/DeckBar.app "$CI_ZIP"
+          APP_BYTES="$(wc -c < "$APP_BIN" | tr -d ' ')"
+          HELPER_BYTES="$(wc -c < "$HELPER_BIN" | tr -d ' ')"
+          ICNS_BYTES="$(wc -c < "$ICNS_FILE" | tr -d ' ')"
+          TOTAL_BYTES="$(python3 -c 'import pathlib; print(sum(p.stat().st_size for p in pathlib.Path("dist/DeckBar.app").rglob("*") if p.is_file() and not p.is_symlink()))')"
+          ZIP_BYTES="$(wc -c < "$CI_ZIP" | tr -d ' ')"
+          rm -f "$CI_ZIP"
+          echo "DeckBar_bytes=$APP_BYTES"
+          echo "power_helper_bytes=$HELPER_BYTES"
+          echo "AppIcon_icns_bytes=$ICNS_BYTES"
+          echo "total_uncompressed_bytes=$TOTAL_BYTES"
+          echo "zip_bytes=$ZIP_BYTES"
 
   macos-release-measurement:
     if: github.event_name == 'workflow_dispatch' && inputs.measurement != 'none'

@@ -74,7 +74,7 @@ jobs:
       - name: Build release executables
         env:
           DECKBAR_OFFICIAL_DISTRIBUTION: "1"
-        run: swift build -c release -Xswiftc -DDECKBAR_OFFICIAL_DISTRIBUTION
+        run: swift build -c release -Xswiftc -Osize -Xlinker -dead_strip -Xswiftc -DDECKBAR_OFFICIAL_DISTRIBUTION
 
       - name: Run all tests
         run: swift test

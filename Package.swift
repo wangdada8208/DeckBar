@@ -13,12 +13,17 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "DeckBarPowerHelperCore",
+            path: "Sources/DeckBarPowerHelperCore"
+        ),
+        .target(
             name: "DeckBarCore",
+            dependencies: ["DeckBarPowerHelperCore"],
             path: "Sources/DeckBarCore"
         ),
         .target(
             name: "DeckBarMacOS",
-            dependencies: ["DeckBarCore"],
+            dependencies: ["DeckBarCore", "DeckBarPowerHelperCore"],
             path: "Sources/DeckBarMacOS"
         ),
         .executableTarget(
@@ -28,12 +33,12 @@ let package = Package(
         ),
         .executableTarget(
             name: "DeckBarPowerHelper",
-            dependencies: ["DeckBarCore", "DeckBarMacOS"],
+            dependencies: ["DeckBarPowerHelperCore"],
             path: "Sources/DeckBarPowerHelper"
         ),
         .testTarget(
             name: "DeckBarCoreTests",
-            dependencies: ["DeckBarCore", "DeckBarMacOS"],
+            dependencies: ["DeckBarCore", "DeckBarMacOS", "DeckBarPowerHelperCore"],
             path: "Tests/DeckBarCoreTests"
         )
     ]

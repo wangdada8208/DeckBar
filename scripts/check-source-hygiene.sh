@@ -26,7 +26,7 @@ while IFS= read -r file; do
       exit 1
     fi
   done < <(grep -nE "^import (${MAC_ONLY})(\.|$)" "$file" || true)
-done < <(find Sources/DeckBarMacOS -name '*.swift' -type f)
+done < <(find Sources/DeckBarMacOS Sources/DeckBarPowerHelperCore -name '*.swift' -type f)
 
 # 3. No unresolved TODO/FIXME marker (case-insensitive).
 if grep -RIniE '\b(TODO|FIXME)\b' Sources Tests >/dev/null 2>&1; then
