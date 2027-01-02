@@ -48,6 +48,17 @@ final class QuotaAlertEvaluatorTests: XCTestCase {
         XCTAssertNotNil(evaluator.evaluate(snapshot(percent: 18, resetsAt: secondReset), now: TestClock.now))
     }
 
+    func testLongCycleProviderDoesNotPruneOtherProvidersActiveKey() {
+        var evaluator = QuotaAlertEvaluator()
+        let fiveHourReset = TestClock.date(secondsFromNow: 3600)
+        let thirtyDayReset = TestClock.date(secondsFromNow: 30 * 86_400)
+        let shortSnap = makeSnapshot(id: "codex", displayName: "Codex", status: .warning, remainingPercent: 10, resetsAt: fiveHourReset)
+        let longSnap = makeSnapshot(id: "cursor", displayName: "Cursor", status: .warning, remainingPercent: 10, resetsAt: thirtyDayReset)
+        XCTAssertNotNil(evaluator.evaluate(shortSnap, now: TestClock.now))
+        XCTAssertNotNil(evaluator.evaluate(longSnap, now: TestClock.now))
+        XCTAssertNil(evaluator.evaluate(shortSnap, now: TestClock.now))
+    }
+
     func testRelativeResetDriftWithinSixHourBucketDoesNotRealert() {
         var evaluator = QuotaAlertEvaluator()
         let first = evaluator.evaluate(snapshot(percent: 4, resetsAt: TestClock.date(secondsFromNow: 3600)), now: TestClock.now)

@@ -465,15 +465,17 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
         XCTAssertEqual(signApp.terminationStatus, 0)
     }
 
-    private func makeAdHocSwapFixture() async throws -> (root: URL, target: URL, incoming: URL) {
-        let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("DeckBarSwapCodeSignTest-\(UUID().uuidString)", isDirectory: true)
-        let target = root.appendingPathComponent("DeckBar.app", isDirectory: true)
-        let incoming = root.appendingPathComponent(".DeckBar.app.incoming.4242", isDirectory: true)
-        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    private static var cachedDummyBinaryURL: URL?
 
-        let sourceURL = root.appendingPathComponent("main.c")
-        let binaryURL = root.appendingPathComponent("DeckBarBin")
+    private func sharedDummyBinary() async throws -> URL {
+        let fm = FileManager.default
+        if let existing = Self.cachedDummyBinaryURL, fm.isExecutableFile(atPath: existing.path) {
+            return existing
+        }
+        let dir = fm.temporaryDirectory.appendingPathComponent("DeckBarSwapDummy-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let sourceURL = dir.appendingPathComponent("main.c")
+        let binaryURL = dir.appendingPathComponent("DeckBarBin")
         try "int main(void) { return 0; }\n".write(to: sourceURL, atomically: true, encoding: .utf8)
         let compile = try await MacCommandRunner.run(
             executablePath: "/usr/bin/clang",
@@ -481,6 +483,18 @@ final class MacUpdateSwapSecurityTests: XCTestCase {
             timeout: .seconds(30)
         )
         XCTAssertEqual(compile.terminationStatus, 0)
+        Self.cachedDummyBinaryURL = binaryURL
+        return binaryURL
+    }
+
+    private func makeAdHocSwapFixture() async throws -> (root: URL, target: URL, incoming: URL) {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("DeckBarSwapCodeSignTest-\(UUID().uuidString)", isDirectory: true)
+        let target = root.appendingPathComponent("DeckBar.app", isDirectory: true)
+        let incoming = root.appendingPathComponent(".DeckBar.app.incoming.4242", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let binaryURL = try await sharedDummyBinary()
 
         let plist = """
         <?xml version="1.0" encoding="UTF-8"?>

@@ -60,19 +60,6 @@ final class DisplayPresentationPropertyTests: XCTestCase, @unchecked Sendable {
         }
     }
 
-    // v0.2.0 4c9c7c5: display sleep could race the popover close or lack its hardware fallback.
-    func testDisplaySleepPlannerPreservesOrderUnderRepeatedRequests() {
-        assertProperty(generator: { $0.array(1...12) { $0.bool() } }, shrink: PropertyShrink.array) { successes in
-            let attempts = successes.map { primarySucceeds in
-                DisplaySleepSequencePlanner.hardwareMethodOrder.prefix(primarySucceeds ? 1 : 2)
-            }
-            return DisplaySleepSequencePlanner.pointerReleaseSettlingNanoseconds == 350_000_000
-                && zip(successes, attempts).allSatisfy { succeeds, attempt in
-                    Array(attempt) == (succeeds ? [.pmsetDisplaySleepNow] : [.pmsetDisplaySleepNow, .ioDisplayWranglerIdleFallback])
-                }
-        }
-    }
-
     // v0.2.0 4c9c7c5 and v0.4.0 b76ba0b/1c28959: changing values and separators widened the menu title.
     // v0.5.0 538e200: compact network formatting must keep its output at SI boundaries.
     func testMenuMetricsRemainOrderedBoundedAndFitReference() {

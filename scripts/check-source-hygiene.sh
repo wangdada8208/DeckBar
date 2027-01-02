@@ -15,7 +15,7 @@ fi
 #    (files whose first lines are conditional already-established split
 #    patterns, e.g. a protocol stub before the guard, keep working as long
 #    as no mac-only import precedes the guard).
-MAC_ONLY='AppKit|SwiftUI|IOKit|ServiceManagement|UserNotifications|SQLite3|Security|ApplicationServices|AVFoundation|AudioToolbox|Carbon\.HIToolbox|CoreAudio|CoreBluetooth|DiskArbitration|IOBluetooth|LocalAuthentication|Network|QuartzCore|ImageIO|CryptoKit'
+MAC_ONLY='AppKit|SwiftUI|IOKit|ServiceManagement|UserNotifications|SQLite3|Security|ApplicationServices|AVFoundation|AudioToolbox|Carbon\.HIToolbox|CoreAudio|CoreBluetooth|DiskArbitration|IOBluetooth|LocalAuthentication|Network|QuartzCore|ImageIO|CryptoKit|CoreGraphics|CoreServices|notify|Darwin|CoreFoundation|os'
 while IFS= read -r file; do
   guard_line=$(grep -n '^#if os(macOS)' "$file" | head -1 | cut -d: -f1 || true)
   while IFS= read -r import_line; do

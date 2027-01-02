@@ -22,7 +22,7 @@ public enum MacAppVersionInfo {
     }
 
     public static var semanticVersion: SemanticVersion {
-        SemanticVersion(parsing: shortVersion) ?? SemanticVersion(major: 0, minor: 9, patch: 0)
+        SemanticVersion(parsing: shortVersion) ?? SemanticVersion(major: 0, minor: 13, patch: 9)
     }
 
     public static var displayVersion: String {

@@ -1066,7 +1066,14 @@ final class PopoverActiveTabMountingTests: XCTestCase {
         window.contentView = hosting
         defer { window.close() }
 
-        func pumpLayout(until condition: () -> Bool = { false }) async throws {
+        func pumpLayout(turns: Int = 3) async throws {
+            for _ in 0..<turns {
+                hosting.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+
+        func pumpLayout(until condition: () -> Bool) async throws {
             for _ in 0..<20 {
                 hosting.layoutSubtreeIfNeeded()
                 if condition() { break }

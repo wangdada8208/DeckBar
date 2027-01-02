@@ -772,7 +772,7 @@ public enum ProcessSafetyPolicy {
         "com.apple.windowmanager",
         "com.apple.usernotificationcenter",
         "com.apple.suggestd",
-        "com.deckbar.app"
+        "com.wangdada8208.deckbar"
     ]
 
     /// Bundles that may run from a system-library path yet are ordinary

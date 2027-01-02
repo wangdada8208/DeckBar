@@ -9,7 +9,15 @@ final class MenuBarStatusView: NSView {
     private static let networkFont = NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .semibold)
     private static let icon = NSImage(systemSymbolName: DeckBarSymbols.appMenuBar, accessibilityDescription: "DeckBar")?
         .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
+    private static let labelAttributes: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: NSColor.secondaryLabelColor]
+    private static let valueInkAttributes: [NSAttributedString.Key: Any] = [.font: valueFont, .foregroundColor: NSColor.labelColor]
+    private static let valueMutedAttributes: [NSAttributedString.Key: Any] = [.font: valueFont, .foregroundColor: NSColor.secondaryLabelColor]
+    private static let valueOrangeAttributes: [NSAttributedString.Key: Any] = [.font: valueFont, .foregroundColor: NSColor.systemOrange]
+    private static let valueRedAttributes: [NSAttributedString.Key: Any] = [.font: valueFont, .foregroundColor: NSColor.systemRed]
+    private static let netInkAttributes: [NSAttributedString.Key: Any] = [.font: networkFont, .foregroundColor: NSColor.labelColor]
+    private static let netMutedAttributes: [NSAttributedString.Key: Any] = [.font: networkFont, .foregroundColor: NSColor.secondaryLabelColor]
 
+    private var tintedIcon: NSImage?
     private var snapshot: MenuBarVisualSnapshot?
     private(set) var moduleFrames: [(metric: MenuBarMetric, rect: NSRect)] = []
     private(set) var preferredWidth: CGFloat = 34
@@ -42,22 +50,29 @@ final class MenuBarStatusView: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        tintedIcon = nil
         needsDisplay = true
+    }
+
+    private func resolvedTintedIcon(_ icon: NSImage) -> NSImage {
+        if let tintedIcon { return tintedIcon }
+        let symbol = NSImage(size: icon.size, flipped: false) { rect in
+            icon.draw(in: rect)
+            NSColor.labelColor.setFill()
+            rect.fill(using: .sourceIn)
+            return true
+        }
+        tintedIcon = symbol
+        return symbol
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let snapshot else { return }
-        let ink = NSColor.labelColor
         let muted = NSColor.secondaryLabelColor
         let midY = (bounds.midY * 2).rounded() / 2
 
         if snapshot.showsIcon, let icon = Self.icon {
-            let symbol = NSImage(size: icon.size, flipped: false) { rect in
-                icon.draw(in: rect)
-                NSColor.labelColor.setFill()
-                rect.fill(using: .sourceIn)
-                return true
-            }
+            let symbol = resolvedTintedIcon(icon)
             let centerX = moduleFrames.isEmpty ? bounds.midX : 11
             symbol.draw(at: NSPoint(x: (centerX - icon.size.width / 2).rounded(),
                                     y: (midY - icon.size.height / 2).rounded()), from: .zero, operation: .sourceOver, fraction: 1)
@@ -76,16 +91,16 @@ final class MenuBarStatusView: NSView {
                 load("MEM", snapshot.memory, amber: 80, x: x, midY: midY)
             case .network:
                 func drawRate(_ arrow: String, _ rate: MenuBarSummaryFormatter.NetworkRate?, y: CGFloat) {
-                    let color = rate?.isZero == false ? ink : muted
-                    text(arrow, font: Self.networkFont, color: color, x: x + 1, y: y)
-                    text(rate?.description ?? "—", font: Self.networkFont, color: color, x: rect.maxX - 2, y: y, rightAligned: true)
+                    let attrs = rate?.isZero == false ? Self.netInkAttributes : Self.netMutedAttributes
+                    text(arrow, attributes: attrs, x: x + 1, y: y)
+                    text(rate?.description ?? "—", attributes: attrs, x: rect.maxX - 2, y: y, rightAligned: true)
                 }
                 drawRate("↑", snapshot.upload, y: midY)
                 drawRate("↓", snapshot.download, y: midY - 9)
             case .temperature:
-                text("TMP", font: Self.labelFont, color: muted, x: x + 2, y: midY + 1)
-                text(snapshot.temperature.map { "\($0)°" } ?? "—", font: Self.valueFont,
-                     color: warningColor(snapshot.temperature, amber: 75, red: 88), x: x + 2, y: midY - 10)
+                text("TMP", attributes: Self.labelAttributes, x: x + 2, y: midY + 1)
+                text(snapshot.temperature.map { "\($0)°" } ?? "—",
+                     attributes: valueAttributes(snapshot.temperature, amber: 75, red: 88), x: x + 2, y: midY - 10)
             case .quota:
                 let percent = snapshot.quota
                 let color = percent.map { $0 <= 5 ? NSColor.systemRed : $0 <= 20 ? .systemOrange : .systemTeal } ?? muted
@@ -103,8 +118,8 @@ final class MenuBarStatusView: NSView {
                     color.setStroke()
                     arc.stroke()
                 }
-                text("AI", font: Self.labelFont, color: muted, x: x + 16, y: midY + 1)
-                text(percentText(percent), font: Self.valueFont, color: ink, x: x + 16, y: midY - 10)
+                text("AI", attributes: Self.labelAttributes, x: x + 16, y: midY + 1)
+                text(percentText(percent), attributes: Self.valueInkAttributes, x: x + 16, y: midY - 10)
             }
         }
     }
@@ -120,8 +135,15 @@ final class MenuBarStatusView: NSView {
             fill.size.height *= CGFloat(value) / 100
             NSBezierPath(roundedRect: fill, xRadius: 1.25, yRadius: min(1.25, fill.height / 2)).fill()
         }
-        text(label, font: Self.labelFont, color: .secondaryLabelColor, x: x + 6, y: midY + 1)
-        text(percentText(value), font: Self.valueFont, color: color, x: x + 6, y: midY - 10)
+        text(label, attributes: Self.labelAttributes, x: x + 6, y: midY + 1)
+        text(percentText(value), attributes: valueAttributes(value, amber: amber, red: 90), x: x + 6, y: midY - 10)
+    }
+
+    private func valueAttributes(_ value: Int?, amber: Int, red: Int) -> [NSAttributedString.Key: Any] {
+        guard let value else { return Self.valueMutedAttributes }
+        if value >= red { return Self.valueRedAttributes }
+        if value >= amber { return Self.valueOrangeAttributes }
+        return Self.valueInkAttributes
     }
 
     private func warningColor(_ value: Int?, amber: Int, red: Int) -> NSColor {
@@ -135,8 +157,7 @@ final class MenuBarStatusView: NSView {
         value.map { "\($0)%" } ?? "—"
     }
 
-    private func text(_ value: String, font: NSFont, color: NSColor, x: CGFloat, y: CGFloat, rightAligned: Bool = false) {
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+    private func text(_ value: String, attributes: [NSAttributedString.Key: Any], x: CGFloat, y: CGFloat, rightAligned: Bool = false) {
         let left = rightAligned ? x - value.size(withAttributes: attributes).width : x
         value.draw(at: NSPoint(x: left, y: y), withAttributes: attributes)
     }

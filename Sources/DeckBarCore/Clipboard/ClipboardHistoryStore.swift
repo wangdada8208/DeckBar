@@ -209,27 +209,37 @@ public enum ClipboardHistoryPersistence {
         try JSONDecoder().decode([ClipboardEntry].self, from: data)
     }
 
-    public static func quarantinedURL(for fileURL: URL, now: Date = Date()) -> URL {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        return URL(fileURLWithPath: fileURL.path + ".corrupt." + formatter.string(from: now))
+    private final class LockedQuarantineFormatter: @unchecked Sendable {
+        private let lock = NSLock()
+        private let formatter: DateFormatter = {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = "yyyyMMdd-HHmmss"
+            return formatter
+        }()
+
+        func string(from date: Date) -> String {
+            lock.lock()
+            defer { lock.unlock() }
+            return formatter.string(from: date)
+        }
     }
 
-    /// Moves a corrupt history file aside to `<name>.corrupt.<timestamp>`.
-    /// Returns the backup URL, or nil when there is nothing to move or the
-    /// move failed.
+    private static let quarantineFormatter = LockedQuarantineFormatter()
+
+    public static func quarantinedURL(for fileURL: URL, now: Date = Date()) -> URL {
+        URL(fileURLWithPath: fileURL.path + ".corrupt." + quarantineFormatter.string(from: now))
+    }
+
     @discardableResult
     public static func moveCorruptHistoryAside(at fileURL: URL, now: Date = Date()) -> URL? {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
-        // Same-second repeat corruption must not lose the backup: if the
-        // timestamped target already exists (a backup from an earlier
-        // corruption in the same second), suffix -2, -3, ... until free.
-        var candidate = quarantinedURL(for: fileURL, now: now)
+        let basePath = quarantinedURL(for: fileURL, now: now).path
+        var candidate = URL(fileURLWithPath: basePath)
         var suffix = 2
         while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = URL(fileURLWithPath: quarantinedURL(for: fileURL, now: now).path + "-\(suffix)")
+            candidate = URL(fileURLWithPath: basePath + "-\(suffix)")
             suffix += 1
         }
         do {

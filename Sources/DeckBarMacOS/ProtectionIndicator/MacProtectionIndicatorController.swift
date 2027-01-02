@@ -215,7 +215,6 @@ private enum VisibilityHostScope: CaseIterable {
 }
 
 private final class ProtectionIndicatorSystemBridge: @unchecked Sendable {
-    private typealias GetHiddenFn = @convention(c) (CFString) -> Bool
     private typealias SetHiddenFn = @convention(c) (CFString, Bool) -> Bool
 
     private static let probeKey = "DeckBarProtectionIndicatorAccessProbe"
@@ -223,8 +222,6 @@ private final class ProtectionIndicatorSystemBridge: @unchecked Sendable {
     private static let cycleSettleSeconds: TimeInterval = 0.04
     private static let writeVerifyDelaysMs = [0, 50, 100, 200, 400, 800, 1000]
 
-    private let libHandle: UnsafeMutableRawPointer?
-    private let getHiddenFn: GetHiddenFn?
     private let setHiddenFn: SetHiddenFn?
     private let probeCache = OSAllocatedUnfairLock<(writable: Bool, checkedAt: Date)?>(initialState: nil)
 
@@ -264,8 +261,6 @@ private final class ProtectionIndicatorSystemBridge: @unchecked Sendable {
             defaults: defaults
         )
         let handle = PrivateFramework.openOnce([ProtectionIndicatorConstants.liveAccessibilityDylibPath])
-        libHandle = handle
-        getHiddenFn = PrivateFramework.symbol(ProtectionIndicatorConstants.getLiveActivityHiddenSymbol, from: handle)
         setHiddenFn = PrivateFramework.symbol(ProtectionIndicatorConstants.setLiveActivityHiddenSymbol, from: handle)
     }
 

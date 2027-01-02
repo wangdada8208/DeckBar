@@ -152,22 +152,8 @@ final class UsbCInspectorServiceTests: XCTestCase {
         }
         XCTAssertLessThan(Date().timeIntervalSince(startedAt), 1)
     }
-}
 
-private struct StaticUsbCBackend: UsbCBackend {
-    let input: UsbCInspectionInput
-
-    var hardwareEvents: AsyncStream<UsbCHardwareEvent> {
-        AsyncStream { continuation in
-            continuation.finish()
-        }
-    }
-
-    func collectSnapshot() async throws -> UsbCInspectionInput {
-        input
-    }
     func testHubDownstreamSlowSSDIsNotSwallowedByHubSpeed() {
-        // P1-4 回归：Hub 5Gbps 时下游 480Mbps SSD 必须以其速率触发警告，不能静音。
         let input = UsbCInspectionInput(
             usbDevices: [
                 UsbCUSBDeviceRecord(name: "USB3.0 Hub", locationID: "0x02100000", physicalPortKey: "port-1", depth: 0, speedMbps: 5_000, childDeviceNames: ["Samsung Portable SSD T7"], isHub: true),
@@ -182,7 +168,6 @@ private struct StaticUsbCBackend: UsbCBackend {
     }
 
     func testPowerAdapterTripleIsNotMixedAcrossSources() {
-        // P1-8 回归：65W(20V/3.25A) 与 100W(20V/5A) 不得拼成 100W/20V/3.25A。
         let merged = UsbCInspectorService.richerPowerAdapter(
             UsbCPowerAdapterInfo(watts: 65, voltageVolts: 20, currentAmps: 3.25, physicalPortKey: "port-1", source: "ioreg"),
             UsbCPowerAdapterInfo(watts: 100, voltageVolts: 20, currentAmps: 5, physicalPortKey: "port-1", source: "system_profiler")
@@ -193,7 +178,6 @@ private struct StaticUsbCBackend: UsbCBackend {
     }
 
     func testNoEvidenceDoesNotInventUSB4Or40GbpsCapability() {
-        // P1-5 回归：普通 20G USB 设备不得自动获得 USB4 标签；无 TB 记录不得造 40G 能力。
         let input = UsbCInspectionInput(
             usbDevices: [UsbCUSBDeviceRecord(name: "USB 3.2 Drive", physicalPortKey: "port-1", speedMbps: 20_000)]
         )
@@ -203,7 +187,6 @@ private struct StaticUsbCBackend: UsbCBackend {
     }
 
     func testDisconnectedThunderboltPlusIsolatedPowerDoesNotFakeConnected() {
-        // P2-6 回归：TB 明确 disconnected 时孤立电源记录不单独证明已连接。
         let input = UsbCInspectionInput(
             thunderboltPorts: [UsbCThunderboltPortRecord(receptacleID: "1", linkStatus: "disconnected")],
             powerAdapters: [UsbCPowerAdapterInfo(watts: 96, voltageVolts: 20, currentAmps: 4.8, physicalPortKey: "port-1", source: "system_profiler")]
@@ -214,14 +197,26 @@ private struct StaticUsbCBackend: UsbCBackend {
     }
 
     func testSetupAndGroupStatusesAreNotConnectedAndTb50IsNotTB5() {
-        // P1-9 回归：子串污染不得判已连接/高代际。
         XCTAssertFalse(UsbCThunderboltPortRecord.inferConnected(linkStatus: "setup", deviceName: nil))
         XCTAssertFalse(UsbCThunderboltPortRecord.inferConnected(linkStatus: "group", deviceName: nil))
         XCTAssertTrue(UsbCThunderboltPortRecord.inferConnected(linkStatus: "link up", deviceName: nil))
         XCTAssertNil(UsbCValueExtractor.inferThunderboltGeneration(strings: ["tb50"]))
         XCTAssertEqual(UsbCValueExtractor.inferThunderboltGeneration(strings: ["TB3 port", "TB5 adapter"]), 5)
     }
+}
 
+private struct StaticUsbCBackend: UsbCBackend {
+    let input: UsbCInspectionInput
+
+    var hardwareEvents: AsyncStream<UsbCHardwareEvent> {
+        AsyncStream { continuation in
+            continuation.finish()
+        }
+    }
+
+    func collectSnapshot() async throws -> UsbCInspectionInput {
+        input
+    }
 }
 
 private struct HangingUsbCBackend: UsbCBackend {

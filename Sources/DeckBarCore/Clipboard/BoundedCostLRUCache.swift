@@ -50,10 +50,15 @@ public struct BoundedCostLRUCache<Key: Hashable, Value> {
         totalCost += normalizedCost
 
         while storage.count > maxEntries || totalCost > maxTotalCost {
-            guard let lruKey = storage
-                .filter({ $0.key != key })
-                .min(by: { $0.value.lastAccessOrder < $1.value.lastAccessOrder })?
-                .key else {
+            var oldestKey: Key?
+            var oldestOrder: UInt64 = .max
+            for (candidateKey, candidateEntry) in storage where candidateKey != key {
+                if oldestKey == nil || candidateEntry.lastAccessOrder < oldestOrder {
+                    oldestKey = candidateKey
+                    oldestOrder = candidateEntry.lastAccessOrder
+                }
+            }
+            guard let lruKey = oldestKey else {
                 break
             }
             if let removed = storage.removeValue(forKey: lruKey) {

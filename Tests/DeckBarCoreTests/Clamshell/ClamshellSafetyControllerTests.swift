@@ -122,13 +122,6 @@ final class ClamshellSafetyControllerTests: XCTestCase {
         XCTAssertTrue(decision.armingAllowed)
     }
 
-    func testHelperStatusCasesRemainAligned() {
-        XCTAssertEqual(ClamshellHelperStatus.notInstalled, .notInstalled)
-        XCTAssertEqual(ClamshellHelperStatus.needsApproval, .needsApproval)
-        XCTAssertEqual(ClamshellHelperStatus.ready, .ready)
-        XCTAssertEqual(ClamshellHelperStatus.unavailable("x"), .unavailable("x"))
-    }
-
     private func input(
         requestedEnabled: Bool,
         currentlyArmed: Bool,

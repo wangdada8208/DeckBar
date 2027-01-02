@@ -47,6 +47,12 @@ final class UsbCIORegistryParserTests: XCTestCase {
         XCTAssertEqual(phy.physicalPortKey, "port-1")
     }
 
+    func testPhysicalPortKeyTrailingPortNumberMatchesPortToken() {
+        XCTAssertEqual(UsbCPhysicalPortKey.normalize(rawValue: "dp1-port-2"), "port-2")
+        XCTAssertEqual(UsbCPhysicalPortKey.normalize(rawValue: "typecphy@0 port 2"), "port-2")
+        XCTAssertEqual(UsbCPhysicalPortKey.normalize(rawValue: "port-1-report"), "port-1")
+    }
+
     func testParsesThunderboltPort() throws {
         let input = try parseIORegistryFixture()
         let port = try XCTUnwrap(input.thunderboltPorts.first { $0.receptacleID == "2" })

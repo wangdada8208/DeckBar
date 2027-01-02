@@ -41,8 +41,7 @@ if [[ "${DECKBAR_OFFICIAL_DISTRIBUTION:-0}" == "1" || "$SIGN_IDENTITY" == Develo
   echo "Building with DECKBAR_OFFICIAL_DISTRIBUTION enabled (source-build license bypass compiled out)"
 fi
 
-swift build -c release ${SWIFT_BUILD_ARGS[@]+"${SWIFT_BUILD_ARGS[@]}"} --product DeckBar
-swift build -c release ${SWIFT_BUILD_ARGS[@]+"${SWIFT_BUILD_ARGS[@]}"} --product DeckBarPowerHelper
+swift build -c release ${SWIFT_BUILD_ARGS[@]+"${SWIFT_BUILD_ARGS[@]}"}
 BIN_DIR="$(swift build -c release ${SWIFT_BUILD_ARGS[@]+"${SWIFT_BUILD_ARGS[@]}"} --show-bin-path)"
 EXECUTABLE="$BIN_DIR/DeckBar"
 

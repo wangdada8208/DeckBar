@@ -28,21 +28,29 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
     private let openCommand: String
     private let replacementExecutable: URL?
     private let signaturePolicy: CodeSignaturePolicy
+    private let settleDelaySeconds: Int
+    private let backupCleanupDelaySeconds: Int
 
     public init() {
         openCommand = "/usr/bin/open -n"
         replacementExecutable = Bundle.main.executableURL
         signaturePolicy = .strictDeveloperID()
+        settleDelaySeconds = 3
+        backupCleanupDelaySeconds = 2
     }
 
     init(
         openCommandForTesting: String,
         replacementExecutable: URL,
-        signaturePolicy: CodeSignaturePolicy = .strictDeveloperID()
+        signaturePolicy: CodeSignaturePolicy = .strictDeveloperID(),
+        settleDelaySeconds: Int = 3,
+        backupCleanupDelaySeconds: Int = 2
     ) {
         openCommand = openCommandForTesting
         self.replacementExecutable = replacementExecutable
         self.signaturePolicy = signaturePolicy
+        self.settleDelaySeconds = settleDelaySeconds
+        self.backupCleanupDelaySeconds = backupCleanupDelaySeconds
     }
 
     public func verifyAndStage(update: AvailableUpdate, archiveURL: URL, expectedSHA256: String) async throws -> UpdateStagedInstallation {
@@ -156,7 +164,11 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
             )
 
             let scriptURL = stagedInstallation.stagingDirectoryURL.appendingPathComponent("install-update.sh")
-            try Self.replacementShellScript(openCommand: openCommand).write(to: scriptURL, atomically: true, encoding: .utf8)
+            try Self.replacementShellScript(
+                openCommand: openCommand,
+                settleDelaySeconds: settleDelaySeconds,
+                backupCleanupDelaySeconds: backupCleanupDelaySeconds
+            ).write(to: scriptURL, atomically: true, encoding: .utf8)
             try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
 
             try spawnReplacementHelper(scriptURL: scriptURL, executable: replacementExecutable, plan: plan, stagedInstallation: stagedInstallation)
@@ -168,8 +180,15 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         }
     }
 
-    static func replacementShellScript(openCommand: String = "/usr/bin/open -n", simulateIncomingRemovalForRollbackTest: Bool = false) -> String {
+    static func replacementShellScript(
+        openCommand: String = "/usr/bin/open -n",
+        simulateIncomingRemovalForRollbackTest: Bool = false,
+        settleDelaySeconds: Int = 3,
+        backupCleanupDelaySeconds: Int = 2
+    ) -> String {
         let removeIncoming = simulateIncomingRemovalForRollbackTest ? #"rm -rf "$incoming_app" || exit 1"# : ""
+        let settleSleep = settleDelaySeconds > 0 ? "sleep \(settleDelaySeconds)" : ":"
+        let cleanupSleep = backupCleanupDelaySeconds > 0 ? "sleep \(backupCleanupDelaySeconds)" : ":"
         // Args: $1 pid  $2 target  $3 incoming  $4 backup  $5 archive  $6 staging  $7 executable
         // Legacy 6-arg calls (tests written before backup arg) are tolerated:
         // backup empty/non-matching falls back to "no backup" behaviour.
@@ -236,12 +255,9 @@ public struct MacUpdateInstallerBackend: UpdateInstallerBackend {
         fi
         echo "[deckbar-updater] swap ok; old app now at $incoming_app (backup=$have_backup)"
         \(openCommand) "$target_app" >/dev/null 2>&1 &
-        sleep 3
+        \(settleSleep)
         if [ "$have_backup" = "1" ]; then
-          # The old app is in incoming_app after swap (or backup_app if we took
-          # the move-aside path). Give the new instance a moment, then clean
-          # both leftovers; a surviving DeckBar process is the success signal.
-          sleep 2
+          \(cleanupSleep)
           if kill -0 "$pid" 2>/dev/null; then
             echo "[deckbar-updater] old pid still alive unexpectedly; leaving backup for inspection"
           else

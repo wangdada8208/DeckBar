@@ -94,6 +94,7 @@ public actor DeckBarCoordinator {
             state.displayError = nil
             try await applyBuiltInPanelPolicy()
         } catch {
+            guard generation == displayRefreshGeneration else { return state.displays }
             state.displayError = DeckBarErrorFormatter.message(for: error, domain: .display)
         }
         return state.displays
@@ -200,15 +201,20 @@ public actor DeckBarCoordinator {
     }
 
 
-    /// Single-flight refresh: a caller arriving while a refresh is running
-    /// awaits it, then runs its own pass (never returns the cached result).
+    private var refreshTaskTokens: [String: UUID] = [:]
+
     private func runSingleFlightRefresh(key: String, work: @escaping () async -> Void) async {
-        if let task = refreshTasks[key] { await task.value }
+        while let task = refreshTasks[key] { await task.value }
+        let token = UUID()
         let task = Task {
             await work()
-            refreshTasks[key] = nil
+            if refreshTaskTokens[key] == token {
+                refreshTasks[key] = nil
+                refreshTaskTokens[key] = nil
+            }
         }
         refreshTasks[key] = task
+        refreshTaskTokens[key] = token
         await task.value
     }
 
@@ -752,7 +758,16 @@ public actor DeckBarCoordinator {
                 state.quotaAlerts.append(alert)
             }
         }
+        if state.quotaAlerts.count > 50 {
+            state.quotaAlerts.removeFirst(state.quotaAlerts.count - 50)
+        }
         return snapshots
+    }
+
+    public func drainQuotaAlerts() -> [QuotaAlert] {
+        let alerts = state.quotaAlerts
+        state.quotaAlerts.removeAll(keepingCapacity: false)
+        return alerts
     }
 
     public func setSleepKeepMode(_ mode: SleepKeepMode) async throws {

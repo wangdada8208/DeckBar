@@ -131,12 +131,6 @@ public enum UsbCBottleneckAnalyzer {
         let hasCapabilityEvidence = capability != nil && capability! >= 10_000
         // 无端口能力证据时，480Mbps 本身对带宽敏感设备已是足够证据；5Gbps 档无证据则不猜测。
         guard hasCapabilityEvidence || negotiatedSpeed <= 480 else {
-            if negotiatedSpeed <= 5_000, capability != nil, capability! >= 20_000, (effectiveKind == .externalStorage || effectiveKind == .dock) {
-                return (
-                    "高速接口当前仅协商 \(UsbCSpeedParser.displaySpeed(negotiatedSpeed) ?? "\(negotiatedSpeed) Mbps")。这可能是设备本身上限，也可能是线材、硬盘盒或扩展坞链路限制；仅表示当前协商规格。",
-                    .warning
-                )
-            }
             return nil
         }
 
