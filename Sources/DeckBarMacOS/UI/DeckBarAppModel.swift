@@ -1052,6 +1052,7 @@ final class DeckBarAppModel {
         let decision = LaunchAtLoginPolicy.firstLaunchDecision(
             isPackagedAppEnvironment: isPackagedAppEnvironment,
             defaultAlreadyApplied: userDefaults.bool(forKey: LaunchAtLoginPolicy.defaultAppliedKey),
+            hasCompletedOnboarding: hasCompletedOnboarding,
             isCurrentlyEnabled: launchAtLoginController.isEnabled
         )
         switch decision {

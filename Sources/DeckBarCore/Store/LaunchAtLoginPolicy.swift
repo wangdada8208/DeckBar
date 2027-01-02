@@ -38,11 +38,12 @@ public enum LaunchAtLoginPolicy {
     public static func firstLaunchDecision(
         isPackagedAppEnvironment: Bool,
         defaultAlreadyApplied: Bool,
+        hasCompletedOnboarding: Bool,
         isCurrentlyEnabled: Bool
     ) -> LaunchAtLoginFirstLaunchDecision {
         guard isPackagedAppEnvironment, !defaultAlreadyApplied else {
             return .skip
         }
-        return isCurrentlyEnabled ? .markAppliedOnly : .registerAndMarkApplied
+        return (isCurrentlyEnabled || hasCompletedOnboarding) ? .markAppliedOnly : .registerAndMarkApplied
     }
 }

@@ -84,6 +84,16 @@ final class DefaultLaunchAndSilentUpdateTests: XCTestCase, @unchecked Sendable {
             LaunchAtLoginPolicy.firstLaunchDecision(
                 isPackagedAppEnvironment: false,
                 defaultAlreadyApplied: false,
+                hasCompletedOnboarding: false,
+                isCurrentlyEnabled: false
+            ),
+            .skip
+        )
+        XCTAssertEqual(
+            LaunchAtLoginPolicy.firstLaunchDecision(
+                isPackagedAppEnvironment: false,
+                defaultAlreadyApplied: false,
+                hasCompletedOnboarding: true,
                 isCurrentlyEnabled: false
             ),
             .skip
@@ -92,6 +102,7 @@ final class DefaultLaunchAndSilentUpdateTests: XCTestCase, @unchecked Sendable {
             LaunchAtLoginPolicy.firstLaunchDecision(
                 isPackagedAppEnvironment: true,
                 defaultAlreadyApplied: true,
+                hasCompletedOnboarding: false,
                 isCurrentlyEnabled: false
             ),
             .skip
@@ -100,6 +111,16 @@ final class DefaultLaunchAndSilentUpdateTests: XCTestCase, @unchecked Sendable {
             LaunchAtLoginPolicy.firstLaunchDecision(
                 isPackagedAppEnvironment: true,
                 defaultAlreadyApplied: false,
+                hasCompletedOnboarding: true,
+                isCurrentlyEnabled: false
+            ),
+            .markAppliedOnly
+        )
+        XCTAssertEqual(
+            LaunchAtLoginPolicy.firstLaunchDecision(
+                isPackagedAppEnvironment: true,
+                defaultAlreadyApplied: false,
+                hasCompletedOnboarding: false,
                 isCurrentlyEnabled: true
             ),
             .markAppliedOnly
@@ -108,6 +129,7 @@ final class DefaultLaunchAndSilentUpdateTests: XCTestCase, @unchecked Sendable {
             LaunchAtLoginPolicy.firstLaunchDecision(
                 isPackagedAppEnvironment: true,
                 defaultAlreadyApplied: false,
+                hasCompletedOnboarding: false,
                 isCurrentlyEnabled: false
             ),
             .registerAndMarkApplied
@@ -684,6 +706,35 @@ final class MacDefaultLaunchAndSilentUpdateTests: XCTestCase {
         defer { model.stop() }
 
         XCTAssertTrue(model.launchAtLogin)
+        XCTAssertEqual(controller.registerCount, 0)
+        XCTAssertTrue(defaults.bool(forKey: LaunchAtLoginPolicy.defaultAppliedKey))
+    }
+
+    @MainActor
+    func testUpgradeFromExistingInstallMarksAppliedWithoutRegisteringLaunchAtLogin() throws {
+        let (defaults, suiteName) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(true, forKey: "app.hasCompletedOnboarding")
+
+        let controller = FakeLaunchAtLoginController(enabled: false)
+        let quotaHub = AgentQuotaHub(providers: [])
+        let model = DeckBarAppModel(
+            coordinator: DeckBarCoordinator(
+                displayBackend: MockDisplayBackend(displays: []),
+                telemetryBackend: MockTelemetryBackend(snapshot: makeSnapshot()),
+                powerBackend: MockPowerBackend(battery: BatteryStatus(percentage: BatteryPercentage(clamping: 80), isCharging: false, isOnACPower: true)),
+                agentQuotaHub: quotaHub
+            ),
+            agentQuotaHub: quotaHub,
+            quotaNotifier: MacSilentQuotaNotifier(),
+            launchAtLoginController: controller,
+            isPackagedAppEnvironment: true,
+            userDefaults: defaults
+        )
+        model.start()
+        defer { model.stop() }
+
+        XCTAssertFalse(model.launchAtLogin)
         XCTAssertEqual(controller.registerCount, 0)
         XCTAssertTrue(defaults.bool(forKey: LaunchAtLoginPolicy.defaultAppliedKey))
     }
