@@ -23,34 +23,38 @@ final class MenuBarController: NSObject {
     let statusItem: NSStatusItem
     private let popover: NSPopover
     private let statusView = MenuBarStatusView(frame: .zero)
+    private let popoverUnloadDelay: Duration
+    private var popoverUnloadTask: Task<Void, Never>?
     private var pinnedModules: (metrics: Set<MenuBarMetric>, showsIcon: Bool)?
     private var localClickMonitor: Any?
     private var globalClickMonitor: Any?
 
-    init(model: DeckBarAppModel) {
+    var isPopoverContentLoaded: Bool {
+        popover.contentViewController != nil
+    }
+
+    var hasPendingPopoverUnload: Bool {
+        popoverUnloadTask != nil
+    }
+
+    var popoverContentControllerIdentifier: ObjectIdentifier? {
+        popover.contentViewController.map(ObjectIdentifier.init)
+    }
+
+    init(model: DeckBarAppModel, popoverUnloadDelay: Duration = .seconds(4)) {
         self.model = model
+        self.popoverUnloadDelay = popoverUnloadDelay
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         popover = NSPopover()
         super.init()
 
-        popover.contentSize = NSSize(width: DeckBarTheme.windowWidth, height: DeckBarTheme.defaultWindowHeight)
+        popover.contentSize = NSSize(width: DeckBarTheme.windowWidth, height: model.preferredPopoverHeight)
         // `.transient` does not reliably close on clicks on non-activating
         // surfaces such as the desktop, an empty menu bar, another menu-bar
         // panel or another screen. The monitors below own that dismissal.
         popover.behavior = .applicationDefined
         popover.delegate = self
         popover.animates = false
-
-        let rootView = DeckBarPopoverView(model: model) { [weak self] preferredHeight in
-            Task { @MainActor in
-                self?.updatePopoverHeight(preferredHeight)
-            }
-        }
-        let hostingController = NSHostingController(rootView: rootView)
-        hostingController.sizingOptions = []
-        popover.contentViewController = hostingController
-        hostingController.view.frame.size = popover.contentSize
-        hostingController.view.layoutSubtreeIfNeeded()
 
         if let button = statusItem.button {
             configureStatusButton(button)
@@ -126,15 +130,63 @@ final class MenuBarController: NSObject {
         }
     }
 
+    private func cancelPendingPopoverUnload() {
+        popoverUnloadTask?.cancel()
+        popoverUnloadTask = nil
+    }
+
+    private func ensurePopoverContentLoaded() {
+        cancelPendingPopoverUnload()
+        guard popover.contentViewController == nil else { return }
+        popover.contentSize = NSSize(width: DeckBarTheme.windowWidth, height: model.preferredPopoverHeight)
+        let rootView = DeckBarPopoverView(model: model) { [weak self] preferredHeight in
+            Task { @MainActor in
+                self?.updatePopoverHeight(preferredHeight)
+            }
+        }
+        let hostingController = NSHostingController(rootView: rootView)
+        hostingController.sizingOptions = []
+        popover.contentViewController = hostingController
+        hostingController.view.frame.size = popover.contentSize
+        hostingController.view.layoutSubtreeIfNeeded()
+    }
+
+    private func schedulePopoverUnload() {
+        cancelPendingPopoverUnload()
+        guard popover.contentViewController != nil else { return }
+        let delay = popoverUnloadDelay
+        popoverUnloadTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: delay)
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled, !self.popover.isShown, !self.model.isPopoverOpen else {
+                return
+            }
+            self.unloadPopoverContent()
+        }
+    }
+
+    private func unloadPopoverContent() {
+        cancelPendingPopoverUnload()
+        guard !popover.isShown, !model.isPopoverOpen else { return }
+        popover.contentViewController = nil
+        model.didUnloadPopoverContent()
+    }
+
     private func closePopover() {
         guard popover.isShown else { return }
         popover.performClose(nil)
     }
 
     func forceClosePopover() {
-        guard popover.isShown else { return }
-        popover.animates = false
-        popover.close()
+        cancelPendingPopoverUnload()
+        if popover.isShown {
+            popover.animates = false
+            popover.close()
+        }
+        popover.contentViewController = nil
     }
 
     func pinModulesBeforeShow() {
@@ -147,6 +199,7 @@ final class MenuBarController: NSObject {
     private func openPopover() {
         guard let button = statusItem.button else { return }
         if !popover.isShown {
+            ensurePopoverContentLoaded()
             pinModulesBeforeShow()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
@@ -158,6 +211,7 @@ final class MenuBarController: NSObject {
         if popover.isShown {
             closePopover()
         } else {
+            ensurePopoverContentLoaded()
             pinModulesBeforeShow()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             NSApp.activate()
@@ -266,6 +320,7 @@ final class MenuBarController: NSObject {
 
 extension MenuBarController: NSPopoverDelegate {
     func popoverWillShow(_ notification: Notification) {
+        ensurePopoverContentLoaded()
         pinnedModules = (configuredMetrics, model.menuBarShowsIcon)
         installOutsideClickMonitors()
         model.setPopoverVisible(true)
@@ -276,6 +331,7 @@ extension MenuBarController: NSPopoverDelegate {
         pinnedModules = nil
         model.setPopoverVisible(false)
         updateStatusItem()
+        schedulePopoverUnload()
     }
 }
 #endif

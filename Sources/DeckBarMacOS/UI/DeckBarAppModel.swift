@@ -72,8 +72,18 @@ final class DeckBarAppModel {
     var hasCompletedOnboarding: Bool {
         didSet {
             UserDefaults.standard.set(hasCompletedOnboarding, forKey: "app.hasCompletedOnboarding")
+            onboardingStep = 0
+            if hasCompletedOnboarding, popoverSurface == .onboarding {
+                setPopoverSurface(.main)
+            }
         }
     }
+    private(set) var popoverSurface: DeckBarPopoverSurfaceKind
+    private(set) var popoverSelectedTab: DeckBarPopoverTabKind = .display
+    var activeQuickPanel: DeckBarQuickPanelKind = .none
+    var popoverQuickPanelHeights: [DeckBarQuickPanelKind: CGFloat] = [:]
+    var onboardingStep: Int = 0
+    @ObservationIgnored let clipboardThumbnailCache = MacClipboardThumbnailCache()
 
     var onRequestClosePopover: (() -> Void)?
     var onForceClosePopoverForTermination: (() -> Void)?
@@ -94,10 +104,11 @@ final class DeckBarAppModel {
     private var powerSourceMonitor: MacPowerSourceMonitor?
     private var lifecycleObservers: [(NotificationCenter, NSObjectProtocol)] = []
     private var isRunning = false
-    private var systemSleeping = false
-    private var screenSleeping = false
-    private var sessionInactive = false
-    private var samplingSuspended: Bool { systemSleeping || screenSleeping }
+    private var suspension = RuntimeSuspensionState()
+    private var samplingSuspended: Bool { suspension.isDisplayInactive }
+    var isSamplingSuspended: Bool { samplingSuspended }
+    var activePollingJobs: Set<MacPollingScheduler.Job> { polling.scheduledJobs }
+    func pollingTolerance(for job: MacPollingScheduler.Job) -> Duration? { polling.tolerance(for: job) }
     private var reducedSampling: Bool {
         let process = ProcessInfo.processInfo
         return process.isLowPowerModeEnabled || process.thermalState == .serious || process.thermalState == .critical
@@ -178,8 +189,13 @@ final class DeckBarAppModel {
 
     func deactivateProLicense() {
         licenseController.deactivate()
-        if !isFeatureUnlocked(.agentQuota), displayedTab == .quota {
-            displayedTab = .display
+        if !isFeatureUnlocked(.agentQuota) {
+            if displayedTab == .quota {
+                displayedTab = .display
+            }
+            if popoverSelectedTab == .quota {
+                popoverSelectedTab = .display
+            }
         }
         applyMouseScrollConfiguration()
         onMenuBarChange?()
@@ -193,6 +209,43 @@ final class DeckBarAppModel {
 
     func requestOpenSettings() {
         openSettingsRequestID &+= 1
+        setPopoverSurface(.settings)
+    }
+
+    var preferredPopoverHeight: CGFloat {
+        switch popoverSurface {
+        case .onboarding: return 500
+        case .settings: return DeckBarTheme.maximumWindowHeight
+        case .processDrilldown: return DeckBarTheme.defaultWindowHeight
+        case .main:
+            let expansion = activeQuickPanel == .none ? 0 : popoverQuickPanelHeights[activeQuickPanel, default: 0]
+            return min(DeckBarTheme.maximumWindowHeight, DeckBarTheme.defaultWindowHeight + expansion)
+        }
+    }
+
+    func setPopoverSurface(_ surface: DeckBarPopoverSurfaceKind) {
+        guard popoverSurface != surface else { return }
+        popoverSurface = surface
+        syncDisplayedTabAndProcessCategory()
+    }
+
+    func setPopoverSelectedTab(_ tab: DeckBarPopoverTabKind) {
+        let resolved: DeckBarPopoverTabKind = (tab == .quota && !isFeatureUnlocked(.agentQuota)) ? .display : tab
+        guard popoverSelectedTab != resolved else { return }
+        popoverSelectedTab = resolved
+        syncDisplayedTabAndProcessCategory()
+    }
+
+    func didUnloadPopoverContent() {
+        guard !isPopoverOpen else { return }
+        clipboardThumbnailCache.removeAll()
+        processDrilldown.releaseTransientMemory()
+    }
+
+    private func syncDisplayedTabAndProcessCategory() {
+        let showsSystemTab = popoverSurface == .main || popoverSurface.drilldownCategory != nil
+        setDisplayedTab(showsSystemTab ? popoverSelectedTab : nil)
+        setProcessCategory(popoverSurface.drilldownCategory)
     }
 
     var visibleClipboardEntries: [ClipboardEntry] {
@@ -279,7 +332,9 @@ final class DeckBarAppModel {
         enabledMenuBarMetrics = Set(MenuBarMetric.allCases.filter { metric in
             defaults.object(forKey: metric.defaultsKey) as? Bool ?? defaultMetrics.contains(metric)
         })
-        hasCompletedOnboarding = defaults.object(forKey: "app.hasCompletedOnboarding") as? Bool ?? false
+        let completedOnboarding = defaults.object(forKey: "app.hasCompletedOnboarding") as? Bool ?? false
+        hasCompletedOnboarding = completedOnboarding
+        popoverSurface = completedOnboarding ? .main : .onboarding
         autoCheckUpdates = defaults.object(forKey: "updates.autoCheckEnabled") as? Bool ?? true
         dismissedUpdateTagName = defaults.string(forKey: "updates.dismissedTagName")
 
@@ -440,13 +495,12 @@ final class DeckBarAppModel {
         polling.stop()
         networkMonitor?.cancel()
         networkMonitor = nil
-        systemSleeping = false
-        screenSleeping = false
-        sessionInactive = false
+        suspension = RuntimeSuspensionState()
         airPodsHighStereo.stop()
         protectionIndicator.stop()
         clamshellGuidePresenter?.dismiss()
         processDrilldown.stop()
+        clipboardThumbnailCache.removeAll()
         updateConfigurationTask?.cancel()
         updateConfigurationTask = nil
         initialLoadTask?.cancel()
@@ -542,10 +596,12 @@ final class DeckBarAppModel {
         if isPopoverOpen != visible {
             isPopoverOpen = visible
         }
-        // Opening the popover is user interaction with a running app, so the
-        // system cannot still be asleep: reconcile a missed didWake instead
-        // of leaving samplingSuspended stuck on.
-        if visible, systemSleeping { systemSleeping = false }
+        if visible {
+            suspension.clearAllForUserInteraction()
+            if displayedTab == .clipboard {
+                clipboardMonitor?.pollNowIfNeeded()
+            }
+        }
         processDrilldown.setPopoverVisible(visible && !samplingSuspended)
         refreshSchedules()
         refreshVisibleTab()
@@ -1321,6 +1377,9 @@ final class DeckBarAppModel {
             clipboardMonitor = MacClipboardMonitor { [weak self] entries in
                 guard let self, self.clipboardEntries != entries else { return }
                 self.clipboardEntries = entries
+                self.clipboardThumbnailCache.prune(
+                    retainingPaths: Set(entries.compactMap(\.content.thumbnailPath))
+                )
             }
         }
         clipboardMonitor?.setRecordingEnabled(clipboardSettings.isRecordingEnabled)
@@ -1357,6 +1416,9 @@ final class DeckBarAppModel {
         requestedTab = .clipboard
         navigationRequestID &+= 1
         clipboardSearchFocusRequestID &+= 1
+        setPopoverSurface(.main)
+        setPopoverSelectedTab(.clipboard)
+        clipboardMonitor?.pollNowIfNeeded()
         onRequestOpenPopover?()
     }
 
@@ -1435,7 +1497,7 @@ final class DeckBarAppModel {
         let safetyNeedsTemperature = latestState.clamshellRequested || latestState.clamshellArmed
             || latestState.powerKeep.preventIdleSleep != .off
         let isSystemVisible = isPopoverOpen && displayedTab == .system && !samplingSuspended
-        let metrics: Set<MenuBarMetric> = showsMenuBarSummary && !samplingSuspended ? enabledMenuBarMetrics : []
+        let metrics: Set<MenuBarMetric> = showsMenuBarSummary && !samplingSuspended ? effectiveEnabledMenuBarMetrics : []
         var demand = TelemetryDemand.menuBar(metrics)
         if isSystemVisible {
             switch processDrilldown.activeCategory {
@@ -1446,7 +1508,7 @@ final class DeckBarAppModel {
             case nil: demand.formUnion(.system)
             }
         }
-        if safetyNeedsTemperature && !systemSleeping { demand.insert(.temperature) }
+        if safetyNeedsTemperature && suspension.allowsSafetyMonitoring { demand.insert(.temperature) }
         updateNetworkMonitor(needed: isRunning && demand.contains(.network))
         guard isRunning, !demand.isEmpty else {
             polling.cancel(.telemetry)
@@ -1500,6 +1562,7 @@ final class DeckBarAppModel {
             polling.cancel(.updates)
             return
         }
+        if polling.scheduledJobs.contains(.updates) { return }
         let now = ContinuousClock.now
         let delay = nextUpdateCheck.map { max(.zero, now.duration(to: $0)) } ?? .seconds(5)
         polling.schedule(.updates, every: .seconds(21_600), tolerance: .seconds(900), firstDelay: delay) { [weak self] in
@@ -1522,7 +1585,7 @@ final class DeckBarAppModel {
         }
         let interval = AgentQuotaHub.defaultRefreshInterval
         let elapsed = quotaLastUpdatedAt.map { Date().timeIntervalSince($0) } ?? interval
-        polling.schedule(.quota, every: .seconds(interval), tolerance: .seconds(30),
+        polling.schedule(.quota, every: .seconds(interval), tolerance: .seconds(60),
                          firstDelay: .seconds(max(0, interval - elapsed))) { [weak self] in
             guard let self, self.isQuotaStale else { return }
             await self.performQuotaRefresh(force: false)
@@ -1533,7 +1596,7 @@ final class DeckBarAppModel {
         let needsSafety = latestState.clamshellRequested || latestState.clamshellArmed
             || latestState.powerKeep.preventIdleSleep != .off
         let needsLiveBattery = isPopoverOpen && !samplingSuspended
-        guard isRunning, (needsSafety || needsLiveBattery), !systemSleeping else {
+        guard isRunning, (needsSafety || needsLiveBattery), suspension.allowsSafetyMonitoring else {
             polling.cancel(.power)
             return
         }
@@ -1544,7 +1607,7 @@ final class DeckBarAppModel {
     }
 
     func performPowerScheduleTick() async {
-        guard isRunning, !systemSleeping else { return }
+        guard isRunning, suspension.allowsSafetyMonitoring else { return }
         let needsSafety = latestState.clamshellRequested || latestState.clamshellArmed
             || latestState.powerKeep.preventIdleSleep != .off
         if needsSafety {
@@ -1556,54 +1619,67 @@ final class DeckBarAppModel {
     }
 
     private func refreshPowerSafety() {
-        guard isRunning, !systemSleeping else { return }
+        guard isRunning, suspension.allowsSafetyMonitoring else { return }
         spawn {
             _ = await coordinator.evaluatePowerSafety()
             await publishState()
         }
     }
 
+    func handleSystemWillSleep() {
+        suspension.isSystemSleeping = true
+        updateSampling()
+    }
+
+    func handleSystemDidWake() {
+        suspension.isSystemSleeping = false
+        updateSampling()
+        refreshDisplays()
+    }
+
+    func handleScreensDidSleep() {
+        suspension.isScreenSleeping = true
+        updateSampling()
+    }
+
+    func handleScreensDidWake() {
+        suspension.isScreenSleeping = false
+        updateSampling()
+    }
+
+    func handleSessionDidResignActive() {
+        suspension.isSessionInactive = true
+        updateSampling()
+    }
+
+    func handleSessionDidBecomeActive() {
+        suspension.isSessionInactive = false
+        if suspension.isSystemSleeping { suspension.isSystemSleeping = false }
+        updateSampling()
+    }
+
+    func handleScreenLocked() {
+        suspension.isScreenLocked = true
+        updateSampling()
+    }
+
+    func handleScreenUnlocked() {
+        suspension.isScreenLocked = false
+        if suspension.isSystemSleeping { suspension.isSystemSleeping = false }
+        updateSampling()
+    }
+
     private func installLifecycleObservers() {
         let workspace = NSWorkspace.shared.notificationCenter
-        observe(workspace, NSWorkspace.willSleepNotification) { model in
-            model.systemSleeping = true
-            model.updateSampling()
-        }
-        observe(workspace, NSWorkspace.didWakeNotification) { model in
-            model.systemSleeping = false
-            model.updateSampling()
-            // Displays can renumber/fall asleep across system sleep; re-read
-            // them instead of trusting the pre-sleep list (D-03 fallback).
-            model.refreshDisplays()
-        }
-        observe(workspace, NSWorkspace.screensDidSleepNotification) { model in
-            model.screenSleeping = true
-            model.updateSampling()
-        }
-        observe(workspace, NSWorkspace.screensDidWakeNotification) { model in
-            model.screenSleeping = false
-            model.updateSampling()
-        }
-        observe(workspace, NSWorkspace.sessionDidResignActiveNotification) { model in
-            model.sessionInactive = true
-            model.updateSampling()
-        }
-        observe(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { model in
-            model.sessionInactive = false
-            // An active session implies the system is awake; clear a stale
-            // systemSleeping left by a missed didWake so sampling resumes.
-            if model.systemSleeping { model.systemSleeping = false }
-            model.updateSampling()
-        }
+        observe(workspace, NSWorkspace.willSleepNotification) { $0.handleSystemWillSleep() }
+        observe(workspace, NSWorkspace.didWakeNotification) { $0.handleSystemDidWake() }
+        observe(workspace, NSWorkspace.screensDidSleepNotification) { $0.handleScreensDidSleep() }
+        observe(workspace, NSWorkspace.screensDidWakeNotification) { $0.handleScreensDidWake() }
+        observe(workspace, NSWorkspace.sessionDidResignActiveNotification) { $0.handleSessionDidResignActive() }
+        observe(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { $0.handleSessionDidBecomeActive() }
         let distributed = DistributedNotificationCenter.default()
-        observe(distributed, Notification.Name("com.apple.screenIsLocked")) { model in
-            model.sessionInactive = true
-            model.updateSampling()
-        }
-        observe(distributed, Notification.Name("com.apple.screenIsUnlocked")) { model in
-            model.sessionInactive = false
-            model.updateSampling()
-        }
+        observe(distributed, Notification.Name("com.apple.screenIsLocked")) { $0.handleScreenLocked() }
+        observe(distributed, Notification.Name("com.apple.screenIsUnlocked")) { $0.handleScreenUnlocked() }
         observe(.default, .NSProcessInfoPowerStateDidChange) { $0.updateSampling() }
         observe(.default, ProcessInfo.thermalStateDidChangeNotification) { $0.updateSampling() }
 
@@ -1628,7 +1704,10 @@ final class DeckBarAppModel {
     }
 
     private func updateSampling() {
-        clipboardMonitor?.setPollingState(suspended: samplingSuspended, sessionInactive: sessionInactive)
+        clipboardMonitor?.setPollingState(
+            suspended: samplingSuspended,
+            sessionInactive: suspension.isSessionInactive || suspension.isScreenLocked
+        )
         processDrilldown.setPopoverVisible(isPopoverOpen && !samplingSuspended)
         refreshSchedules()
         updateAutoCheckSchedule()
@@ -1676,7 +1755,12 @@ final class DeckBarAppModel {
             if clamshellRequested != newState.clamshellRequested { clamshellRequested = newState.clamshellRequested }
             if clamshellHelperStatus != newState.clamshellHelperStatus { clamshellHelperStatus = newState.clamshellHelperStatus }
             if clamshellSafetyExplanation != newState.clamshellSafetyExplanation { clamshellSafetyExplanation = newState.clamshellSafetyExplanation }
-            if clamshellError != newState.clamshellError { clamshellError = newState.clamshellError }
+            if clamshellError != newState.clamshellError {
+                clamshellError = newState.clamshellError
+                if newState.clamshellError != nil && activeQuickPanel == .none {
+                    activeQuickPanel = .clamshell
+                }
+            }
             if powerError != newState.powerError { powerError = newState.powerError }
             if usbCPorts != newState.usbCPorts { usbCPorts = newState.usbCPorts }
             if usbCError != newState.usbCError { usbCError = newState.usbCError }

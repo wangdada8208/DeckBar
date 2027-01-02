@@ -2,6 +2,7 @@ import Foundation
 
 public struct ClipboardHistoryStore: Equatable, Sendable {
     public static let defaultMaxEntries = 50
+    public static let defaultMaxTotalTextBytes = 2 * 1024 * 1024
     /// Upper bound for a single text entry's UTF-8 payload. Without it a
     /// multi-hundred-MB copy would be held in memory, JSON-encoded on
     /// every publish, and laid out by the UI.
@@ -12,14 +13,17 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
     // entries and the original first-match behavior when opening such a file.
     private var uniqueEntriesByHash: [String: ClipboardEntry]?
     public let maxEntries: Int
+    public let maxTotalTextBytes: Int
     public var isRecordingPaused: Bool
 
     public init(
         entries: [ClipboardEntry] = [],
         maxEntries: Int = ClipboardHistoryStore.defaultMaxEntries,
+        maxTotalTextBytes: Int = ClipboardHistoryStore.defaultMaxTotalTextBytes,
         isRecordingPaused: Bool = false
     ) {
         self.maxEntries = max(1, maxEntries)
+        self.maxTotalTextBytes = max(1, maxTotalTextBytes)
         self.isRecordingPaused = isRecordingPaused
         self.entries = entries.sorted(by: Self.precedes)
         let index = Dictionary(self.entries.map { ($0.contentHash, $0) }, uniquingKeysWith: { first, _ in first })
@@ -27,7 +31,14 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.entries == rhs.entries && lhs.maxEntries == rhs.maxEntries && lhs.isRecordingPaused == rhs.isRecordingPaused
+        lhs.entries == rhs.entries
+            && lhs.maxEntries == rhs.maxEntries
+            && lhs.maxTotalTextBytes == rhs.maxTotalTextBytes
+            && lhs.isRecordingPaused == rhs.isRecordingPaused
+    }
+
+    public var totalTextByteCount: Int {
+        entries.reduce(0) { $0 + ($1.content.textValue?.utf8.count ?? 0) }
     }
 
     public func entry(withContentHash hash: String) -> ClipboardEntry? {
@@ -104,6 +115,18 @@ public struct ClipboardHistoryStore: Equatable, Sendable {
             if let thumb = evicted.content.thumbnailPath {
                 removedPaths.append(thumb)
             }
+        }
+
+        var remainingTextBytes = totalTextByteCount
+        while remainingTextBytes > maxTotalTextBytes {
+            guard let evictionIndex = entries.lastIndex(where: {
+                !$0.isPinned && $0.id != targetEntry.id && $0.content.textValue != nil
+            }) else {
+                break
+            }
+            let evicted = entries.remove(at: evictionIndex)
+            uniqueEntriesByHash?.removeValue(forKey: evicted.contentHash)
+            remainingTextBytes -= evicted.content.textValue?.utf8.count ?? 0
         }
 
         return ClipboardMutationResult(

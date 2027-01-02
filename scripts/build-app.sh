@@ -179,6 +179,7 @@ fd, tmp_name = tempfile.mkstemp(dir=icns_path.parent, prefix=".AppIcon.", suffix
 try:
     with os.fdopen(fd, "wb") as handle:
         handle.write(out)
+    os.chmod(tmp_name, 0o644)
     os.replace(tmp_name, icns_path)
 except Exception:
     if os.path.exists(tmp_name):

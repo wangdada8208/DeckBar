@@ -22,7 +22,7 @@ public struct ProcessAppMetadata<Icon> {
 /// against `(pid, rawName, startAbsTime)` so reused PIDs never display stale
 /// names or icons across popover close/reopen cycles.
 public struct ProcessMetadataCache<Icon> {
-    public static var defaultCapacity: Int { 128 }
+    public static var defaultCapacity: Int { 32 }
     public static var defaultTTL: Duration { .seconds(300) }
 
     private struct CacheEntry {

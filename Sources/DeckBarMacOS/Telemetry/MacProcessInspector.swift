@@ -487,6 +487,18 @@ final class SystemProcessDrilldownController {
         samplingTask != nil
     }
 
+    var cachedMetadataCount: Int {
+        metadataCache.count
+    }
+
+    func releaseTransientMemory() {
+        guard !isPopoverOpen, !isTestSeeded else { return }
+        metadataCache.removeAll()
+        rawNamesByPID.removeAll(keepingCapacity: false)
+        rankedEntriesCache.removeAll(keepingCapacity: false)
+        snapshot = .empty
+    }
+
     func setPopoverVisible(_ visible: Bool) {
         guard isPopoverOpen != visible else { return }
         if visible {
@@ -514,6 +526,7 @@ final class SystemProcessDrilldownController {
         feedbackClearTask = nil
         feedbackBanner = nil
         reconcileSampling()
+        metadataCache.removeAll()
     }
 
     func refreshNow() {
@@ -615,8 +628,8 @@ final class SystemProcessDrilldownController {
             isRefreshing = false
             if !isTestSeeded {
                 metadataCache.pruneExpired(now: clock())
-                rawNamesByPID.removeAll()
-                rankedEntriesCache.removeAll()
+                rawNamesByPID.removeAll(keepingCapacity: false)
+                rankedEntriesCache.removeAll(keepingCapacity: false)
                 snapshot = .empty
             }
             return

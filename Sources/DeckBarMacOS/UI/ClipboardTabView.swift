@@ -44,6 +44,7 @@ struct ClipboardTabView: View {
                             ForEach(filteredEntries) { entry in
                                 ClipboardEntryCardView(
                                     entry: entry,
+                                    thumbnailCache: model.clipboardThumbnailCache,
                                     isPinLocked: !model.isFeatureUnlocked(.clipboardProFeatures),
                                     onCopy: { model.selectClipboardEntry(entry) },
                                     onTogglePin: { model.toggleClipboardPin(id: entry.id) },
@@ -182,6 +183,7 @@ struct ClipboardTabView: View {
 
 private struct ClipboardEntryCardView: View {
     let entry: ClipboardEntry
+    let thumbnailCache: MacClipboardThumbnailCache
     var isPinLocked: Bool = false
     let onCopy: () -> Void
     let onTogglePin: () -> Void
@@ -259,7 +261,7 @@ private struct ClipboardEntryCardView: View {
             }
         case .image(let thumbnailPath, let width, let height, let byteSize):
             HStack(alignment: .center, spacing: 9) {
-                ClipboardThumbnailView(path: thumbnailPath)
+                ClipboardThumbnailView(path: thumbnailPath, cache: thumbnailCache)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("图片 \(width)×\(height)（\(ExternalVolumePolicy.formatCapacity(UInt64(max(0, byteSize))))）")
                         .font(.caption.weight(.medium))
@@ -295,10 +297,11 @@ private struct ClipboardEntryCardView: View {
 
 private struct ClipboardThumbnailView: View {
     let path: String
+    let cache: MacClipboardThumbnailCache
 
     var body: some View {
         Group {
-            if let image = NSImage(contentsOfFile: path) {
+            if let image = cache.thumbnail(forPath: path) {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)

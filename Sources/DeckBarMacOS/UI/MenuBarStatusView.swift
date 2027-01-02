@@ -2,37 +2,6 @@
 import AppKit
 import DeckBarCore
 
-struct MenuBarVisualSnapshot: Equatable {
-    let metrics: Set<MenuBarMetric>
-    let showsIcon: Bool
-    let cpu: Int?
-    let upload: MenuBarSummaryFormatter.NetworkRate?
-    let download: MenuBarSummaryFormatter.NetworkRate?
-    let memory: Int?
-    let temperature: Int?
-    let quota: Int?
-
-    init(metrics: Set<MenuBarMetric>, telemetry: SystemSnapshot?, quotaRemaining: Double?, showsIcon: Bool = false) {
-        self.metrics = metrics
-        self.showsIcon = metrics.isEmpty || showsIcon
-        cpu = metrics.contains(.cpu) ? Self.rounded(telemetry.map { $0.cpuTotal * 100 }) : nil
-        upload = metrics.contains(.network) ? telemetry.map { .init($0.netUpBytesPerSec) } : nil
-        download = metrics.contains(.network) ? telemetry.map { .init($0.netDownBytesPerSec) } : nil
-        memory = metrics.contains(.memory) ? Self.rounded(telemetry.flatMap { sample in
-            guard sample.memoryTotalBytes > 0 else { return nil }
-            return Double(sample.memoryUsedBytes) / Double(sample.memoryTotalBytes) * 100
-        }) : nil
-        temperature = metrics.contains(.temperature) ? Self.rounded(telemetry?.cpuTempCelsius, maximum: 999) : nil
-        quota = metrics.contains(.quota) ? Self.rounded(quotaRemaining) : nil
-    }
-
-    private static func rounded(_ value: Double?, maximum: Double = 100) -> Int? {
-        guard let value, value.isFinite else { return nil }
-        return Int(min(maximum, max(0, value)).rounded())
-    }
-
-}
-
 @MainActor
 final class MenuBarStatusView: NSView {
     private static let labelFont = NSFont.systemFont(ofSize: 7, weight: .medium)

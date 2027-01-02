@@ -132,3 +132,33 @@ public enum MenuBarSummaryFormatter {
     }
 
 }
+
+public struct MenuBarVisualSnapshot: Equatable, Sendable {
+    public let metrics: Set<MenuBarMetric>
+    public let showsIcon: Bool
+    public let cpu: Int?
+    public let upload: MenuBarSummaryFormatter.NetworkRate?
+    public let download: MenuBarSummaryFormatter.NetworkRate?
+    public let memory: Int?
+    public let temperature: Int?
+    public let quota: Int?
+
+    public init(metrics: Set<MenuBarMetric>, telemetry: SystemSnapshot?, quotaRemaining: Double?, showsIcon: Bool = false) {
+        self.metrics = metrics
+        self.showsIcon = metrics.isEmpty || showsIcon
+        cpu = metrics.contains(.cpu) ? Self.rounded(telemetry.map { $0.cpuTotal * 100 }) : nil
+        upload = metrics.contains(.network) ? telemetry.map { .init($0.netUpBytesPerSec) } : nil
+        download = metrics.contains(.network) ? telemetry.map { .init($0.netDownBytesPerSec) } : nil
+        memory = metrics.contains(.memory) ? Self.rounded(telemetry.flatMap { sample in
+            guard sample.memoryTotalBytes > 0 else { return nil }
+            return Double(sample.memoryUsedBytes) / Double(sample.memoryTotalBytes) * 100
+        }) : nil
+        temperature = metrics.contains(.temperature) ? Self.rounded(telemetry?.cpuTempCelsius, maximum: 999) : nil
+        quota = metrics.contains(.quota) ? Self.rounded(quotaRemaining) : nil
+    }
+
+    private static func rounded(_ value: Double?, maximum: Double = 100) -> Int? {
+        guard let value, value.isFinite else { return nil }
+        return Int(min(maximum, max(0, value)).rounded())
+    }
+}
