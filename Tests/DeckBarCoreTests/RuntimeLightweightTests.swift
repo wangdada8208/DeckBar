@@ -38,26 +38,65 @@ final class RuntimeLightweightTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(cache.totalCost, 0)
     }
 
-    func testClipboardHistoryStoreEnforcesTotalTextByteBudgetWhilePreservingPinnedAndNewest() throws {
-        var store = ClipboardHistoryStore(maxEntries: 20, maxTotalTextBytes: 25)
+    func testClipboardHistoryStorePreservesLargeTextEntriesWithinEntryLimitAcrossPersistence() throws {
+        var store = ClipboardHistoryStore()
         let base = Date(timeIntervalSince1970: 1000)
+        let rows = String(repeating: "row,1234567890\n", count: 8000)
+        var expectedByID: [UUID: String] = [:]
+        var firstID: UUID?
 
-        let pinned = store.ingest(ClipboardSnapshotInput(content: .text("0123456789"), copiedAt: base))
-        let pinnedID = try XCTUnwrap(pinned.affectedEntry?.id)
-        store.togglePin(id: pinnedID)
+        for index in 0..<20 {
+            let text = "log-\(index)\n" + rows
+            XCTAssertLessThanOrEqual(text.utf8.count, ClipboardHistoryStore.maxTextByteCount)
+            let result = store.ingest(ClipboardSnapshotInput(
+                content: .text(text),
+                copiedAt: base.addingTimeInterval(Double(index))
+            ))
+            let id = try XCTUnwrap(result.affectedEntry?.id)
+            expectedByID[id] = text
+            if index == 0 { firstID = id }
+        }
 
-        _ = store.ingest(ClipboardSnapshotInput(content: .text("aaaaaaaaaa"), copiedAt: base.addingTimeInterval(1)))
-        _ = store.ingest(ClipboardSnapshotInput(content: .text("bbbbbbbbbb"), copiedAt: base.addingTimeInterval(2)))
+        XCTAssertEqual(store.entries.count, 20)
+        let encoded = try JSONEncoder().encode(store.entries)
+        let decoded = try ClipboardHistoryPersistence.decodeEntries(from: encoded)
+        let reloaded = ClipboardHistoryStore(entries: decoded)
 
-        XCTAssertLessThanOrEqual(store.totalTextByteCount, 25)
-        XCTAssertTrue(store.entries.contains { $0.id == pinnedID })
-        XCTAssertEqual(store.entries.compactMap(\.content.textValue), ["0123456789", "bbbbbbbbbb"])
+        XCTAssertEqual(reloaded.entries.count, 20)
+        XCTAssertEqual(Set(reloaded.entries.map(\.id)), Set(expectedByID.keys))
+        for entry in reloaded.entries {
+            XCTAssertEqual(entry.content.textValue, expectedByID[entry.id])
+        }
 
-        let oversizedNew = store.ingest(ClipboardSnapshotInput(content: .text(String(repeating: "c", count: 20)), copiedAt: base.addingTimeInterval(3)))
-        XCTAssertTrue(oversizedNew.didMutate)
-        XCTAssertTrue(store.entries.contains { $0.id == pinnedID })
-        XCTAssertTrue(store.entries.contains { $0.content.textValue == String(repeating: "c", count: 20) })
-        XCTAssertFalse(store.entries.contains { $0.content.textValue == "bbbbbbbbbb" })
+        let earliestID = try XCTUnwrap(firstID)
+        let earliestHits = reloaded.filtered(query: "log-0")
+        XCTAssertEqual(earliestHits.count, 1)
+        XCTAssertEqual(earliestHits.first?.id, earliestID)
+        XCTAssertEqual(earliestHits.first?.content.textValue, expectedByID[earliestID])
+
+        var upgraded = ClipboardHistoryStore(entries: decoded)
+        let shortResult = upgraded.ingest(ClipboardSnapshotInput(
+            content: .text("ok"),
+            copiedAt: base.addingTimeInterval(21)
+        ))
+        let shortID = try XCTUnwrap(shortResult.affectedEntry?.id)
+        let encodedAfterShort = try JSONEncoder().encode(upgraded.entries)
+        let decodedAfterShort = try ClipboardHistoryPersistence.decodeEntries(from: encodedAfterShort)
+        let reloadedAfterShort = ClipboardHistoryStore(entries: decodedAfterShort)
+
+        XCTAssertEqual(reloadedAfterShort.entries.count, 21)
+        XCTAssertTrue(Set(expectedByID.keys).isSubset(of: Set(reloadedAfterShort.entries.map(\.id))))
+        XCTAssertTrue(reloadedAfterShort.entries.contains { $0.id == shortID })
+        for (id, text) in expectedByID {
+            XCTAssertEqual(reloadedAfterShort.entries.first { $0.id == id }?.content.textValue, text)
+        }
+        let earliestAfterShort = reloadedAfterShort.filtered(query: "log-0")
+        XCTAssertEqual(earliestAfterShort.count, 1)
+        XCTAssertEqual(earliestAfterShort.first?.content.textValue, expectedByID[earliestID])
+        let shortHits = reloadedAfterShort.filtered(query: "ok")
+        XCTAssertEqual(shortHits.count, 1)
+        XCTAssertEqual(shortHits.first?.id, shortID)
+        XCTAssertEqual(shortHits.first?.content.textValue, "ok")
     }
 
     func testMenuBarVisualSnapshotDeduplicatesSubunitJitterAndDisabledMetrics() {
@@ -182,6 +221,7 @@ final class RuntimeLightweightTests: XCTestCase, @unchecked Sendable {
 import AppKit
 import CoreGraphics
 import ImageIO
+import SwiftUI
 
 private struct LightweightTestQuotaNotifier: QuotaAlertSending {
     func send(_ alert: QuotaAlert) async -> Bool { false }
@@ -286,6 +326,7 @@ final class MacRuntimeLightweightTests: XCTestCase {
         model.clipboardSearchText = "receipt"
         model.onboardingStep = 2
         model.errorMessage = "transient"
+        model.showAirPodsHighStereoOptions = true
 
         controller.popoverDidClose(closed)
         XCTAssertTrue(controller.hasPendingPopoverUnload)
@@ -327,6 +368,17 @@ final class MacRuntimeLightweightTests: XCTestCase {
         XCTAssertEqual(model.clipboardSearchText, "receipt")
         XCTAssertEqual(model.onboardingStep, 2)
         XCTAssertEqual(model.errorMessage, "transient")
+        XCTAssertTrue(model.showAirPodsHighStereoOptions)
+        let card = AirPodsHighStereoCard(
+            controller: model.airPodsHighStereo,
+            isOptionsExpanded: Binding(
+                get: { model.showAirPodsHighStereoOptions },
+                set: { model.showAirPodsHighStereoOptions = $0 }
+            )
+        )
+        XCTAssertEqual(card.isOptionsExpanded?.wrappedValue, true)
+        card.isOptionsExpanded?.wrappedValue = false
+        XCTAssertFalse(model.showAirPodsHighStereoOptions)
 
         controller.popoverDidClose(closed)
         try await Task.sleep(for: .milliseconds(160))

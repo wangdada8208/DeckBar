@@ -14,6 +14,10 @@ struct PeripheralsTabView: View {
                 AirPodsHighStereoCard(
                     controller: model.airPodsHighStereo,
                     isProUnlocked: model.isFeatureUnlocked(.bluetoothMicRouting),
+                    isOptionsExpanded: Binding(
+                        get: { model.showAirPodsHighStereoOptions },
+                        set: { model.showAirPodsHighStereoOptions = $0 }
+                    ),
                     onUnlockPro: { model.presentProPrompt(for: .bluetoothMicRouting) }
                 )
                 bluetoothBatterySection

@@ -6,7 +6,8 @@ struct AirPodsHighStereoCard: View {
     let controller: MacAirPodsHighStereoController
     var isProUnlocked: Bool = true
     var onUnlockPro: (() -> Void)? = nil
-    @State private var showsOptions = false
+    var isOptionsExpanded: Binding<Bool>? = nil
+    @State private var localShowsOptions = false
 
     var body: some View {
         let snapshot = controller.snapshot
@@ -112,7 +113,7 @@ struct AirPodsHighStereoCard: View {
                     message("麦克风预热暂未就绪。请重新连接耳机后再试。", amber: true)
                 }
 
-                DisclosureGroup("更多选项", isExpanded: $showsOptions) {
+                DisclosureGroup("更多选项", isExpanded: isOptionsExpanded ?? $localShowsOptions) {
                     VStack(alignment: .leading, spacing: 7) {
                         option("极速开麦", \.instantMicEnabled)
                             .disabled(controller.routingMode == .preferBuiltIn)

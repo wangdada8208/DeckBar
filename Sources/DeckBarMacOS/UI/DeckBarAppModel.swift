@@ -53,6 +53,7 @@ final class DeckBarAppModel {
     private(set) var clipboardSearchFocusRequestID = 0
     var clipboardSearchText = ""
     var showUninstalledAgentQuotas = false
+    var showAirPodsHighStereoOptions = false
     private(set) var agentQuotaSnapshots: [AgentQuotaSnapshot] = []
     private(set) var agentQuotaError: String?
     @ObservationIgnored private var latestState = DeckBarState()
