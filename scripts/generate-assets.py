@@ -1,19 +1,51 @@
 #!/usr/bin/env python3
+import argparse
+import hashlib
+import io
 from pathlib import Path
 import random
+import shutil
 import struct
+import subprocess
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets"
 APP_ICON_PATH = ASSETS / "AppIcon.png"
+APP_ICONSET_DIR = ASSETS / "AppIcon.iconset"
+APP_ICONSET_SHA_PATH = ASSETS / "AppIcon.iconset.sha256"
 DMG_BACKGROUND_PATH = ASSETS / "dmg-background.png"
+
+ICONSET_SIZES = [
+    ("icon_16x16.png", 16),
+    ("icon_16x16@2x.png", 32),
+    ("icon_32x32.png", 32),
+    ("icon_32x32@2x.png", 64),
+    ("icon_128x128.png", 128),
+    ("icon_128x128@2x.png", 256),
+    ("icon_256x256.png", 256),
+    ("icon_256x256@2x.png", 512),
+    ("icon_512x512.png", 512),
+    ("icon_512x512@2x.png", 1024),
+]
 
 try:
     from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
     HAS_PIL = True
 except ImportError:
     HAS_PIL = False
+
+try:
+    import imagequant
+    HAS_IMAGEQUANT = True
+except ImportError:
+    HAS_IMAGEQUANT = False
+
+try:
+    import oxipng
+    HAS_OXIPNG = True
+except ImportError:
+    HAS_OXIPNG = False
 
 
 def write_plain_png(path: Path, width: int, height: int, color: tuple[int, int, int, int]) -> None:
@@ -176,26 +208,127 @@ if HAS_PIL:
         return image
 
 
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def optimize_png_bytes(data: bytes) -> bytes:
+    if HAS_OXIPNG:
+        optimized = oxipng.optimize_from_memory(data, level=4, strip=oxipng.StripChunks.safe())
+        if len(optimized) < len(data):
+            data = optimized
+    elif HAS_PIL:
+        with Image.open(io.BytesIO(data)) as img:
+            buf = io.BytesIO()
+            img.save(buf, format="PNG", optimize=True, compress_level=9)
+            pil_data = buf.getvalue()
+            if len(pil_data) < len(data):
+                data = pil_data
+    return data
+
+
+def clean_transparent_rgb(rgba: "Image.Image", size: int) -> "Image.Image":
+    pixels = list(rgba.get_flattened_data() if hasattr(rgba, "get_flattened_data") else rgba.getdata())
+    cleaned = Image.new("RGBA", (size, size))
+    cleaned.putdata([(0, 0, 0, 0) if a == 0 else (r, g, b, a) for r, g, b, a in pixels])
+    return cleaned
+
+
+def render_iconset_slice_bytes(size: int, magick_bin: str | None) -> tuple[bytes, str]:
+    if HAS_PIL and HAS_IMAGEQUANT:
+        with Image.open(APP_ICON_PATH) as source:
+            rgba = source.convert("RGBA")
+            if size != 1024:
+                rgba = rgba.resize((size, size), RESAMPLE)
+            cleaned = clean_transparent_rgb(rgba, size)
+            target = (
+                imagequant.quantize_pil_image(cleaned, dithering_level=0.5, max_colors=192)
+                if size >= 128
+                else cleaned
+            )
+            buf = io.BytesIO()
+            target.save(buf, format="PNG", compress_level=9)
+            data = optimize_png_bytes(buf.getvalue())
+            encoder = "imagequant+oxipng" if HAS_OXIPNG else "imagequant"
+            return data, encoder
+
+    if magick_bin is not None:
+        cmd = [magick_bin, str(APP_ICON_PATH)]
+        if size != 1024:
+            cmd += ["-filter", "Lanczos", "-resize", f"{size}x{size}"]
+        cmd += ["-alpha", "background", "-background", "rgba(0,0,0,0)"]
+        if size >= 128:
+            cmd += ["-quantize", "Lab", "-dither", "Riemersma", "-colors", "256"]
+        cmd += ["-strip", "-define", "png:compression-level=9", "PNG:-"]
+        data = optimize_png_bytes(subprocess.check_output(cmd))
+        return data, "magick"
+
+    if not HAS_PIL:
+        raise SystemExit("error: either ImageMagick ('magick') or Pillow is required to generate AppIcon.iconset")
+
+    with Image.open(APP_ICON_PATH) as source:
+        rgba = source.convert("RGBA")
+        if size != 1024:
+            rgba = rgba.resize((size, size), RESAMPLE)
+        cleaned = clean_transparent_rgb(rgba, size)
+        target = cleaned.quantize(colors=256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE) if size >= 128 else cleaned
+        buf = io.BytesIO()
+        target.save(buf, format="PNG", optimize=True, compress_level=9)
+        return buf.getvalue(), "pillow"
+
+
+def generate_app_iconset() -> None:
+    if not APP_ICON_PATH.is_file():
+        raise SystemExit(f"error: authoritative app icon not found at {APP_ICON_PATH}")
+    magick_bin = shutil.which("magick")
+    if APP_ICONSET_DIR.exists():
+        shutil.rmtree(APP_ICONSET_DIR)
+    APP_ICONSET_DIR.mkdir(parents=True, exist_ok=True)
+    total_bytes = 0
+    tool = "unknown"
+    for filename, size in ICONSET_SIZES:
+        payload, tool = render_iconset_slice_bytes(size, magick_bin)
+        (APP_ICONSET_DIR / filename).write_bytes(payload)
+        total_bytes += len(payload)
+    digest = sha256_file(APP_ICON_PATH)
+    APP_ICONSET_SHA_PATH.write_text(f"{digest}  {APP_ICON_PATH.name}\n", encoding="utf-8")
+    print(f"generated {APP_ICONSET_DIR.relative_to(ROOT)} ({len(ICONSET_SIZES)} slices, {total_bytes} bytes, tool={tool})")
+    print(f"wrote {APP_ICONSET_SHA_PATH.relative_to(ROOT)} (sha256={digest})")
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--iconset-only", action="store_true", help="only regenerate assets/AppIcon.iconset and its checksum")
+    args = parser.parse_args()
+
     ASSETS.mkdir(parents=True, exist_ok=True)
+    if args.iconset_only:
+        generate_app_iconset()
+        return
+
     if not HAS_PIL:
         if not APP_ICON_PATH.is_file():
             write_plain_png(APP_ICON_PATH, 1024, 1024, (11, 29, 58, 255))
         write_plain_png(DMG_BACKGROUND_PATH, 1320, 840, (25, 34, 48, 255))
         print("warning: Pillow 不可用，已保留现有 AppIcon.png 并生成纯 Python 兜底 DMG 背景。")
-        return
+    else:
+        icon = load_authoritative_app_icon()
+        background = generate_dmg_background(icon)
+        background.save(DMG_BACKGROUND_PATH, optimize=True)
 
-    icon = load_authoritative_app_icon()
-    background = generate_dmg_background(icon)
-    background.save(DMG_BACKGROUND_PATH, optimize=True)
+        with Image.open(DMG_BACKGROUND_PATH) as generated:
+            if generated.size != (1320, 840):
+                raise SystemExit(f"error: {DMG_BACKGROUND_PATH} size is {generated.size}, expected (1320, 840)")
+        if DMG_BACKGROUND_PATH.stat().st_size < 10_000:
+            raise SystemExit(f"error: {DMG_BACKGROUND_PATH} looks too small to be a valid rendered asset")
+        print(f"verified {APP_ICON_PATH.relative_to(ROOT)} 1024x1024 ({APP_ICON_PATH.stat().st_size} bytes)")
+        print(f"generated {DMG_BACKGROUND_PATH.relative_to(ROOT)} 1320x840 ({DMG_BACKGROUND_PATH.stat().st_size} bytes)")
 
-    with Image.open(DMG_BACKGROUND_PATH) as generated:
-        if generated.size != (1320, 840):
-            raise SystemExit(f"error: {DMG_BACKGROUND_PATH} size is {generated.size}, expected (1320, 840)")
-    if DMG_BACKGROUND_PATH.stat().st_size < 10_000:
-        raise SystemExit(f"error: {DMG_BACKGROUND_PATH} looks too small to be a valid rendered asset")
-    print(f"verified {APP_ICON_PATH.relative_to(ROOT)} 1024x1024 ({APP_ICON_PATH.stat().st_size} bytes)")
-    print(f"generated {DMG_BACKGROUND_PATH.relative_to(ROOT)} 1320x840 ({DMG_BACKGROUND_PATH.stat().st_size} bytes)")
+    generate_app_iconset()
 
 
 if __name__ == "__main__":

@@ -1,4 +1,3 @@
-#if os(macOS)
 import Foundation
 
 @MainActor
@@ -29,16 +28,34 @@ final class MacPollingScheduler {
     private var entries: [Job: Entry] = [:]
     private var wake: Task<Void, Never>?
 
+    static func defaultTolerance(for interval: Duration) -> Duration {
+        max(.zero, min(.seconds(5), interval * 0.2))
+    }
+
+    var scheduledJobs: Set<Job> {
+        Set(entries.keys)
+    }
+
+    var isIdle: Bool {
+        entries.isEmpty && wake == nil
+    }
+
+    func tolerance(for job: Job) -> Duration? {
+        entries[job]?.tolerance
+    }
+
+    func interval(for job: Job) -> Duration? {
+        entries[job]?.interval
+    }
+
     func schedule(_ job: Job, every interval: Duration, tolerance: Duration, firstDelay: Duration = .zero,
                   replacing: Bool = false, action: @escaping @MainActor () async -> Void) {
-        // Always adopt the newest parameters. The legacy non-replacing
-        // mode silently discarded updates (e.g. the updates job moving
-        // its next check after a manual check); `replacing` is retained
-        // for call-site compatibility and no longer changes behavior.
         _ = replacing
+        let resolvedTolerance = tolerance > .zero ? tolerance : Self.defaultTolerance(for: interval)
+        let initialTolerance = firstDelay > .zero ? min(resolvedTolerance, firstDelay * 0.25) : .zero
         entries[job]?.task?.cancel()
-        entries[job] = Entry(interval: interval, tolerance: tolerance, deadline: clock.now + firstDelay,
-                             wakeTolerance: min(tolerance, firstDelay * 0.25), action: action)
+        entries[job] = Entry(interval: interval, tolerance: resolvedTolerance, deadline: clock.now + firstDelay,
+                             wakeTolerance: initialTolerance, action: action)
         arm()
     }
 
@@ -110,4 +127,3 @@ final class MacPollingScheduler {
         arm()
     }
 }
-#endif

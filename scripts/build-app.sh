@@ -32,7 +32,10 @@ SIGN_IDENTITY="${DECKBAR_SIGN_IDENTITY:--}"
 SIGN_IDENTITY="${SIGN_IDENTITY#"${SIGN_IDENTITY%%[![:space:]]*}"}"
 SIGN_IDENTITY="${SIGN_IDENTITY%"${SIGN_IDENTITY##*[![:space:]]}"}"
 
-SWIFT_BUILD_ARGS=()
+SWIFT_BUILD_ARGS=(
+  -Xswiftc -Osize
+  -Xlinker -dead_strip
+)
 if [[ "${DECKBAR_OFFICIAL_DISTRIBUTION:-0}" == "1" || "$SIGN_IDENTITY" == Developer\ ID\ Application:* ]]; then
   SWIFT_BUILD_ARGS+=(-Xswiftc -DDECKBAR_OFFICIAL_DISTRIBUTION)
   echo "Building with DECKBAR_OFFICIAL_DISTRIBUTION enabled (source-build license bypass compiled out)"
@@ -88,28 +91,124 @@ else
   exit 1
 fi
 
+APP_BIN="$APP_PATH/Contents/MacOS/DeckBar"
+HELPER_BIN="$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
+APP_BYTES_BEFORE_STRIP="$(wc -c < "$APP_BIN" | tr -d ' ')"
+HELPER_BYTES_BEFORE_STRIP="$(wc -c < "$HELPER_BIN" | tr -d ' ')"
+strip -x "$APP_BIN"
+strip -x "$HELPER_BIN"
+APP_BYTES_AFTER_STRIP="$(wc -c < "$APP_BIN" | tr -d ' ')"
+HELPER_BYTES_AFTER_STRIP="$(wc -c < "$HELPER_BIN" | tr -d ' ')"
+
 ICON_SOURCE="$ROOT_DIR/assets/AppIcon.png"
+ICONSET_PREBUILT="$ROOT_DIR/assets/AppIcon.iconset"
+ICONSET_SHA_FILE="$ROOT_DIR/assets/AppIcon.iconset.sha256"
 if [[ ! -f "$ICON_SOURCE" ]]; then
   echo "error: icon source not found at $ICON_SOURCE" >&2
   exit 1
 fi
-if ! command -v sips >/dev/null 2>&1 || ! command -v iconutil >/dev/null 2>&1; then
-  echo "error: sips and iconutil are required to build AppIcon.icns" >&2
+if ! command -v iconutil >/dev/null 2>&1; then
+  echo "error: iconutil is required to build AppIcon.icns" >&2
   exit 1
 fi
 
-TMP_BASE="${TMPDIR:-/tmp}"
-TMP_BASE="${TMP_BASE%/}"
-ICON_WORK_DIR="$(mktemp -d "$TMP_BASE/deckbar-icon.XXXXXX")"
-trap 'rm -rf "$ICON_WORK_DIR"' EXIT
-ICONSET_DIR="$ICON_WORK_DIR/AppIcon.iconset"
-mkdir -p "$ICONSET_DIR"
-for size in 16 32 128 256 512; do
-  retina_size=$((size * 2))
-  sips -z "$size" "$size" "$ICON_SOURCE" --out "$ICONSET_DIR/icon_${size}x${size}.png" >/dev/null
-  sips -z "$retina_size" "$retina_size" "$ICON_SOURCE" --out "$ICONSET_DIR/icon_${size}x${size}@2x.png" >/dev/null
-done
-iconutil -c icns "$ICONSET_DIR" -o "$APP_PATH/Contents/Resources/AppIcon.icns"
+ICON_SOURCE_SHA="$(shasum -a 256 "$ICON_SOURCE" | awk '{print $1}')"
+ICONSET_EXPECTED_SHA=""
+if [[ -f "$ICONSET_SHA_FILE" ]]; then
+  ICONSET_EXPECTED_SHA="$(awk '{print $1}' "$ICONSET_SHA_FILE" | head -1)"
+fi
+
+if [[ -d "$ICONSET_PREBUILT" && -n "$ICONSET_EXPECTED_SHA" && "$ICONSET_EXPECTED_SHA" == "$ICON_SOURCE_SHA" ]]; then
+  iconutil -c icns "$ICONSET_PREBUILT" -o "$APP_PATH/Contents/Resources/AppIcon.icns"
+  python3 - "$APP_PATH/Contents/Resources/AppIcon.icns" "$ICONSET_PREBUILT" <<'PYEOF'
+import os, pathlib, struct, sys, tempfile
+
+icns_path = pathlib.Path(sys.argv[1])
+iconset_dir = pathlib.Path(sys.argv[2])
+png_sig = b"\x89PNG\r\n\x1a\n"
+chunk_to_file = {
+    b"ic11": "icon_16x16@2x.png",
+    b"ic12": "icon_32x32@2x.png",
+    b"ic07": "icon_128x128.png",
+    b"ic13": "icon_128x128@2x.png",
+    b"ic08": "icon_256x256.png",
+    b"ic14": "icon_256x256@2x.png",
+    b"ic09": "icon_512x512.png",
+    b"ic10": "icon_512x512@2x.png",
+}
+
+raw = icns_path.read_bytes()
+if len(raw) < 8 or raw[:4] != b"icns":
+    raise SystemExit(f"error: invalid icns header in {icns_path}")
+
+chunks = []
+pos = 8
+total_declared = struct.unpack("!I", raw[4:8])[0]
+if total_declared != len(raw):
+    raise SystemExit(f"error: icns length mismatch ({total_declared} != {len(raw)})")
+
+while pos < len(raw):
+    if pos + 8 > len(raw):
+        raise SystemExit("error: truncated icns chunk header")
+    kind, length = struct.unpack("!4sI", raw[pos:pos + 8])
+    if length < 8 or pos + length > len(raw):
+        raise SystemExit(f"error: invalid icns chunk length for {kind!r}")
+    payload = raw[pos + 8:pos + length]
+    if kind in chunk_to_file:
+        candidate = iconset_dir / chunk_to_file[kind]
+        if candidate.is_file():
+            rep = candidate.read_bytes()
+            if rep.startswith(png_sig) and len(rep) < len(payload):
+                payload = rep
+    chunks.append((kind, payload))
+    pos += length
+
+has_toc = any(kind == b"TOC " for kind, _ in chunks)
+if has_toc:
+    toc_payload = b"".join(
+        struct.pack("!4sI", kind, 8 + len(payload))
+        for kind, payload in chunks
+        if kind != b"TOC "
+    )
+    chunks = [(kind, toc_payload if kind == b"TOC " else payload) for kind, payload in chunks]
+
+body = b"".join(struct.pack("!4sI", kind, 8 + len(payload)) + payload for kind, payload in chunks)
+out = b"icns" + struct.pack("!I", 8 + len(body)) + body
+
+fd, tmp_name = tempfile.mkstemp(dir=icns_path.parent, prefix=".AppIcon.", suffix=".icns")
+try:
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(out)
+    os.chmod(tmp_name, 0o644)
+    os.replace(tmp_name, icns_path)
+except Exception:
+    if os.path.exists(tmp_name):
+        os.unlink(tmp_name)
+    raise
+PYEOF
+else
+  echo "warning: pre-optimized assets/AppIcon.iconset missing or out of sync; falling back to sips" >&2
+  if ! command -v sips >/dev/null 2>&1; then
+    echo "error: sips is required to build AppIcon.icns fallback" >&2
+    exit 1
+  fi
+  TMP_BASE="${TMPDIR:-/tmp}"
+  TMP_BASE="${TMP_BASE%/}"
+  ICON_WORK_DIR="$(mktemp -d "$TMP_BASE/deckbar-icon.XXXXXX")"
+  trap 'rm -rf "$ICON_WORK_DIR"' EXIT
+  ICONSET_DIR="$ICON_WORK_DIR/AppIcon.iconset"
+  mkdir -p "$ICONSET_DIR"
+  for size in 16 32 128 256 512; do
+    retina_size=$((size * 2))
+    sips -z "$size" "$size" "$ICON_SOURCE" --out "$ICONSET_DIR/icon_${size}x${size}.png" >/dev/null
+    if [[ "$retina_size" -eq 1024 ]]; then
+      cp "$ICON_SOURCE" "$ICONSET_DIR/icon_${size}x${size}@2x.png"
+    else
+      sips -z "$retina_size" "$retina_size" "$ICON_SOURCE" --out "$ICONSET_DIR/icon_${size}x${size}@2x.png" >/dev/null
+    fi
+  done
+  iconutil -c icns "$ICONSET_DIR" -o "$APP_PATH/Contents/Resources/AppIcon.icns"
+fi
 
 cat > "$APP_PATH/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -250,3 +349,13 @@ else
   codesign --verify --strict --verbose=2 "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper"
   echo "Built and ad-hoc signed $APP_PATH"
 fi
+
+ICNS_BYTES="$(wc -c < "$APP_PATH/Contents/Resources/AppIcon.icns" | tr -d ' ')"
+APP_SIGNED_BYTES="$(wc -c < "$APP_PATH/Contents/MacOS/DeckBar" | tr -d ' ')"
+HELPER_SIGNED_BYTES="$(wc -c < "$APP_PATH/Contents/Library/LaunchDaemons/com.deckbar.power-helper" | tr -d ' ')"
+TOTAL_BUNDLE_BYTES="$(python3 -c 'import pathlib, sys; print(sum(p.stat().st_size for p in pathlib.Path(sys.argv[1]).rglob("*") if p.is_file() and not p.is_symlink()))' "$APP_PATH")"
+echo "Bundle size summary ($APP_PATH):"
+echo "  DeckBar:                  before_strip=${APP_BYTES_BEFORE_STRIP} after_strip=${APP_BYTES_AFTER_STRIP} signed=${APP_SIGNED_BYTES}"
+echo "  com.deckbar.power-helper: before_strip=${HELPER_BYTES_BEFORE_STRIP} after_strip=${HELPER_BYTES_AFTER_STRIP} signed=${HELPER_SIGNED_BYTES}"
+echo "  AppIcon.icns:             ${ICNS_BYTES}"
+echo "  total_uncompressed_bytes: ${TOTAL_BUNDLE_BYTES}"

@@ -1,7 +1,6 @@
 #if os(macOS)
 import Darwin
 import Foundation
-import DeckBarCore
 
 public enum DeckBarPowerHelperError: Error, Equatable, Sendable {
     case invalidLeaseSeconds
@@ -90,7 +89,7 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
     }
 
     static let defaultLeaseMarkerURL = URL(fileURLWithPath: "/var/db/com.deckbar.power-helper-lease.json")
-    static let defaultRecoveryRetryIntervalSeconds: TimeInterval = 1
+    public static let defaultRecoveryRetryIntervalSeconds: TimeInterval = 1
     static let recoveryFastRetryLimit = 5
     static let maximumRecoveryBackoffSeconds: TimeInterval = 30
 
@@ -115,7 +114,7 @@ public final class DeckBarPowerHelper: NSObject, ClamshellHelperProtocol {
         }
     }
 
-    init(
+    public init(
         pmsetRunner: @escaping PmsetRunner,
         pmsetOutputRunner: @escaping PmsetOutputRunner,
         leaseMarkerURL: URL? = nil,

@@ -155,3 +155,41 @@ public enum TelemetryRatePolicy {
         return context.needsTemperature ? .backgroundTemperature : .backgroundIdle
     }
 }
+
+public struct RuntimeSuspensionState: Equatable, Sendable {
+    public var isSystemSleeping: Bool
+    public var isScreenSleeping: Bool
+    public var isScreenLocked: Bool
+    public var isSessionInactive: Bool
+
+    public init(
+        isSystemSleeping: Bool = false,
+        isScreenSleeping: Bool = false,
+        isScreenLocked: Bool = false,
+        isSessionInactive: Bool = false
+    ) {
+        self.isSystemSleeping = isSystemSleeping
+        self.isScreenSleeping = isScreenSleeping
+        self.isScreenLocked = isScreenLocked
+        self.isSessionInactive = isSessionInactive
+    }
+
+    public var isDisplayInactive: Bool {
+        isSystemSleeping || isScreenSleeping || isScreenLocked || isSessionInactive
+    }
+
+    public var allowsNonSafetyBackgroundWork: Bool {
+        !isDisplayInactive
+    }
+
+    public var allowsSafetyMonitoring: Bool {
+        !isSystemSleeping
+    }
+
+    public mutating func clearAllForUserInteraction() {
+        isSystemSleeping = false
+        isScreenSleeping = false
+        isScreenLocked = false
+        isSessionInactive = false
+    }
+}

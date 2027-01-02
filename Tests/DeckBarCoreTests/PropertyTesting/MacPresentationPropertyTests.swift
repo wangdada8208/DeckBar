@@ -94,7 +94,7 @@ final class MacPresentationPropertyTests: XCTestCase, @unchecked Sendable {
                 let tab = tabs[page / 2]
                 let dark = page.isMultiple(of: 2)
                 if measurements[page] == nil {
-                    let root = DeckBarPopoverView(model: model, initialSurface: .main, initialTab: tab, initialQuickPanel: .none) { _ in }
+                    let root = DeckBarPopoverView(model: model, initialSurface: .main, initialTab: tab, initialQuickPanel: DeckBarQuickPanelKind.none) { _ in }
                         .environment(\.colorScheme, dark ? .dark : .light)
                     let view = NSHostingView(rootView: root)
                     view.appearance = try XCTUnwrap(NSAppearance(named: dark ? .darkAqua : .aqua))

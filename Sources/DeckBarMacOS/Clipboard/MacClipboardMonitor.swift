@@ -67,8 +67,25 @@ final class MacClipboardMonitor {
         }
     }
 
+    var isPollingActive: Bool {
+        pollTask != nil
+    }
+
     func stop() {
         stopPolling()
+        cleanupRetry?.cancel()
+        cleanupRetry = nil
+    }
+
+    func pollNowIfNeeded() {
+        guard !pollingSuspended,
+              !store.isRecordingPaused,
+              NSPasteboard.general.changeCount != lastObservedChangeCount else {
+            return
+        }
+        Task { @MainActor [weak self] in
+            await self?.pollPasteboardOnce()
+        }
     }
 
     func setPollingState(suspended: Bool, sessionInactive: Bool) {
@@ -150,7 +167,7 @@ final class MacClipboardMonitor {
                 unchangedPolls = before == self.lastObservedChangeCount ? min(3, unchangedPolls + 1) : 0
                 let multiplier = self.sessionInactive ? 1 << unchangedPolls : 1
                 try? await ContinuousClock().sleep(
-                    for: .milliseconds(600 * multiplier), tolerance: .milliseconds(120 * multiplier)
+                    for: .milliseconds(600 * multiplier), tolerance: .milliseconds(180 * multiplier)
                 )
             }
         }

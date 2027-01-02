@@ -7,7 +7,9 @@ struct OnboardingView: View {
     let model: DeckBarAppModel
     let onFinished: () -> Void
 
-    @State private var step = 0
+    private var step: Int {
+        model.onboardingStep
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -156,7 +158,7 @@ struct OnboardingView: View {
             if step > 0 {
                 Button {
                     withAnimation(.easeInOut(duration: 0.18)) {
-                        step -= 1
+                        model.onboardingStep -= 1
                     }
                 } label: {
                     Text("上一步")
@@ -171,7 +173,7 @@ struct OnboardingView: View {
             Button {
                 if step < 2 {
                     withAnimation(.easeInOut(duration: 0.18)) {
-                        step += 1
+                        model.onboardingStep += 1
                     }
                 } else {
                     finish()

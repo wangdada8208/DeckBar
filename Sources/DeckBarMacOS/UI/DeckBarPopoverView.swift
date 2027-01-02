@@ -15,7 +15,7 @@ enum DeckBarPopoverSurfaceKind: Equatable {
     }
 }
 
-enum DeckBarQuickPanelKind {
+enum DeckBarQuickPanelKind: Hashable {
     case none, keepAwake, clamshell
 }
 
@@ -133,30 +133,55 @@ struct DeckBarPopoverView: View {
     var onPreferredHeightChange: ((CGFloat) -> Void)?
     private let tabContentBuilder: (@MainActor (DeckBarPopoverTabKind) -> AnyView)?
 
-    @State private var selectedTab: DeckBarPopoverTabKind
-    @State private var surface: DeckBarPopoverSurfaceKind
-    @State private var measuredHeights: [PopoverHeightRegion: CGFloat] = [:]
-    @State private var activeQuickPanel: DeckBarQuickPanelKind = .none
     @Namespace private var tabSelectionAnimation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
         model: DeckBarAppModel,
         initialSurface: DeckBarPopoverSurfaceKind? = nil,
-        initialTab: DeckBarPopoverTabKind = .display,
-        initialQuickPanel: DeckBarQuickPanelKind = .none,
+        initialTab: DeckBarPopoverTabKind? = nil,
+        initialQuickPanel: DeckBarQuickPanelKind? = nil,
         onPreferredHeightChange: ((CGFloat) -> Void)? = nil,
         tabContentBuilder: (@MainActor (DeckBarPopoverTabKind) -> AnyView)? = nil
     ) {
         self.model = model
         self.onPreferredHeightChange = onPreferredHeightChange
         self.tabContentBuilder = tabContentBuilder
-        _surface = State(initialValue: initialSurface ?? (model.hasCompletedOnboarding ? .main : .onboarding))
-        let resolvedInitialTab: DeckBarPopoverTabKind = (initialTab == .quota && !model.isFeatureUnlocked(.agentQuota))
-            ? .display
-            : initialTab
-        _selectedTab = State(initialValue: resolvedInitialTab)
-        _activeQuickPanel = State(initialValue: initialQuickPanel)
+        if let initialSurface {
+            model.setPopoverSurface(initialSurface)
+        }
+        if let initialTab {
+            model.setPopoverSelectedTab(initialTab)
+        }
+        if let initialQuickPanel {
+            model.activeQuickPanel = initialQuickPanel
+        }
+    }
+
+    private var surface: DeckBarPopoverSurfaceKind {
+        model.popoverSurface
+    }
+
+    private var selectedTab: DeckBarPopoverTabKind {
+        model.popoverSelectedTab
+    }
+
+    private var activeQuickPanel: DeckBarQuickPanelKind {
+        model.activeQuickPanel
+    }
+
+    private var selectedTabBinding: Binding<DeckBarPopoverTabKind> {
+        Binding(
+            get: { model.popoverSelectedTab },
+            set: { model.setPopoverSelectedTab($0) }
+        )
+    }
+
+    private var activeQuickPanelBinding: Binding<DeckBarQuickPanelKind> {
+        Binding(
+            get: { model.activeQuickPanel },
+            set: { model.activeQuickPanel = $0 }
+        )
     }
 
     private var isAgentQuotaUnlocked: Bool {
@@ -177,7 +202,7 @@ struct DeckBarPopoverView: View {
                     case .onboarding:
                         OnboardingView(model: model) {
                             animate {
-                                surface = .main
+                                model.setPopoverSurface(.main)
                             }
                         }
                         .padding(DeckBarTheme.outerPadding)
@@ -187,12 +212,12 @@ struct DeckBarPopoverView: View {
                             model: model,
                             onBack: {
                                 animate {
-                                    surface = .main
+                                    model.setPopoverSurface(.main)
                                 }
                             },
                             onShowOnboarding: {
                                 animate {
-                                    surface = .onboarding
+                                    model.setPopoverSurface(.onboarding)
                                 }
                             }
                         )
@@ -210,12 +235,12 @@ struct DeckBarPopoverView: View {
                             category: category,
                             onBack: {
                                 animate {
-                                    surface = .main
+                                    model.setPopoverSurface(.main)
                                 }
                             },
                             onSelectCategory: { nextCategory in
                                 animate {
-                                    surface = .processDrilldown(nextCategory)
+                                    model.setPopoverSurface(.processDrilldown(nextCategory))
                                 }
                             }
                         )
@@ -260,66 +285,44 @@ struct DeckBarPopoverView: View {
         .animation(reduceMotion ? nil : DeckBarTheme.spring, value: model.promptedProFeature)
         .onPreferenceChange(PopoverRegionHeightKey.self) { heights in
             let rounded = heights.mapValues { $0.rounded(.up) }
-            if measuredHeights != rounded {
-                withAnimation(reduceMotion ? nil : DeckBarTheme.spring) { measuredHeights = rounded }
+            let panel = model.activeQuickPanel
+            if panel != .none,
+               let measured = rounded[.quickPanel],
+               model.popoverQuickPanelHeights[panel] != measured {
+                withAnimation(reduceMotion ? nil : DeckBarTheme.spring) {
+                    model.popoverQuickPanelHeights[panel] = measured
+                }
             }
         }
         .onAppear {
             if !isAgentQuotaUnlocked, selectedTab == .quota {
-                selectedTab = .display
+                model.setPopoverSelectedTab(.display)
             }
             syncModelTabState()
             if model.clamshellError != nil && activeQuickPanel == .none {
-                activeQuickPanel = .clamshell
+                model.activeQuickPanel = .clamshell
             }
             onPreferredHeightChange?(preferredHeight)
         }
         .onChange(of: model.clamshellError) { _, newError in
             if newError != nil {
                 animate {
-                    activeQuickPanel = .clamshell
+                    model.activeQuickPanel = .clamshell
                 }
             }
         }
         .onChange(of: isAgentQuotaUnlocked) { _, unlocked in
             if !unlocked, selectedTab == .quota {
-                selectedTab = .display
+                model.setPopoverSelectedTab(.display)
             }
-        }
-        .onChange(of: selectedTab) { _, tab in
-            let showsSystemTab = surface == .main || surface.drilldownCategory != nil
-            model.setDisplayedTab(showsSystemTab ? tab : nil)
-        }
-        .onChange(of: surface) { _, surface in
-            syncModelTabState()
         }
         .onChange(of: preferredHeight) { _, newHeight in
             onPreferredHeightChange?(newHeight)
         }
-        .onChange(of: model.navigationRequestID) { _, _ in
-            let targetTab = model.requestedTab
-            guard targetTab != .quota || isAgentQuotaUnlocked else { return }
-            animate {
-                surface = .main
-                selectedTab = targetTab
-            }
-        }
-        .onChange(of: model.openSettingsRequestID) { _, _ in
-            animate {
-                surface = .settings
-            }
-        }
     }
 
     private var preferredHeight: CGFloat {
-        switch surface {
-        case .onboarding: return 500
-        case .settings: return DeckBarTheme.maximumWindowHeight
-        case .processDrilldown: return DeckBarTheme.defaultWindowHeight
-        case .main:
-            let expansion = activeQuickPanel == .none ? 0 : measuredHeights[.quickPanel, default: 0]
-            return min(DeckBarTheme.maximumWindowHeight, DeckBarTheme.defaultWindowHeight + expansion)
-        }
+        model.preferredPopoverHeight
     }
 
     private var mainSurface: some View {
@@ -329,12 +332,12 @@ struct DeckBarPopoverView: View {
                     model: model,
                     onShowOnboarding: {
                         animate {
-                            surface = .onboarding
+                            model.setPopoverSurface(.onboarding)
                         }
                     },
                     onShowSettings: {
                         animate {
-                            surface = .settings
+                            model.setPopoverSurface(.settings)
                         }
                     }
                 )
@@ -347,7 +350,7 @@ struct DeckBarPopoverView: View {
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
-                QuickActionsRow(model: model, activePanel: $activeQuickPanel)
+                QuickActionsRow(model: model, activePanel: activeQuickPanelBinding)
 
                 if let powerError = model.powerError {
                     InfoBanner(
@@ -360,7 +363,7 @@ struct DeckBarPopoverView: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
-                SegmentedTabBar(tabs: visibleTabs, selection: $selectedTab, namespaceID: tabSelectionAnimation)
+                SegmentedTabBar(tabs: visibleTabs, selection: selectedTabBinding, namespaceID: tabSelectionAnimation)
             }
             .fixedSize(horizontal: false, vertical: true)
 
@@ -398,7 +401,7 @@ struct DeckBarPopoverView: View {
                 SystemTabView(model: model) { category in
                     if model.isFeatureUnlocked(.processDrilldown) {
                         animate {
-                            surface = .processDrilldown(category)
+                            model.setPopoverSurface(.processDrilldown(category))
                         }
                     } else {
                         animate {

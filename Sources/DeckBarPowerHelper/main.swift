@@ -1,7 +1,6 @@
 #if os(macOS)
 import Darwin
-import DeckBarCore
-import DeckBarMacOS
+import DeckBarPowerHelperCore
 import Foundation
 import os
 import Security
